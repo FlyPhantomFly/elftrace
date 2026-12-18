@@ -1,0 +1,475 @@
+//! `outputSchema` for every MCP tool whose reply is a JSON object.
+//!
+//! The schemas are written in a compact notation so the whole table reads like
+//! the replies themselves:
+//!
+//! * `str`, `int`, `num`, `bool`, `any`: JSON scalars (`any` is unconstrained).
+//! * `[T]`: an array of `T`.
+//! * `{key: T, other?: T}`: an object; `key?` marks a key that may be absent.
+//! * `{*: T}`: a map from any key to `T` (counts per resource type).
+//! * A trailing `?` on a type (`str?`, `{..}?`) also allows `null`.
+//!
+//! The published schemas leave objects open (no `additionalProperties:
+//! false`), so a client written against them keeps working when a key is
+//! added. `tests/output_schema_tests.rs` is stricter: it fails on any key a
+//! schema does not declare, which keeps this table and the replies in step.
+
+use serde_json::{json, Map, Value};
+
+/// Shared pieces, spliced in with `$NAME` before parsing.
+const PIECES: &[(&str, &str)] = &[
+    (
+        "$REF",
+        "{from: str, to: str, kind: str, instruction: str, caller_function: str?}",
+    ),
+    (
+        "$HBCREF",
+        "{function_id: int, name: str, offset: int, function_offset: int, opcode: str}",
+    ),
+    ("$DIRS", "[{dir: str, source: str}]"),
+    (
+        "$PAGE",
+        "{line_offset: int, returned_lines: int, total_lines: int, next_line_offset: int?, note?: str}",
+    ),
+    (
+        "$FOUND",
+        "{abi: str, library: str, via: str, symbol: str, address: int}",
+    ),
+];
+
+/// Tool name and reply shape. `decompile` is missing on purpose: it answers
+/// with plain pseudo-C text, not JSON.
+const SHAPES: &[(&str, &str)] = &[
+    ("current_file", "{name: str?, path: str?, kind: str?, open: bool}"),
+    (
+        "list_imports",
+        "{open: {name: str, path: str, size: int}?, dir: str?, \
+          files: [{name: str, path: str, size: int, modified_unix: int}], hint: str?}",
+    ),
+    (
+        "elf_info",
+        "{path: str, arch: str, e_machine: int, entry: str, is_64: bool, soname: str, \
+          interpreter: str?, libraries: [str], symbol_count: int, segment_count: int, \
+          segments: [{type: str, flags: str, vaddr: str, offset: str, filesz: int, memsz: int}], \
+          sections: [{name: str, type: str, flags: str, vaddr: str, offset: str, size: int}]}",
+    ),
+    (
+        "list_symbols",
+        "{total_matched: int, offset: int, returned: int, \
+          symbols: [{name: str, demangled: str?, address: str, size: int, thumb: bool, \
+          defined: bool, jni_class: str?, jni_method: str?}]}",
+    ),
+    (
+        "disassemble",
+        "{address: str, count: int, \
+          instructions: [{address: str, bytes: str, mnemonic: str, op_str: str, comment: str?}]}",
+    ),
+    ("xrefs", "{target_address: str, count: int, refs: [$REF]}"),
+    (
+        "call_hierarchy",
+        "{function_address: str, function_name: str, callers: [$REF], \
+          callees: [{address: str, name: str, call_count: int, instruction: str}]}",
+    ),
+    (
+        "trace_value",
+        "{function_address: str, function_name: str, target: str, registers: [str], origin: str, \
+          steps: [{address: str, instruction: str, role: str, note: str}]}",
+    ),
+    (
+        "security_scan",
+        "{total_findings: int, findings: [{category: str, name: str, address: int, offset: int, \
+          matched_value: str, severity: str, description: str}]}",
+    ),
+    (
+        "entropy",
+        "{overall_entropy: num, overall_verdict: str, is_likely_packed: bool, \
+          sections: [{name: str, address: int, size: int, entropy: num, is_executable: bool, \
+          is_high_entropy: bool, status: str}]}",
+    ),
+    (
+        "strings",
+        "{total_matched: int, returned: int, \
+          strings: [{address: str, offset: str, size: int, string: str}]}",
+    ),
+    (
+        "discover_functions",
+        "{added: int, known: int, scanned_bytes: int, truncated: bool, function_count: int, \
+          fde_count: int, string_ref_count: int, \
+          functions: [{name: str, address: str, size: int, thumb: bool}], \
+          plt_imports: [{stub: str, name: str}], vtables: [{address: str, class: str}]}",
+    ),
+    (
+        "list_plugins",
+        "{count: int, dir: str?, dirs: $DIRS, plugins: [{file: str, source: str, id?: str, \
+          name?: str, version?: str, description?: str, rule_count?: int, has_script?: bool, \
+          overridden?: bool, error?: str}]}",
+    ),
+    (
+        "run_plugin",
+        "{plugin_id: str, plugin_name: str, total_findings: int, truncated: bool, error: str?, \
+          findings: [{rule_name: str, rule_type: str, address: int, offset: int, \
+          matched_value: str, severity: str, description: str, symbol_name: str?, \
+          patch: {mode: str, value: str, offset: int}?}]}",
+    ),
+    (
+        "read_bytes",
+        "{address: str, file_offset: str, length: int, hex: str, ascii: str}",
+    ),
+    ("binary_facts", "{rpath: str?, init_constructors: int}"),
+    ("resolve_jni", "{offset: str, index: int, method: str?}"),
+    (
+        "resolve_import",
+        "{address: str, kind: str, symbol: str?, plt_stub?: str?, target?: str, hint?: str}",
+    ),
+    (
+        "function_info",
+        "{address: str, name: str, start: str, end: str, size: int, thumb: bool, source: str, \
+          eh_frame: {start: str, size: int}?}",
+    ),
+    (
+        "find_pattern",
+        "{pattern: str, section: str, scanned_bytes: int, count: int, truncated: bool, \
+          matches: [{address: str, section_offset: str}]}",
+    ),
+    (
+        "list_patches",
+        "{count: int, undo_depth: int, hint: str?, \
+          patches: [{patch: int, address: str, length: int, original: str, patched: str}]}",
+    ),
+    (
+        "list_signatures",
+        "{count: int, dirs: $DIRS, libraries: [{name: str, arch: str, functions: int, \
+          built_from: str?, source: str}]}",
+    ),
+    (
+        "server_status",
+        "{version: str, \
+          decompiler: {mode: str, helper?: str, restarts?: int, note?: str}, \
+          running: [{id: str, tool: str, seconds: int, done: int, total: int}], \
+          open_files: [{path: str, kind: str, busy_with: str?, busy_seconds: int?}]}",
+    ),
+    (
+        "close_file",
+        "{path: str, was_open: bool, closed: [{kind: str, discarded_patches: int}]}",
+    ),
+    ("rename_function", "{address: str, name: str}"),
+    (
+        "assemble",
+        "{address: str, bytes: str, length: int, predictable: bool}",
+    ),
+    (
+        "patch",
+        "{address: str, kind: str, original: str, patched: str, undo_entries: int}",
+    ),
+    ("undo", "{restored: [str], remaining: int}"),
+    ("save", "{output: str, bytes: int}"),
+    (
+        "emulate_function",
+        "{path: str, function: str, symbol: str?, returned: bool, stop_reason: str, \
+          return_value: int, return_value_hex: str, return_string: str?, return_jstring: str?, \
+          arg_registers: [str], stack_pointer: str, \
+          imports_called: [{name: str, calls: int}], \
+          writes: [{address: str, size: int}], write_bytes: int, \
+          trace: [{address: str, symbol: str?, kind: str, count: int}], trace_dropped: int, \
+          strings: [str], buffer_address: str?, output_address: str?, output: str?, \
+          output_text: str?, output_len: int?, fault: {access: str, address: str}?, \
+          skipped_relocations: int, stub_imports: int, constructed: str?, setup_note: str?, \
+          jni: {table: str, live_vm: bool, served: [{name: str, calls: int}], refused: str?}?, \
+          warnings: [str], summary: str, \
+          output_file?: str, output_bytes?: int, output_sha256?: str}",
+    ),
+    (
+        "path_to_offset",
+        "{target_address: int, function_address: int, function_name: str, block_address: int, \
+          function_offset: int, \
+          decision_points: [{address: int, instruction: str, edge: str, target_address: int}]}",
+    ),
+    (
+        "apk_list",
+        "{path: str, libraries: int, dex_files: int, abis: [str], returned: int, \
+          entries: [{name: str, size: int, compressed_size: int, method: str, kind: str}]}",
+    ),
+    (
+        "apk_extract",
+        "{output: str, entry: str, kind: str, bytes: int}",
+    ),
+    (
+        "apk_info",
+        "{path: str, package: str?, version_name: str?, version_code: int?, min_sdk: int?, \
+          target_sdk: int?, abis: [str], dex_files: [str], hermes_files: [str], \
+          dex: [{name: str, size: int, version: str, classes: int, methods: int, strings: int}], \
+          libraries: [{name: str, abi: str, size: int}], \
+          signing: {schemes: [str], signer_sha256: str?, verified: bool, verdict: str, \
+            verification_error: str?, error: str?}, \
+          manifest: {package: str?, version_name: str?, version_code: int?, min_sdk: int?, \
+            target_sdk: int?, compile_sdk: int?, label: str?, icon: str?, label_ref: int?, \
+            icon_ref: int?, debuggable: bool?, allow_backup: bool?, extract_native_libs: bool?, \
+            uses_cleartext_traffic: bool?, permissions: [str], features: [str], \
+            activities: [str], services: [str], receivers: [str], providers: [str], \
+            launcher: str?, shared_libraries: [str], surface: [str], component_count: int}?, \
+          manifest_error: str?, \
+          resources: {total: int, named: int, types: {*: int}}?, resources_error: str?}",
+    ),
+    (
+        "apk_native_links",
+        "{dex_files: int, declared: int, resolved: int, unresolved: int, truncated: bool, \
+          abis: [str], \
+          methods: [{class: str, name: str, signature: str, found: [$FOUND], \
+            registered: [$FOUND], missing_in: [str], candidates: [str]}], \
+          undeclared_exports: [{abi: str, library: str, symbol: str, address: int}], \
+          errors: [str]}",
+    ),
+    (
+        "apk_resources",
+        "{path: str, total: int, named: int, types: {*: int}, returned: int, \
+          resources: [{id: str, package: str, type: str, name: str, \
+            value: {kind: str, value: any}?}], error: str?}",
+    ),
+    (
+        "apk_components",
+        "{path: str, package: str?, total: int, returned: int, truncated: bool, surface: [str], \
+          components: [{kind: str, name: str, exported: bool?, effective_exported: bool, \
+            permission: str?, process: str?, authorities: [str], \
+            intent_filters: [{actions: [str], categories: [str], data: [str], priority: int?}], \
+            deep_links: [str], launcher: bool, concerns: [str]}]}",
+    ),
+    (
+        "apk_icon",
+        "{path: str, mime: str, size: int, density: str?, width: int?, height: int?, \
+          adaptive: bool, declared: str?, candidates: [str], data_base64: str?}",
+    ),
+    (
+        "apk_batch",
+        "{directory: str, scanned: int, returned: int, truncated: bool, skipped: [str], \
+          rows: [{file: str, size: int, package_name: str?, label: str?, version_name: str?, \
+            version_code: int?, min_sdk: int?, target_sdk: int?, abis: [str], dex_files: int, \
+            classes: int, native_libraries: int, signing: str, schemes: [str], surface: [str], \
+            concerns: int, error: str?}]}",
+    ),
+    (
+        "triage_constant",
+        "{path: str, function: str, symbol: str?, attempted: int, returned: int, \
+          constant_return: bool, same_writes: bool, same_strings: bool, is_constant: bool, \
+          return_value: str?, notes: [str]}",
+    ),
+    (
+        "build_signatures",
+        "{source: str, output: str, arch: str, functions: int}",
+    ),
+    (
+        "identify_functions",
+        "{libraries: [str], considered: int, matched: int, renamed: int, returned: int, \
+          matches: [{address: str, from: str, to: str}]}",
+    ),
+    (
+        "hbc_info",
+        "{path: str, kind: str, name: str, version: int, function_count: int, string_count: int, \
+          size_bytes: int, opened_bytes: int, patches: int, source_hash: str}",
+    ),
+    (
+        "hbc_functions",
+        "{total: int, offset: int, returned: int, functions: [{id: int, name: str, \
+          param_count: int, registers: int, offset: int, size: int}]}",
+    ),
+    (
+        "hbc_strings",
+        "{total: int, offset: int, returned: int, \
+          strings: [{id: int, value: str, utf16: bool, identifier: bool}]}",
+    ),
+    (
+        "hbc_disasm",
+        "{id: int, name: str, base_offset: int, \
+          rows: [{offset: int, size: int, mnemonic: str, operands: str}], hasm?: str, \
+          page?: {line_offset: int, total_rows: int, returned_rows: int, \
+            total_hasm_lines?: int, returned_hasm_lines?: int, next_line_offset: int?, note?: str}}",
+    ),
+    (
+        "hbc_decompile",
+        "{id: int, name: str, code: str, decompiled: bool, note?: str, page?: $PAGE}",
+    ),
+    (
+        "hbc_string_xrefs",
+        "{id: int, value: str, total: int, xrefs: [$HBCREF]}",
+    ),
+    (
+        "hbc_function_calls",
+        "{id: int, name: str, callers: [$HBCREF], closures: [$HBCREF]}",
+    ),
+    (
+        "hbc_patch_function",
+        "{id: int, name: str, patches: int, size_bytes: int, opened_bytes: int}",
+    ),
+    (
+        "hbc_patch_string",
+        "{id: int, from: str, to: str, patches: int, size_bytes: int, opened_bytes: int}",
+    ),
+    ("hbc_save", "{output: str, bytes: int, patches: int}"),
+];
+
+/// The published `outputSchema` of a tool, or `None` for a tool that answers
+/// with plain text.
+pub fn for_tool(name: &str) -> Option<Value> {
+    let (_, shape) = SHAPES.iter().find(|(tool, _)| *tool == name)?;
+    Some(parse(shape).unwrap_or_else(|e| panic!("outputSchema of {name}: {e}")))
+}
+
+/// Every tool with a schema, for the tests.
+pub fn tools() -> impl Iterator<Item = &'static str> {
+    SHAPES.iter().map(|(tool, _)| *tool)
+}
+
+/// Parse one shape into a JSON Schema.
+pub fn parse(shape: &str) -> Result<Value, String> {
+    let mut text = shape.to_string();
+    // Pieces may use other pieces, so substitute until nothing changes.
+    for _ in 0..4 {
+        for (name, piece) in PIECES {
+            text = text.replace(name, piece);
+        }
+    }
+    let mut parser = Parser {
+        chars: text.chars().collect(),
+        pos: 0,
+    };
+    let value = parser.ty()?;
+    parser.skip_ws();
+    if parser.pos != parser.chars.len() {
+        return Err(format!("trailing text at {}", parser.pos));
+    }
+    Ok(value)
+}
+
+struct Parser {
+    chars: Vec<char>,
+    pos: usize,
+}
+
+impl Parser {
+    fn skip_ws(&mut self) {
+        while self.pos < self.chars.len() && self.chars[self.pos].is_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<char> {
+        self.skip_ws();
+        self.chars.get(self.pos).copied()
+    }
+
+    fn expect(&mut self, c: char) -> Result<(), String> {
+        if self.peek() == Some(c) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(format!("expected '{c}' at {}", self.pos))
+        }
+    }
+
+    fn word(&mut self) -> String {
+        self.skip_ws();
+        let start = self.pos;
+        while self.pos < self.chars.len()
+            && (self.chars[self.pos].is_ascii_alphanumeric() || self.chars[self.pos] == '_')
+        {
+            self.pos += 1;
+        }
+        self.chars[start..self.pos].iter().collect()
+    }
+
+    fn ty(&mut self) -> Result<Value, String> {
+        let mut value = match self.peek() {
+            Some('[') => {
+                self.pos += 1;
+                let items = self.ty()?;
+                self.expect(']')?;
+                json!({"type": "array", "items": items})
+            }
+            Some('{') => self.object()?,
+            _ => match self.word().as_str() {
+                "str" => json!({"type": "string"}),
+                "int" => json!({"type": "integer"}),
+                "num" => json!({"type": "number"}),
+                "bool" => json!({"type": "boolean"}),
+                "any" => json!({}),
+                other => return Err(format!("unknown type '{other}' at {}", self.pos)),
+            },
+        };
+        if self.peek() == Some('?') {
+            self.pos += 1;
+            if let Some(kind) = value.get("type").cloned() {
+                value["type"] = json!([kind, "null"]);
+            }
+        }
+        Ok(value)
+    }
+
+    fn object(&mut self) -> Result<Value, String> {
+        self.expect('{')?;
+        if self.peek() == Some('*') {
+            self.pos += 1;
+            self.expect(':')?;
+            let values = self.ty()?;
+            self.expect('}')?;
+            return Ok(json!({"type": "object", "additionalProperties": values}));
+        }
+        let mut properties = Map::new();
+        let mut required = Vec::new();
+        loop {
+            let key = self.word();
+            if key.is_empty() {
+                return Err(format!("expected a key at {}", self.pos));
+            }
+            let optional = self.peek() == Some('?');
+            if optional {
+                self.pos += 1;
+            }
+            self.expect(':')?;
+            let value = self.ty()?;
+            if properties.insert(key.clone(), value).is_some() {
+                return Err(format!("key '{key}' appears twice"));
+            }
+            if !optional {
+                required.push(Value::String(key));
+            }
+            match self.peek() {
+                Some(',') => self.pos += 1,
+                Some('}') => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return Err(format!("expected ',' or '}}' at {}", self.pos)),
+            }
+        }
+        Ok(json!({"type": "object", "properties": properties, "required": required}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_shape_parses() {
+        for tool in tools() {
+            let schema = for_tool(tool).unwrap();
+            assert_eq!(schema["type"], "object", "{tool} must reply with an object");
+        }
+    }
+
+    #[test]
+    fn notation_maps_to_json_schema() {
+        let schema = parse("{a: int, b?: str?, c: [{d: bool}], e: {*: int}}").unwrap();
+        assert_eq!(schema["required"], json!(["a", "c", "e"]));
+        assert_eq!(schema["properties"]["b"]["type"], json!(["string", "null"]));
+        assert_eq!(
+            schema["properties"]["c"]["items"]["properties"]["d"]["type"],
+            "boolean"
+        );
+        assert_eq!(
+            schema["properties"]["e"]["additionalProperties"]["type"],
+            "integer"
+        );
+        assert!(parse("{a: int").is_err());
+        assert!(parse("{a: wat}").is_err());
+    }
+}

@@ -1,0 +1,6 @@
+/target
+# Generated test fixtures (built by tests/fixtures_src/build_clones.sh)
+/test_fixtures
+/examples
+# Scratch objects compiled by tests into the crate root
+/*.o

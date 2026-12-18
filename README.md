@@ -1,0 +1,100 @@
+# ELFTrace
+
+ELFTrace is an Android app and a Rust analysis engine for inspecting ELF
+libraries and Hermes bytecode bundles. It provides a Compose UI on the device
+and an MCP server so AI clients can disassemble, decompile, emulate, search and
+patch files with the same engine.
+
+The app is built for arm64-v8a Android devices (Android 7.0 / API 24 and
+newer).
+
+## Features
+
+- **ELF analysis** — sections, segments, symbols, imports and exports, JNI
+  links, disassembly, xrefs, call hierarchy, value tracing, strings, entropy
+  and security scans, function discovery and libc++ signature identification.
+- **Decompilation** — Ghidra runs in a helper process so a crash or hang only
+  costs one call, with an in-process fallback when the helper is unavailable.
+- **Emulation** — run a function under Unicorn with argument and memory
+  setup, results and fault reporting.
+- **Hermes / HBC** — bundle info, functions, strings, HASM disassembly,
+  JavaScript decompilation, string/function xrefs and calls, and patching
+  and saving of a bundle.
+- **APK support** — list and extract entries, inspect the manifest,
+  components, resources, icon and native library links, and scan a folder
+  of APKs.
+- **Patching and saving** — patch instructions or data in memory, undo,
+  rename functions, assemble instructions, and save a patched ELF image.
+- **Plugins** — bundled and user plugins: declarative symbol/string/byte
+  rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
+- **MCP server** — 53 tools over the Streamable HTTP endpoint `/mcp`
+  (default `http://127.0.0.1:8765/mcp`), with cancellation, progress
+  notifications, paged replies and per-tool output schemas. The same engine
+  ships as a standalone `elftrace-mcp` binary for desktop clients (stdio or
+  `--http`).
+
+## Install
+
+Download the latest APK from this repository's Releases page (arm64-v8a
+only), or build it from source below.
+
+## Build
+
+Prerequisites: JDK 21, the Android SDK, an Android NDK (CI uses r30; the
+development setup uses r29), Rust stable (CI pins 1.93.1) with the
+`aarch64-linux-android` target, and cargo-ndk 3.5.4.
+
+```sh
+tools/build_engine.sh        # builds libelftrace.so and the Ghidra helper into app/src/main/jniLibs
+./gradlew testDebugUnitTest assembleRelease
+python3 tools/check_native_alignment.py app/build/outputs/apk/release/app-release.apk
+```
+
+The APK is written to `app/build/outputs/apk/release/app-release.apk`.
+`app/src/main/jniLibs/arm64-v8a/libnative_rt.so` (the Ghidra backend) is
+committed prebuilt; the other native libraries are generated and ignored.
+
+Host tests:
+
+```sh
+tools/host_test.sh
+cd elftrace-core && cargo fmt --check
+```
+
+More detail is in [docs/TESTING.md](docs/TESTING.md).
+
+## Connect an MCP client
+
+1. In the app, open the MCP server dialog and start the server (it runs as a
+   foreground service).
+2. Forward the port from a computer:
+
+   ```sh
+   adb forward tcp:8765 tcp:8765
+   ```
+
+3. Point the client at `http://127.0.0.1:8765/mcp`.
+
+By default the server binds to loopback. Turning on the token in Settings
+opens it to the LAN and requires `Authorization: Bearer <token>`; the dialog
+shows the active mode. Every path a tool reads is confined to the ELFTrace
+home folder (`/storage/emulated/0/ELFTrace` on the phone).
+
+For a desktop-only host, build and run the standalone server:
+
+```sh
+cd elftrace-core
+cargo run --bin elftrace-mcp                 # MCP on stdin/stdout
+cargo run --bin elftrace-mcp -- --http        # Streamable HTTP on 127.0.0.1:8765
+```
+
+## Documentation
+
+- [Building and testing](docs/TESTING.md)
+- [Writing plugins](docs/PLUGINS.md)
+- [Changelog](CHANGELOG.md)
+- [Roadmap](ROADMAP.md)
+
+## License
+
+MIT — see [LICENSE](LICENSE).

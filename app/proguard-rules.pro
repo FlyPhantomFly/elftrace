@@ -1,0 +1,22 @@
+-keep class io.elftrace.app.core.JNIBridge { *; }
+
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+
+-keepclassmembers class io.elftrace.app.core.models.** {
+    <fields>;
+    <init>(...);
+}
+-keepattributes *Annotation*
+-keepattributes Signature
+-dontwarn com.google.gson.**
+
+-dontwarn kotlinx.coroutines.**
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
+
+-repackageclasses 'io.elftrace.app.internal'
+-allowaccessmodification
+-dontusemixedcaseclassnames

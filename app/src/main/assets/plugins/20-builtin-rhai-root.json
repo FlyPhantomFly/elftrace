@@ -1,0 +1,8 @@
+{
+  "id": "builtin-rhai-root",
+  "name": "Root Detector",
+  "version": "1.0",
+  "author": "ELFTrace",
+  "description": "Root markers: su paths, busybox, Magisk, Superuser artifacts.",
+  "script": "let sigs = [\n  [\"/system/xbin/su\", \"su Binary (xbin)\", \"HIGH\", \"Checks for su in /system/xbin\"],\n  [\"/system/bin/su\", \"su Binary (bin)\", \"HIGH\", \"Checks for su in /system/bin\"],\n  [\"/sbin/su\", \"su Binary (sbin)\", \"HIGH\", \"Checks for su in /sbin\"],\n  [\"/system/sd/xbin/su\", \"su Binary (sd xbin)\", \"HIGH\", \"Checks for su in /system/sd/xbin\"],\n  [\"/data/local/xbin/su\", \"su Binary (data xbin)\", \"HIGH\", \"Checks for su in /data/local/xbin\"],\n  [\"busybox\", \"BusyBox Probe\", \"MEDIUM\", \"BusyBox reference \u2014 present on most rooted devices\"],\n  [\"magisk\", \"Magisk Marker\", \"HIGH\", \"Magisk root reference (denylist/hidden enums may evade this)\"],\n  [\"superuser\", \"Superuser Marker\", \"HIGH\", \"Superuser app reference\"],\n  [\"supersu\", \"SuperSU Marker\", \"HIGH\", \"SuperSU app reference\"],\n  [\"daemonsu\", \"SuperSU Daemon\", \"HIGH\", \"daemonsu \u2014 SuperSU daemon binary reference\"],\n  [\"/system/app/Superuser\", \"Superuser APK Path\", \"HIGH\", \"Checks for the Superuser APK\"],\n  [\"which su\", \"su PATH Probe\", \"MEDIUM\", \"Executes/shells 'which su' to detect root\"]\n];\nfor sig in sigs {\n  let hits = find_strings(sig[0]);\n  for h in hits {\n    report(sig[1], h.address, sig[2], h.value + \" (\" + sig[3] + \")\");\n  }\n}"
+}

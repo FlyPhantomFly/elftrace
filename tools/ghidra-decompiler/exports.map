@@ -1,0 +1,18 @@
+/* Dynamic exports of libnative_rt.so.
+ *
+ * Ghidra's decompiler archive is linked with --whole-archive, so without this
+ * map every ghidra:: symbol ends up in .dynsym. Rust resolves only the C entry
+ * points below (elftrace-core/src/ghidra.rs), so everything else is local. */
+{
+  global:
+    ghidra_open;
+    ghidra_decompile_addr;
+    ghidra_set_signature;
+    ghidra_set_jni_slots;
+    ghidra_set_jumptable;
+    ghidra_set_context;
+    ghidra_last_error;
+    ghidra_close;
+  local:
+    *;
+};

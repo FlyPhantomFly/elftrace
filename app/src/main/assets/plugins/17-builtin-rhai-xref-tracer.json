@@ -1,0 +1,8 @@
+{
+  "id": "builtin-rhai-xref-tracer",
+  "name": "Anti-Debug XRefs",
+  "version": "1.1",
+  "author": "ELFTrace",
+  "description": "Callers of ptrace and prctl; ptrace sites can be NOP-patched.",
+  "script": "let syms = find_symbols(\"ptrace\");\nfor s in syms {\n  if s.name == \"ptrace\" || s.name.ends_with(\"::ptrace\") {\n    let xrefs = get_xrefs(s.address);\n    for x in xrefs {\n      report_patch(\"Caller of \" + s.name, x.from, \"HIGH\", \"Calls \" + s.name + \" via \" + x.instruction, \"quick\", \"nop\");\n    }\n  }\n}\nlet prctl_syms = find_symbols(\"prctl\");\nfor s in prctl_syms {\n  if s.name == \"prctl\" || s.name.ends_with(\"::prctl\") {\n    let xrefs = get_xrefs(s.address);\n    for x in xrefs {\n      report(\"Caller of \" + s.name, x.from, \"MEDIUM\", \"Calls \" + s.name + \" via \" + x.instruction);\n    }\n  }\n}"
+}

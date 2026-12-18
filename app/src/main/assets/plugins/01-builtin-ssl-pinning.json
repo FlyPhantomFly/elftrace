@@ -1,0 +1,80 @@
+{
+  "id": "builtin-ssl-pinning",
+  "name": "SSL Pinning & TLS Hooks",
+  "version": "1.0",
+  "author": "ELFTrace",
+  "description": "TLS/SSL certificate-pinning hooks, pinned-hash strings and BoringSSL verify symbols.",
+  "rules": [
+    {
+      "name": "SSL_CTX_set_custom_verify",
+      "type": "symbol",
+      "pattern": "SSL_CTX_set_custom_verify",
+      "severity": "HIGH",
+      "description": "BoringSSL custom certificate verification callback",
+      "patch": {
+        "mode": "quick",
+        "value": "ret_void",
+        "offset": 0
+      }
+    },
+    {
+      "name": "SSL_CTX_set_verify",
+      "type": "symbol",
+      "pattern": "SSL_CTX_set_verify",
+      "severity": "HIGH",
+      "description": "OpenSSL/Cronet/gRPC certificate verification setup"
+    },
+    {
+      "name": "SSL_get_verify_result",
+      "type": "symbol",
+      "pattern": "SSL_get_verify_result",
+      "severity": "HIGH",
+      "description": "OpenSSL/BoringSSL verification result check",
+      "patch": {
+        "mode": "quick",
+        "value": "ret_false",
+        "offset": 0
+      }
+    },
+    {
+      "name": "X509_verify_cert",
+      "type": "symbol",
+      "pattern": "X509_verify_cert",
+      "severity": "MEDIUM",
+      "description": "X.509 certificate chain verification",
+      "patch": {
+        "mode": "quick",
+        "value": "ret_true",
+        "offset": 0
+      }
+    },
+    {
+      "name": "Pin Hash String",
+      "type": "string",
+      "pattern": "sha256/",
+      "severity": "INFO",
+      "description": "Possible certificate pin hash (sha256/...)"
+    },
+    {
+      "name": "SSL_CTX_set_verify_callback",
+      "type": "symbol",
+      "pattern": "SSL_CTX_set_verify_callback",
+      "severity": "HIGH",
+      "description": "Certificate verify callback setter"
+    },
+    {
+      "name": "SSL_get_peer_certificate",
+      "type": "symbol",
+      "pattern": "SSL_get_peer_certificate",
+      "severity": "MEDIUM",
+      "description": "Peer certificate retrieval"
+    },
+    {
+      "name": "Cronet TLS Marker",
+      "type": "string",
+      "pattern": "cronet",
+      "severity": "INFO",
+      "description": "Cronet TLS stack marker"
+    }
+  ]
+}

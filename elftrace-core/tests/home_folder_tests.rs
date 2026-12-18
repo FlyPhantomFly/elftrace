@@ -1,0 +1,238 @@
+//! The MCP home folder: the one tree the AI may read and write, with everything
+//! outside it denied.
+//!
+//! These tests live in their own binary because the home folder is process
+//! global: setting one here would deny the temp paths the protocol tests use,
+//! and both files run in parallel threads.
+
+use elftrace::mcp::{self, Host};
+use serde_json::{json, Value};
+
+/// The home folder is global state, so the tests in this file take turns.
+static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_home() -> std::sync::MutexGuard<'static, ()> {
+    HOME_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn call_tool(host: &Host, name: &str, arguments: Value) -> (String, bool) {
+    let message = json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    });
+    let text = mcp::handle_message(host, &message.to_string()).expect("expected a response");
+    let response: Value = serde_json::from_str(&text).expect("response must be valid JSON");
+    let result = &response["result"];
+    let text = result["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    (text, result["isError"].as_bool().unwrap_or(true))
+}
+
+/// A fresh home folder for one test, removed by the caller.
+fn fresh_home(tag: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("elftrace-mcp-home-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create home folder");
+    dir.to_string_lossy().into_owned()
+}
+
+#[test]
+fn the_home_folder_is_the_only_reachable_tree() {
+    let _guard = lock_home();
+    let home = fresh_home("reach");
+    mcp::set_home_dir(Some(home.clone()));
+    let host = Host::new();
+
+    // A relative path is taken below the home folder.
+    let (relative, _) = call_tool(&host, "elf_info", json!({"path": "lib.so"}));
+    assert!(
+        relative.contains(&format!("{home}/lib.so")),
+        "a relative path must resolve inside the home folder: {relative}"
+    );
+
+    // A path inside it gets as far as the file layer, which is what an
+    // existing file would need; the refusal here is about the file, not the
+    // folder.
+    let (inside, _) = call_tool(&host, "elf_info", json!({"path": format!("{home}/lib.so")}));
+    assert!(
+        !inside.contains("outside the MCP home folder"),
+        "a path inside the home folder must reach the file layer: {inside}"
+    );
+
+    // Anything else is denied, and the refusal names the folder and the way to
+    // change it.
+    for outside in [
+        "/storage/emulated/0/DCIM/lib.so".to_string(),
+        "/data/local/tmp/lib.so".to_string(),
+        format!("{home}/../../../DCIM/lib.so"),
+        format!("{home}/../lib.so"),
+    ] {
+        let (denied, is_error) = call_tool(&host, "elf_info", json!({"path": outside}));
+        assert!(is_error, "'{outside}' must be denied: {denied}");
+        assert!(
+            denied.contains("outside the MCP home folder") && denied.contains(&home),
+            "the denial must name the home folder: {denied}"
+        );
+        assert!(
+            denied.contains("MCP server settings"),
+            "the denial must name the way to change it: {denied}"
+        );
+    }
+
+    // A folder argument follows the same rule.
+    let (denied, is_error) = call_tool(
+        &host,
+        "apk_list",
+        json!({"path": "/storage/emulated/0/DCIM/app.apk"}),
+    );
+    assert!(is_error, "an apk outside the home folder must be denied");
+    assert!(
+        denied.contains("outside the MCP home folder"),
+        "unexpected refusal: {denied}"
+    );
+
+    mcp::set_home_dir(None);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn list_imports_lists_the_home_folder_newest_first() {
+    let _guard = lock_home();
+    let home = fresh_home("list");
+    let old = std::fs::File::create(format!("{home}/home_old.so")).expect("old file");
+    old.set_times(
+        std::fs::FileTimes::new().set_modified(
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000),
+        ),
+    )
+    .ok();
+    drop(old);
+    std::fs::write(format!("{home}/home_new.so"), b"new").expect("new file");
+    std::fs::create_dir_all(format!("{home}/subdir.so")).expect("subdir");
+    mcp::set_home_dir(Some(home.clone()));
+    let host = Host::new();
+
+    let (listing, is_error) = call_tool(&host, "list_imports", json!({}));
+    assert!(!is_error, "list_imports failed: {listing}");
+    let listing: Value = serde_json::from_str(&listing).expect("list_imports JSON");
+    assert_eq!(listing["dir"].as_str(), Some(home.as_str()));
+    let names: Vec<&str> = listing["files"]
+        .as_array()
+        .expect("files array")
+        .iter()
+        .filter_map(|file| file["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["home_new.so", "home_old.so"],
+        "newest file first, directories skipped"
+    );
+
+    mcp::set_home_dir(None);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn save_writes_into_the_home_folder_and_never_outside_it() {
+    let _guard = lock_home();
+    let elf = std::env::current_exe().expect("test binary path");
+    let path = elf.to_string_lossy().into_owned();
+    let home = fresh_home("save");
+    mcp::set_home_dir(Some(home.clone()));
+    // The file the user opened may live outside the home folder (a SAF pick is
+    // cached in app storage); it stays usable as the current file.
+    mcp::set_current_file(Some(path.clone()));
+    let host = Host::new();
+
+    let (saved, is_error) = call_tool(
+        &host,
+        "save",
+        json!({"path": path, "output": "libx_patched.so"}),
+    );
+    assert!(!is_error, "save refused: {saved}");
+    let saved: Value = serde_json::from_str(&saved).expect("save JSON");
+    assert_eq!(
+        saved["output"].as_str(),
+        Some(format!("{home}/libx_patched.so").as_str())
+    );
+    assert_eq!(saved["where"].as_str(), Some(home.as_str()));
+    assert_eq!(
+        std::fs::read(format!("{home}/libx_patched.so")).expect("written file"),
+        std::fs::read(&elf).expect("source"),
+        "saved copy differs"
+    );
+
+    // Without an output name the file is `<stem>_patched.<ext>` in the home
+    // folder.
+    let (saved, is_error) = call_tool(&host, "save", json!({"path": path}));
+    assert!(!is_error, "save without output refused: {saved}");
+    let saved: Value = serde_json::from_str(&saved).expect("save JSON");
+    let name = saved["name"].as_str().expect("name").to_string();
+    assert!(name.ends_with("_patched"), "default name: {name}");
+    assert_eq!(
+        saved["output"].as_str(),
+        Some(format!("{home}/{name}").as_str())
+    );
+
+    // A full path inside the home folder is honoured as written.
+    let nested = format!("{home}/libx_nested.so");
+    let (saved, is_error) = call_tool(&host, "save", json!({"path": path, "output": nested}));
+    assert!(!is_error, "save inside the home folder refused: {saved}");
+    assert!(
+        std::path::Path::new(&nested).exists(),
+        "the nested path must be written"
+    );
+
+    // The input name, escapes and anything outside the home folder are refused
+    // before anything is written.
+    let input_name = std::path::Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let outside = std::env::temp_dir().join("elftrace-outside.so");
+    let _ = std::fs::remove_file(&outside);
+    for output in [
+        input_name,
+        "../x.so".to_string(),
+        "/storage/emulated/0/Download/x.so".to_string(),
+        outside.to_string_lossy().into_owned(),
+    ] {
+        let (refused, is_error) = call_tool(&host, "save", json!({"path": path, "output": output}));
+        assert!(is_error, "'{output}' must be refused: {refused}");
+    }
+    assert!(
+        !outside.exists(),
+        "nothing may be written outside the home folder"
+    );
+
+    // A symlinked directory inside the home folder cannot carry a write out.
+    let outside_dir =
+        std::env::temp_dir().join(format!("elftrace-outside-dir-{}", std::process::id()));
+    std::fs::create_dir_all(&outside_dir).expect("outside dir");
+    std::os::unix::fs::symlink(&outside_dir, format!("{home}/link")).expect("symlink");
+    let (refused, is_error) = call_tool(
+        &host,
+        "save",
+        json!({"path": path, "output": format!("{home}/link/escape.so")}),
+    );
+    assert!(
+        is_error,
+        "a symlinked directory must not carry a write out: {refused}"
+    );
+    assert!(
+        !outside_dir.join("escape.so").exists(),
+        "nothing may be written through a symlink"
+    );
+    let _ = std::fs::remove_dir_all(&outside_dir);
+
+    mcp::set_home_dir(None);
+    mcp::set_current_file(None);
+    let _ = std::fs::remove_dir_all(&home);
+}

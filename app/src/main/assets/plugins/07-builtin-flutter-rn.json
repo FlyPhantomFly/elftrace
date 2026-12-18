@@ -1,0 +1,49 @@
+{
+  "id": "builtin-flutter-rn",
+  "name": "Flutter & React Native",
+  "version": "1.0",
+  "author": "ELFTrace",
+  "description": "Flutter engine and React Native bundle assets and symbols.",
+  "rules": [
+    {
+      "name": "Flutter SSL Verify",
+      "type": "symbol",
+      "pattern": "ssl_crypto_x509_session_verify_cert_chain",
+      "severity": "HIGH",
+      "description": "Flutter BoringSSL certificate chain verification (libflutter.so)",
+      "patch": {
+        "mode": "quick",
+        "value": "ret_true",
+        "offset": 0
+      }
+    },
+    {
+      "name": "Dart Isolate Instructions",
+      "type": "symbol",
+      "pattern": "_kDartIsolateSnapshotInstructions",
+      "severity": "INFO",
+      "description": "Dart AOT compiled code entry in libapp.so"
+    },
+    {
+      "name": "Dart VM Snapshot Data",
+      "type": "symbol",
+      "pattern": "_kDartVmSnapshotData",
+      "severity": "INFO",
+      "description": "Dart VM snapshot metadata in libapp.so"
+    },
+    {
+      "name": "Hermes Runtime",
+      "type": "symbol",
+      "pattern": "hermes",
+      "severity": "INFO",
+      "description": "React Native Hermes JS engine symbol"
+    },
+    {
+      "name": "React Native JSI",
+      "type": "symbol",
+      "pattern": "facebook::jsi",
+      "severity": "INFO",
+      "description": "React Native JavaScript Interface (JSI) bridge"
+    }
+  ]
+}

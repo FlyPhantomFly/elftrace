@@ -1,0 +1,152 @@
+{
+  "id": "builtin-integrity-tamper",
+  "name": "Integrity, Signature & Emulator",
+  "version": "1.0",
+  "author": "ELFTrace",
+  "description": "APK signature and integrity probes: /proc/self/maps, checksums, signer checks.",
+  "rules": [
+    {
+      "name": "checkSignature",
+      "type": "symbol",
+      "pattern": "checkSignature",
+      "case_sensitive": true,
+      "match_mode": "word_boundary",
+      "severity": "MEDIUM",
+      "description": "Signature-check routine"
+    },
+    {
+      "name": "verifySignature",
+      "type": "symbol",
+      "pattern": "verifySignature",
+      "case_sensitive": true,
+      "match_mode": "word_boundary",
+      "severity": "MEDIUM",
+      "description": "Signature-verify routine"
+    },
+    {
+      "name": "Tamper Check",
+      "type": "symbol",
+      "pattern": "Tamper",
+      "match_mode": "word_boundary",
+      "severity": "MEDIUM",
+      "description": "Anti-tamper routine"
+    },
+    {
+      "name": "/proc/self/maps Scan",
+      "type": "string",
+      "pattern": "/proc/self/maps",
+      "severity": "MEDIUM",
+      "description": "Memory map inspection (Frida/Xposed/hook detection)"
+    },
+    {
+      "name": "classes.dex Reference",
+      "type": "string",
+      "pattern": "classes.dex",
+      "case_sensitive": true,
+      "match_mode": "word_boundary",
+      "severity": "INFO",
+      "description": "DEX filename reference (common; not proof of an integrity check)"
+    },
+    {
+      "name": "getPackageManager",
+      "type": "string",
+      "pattern": "getPackageManager",
+      "case_sensitive": true,
+      "match_mode": "word_boundary",
+      "severity": "MEDIUM",
+      "description": "PackageManager reference (common in most apps)"
+    },
+    {
+      "name": "getPackageInfo",
+      "type": "string",
+      "pattern": "getPackageInfo",
+      "case_sensitive": true,
+      "match_mode": "word_boundary",
+      "severity": "MEDIUM",
+      "description": "getPackageInfo reference (common in most apps)"
+    },
+    {
+      "name": "toByteArray",
+      "type": "string",
+      "pattern": "toByteArray",
+      "case_sensitive": true,
+      "match_mode": "word_boundary",
+      "severity": "INFO",
+      "description": "toByteArray reference (ubiquitous; not proof of hashing)"
+    },
+    {
+      "name": "MessageDigest",
+      "type": "string",
+      "pattern": "MessageDigest",
+      "case_sensitive": true,
+      "match_mode": "word_boundary",
+      "severity": "INFO",
+      "description": "MessageDigest reference (hashing, not necessarily signature)"
+    },
+    {
+      "name": "CRC32 Routine",
+      "type": "symbol",
+      "pattern": "crc32",
+      "match_mode": "word_boundary",
+      "severity": "INFO",
+      "description": "CRC32 routine (common; possible integrity check)"
+    },
+    {
+      "name": "Xposed Bridge class",
+      "type": "string",
+      "pattern": "XposedBridge",
+      "severity": "MEDIUM",
+      "description": "Xposed framework class reference"
+    },
+    {
+      "name": "Xposed package namespace",
+      "type": "string",
+      "pattern": "de.robv.android.xposed",
+      "severity": "HIGH",
+      "description": "Xposed framework package namespace"
+    },
+    {
+      "name": "Substrate (Cydia) hooking",
+      "type": "string",
+      "pattern": "MSHookFunction",
+      "severity": "MEDIUM",
+      "description": "Cydia Substrate hooking API reference"
+    },
+    {
+      "name": "QEMU / Emulator Check",
+      "type": "string",
+      "pattern": "ro.kernel.qemu",
+      "severity": "LOW",
+      "description": "Android emulator property check"
+    },
+    {
+      "name": "SafetyNet Attest Symbol",
+      "type": "symbol",
+      "pattern": "SafetyNet",
+      "severity": "MEDIUM",
+      "description": "SafetyNet attestation API reference"
+    },
+    {
+      "name": "Play Integrity Symbol",
+      "type": "symbol",
+      "pattern": "IntegrityToken",
+      "severity": "MEDIUM",
+      "description": "Play Integrity token request reference"
+    },
+    {
+      "name": "attest Symbol",
+      "type": "symbol",
+      "pattern": "attest",
+      "match_mode": "word_boundary",
+      "severity": "MEDIUM",
+      "description": "Attestation routine (SafetyNet/Play Integrity native path)"
+    },
+    {
+      "name": "__system_property_get",
+      "type": "symbol",
+      "pattern": "__system_property_get",
+      "severity": "LOW",
+      "description": "Property read (root/emulator property checks)"
+    }
+  ]
+}

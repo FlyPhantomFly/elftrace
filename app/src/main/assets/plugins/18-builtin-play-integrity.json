@@ -1,0 +1,51 @@
+{
+  "id": "builtin-play-integrity",
+  "name": "Play Integrity & Pairip",
+  "version": "1.0",
+  "author": "ELFTrace",
+  "description": "Play Integrity, SafetyNet and PairIP attestation markers.",
+  "rules": [
+    {
+      "name": "Pairip (AIP) core library",
+      "type": "string",
+      "pattern": "libpairipcore",
+      "severity": "HIGH",
+      "description": "Google Automatic Integrity Protection native VM (libpairipcore)"
+    },
+    {
+      "name": "Play Integrity API namespace",
+      "type": "string",
+      "pattern": "com/google/android/play/core/integrity",
+      "severity": "MEDIUM",
+      "description": "Play Integrity API namespace reference"
+    },
+    {
+      "name": "Classic request (setNonce)",
+      "type": "string",
+      "pattern": "setNonce",
+      "severity": "INFO",
+      "description": "setNonce() reference \u2014 hints Classic request path"
+    },
+    {
+      "name": "Standard request (requestHash)",
+      "type": "string",
+      "pattern": "requestHash",
+      "severity": "INFO",
+      "description": "requestHash reference \u2014 hints Standard request path"
+    },
+    {
+      "name": "StandardIntegrityManager",
+      "type": "string",
+      "pattern": "StandardIntegrityManager",
+      "severity": "INFO",
+      "description": "Standard request path class reference"
+    },
+    {
+      "name": "requestIntegrityToken",
+      "type": "string",
+      "pattern": "requestIntegrityToken",
+      "severity": "INFO",
+      "description": "Classic request path method reference"
+    }
+  ]
+}

@@ -1,0 +1,1995 @@
+package io.elftrace.app.viewmodel
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.elftrace.app.core.BinaryExport
+import io.elftrace.app.core.HermesBridge
+import io.elftrace.app.core.JNIBridge
+import io.elftrace.app.core.McpServer
+import io.elftrace.app.core.db.BookmarkRecord
+import io.elftrace.app.core.db.SessionRecord
+import io.elftrace.app.core.db.WorkspaceStore
+import io.elftrace.app.core.models.*
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+sealed class Screen {
+    object Files : Screen()
+    object Code : Screen()
+    object Analysis : Screen()
+    object Plugins : Screen()
+}
+
+/**
+ * An opened package, remembered so Native Links can read its DEX and libraries
+ * without going through the picker again. Installed apps and split packages
+ * arrive as real paths; a SAF pick arrives as a URI and is copied to the cache
+ * once, because the native side opens packages by filesystem path.
+ */
+data class ApkSource(
+    val label: String,
+    val paths: List<String> = emptyList(),
+    val uri: String? = null
+) {
+    val key: String get() = paths.joinToString("|") + "|" + (uri ?: "")
+}
+
+class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
+
+    // `application` is private in AndroidViewModel (newer lifecycle), so keep
+    // our own reference for asset loading.
+    private val appContext: Application = app
+
+    /// Single-threaded dispatcher for all native (JNI) calls. `ElfContext` and
+    /// its Unicorn engine are not thread-safe; one thread avoids data races and
+    /// concurrent `&`/`&mut` aliasing. Every Hermes call (`disasm`, `decompile`,
+    /// `hex`, `patch`) runs here too, never on the main thread: a 50 KB
+    /// function's HASM takes seconds to produce and would ANR the UI.
+    private val nativeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    /**
+     * Teardown runs on [nativeDispatcher], not the main thread. `viewModelScope`
+     * is cancelled before `onCleared`, but a JNI call already executing is not
+     * interrupted — closing the handle on the main thread would free the
+     * `ElfContext` under it. Queueing the close on the same single-threaded
+     * dispatcher serialises it behind whatever native call is in flight.
+     */
+    private val teardownScope = CoroutineScope(SupervisorJob() + nativeDispatcher)
+
+    /** Workspace storage: recent files, last position, renames, bookmarks, journal. */
+    private val store = WorkspaceStore.create(app)
+
+    /** Content-hash key of the open binary; empty until [loadElf] succeeds. */
+    private var sessionKey: String = ""
+
+    private val _recentSessions = MutableStateFlow<List<SessionRecord>>(emptyList())
+    val recentSessions: StateFlow<List<SessionRecord>> = _recentSessions.asStateFlow()
+
+    private val _bookmarks = MutableStateFlow<List<BookmarkRecord>>(emptyList())
+    val bookmarks: StateFlow<List<BookmarkRecord>> = _bookmarks.asStateFlow()
+
+    /** One entry of the in-session navigation history. */
+    data class NavPoint(val address: Long, val name: String)
+
+    private val _navStack = MutableStateFlow<List<NavPoint>>(emptyList())
+
+    private val _canGoBack = MutableStateFlow(false)
+    val canGoBack: StateFlow<Boolean> = _canGoBack.asStateFlow()
+
+    /**
+     * A caller the Flowchart jumped out of, so its header can offer ← back.
+     * [blockId] is the block the jump started from, so the return lands there.
+     */
+    data class FlowchartNavPoint(val address: Long, val name: String, val blockId: Int? = null)
+
+    private val _flowchartNavHistory = MutableStateFlow<List<FlowchartNavPoint>>(emptyList())
+
+    /**
+     * Function and block the Flowchart must centre and select after
+     * [flowchartBack]: the one the jump left, so a return lands where the reader
+     * was rather than on Block 0. [address] identifies the caller's own graph,
+     * since block ids repeat across functions. The screen clears it once it has
+     * moved the view.
+     */
+    data class FlowchartTarget(val address: Long, val blockId: Int)
+
+    val flowchartTargetBlock = MutableStateFlow<FlowchartTarget?>(null)
+
+    /**
+     * Callers the Flowchart entered the current function from, newest last. The
+     * header shows a back arrow only while this is not empty, so the arrow never
+     * promises a caller the view did not come from.
+     */
+    val flowchartNavHistory: StateFlow<List<FlowchartNavPoint>> =
+        _flowchartNavHistory.asStateFlow()
+
+    init {
+        viewModelScope.launch(nativeDispatcher) {
+            _recentSessions.value = store.recentSessions()
+        }
+    }
+
+    private val _bridge = MutableStateFlow<JNIBridge?>(null)
+    val bridge: StateFlow<JNIBridge?> = _bridge.asStateFlow()
+
+    private val _currentScreen = MutableStateFlow<Screen>(Screen.Files)
+    val currentScreen: StateFlow<Screen> = _currentScreen.asStateFlow()
+
+    val codeSubTab = MutableStateFlow(0) // 0: Disasm, 1: Decompile, 2: Flowchart, 3: Hex View
+
+    val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate
+
+    // Plugins tab scroll position and expanded card live here, not in the screen:
+    // jumping to a finding swaps PluginsScreen out of composition, which would
+    // otherwise reset the list to the top on return.
+    val pluginsListState = androidx.compose.foundation.lazy.LazyListState()
+    val expandedPluginId = MutableStateFlow<String?>(null)
+
+    /** Persisted across launches in a private SharedPreferences file. */
+    private val prefs = app.getSharedPreferences("elftrace_prefs", Context.MODE_PRIVATE)
+    val isDarkMode = MutableStateFlow(prefs.getBoolean(KEY_DARK_MODE, true)) // Light / Dark mode toggle
+
+    val currentFileName = MutableStateFlow("")
+    /** One-shot error when a binary fails to open, shown as a toast. */
+    val openError = MutableStateFlow<String?>(null)
+
+    private val _hexBytes = MutableStateFlow<ByteArray>(ByteArray(0))
+    val hexBytes: StateFlow<ByteArray> = _hexBytes.asStateFlow()
+
+    private val _hexStartAddress = MutableStateFlow(0L)
+    val hexStartAddress: StateFlow<Long> = _hexStartAddress.asStateFlow()
+
+    fun loadHexDump(address: Long, length: Int = 2048) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            val safeAddr = address.coerceAtLeast(0L)
+            val alignedAddr = safeAddr - (safeAddr % 16)
+            val bytes = b.readBytes(alignedAddr, length)
+            _hexStartAddress.value = alignedAddr
+            _hexBytes.value = bytes
+        }
+    }
+
+    fun patchHexBytes(address: Long, bytes: ByteArray, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(false) }
+                return@launch
+            }
+            val original = if (sessionKey.isNotEmpty()) {
+                try { b.readBytes(address, bytes.size) } catch (_: Exception) { ByteArray(0) }
+            } else {
+                ByteArray(0)
+            }
+            val ok = b.patchBytes(address, bytes)
+            if (ok) {
+                _undoDepth.value = b.undoLen()
+                recordJournal(address, "hex", original, bytes)
+            }
+            // Re-read the hex window regardless: on failure nothing changed, but
+            // re-reading keeps the display consistent with the actual buffer.
+            // The caller now sees the real success status. Only a written byte
+            // range can change the listing, so the gate decides the rest.
+            val alignedAddr = _hexStartAddress.value
+            _hexBytes.value = b.readBytes(alignedAddr, 2048)
+            launch(Dispatchers.Main) { onComplete(ok) }
+            if (ok) refreshAfterPatch(listOf(address until address + bytes.size))
+        }
+    }
+
+    /**
+     * Result of an export operation.
+     * [Public] — written into the shared Download/ collection.
+     * [Failed] — could not write.
+     */
+    sealed class SaveOutcome {
+        data class Public(val path: String) : SaveOutcome()
+        object Failed : SaveOutcome()
+    }
+
+    fun savePatchedBinary(context: Context, onResult: (SaveOutcome) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
+                return@launch
+            }
+            val bytes = b.saveBinary()
+            if (bytes.isEmpty()) {
+                launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
+                return@launch
+            }
+            val origName = currentFileName.value.ifEmpty { "libtarget.so" }.removeSuffix(".so")
+            val patchedFileName = "${origName}_patched.so"
+
+            // Always export to the real public Download/ folder — no app-scoped
+            // fallback and no runtime permission; see BinaryExport.
+            val outcome: SaveOutcome = try {
+                SaveOutcome.Public(BinaryExport.toDownloads(context, patchedFileName, bytes))
+            } catch (_: Exception) {
+                SaveOutcome.Failed
+            }
+            launch(Dispatchers.Main) { onResult(outcome) }
+        }
+    }
+
+    fun resolveIl2CppMetadata(path: String, onComplete: (Int) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(-1) }
+                return@launch
+            }
+            val count = if (path.endsWith(".json", ignoreCase = true)) {
+                b.loadScriptJson(path)      // script.json: returns real count
+            } else {
+                val status = b.loadGlobalMetadata(path)  // .dat: 0=validated, -1=error
+                if (status < 0) return@launch run { launch(Dispatchers.Main) { onComplete(-1) } }
+                0
+            }
+            if (count > 0) {
+                val info = b.getInfo()
+                _elfInfo.value = info
+            }
+            launch(Dispatchers.Main) { onComplete(count) }
+        }
+    }
+
+    /**
+     * Run one function on the Unicorn emulator (no file writes). `argsJson`
+     * optionally carries `{"args":[...], "stack_string":"..."}`. Runs on the
+     * native dispatcher; the report lands on the main thread.
+     */
+    fun emulateFunction(address: Long, argsJson: String, onResult: (EmulationReport) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value
+            val report = b?.emulateFunction(address, argsJson)
+                ?: EmulationReport(error = "No file is open")
+            launch(Dispatchers.Main) { onResult(report) }
+        }
+    }
+
+    /** Static branch decisions from the function entry to [address]. */
+    fun pathToOffset(address: Long, onResult: (PathToOffsetReport) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value
+            val report = b?.pathToOffset(address)
+                ?: PathToOffsetReport(error = "No file is open")
+            launch(Dispatchers.Main) { onResult(report) }
+        }
+    }
+
+    fun toggleTheme() {
+        isDarkMode.value = !isDarkMode.value
+        prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode.value).apply()
+    }
+
+    private companion object {
+        const val KEY_DARK_MODE = "dark_mode"
+        const val MAX_BOOKMARKS = 50
+        /** Callers kept for the Flowchart's ← button; deeper chains are rare. */
+        const val MAX_FLOWCHART_NAV = 32
+        /** Functions requested per page; the native side returns at most this many. */
+        const val HERMES_FUNCTION_PAGE = 5000
+        /** Strings requested for the patch sheet; the table is filtered natively. */
+        const val HERMES_STRING_PAGE = 300
+        /** Jumps kept for the Code back arrow, matching the ELF navigation stack. */
+        const val HERMES_NAV_DEPTH = 64
+    }
+
+    private val _elfInfo = MutableStateFlow<ElfInfo?>(null)
+    val elfInfo: StateFlow<ElfInfo?> = _elfInfo.asStateFlow()
+
+    /// `RegisterNatives` rows of the open ELF: a Java `native` method name with
+    /// its signature and the native address it runs at. Empty when there is no
+    /// `JNI_OnLoad` table.
+    private val _registerNatives = MutableStateFlow<List<RegisterNative>>(emptyList())
+    val registerNatives: StateFlow<List<RegisterNative>> = _registerNatives.asStateFlow()
+
+    private val _instructions = MutableStateFlow<List<Instruction>>(emptyList())
+    val instructions: StateFlow<List<Instruction>> = _instructions.asStateFlow()
+
+    /// Number of reversible patches recorded on the native side. Drives the
+    /// Undo button's enabled state. Refreshed after every patch/undo.
+    private val _undoDepth = MutableStateFlow(0)
+    val undoDepth: StateFlow<Int> = _undoDepth.asStateFlow()
+
+    private val _decompileText = MutableStateFlow("")
+    val decompileText: StateFlow<String> = _decompileText.asStateFlow()
+
+    private val _flowchartText = MutableStateFlow("")
+    val flowchartText: StateFlow<String> = _flowchartText.asStateFlow()
+
+    /// Bumped whenever the loaded code changes. The C text and flowchart are
+    /// built lazily and compare their own build against this.
+    private val _codeRevision = MutableStateFlow(0L)
+    val codeRevision: StateFlow<Long> = _codeRevision.asStateFlow()
+
+    /// Address and revision the published C text / flowchart were built for.
+    private var decompileBuiltFor: Pair<Long, Long>? = null
+    private var flowchartBuiltFor: Pair<Long, Long>? = null
+
+    /// True while the on-demand decompile is running, so the tab can say so
+    /// instead of showing an empty panel.
+    private val _decompilePending = MutableStateFlow(false)
+    val decompilePending: StateFlow<Boolean> = _decompilePending.asStateFlow()
+
+    /// Bytes covered by the 256 instructions `disassemble` returns.
+    private val listingBytes = 256L * 4
+
+    /// The text belongs to a function that is being replaced: never reuse it.
+    private fun invalidateLazyViews() {
+        decompileBuiltFor = null
+        flowchartBuiltFor = null
+    }
+
+    /// The bytes behind the listing, C text and flowchart changed. Decompiling
+    /// is the expensive part of a patch (hundreds of milliseconds on a big
+    /// library, seconds on a phone), so it is not redone here: the screen that
+    /// shows it asks for a rebuild through [requestDecompile] / [requestFlowchart].
+    private fun markCodeChanged() {
+        _codeRevision.value += 1
+    }
+
+    /// Build the C text for the function on screen when it is missing or stale.
+    /// Cheap to call: it only starts work when the revision moved.
+    fun requestDecompile() {
+        val addr = _currentAddress.value
+        if (addr == 0L) return
+        val want = addr to _codeRevision.value
+        if (decompileBuiltFor == want) return
+        viewModelScope.launch(nativeDispatcher) {
+            if (decompileBuiltFor == want) return@launch
+            val b = _bridge.value ?: return@launch
+            _decompilePending.value = true
+            val text: String? = try {
+                b.decompile(addr)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Without this the panel spins forever, and because the stale
+                // build was invalidated the previous function's text would be
+                // what the new one's header shows.
+                null
+            } finally {
+                _decompilePending.value = false
+            }
+            if (_currentAddress.value != addr) return@launch
+            decompileBuiltFor = want
+            _decompileText.value = text?.takeIf { it.isNotBlank() }
+                ?: inHouseText(b, addr)
+                ?: "// Decompilation failed for this function."
+        }
+    }
+
+    /// The in-house listing, used when the Ghidra backend has nothing to show.
+    /// Only a fallback: painting it while the backend runs makes the panel show
+    /// one decompiler's output and then swap it for the other's.
+    private fun inHouseText(b: JNIBridge, addr: Long): String? = try {
+        b.decompileInHouse(addr).takeIf { it.isNotBlank() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /// Build the flowchart for the function on screen when it is missing or stale.
+    fun requestFlowchart() {
+        val addr = _currentAddress.value
+        if (addr == 0L) return
+        val want = addr to _codeRevision.value
+        // A blank text is never treated as "already built": that is how the tab
+        // ended up an empty card until it was re-entered.
+        if (flowchartBuiltFor == want && _flowchartText.value.isNotBlank()) return
+        viewModelScope.launch(nativeDispatcher) {
+            if (flowchartBuiltFor == want && _flowchartText.value.isNotBlank()) return@launch
+            val b = _bridge.value ?: return@launch
+            val text: String? = try {
+                b.getFlowchartText(addr)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (_currentAddress.value != addr) return@launch
+            flowchartBuiltFor = want
+            _flowchartText.value = text?.takeIf { it.isNotBlank() }
+                ?: "Control Flow Graph unavailable for this function."
+        }
+    }
+
+    /// Re-read the listing after a patch, unless the changed bytes lie outside
+    /// everything the views were built from: a plugin patch in another function
+    /// used to cost a re-disassembly and a full decompile for nothing.
+    /// [touched] is null when the changed range is unknown, which always refreshes.
+    private suspend fun refreshAfterPatch(touched: List<LongRange>?) {
+        val addr = _currentAddress.value
+        if (addr == 0L) return
+        if (touched != null && touched.none { touchesFunction(addr, it) }) return
+        val b = _bridge.value ?: return
+        _instructions.value = b.disassemble(addr, 256)
+        markCodeChanged()
+        // The flowchart is text built once per revision. Rebuild it when it has
+        // been built before, so a patched instruction shows in its block without
+        // the user leaving the tab or tapping refresh.
+        if (_flowchartText.value.isNotBlank()) requestFlowchart()
+    }
+
+    /// True when bytes in [touched] can change what the screens show for the
+    /// function at [addr]: its listing window, or the symbol's own extent (its
+    /// size, otherwise up to the next symbol). Unknown extent refreshes.
+    private fun touchesFunction(addr: Long, touched: LongRange): Boolean {
+        val windowEnd = addr + listingBytes
+        if (touched.first < windowEnd && touched.last >= addr) return true
+        val syms = _elfInfo.value?.syms ?: return true
+        val size = syms.filter { it.value == addr }.maxOfOrNull { it.size } ?: 0L
+        val end = if (size > 0) {
+            addr + size
+        } else {
+            val next = syms.asSequence().map { it.value }.filter { it > addr }.minOrNull()
+                ?: return true
+            maxOf(next, windowEnd)
+        }
+        return touched.first < end && touched.last >= addr
+    }
+
+    private val _stringsList = MutableStateFlow<List<StringItem>>(emptyList())
+    val stringsList: StateFlow<List<StringItem>> = _stringsList.asStateFlow()
+
+    private val _currentAddress = MutableStateFlow<Long>(0)
+    val currentAddress: StateFlow<Long> = _currentAddress.asStateFlow()
+
+    private val _selectedSymbolName = MutableStateFlow("")
+    val selectedSymbolName: StateFlow<String> = _selectedSymbolName.asStateFlow()
+
+    fun navigateTo(screen: Screen) {
+        _currentScreen.value = screen
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        // Release the native ElfContext deterministically instead of waiting
+        // for the GC. This is queued on the native dispatcher so it cannot free
+        // the context underneath a JNI call that is still running (cancelling
+        // viewModelScope does not interrupt one already executing).
+        val bridge = _bridge.value
+        _bridge.value = null
+        val hermes = hermesBridge
+        hermesBridge = null
+        try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
+        val store = this.store
+        teardownScope.launch {
+            try {
+                bridge?.close()
+            } catch (_: Throwable) {
+            }
+            try { hermes?.close() } catch (_: Throwable) {}
+            try { store.close() } catch (_: Throwable) {}
+        }
+    }
+
+    fun loadElf(path: String, fileName: String = "", knownKey: String? = null) {
+        viewModelScope.launch(nativeDispatcher) { openElf(path, fileName, knownKey) }
+    }
+
+    /**
+     * The work behind [loadElf], suspended on the native thread so callers that
+     * need the bridge afterwards (a Native Links row) can run in sequence.
+     * Returns false when the file is not a readable ELF; the reason is already
+     * in [openError] for the UI.
+     */
+    private suspend fun openElf(path: String, fileName: String, knownKey: String?): Boolean {
+        // One document at a time: an ELF replaces an open bundle.
+        val hb = hermesBridge
+        hermesBridge = null
+        try { hb?.close() } catch (_: Throwable) {}
+        _hermesSummary.value = null
+        _hermesFunctions.value = emptyList()
+        _hermesFunctionTotal.value = 0
+        _hermesSelected.value = null
+        _hermesDisasm.value = null
+        _hermesJs.value = null
+        _hermesHex.value = null
+        clearHermesStringXrefs()
+        clearHermesCalls()
+
+        currentFileName.value = if (fileName.isNotEmpty()) fileName else File(path).name
+        val newBridge = JNIBridge.open(path) ?: run {
+            openError.value = "Could not open ${File(path).name} — unsupported format or not enough memory"
+            return false
+        }
+        // We are already on the single native thread, so no lock is needed.
+        // Close the previous bridge before swapping it out.
+        val old = _bridge.value
+        _bridge.value = newBridge
+        try { old?.close() } catch (_: Throwable) {}
+        // Let the MCP server answer "what is open?" and accept calls without a path.
+        try {
+            JNIBridge.setCurrentFile(path, currentFileName.value)
+        } catch (_: Throwable) {
+        }
+        val b = newBridge
+
+        _navStack.value = emptyList()
+        _canGoBack.value = false
+
+        // Drop reports from the previous binary so the Plugins tab starts
+        // clean instead of showing stale findings until the next run.
+        _plugins.value = _plugins.value.map { it.copy(lastReport = null) }
+
+        // Key the workspace by content, not by path: the picker copies every
+        // file to the same cache path, so a path key would mix binaries.
+        sessionKey = knownKey ?: try {
+            WorkspaceStore.fileKey(File(path))
+        } catch (_: Exception) {
+            ""
+        }
+
+        // Restore this binary's workspace. Renames first, then the patch
+        // journal: replaying through the normal native path keeps undo and
+        // the views consistent with what the user left behind.
+        if (sessionKey.isNotEmpty()) {
+            for (r in store.renames(sessionKey)) b.renameFunction(r.address, r.name)
+            for (j in store.journal(sessionKey)) {
+                if (j.patched.isNotEmpty()) b.patchBytes(j.address, j.patched)
+            }
+            _undoDepth.value = b.undoLen()
+        }
+
+        val info = b.getInfo()
+        _elfInfo.value = info
+        _bookmarks.value = if (sessionKey.isNotEmpty()) store.bookmarks(sessionKey) else emptyList()
+
+        val previous = if (sessionKey.isNotEmpty()) {
+            store.recentSessions(20).firstOrNull { it.fileKey == sessionKey }
+        } else {
+            null
+        }
+        if (sessionKey.isNotEmpty()) store.touchSession(sessionKey, path, currentFileName.value)
+        _recentSessions.value = store.recentSessions()
+
+        // Pick the first symbol that is actually executable code. The symbol
+        // table often starts with undefined imports (address 0, e.g. strchr).
+        val firstSym = info.syms.firstOrNull { it.value != 0L }
+        val restored = previous?.takeIf { it.lastAddress != 0L }
+        val firstAddr = restored?.lastAddress ?: firstSym?.value ?: info.entry
+        val firstName = restored?.lastName?.takeIf { it.isNotEmpty() }
+            ?: firstSym?.displayName ?: "entry"
+        selectFunction(firstAddr, firstName, pushHistory = false)
+        _stringsList.value = b.getStrings()
+        _registerNatives.value = b.registerNatives()
+        return true
+    }
+
+    // Native links: an APK's Java `native` methods and their .so code.
+    private val _apkSource = MutableStateFlow<ApkSource?>(null)
+    val apkSource: StateFlow<ApkSource?> = _apkSource.asStateFlow()
+
+    private val _nativeLinks = MutableStateFlow<NativeLinksReport?>(null)
+    val nativeLinks: StateFlow<NativeLinksReport?> = _nativeLinks.asStateFlow()
+
+    private val _nativeLinksLoading = MutableStateFlow(false)
+    val nativeLinksLoading: StateFlow<Boolean> = _nativeLinksLoading.asStateFlow()
+
+    private val _nativeLinksError = MutableStateFlow<String?>(null)
+    val nativeLinksError: StateFlow<String?> = _nativeLinksError.asStateFlow()
+
+    /** Row key while its library is being extracted and opened. */
+    private val _nativeLinkOpening = MutableStateFlow<String?>(null)
+    val nativeLinkOpening: StateFlow<String?> = _nativeLinkOpening.asStateFlow()
+
+    /** Bumped once a row lands in Disasm; the sheet closes on the change. */
+    private val _nativeLinkJump = MutableStateFlow(0)
+    val nativeLinkJump: StateFlow<Int> = _nativeLinkJump.asStateFlow()
+
+    /** The scan for the package on screen; a new package or scan cancels it. */
+    private var nativeLinksJob: Job? = null
+
+    fun setApkSource(source: ApkSource?) {
+        if (source?.key == _apkSource.value?.key) return
+        nativeLinksJob?.cancel()
+        nativeLinksJob = null
+        _apkSource.value = source
+        _nativeLinks.value = null
+        _nativeLinksError.value = null
+        _nativeLinksLoading.value = false
+    }
+
+    /** Links the package's DEX `native` declarations to its `.so` code. */
+    fun loadNativeLinks() {
+        val source = _apkSource.value ?: return
+        val key = source.key
+        nativeLinksJob?.cancel()
+        // Cleared before the dispatcher picks the work up, so the sheet never
+        // shows the previous package's rows while this one is scanned.
+        _nativeLinks.value = null
+        _nativeLinksError.value = null
+        _nativeLinksLoading.value = true
+        nativeLinksJob = viewModelScope.launch(nativeDispatcher) {
+            try {
+                val paths = materializeApk(source)
+                if (paths.isEmpty()) {
+                    _nativeLinksError.value = "Could not read ${source.label}"
+                    return@launch
+                }
+                val reports = paths.mapNotNull { JNIBridge.apkNativeLinks(it) }
+                if (reports.isEmpty()) {
+                    _nativeLinksError.value = "Could not read native links from ${source.label}"
+                    return@launch
+                }
+                val failure = reports.firstNotNullOfOrNull { it.error }
+                if (failure != null && reports.all { it.links.isEmpty() }) {
+                    _nativeLinksError.value = "Could not read native links from ${source.label}: $failure"
+                    return@launch
+                }
+                // A scan whose package was replaced by a newer selection is dropped.
+                if (_apkSource.value?.key != key) return@launch
+                _nativeLinks.value = mergeNativeLinks(reports)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (_apkSource.value?.key != key) return@launch
+                _nativeLinksError.value = "Could not read ${source.label}: ${e.message}"
+            } finally {
+                if (_apkSource.value?.key == key) _nativeLinksLoading.value = false
+            }
+        }
+    }
+
+    /**
+     * Extracts one row's library from the package and lands on its address in
+     * Disasm, reusing the bridge when that `.so` is already the open file.
+     */
+    fun openNativeLink(row: NativeLinkRow) {
+        val source = _apkSource.value ?: return
+        if (!row.implemented) return
+        viewModelScope.launch(nativeDispatcher) {
+            _nativeLinkOpening.value = row.key
+            try {
+                val apkPath = materializeApk(source).firstOrNull()
+                if (apkPath == null) {
+                    openError.value = "The package is no longer readable"
+                    return@launch
+                }
+                val target = File(appContext.cacheDir, "link_${safeFilePart(row.library)}_${safeFilePart(row.abi)}.so")
+                if (!extractLibrary(apkPath, row.abi, row.library, target)) {
+                    openError.value = "lib/${row.abi}/${row.library} is not in the package"
+                    return@launch
+                }
+                val alreadyOpen = _bridge.value?.path == target.absolutePath
+                if (alreadyOpen || openElf(target.absolutePath, row.library, null)) {
+                    selectFunction(row.address, row.symbol.ifEmpty { row.methodName })
+                    codeSubTab.value = 0
+                    navigateTo(Screen.Code)
+                    _nativeLinkJump.value += 1
+                }
+            } catch (e: Exception) {
+                openError.value = "Could not open ${row.library}: ${e.message}"
+            } finally {
+                _nativeLinkOpening.value = null
+            }
+        }
+    }
+
+    /** A real path for the package: installed paths as-is, a SAF URI copied once. */
+    private fun materializeApk(source: ApkSource): List<String> {
+        if (source.paths.isNotEmpty()) return source.paths
+        val uri = source.uri ?: return emptyList()
+        val out = File(appContext.cacheDir, apkCacheName(uri, source.label))
+        if (!out.exists() || out.length() == 0L || cachedCopyIsStale(Uri.parse(uri), out)) {
+            val input = appContext.contentResolver.openInputStream(Uri.parse(uri))
+                ?: throw java.io.IOException("the package can no longer be opened")
+            // Copy beside the target and rename, so a failed read never leaves
+            // a truncated package for the next tap to analyse.
+            val part = File(out.absolutePath + ".part")
+            try {
+                input.use { bytes -> FileOutputStream(part).use { bytes.copyTo(it) } }
+                if (!part.renameTo(out)) throw java.io.IOException("cannot cache the package")
+            } finally {
+                part.delete()
+            }
+        }
+        out.setLastModified(System.currentTimeMillis())
+        pruneApkCache(out)
+        return listOf(out.absolutePath)
+    }
+
+    /**
+     * A cached package is the whole APK, so only the newest few are kept: the
+     * one just opened plus two others. Nothing else prunes this folder.
+     */
+    private fun pruneApkCache(current: File) {
+        appContext.cacheDir.listFiles { file ->
+            file.name.startsWith("apk_") && file.name.endsWith(".apk")
+        }
+            ?.filter { it != current }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(2)
+            ?.forEach { it.delete() }
+    }
+
+    /** True when the provider reports a size that the cached copy no longer has. */
+    private fun cachedCopyIsStale(uri: Uri, cached: File): Boolean = runCatching {
+        appContext.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val column = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+            if (column < 0 || !cursor.moveToFirst() || cursor.isNull(column)) {
+                false
+            } else {
+                val size = cursor.getLong(column)
+                size > 0 && size != cached.length()
+            }
+        } ?: false
+    }.getOrDefault(false)
+
+    /** Merges split-APK reports; counts derive from the rows, not the sums. */
+    private fun mergeNativeLinks(reports: List<NativeLinksReport>): NativeLinksReport {
+        val rows = reports.flatMap { it.links }
+            .distinctBy { "${it.className}\u0000${it.methodName}\u0000${it.signature}\u0000${it.library}\u0000${it.address}\u0000${it.kind}" }
+            .sortedWith(compareBy({ !it.implemented }, { it.className }, { it.methodName }))
+        val methods = rows.map { "${it.className}#${it.methodName}${it.signature}" }
+        val resolved = rows.filter { it.implemented }
+            .map { "${it.className}#${it.methodName}${it.signature}" }
+            .distinct()
+            .size
+        return NativeLinksReport(
+            dexFiles = reports.sumOf { it.dexFiles },
+            declared = methods.distinct().size,
+            resolved = resolved,
+            unresolved = methods.distinct().size - resolved,
+            abis = reports.flatMap { it.abis }.distinct().sorted(),
+            links = rows,
+            errors = reports.flatMap { it.errors }.distinct()
+        )
+    }
+
+    private fun extractLibrary(apkPath: String, abi: String, library: String, out: File): Boolean =
+        try {
+            ZipFile(apkPath).use { zip ->
+                val entry = zip.getEntry("lib/$abi/$library")
+                    ?: zip.entries().asSequence().firstOrNull { it.name.endsWith("/$abi/$library") }
+                    ?: return false
+                val part = File(out.absolutePath + ".part")
+                try {
+                    zip.getInputStream(entry).use { bytes ->
+                        FileOutputStream(part).use { bytes.copyTo(it) }
+                    }
+                    if (!part.renameTo(out)) return false
+                } finally {
+                    part.delete()
+                }
+            }
+            out.length() > 0L
+        } catch (_: Exception) {
+            false
+        }
+
+    private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+    // Hermes bytecode (.hbc / index.android.bundle): a second document kind
+    // with its own native handle and state, never coexisting with an ELF
+    // (opening one closes the other).
+
+    private var hermesBridge: HermesBridge? = null
+
+    // The filter the Files list shows, so a patch can re-read the same page.
+    private var hermesFunctionQuery = ""
+
+    /** Non-null while a Hermes bundle is the open document. */
+    private val _hermesSummary = MutableStateFlow<HermesSummary?>(null)
+    val hermesSummary: StateFlow<HermesSummary?> = _hermesSummary.asStateFlow()
+
+    private val _hermesFunctions = MutableStateFlow<List<HermesFunction>>(emptyList())
+    val hermesFunctions: StateFlow<List<HermesFunction>> = _hermesFunctions.asStateFlow()
+
+    private val _hermesFunctionTotal = MutableStateFlow(0)
+    val hermesFunctionTotal: StateFlow<Int> = _hermesFunctionTotal.asStateFlow()
+
+    private val _hermesSelected = MutableStateFlow<HermesFunction?>(null)
+    val hermesSelected: StateFlow<HermesFunction?> = _hermesSelected.asStateFlow()
+
+    private val _hermesDisasm = MutableStateFlow<HermesDisassembly?>(null)
+    val hermesDisasm: StateFlow<HermesDisassembly?> = _hermesDisasm.asStateFlow()
+
+    private val _hermesJs = MutableStateFlow<HermesJs?>(null)
+    val hermesJs: StateFlow<HermesJs?> = _hermesJs.asStateFlow()
+
+    private val _hermesBusy = MutableStateFlow(false)
+    val hermesBusy: StateFlow<Boolean> = _hermesBusy.asStateFlow()
+
+    private val _hermesError = MutableStateFlow<String?>(null)
+    val hermesError: StateFlow<String?> = _hermesError.asStateFlow()
+
+    private val _hermesHex = MutableStateFlow<HermesHexPage?>(null)
+    val hermesHex: StateFlow<HermesHexPage?> = _hermesHex.asStateFlow()
+
+    /** Rows of the string-table sheet, filtered by the native side. */
+    private val _hermesStrings = MutableStateFlow<List<HermesString>>(emptyList())
+    val hermesStrings: StateFlow<List<HermesString>> = _hermesStrings.asStateFlow()
+
+    private val _hermesStringTotal = MutableStateFlow(0)
+    val hermesStringTotal: StateFlow<Int> = _hermesStringTotal.asStateFlow()
+
+    /** True while the string table is being read, so the pane can show a spinner. */
+    private val _hermesStringsLoading = MutableStateFlow(false)
+    val hermesStringsLoading: StateFlow<Boolean> = _hermesStringsLoading.asStateFlow()
+
+    /** The string whose xrefs are on screen, plus which functions load it. */
+    private val _hermesXrefString = MutableStateFlow<HermesString?>(null)
+    val hermesXrefString: StateFlow<HermesString?> = _hermesXrefString.asStateFlow()
+
+    /** Functions a jump came from, newest last; drives ← in Code > Disasm. */
+    private val _hermesNavHistory = MutableStateFlow<List<HermesFunction>>(emptyList())
+    val hermesNavHistory: StateFlow<List<HermesFunction>> = _hermesNavHistory.asStateFlow()
+
+    private val _hermesXrefs = MutableStateFlow<List<HermesStringXref>>(emptyList())
+    val hermesXrefs: StateFlow<List<HermesStringXref>> = _hermesXrefs.asStateFlow()
+
+    private val _hermesXrefsBusy = MutableStateFlow(false)
+    val hermesXrefsBusy: StateFlow<Boolean> = _hermesXrefsBusy.asStateFlow()
+
+    /** The function whose Calls sheet is open, and its callers/closures. */
+    private val _hermesCalls = MutableStateFlow<HermesFunctionCalls?>(null)
+    val hermesCalls: StateFlow<HermesFunctionCalls?> = _hermesCalls.asStateFlow()
+
+    /** True while the scan for the open sheet runs: an empty sheet is a result. */
+    private val _hermesCallsBusy = MutableStateFlow(false)
+    val hermesCallsBusy: StateFlow<Boolean> = _hermesCallsBusy.asStateFlow()
+
+    /**
+     * Ask who creates [functionId] as a closure and which closures it creates.
+     * Same native scan as the string xrefs: decoded once per bundle, so only the
+     * first Calls tap on a big bundle waits; the sheet shows a spinner meanwhile.
+     */
+    fun loadHermesCalls(functionId: Int) {
+        _hermesCalls.value = HermesFunctionCalls(id = functionId)
+        _hermesCallsBusy.value = true
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            _hermesCalls.value = b?.functionCalls(functionId)
+                ?: HermesFunctionCalls(id = functionId, error = "No bundle is open")
+            _hermesCallsBusy.value = false
+        }
+    }
+
+    fun clearHermesCalls() {
+        _hermesCalls.value = null
+        _hermesCallsBusy.value = false
+    }
+
+    /** Jump from a Calls row to that function in Code > Disasm. */
+    fun openHermesCall(ref: HermesFunctionRef) {
+        clearHermesCalls()
+        pushHermesNav(ref.functionId)
+        _currentScreen.value = Screen.Code
+        codeSubTab.value = 0
+        selectHermesFunction(ref.functionId, ref.name, ref.functionOffset)
+    }
+
+    /**
+     * Remember the function a jump starts from, so ← can go back to it. Only
+     * recorded from a function that is already on screen: a jump out of the
+     * bundle's Strings tab has nowhere to return to.
+     */
+    private fun pushHermesNav(targetId: Int) {
+        val current = _hermesSelected.value ?: return
+        if (current.id == targetId) return
+        _hermesNavHistory.value =
+            (_hermesNavHistory.value + current).takeLast(HERMES_NAV_DEPTH)
+    }
+
+    /** Step back to the function the last Calls or xref jump came from. */
+    fun navigateBackHermes() {
+        val previous = _hermesNavHistory.value.lastOrNull() ?: return
+        _hermesNavHistory.value = _hermesNavHistory.value.dropLast(1)
+        selectHermesFunction(previous.id, previous.name, previous.offset)
+    }
+
+    /**
+     * Ask which functions load [string]. The native scan decodes every function
+     * the first time and is cached per bundle afterwards, so the first tap on a
+     * big bundle is the slow one; the sheet shows a spinner meanwhile.
+     */
+    fun loadHermesStringXrefs(string: HermesString) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge ?: return@launch
+            _hermesXrefString.value = string
+            _hermesXrefs.value = emptyList()
+            _hermesXrefsBusy.value = true
+            _hermesXrefs.value = b.stringXrefs(string.id)
+            _hermesXrefsBusy.value = false
+        }
+    }
+
+    fun clearHermesStringXrefs() {
+        _hermesXrefString.value = null
+        _hermesXrefs.value = emptyList()
+        _hermesXrefsBusy.value = false
+    }
+
+    /** Jump from a string xref to the referencing function in Code > Disasm. */
+    fun openHermesXref(xref: HermesStringXref) {
+        clearHermesStringXrefs()
+        pushHermesNav(xref.functionId)
+        _currentScreen.value = Screen.Code
+        codeSubTab.value = 0
+        selectHermesFunction(xref.functionId, xref.name, xref.functionOffset)
+    }
+
+    /**
+     * Load the string table with [query] applied by the native side. An empty
+     * query returns the head of the table, which is enough for the patch sheet.
+     */
+    fun loadHermesStrings(query: String = "") {
+        _hermesStringsLoading.value = true
+        viewModelScope.launch(nativeDispatcher) {
+            try {
+                val b = hermesBridge ?: return@launch
+                val page = b.strings(limit = HERMES_STRING_PAGE, filter = query)
+                if (page.error != null) {
+                    _hermesError.value = page.error
+                    return@launch
+                }
+                _hermesStrings.value = page.items
+                _hermesStringTotal.value = page.total
+            } finally {
+                _hermesStringsLoading.value = false
+            }
+        }
+    }
+
+    /** Read one hex window of the bundle; the Code tab calls this on entry. */
+    fun loadHermesHex(offset: Long, length: Long = 4096) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge ?: return@launch
+            _hermesHex.value = b.hex(offset, length)
+        }
+    }
+
+    fun clearHermesError() {
+        _hermesError.value = null
+    }
+
+    fun loadHermes(path: String, fileName: String = "") {
+        viewModelScope.launch(nativeDispatcher) {
+            val name = fileName.ifBlank { File(path).name }
+            _hermesBusy.value = true
+            _hermesError.value = null
+            val bytes = try {
+                File(path).readBytes()
+            } catch (e: Exception) {
+                _hermesError.value = "Cannot read $name: ${e.message}"
+                _hermesBusy.value = false
+                return@launch
+            }
+            val opened = HermesBridge.open(bytes, name)
+            opened.onFailure { failure ->
+                _hermesError.value = failure.message ?: "Not a Hermes bytecode bundle"
+                _hermesBusy.value = false
+                return@launch
+            }
+            val b = opened.getOrThrow()
+            val summary = b.summary()
+            if (summary.error != null) {
+                b.close()
+                _hermesError.value = summary.error
+                _hermesBusy.value = false
+                return@launch
+            }
+
+            // One document at a time: drop the ELF view before installing this.
+            clearHermesStringXrefs()
+            val elf = _bridge.value
+            _bridge.value = null
+            try { elf?.close() } catch (_: Throwable) {}
+            // The MCP server tracks the open file: with the bundle path a
+            // `hbc_*` call works without one, just like the ELF tools do.
+            try { JNIBridge.setCurrentFile(path, name) } catch (_: Throwable) {}
+            _elfInfo.value = null
+            _registerNatives.value = emptyList()
+            _instructions.value = emptyList()
+            _decompileText.value = ""
+            _flowchartText.value = ""
+            _decompilePending.value = false
+            invalidateLazyViews()
+            _hexBytes.value = ByteArray(0)
+            _currentAddress.value = 0
+            _selectedSymbolName.value = ""
+
+            val old = hermesBridge
+            hermesBridge = b
+            try { old?.close() } catch (_: Throwable) {}
+
+            currentFileName.value = name
+            _hermesSummary.value = summary
+            _hermesSelected.value = null
+            _hermesDisasm.value = null
+            _hermesJs.value = null
+            _hermesHex.value = null
+            _hermesNavHistory.value = emptyList()
+
+            hermesFunctionQuery = ""
+            val page = b.functions(limit = HERMES_FUNCTION_PAGE)
+            if (page.error != null) _hermesError.value = page.error
+            _hermesFunctions.value = page.items
+            _hermesFunctionTotal.value = page.total
+
+            _hermesBusy.value = false
+            page.items.firstOrNull()?.let { selectHermesFunction(it.id) }
+        }
+    }
+
+    /**
+     * Show one function's HASM and JavaScript in the Code tab. [name] and
+     * [offset] stand in when the function is not on the loaded list page, which
+     * is the case when a string xref jumps to it.
+     */
+    fun selectHermesFunction(id: Int, name: String? = null, offset: Long? = null) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge ?: return@launch
+            var fn = resolveHermesFunction(id, name, _hermesFunctions.value) { needle ->
+                hermesFunctionNamed(b, needle, id)
+            }
+            _hermesSelected.value = fn
+            val fallbackName = name?.ifBlank { null } ?: "fn_$id"
+            _selectedSymbolName.value = fn?.name?.ifBlank { fallbackName } ?: fallbackName
+            _currentAddress.value = fn?.offset ?: offset ?: 0
+            _hermesHex.value = null
+            _hermesBusy.value = true
+            _hermesError.value = null
+            // Drop the previous document before the native work starts: leaving
+            // a 50 KB function's HASM and JS on screen makes Compose re-measure
+            // both while the new function loads, which is where the main thread
+            // stalls. The Code tab shows its spinner instead.
+            _hermesDisasm.value = null
+            _hermesJs.value = null
+            val dis = b.disassembly(id)
+            if (dis.error != null) {
+                _hermesDisasm.value = null
+                _hermesJs.value = null
+                _hermesError.value = dis.error
+                _hermesBusy.value = false
+                return@launch
+            }
+            _hermesDisasm.value = dis
+            // A function past the page the Files list holds has no record in
+            // `_hermesFunctions`, and a blank xref name leaves the lookup above
+            // empty; the disassembly still names it, so the Code header, `Edit
+            // HASM` and the Hex tab get an identity instead of claiming that no
+            // function is selected.
+            if (fn == null) {
+                fn = hermesFunctionFromDisassembly(dis)
+                _hermesSelected.value = fn
+                _selectedSymbolName.value = fn.name.ifBlank { "fn_$id" }
+                _currentAddress.value = fn.offset
+            }
+            _hermesJs.value = b.decompile(id)
+            _hermesBusy.value = false
+        }
+    }
+
+    /**
+     * The native list filtered by [name], walked page by page until the record
+     * with [id] turns up: a duplicated function name can push the wanted entry
+     * past the first page, and the native side caps any single page at 5,000.
+     */
+    private fun hermesFunctionNamed(b: HermesBridge, name: String, id: Int): HermesFunction? {
+        var start = 0
+        while (true) {
+            val page = b.functions(offset = start, limit = HERMES_FUNCTION_PAGE, filter = name)
+            if (page.error != null) return null
+            page.items.firstOrNull { it.id == id }?.let { return it }
+            start += HERMES_FUNCTION_PAGE
+            if (page.items.isEmpty() || start >= page.total) return null
+        }
+    }
+
+    /** Re-read the function list with [query] applied by the native side. */
+    fun searchHermesFunctions(query: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            hermesFunctionQuery = query
+            val b = hermesBridge ?: return@launch
+            val page = b.functions(limit = HERMES_FUNCTION_PAGE, filter = query)
+            if (page.error != null) {
+                _hermesError.value = page.error
+                return@launch
+            }
+            _hermesFunctions.value = page.items
+            _hermesFunctionTotal.value = page.total
+        }
+    }
+
+    /**
+     * Re-read the list and the open function from the bundle after a patch. A
+     * function patch rewrites that function's body, and a string patch moves
+     * every body after the string table, so the record the Code tab opened with
+     * carries a stale size and offset — the Disasm header, `Edit HASM` and the
+     * Hex window all read them off `hermesSelected`.
+     */
+    private fun refreshHermesAfterPatch(b: HermesBridge, disasm: HermesDisassembly?) {
+        val page = b.functions(limit = HERMES_FUNCTION_PAGE, filter = hermesFunctionQuery)
+        if (page.error == null) {
+            _hermesFunctions.value = page.items
+            _hermesFunctionTotal.value = page.total
+        }
+        val current = _hermesSelected.value ?: return
+        // A function reached by an xref jump is not on the loaded page, so the
+        // native lookup by name gives its record instead; a blank name falls
+        // back to the disassembly, which is where the name came from.
+        val fresh = _hermesFunctions.value.firstOrNull { it.id == current.id }
+            ?: current.name.trim().takeIf { it.isNotEmpty() }
+                ?.let { hermesFunctionNamed(b, it, current.id) }
+            ?: disasm?.takeIf { it.error == null }?.let { hermesFunctionFromDisassembly(it) }
+            ?: return
+        _hermesSelected.value = fresh
+        _selectedSymbolName.value = fresh.name.ifBlank { "fn_${current.id}" }
+        _currentAddress.value = fresh.offset
+    }
+
+    /**
+     * Assemble [hasm] back into function [id]. [onDone] runs on the main thread
+     * with null on success, or the reason the patch was refused.
+     */
+    fun patchHermesFunction(id: Int, hasm: String, onDone: (String?) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            if (b == null) {
+                launch(Dispatchers.Main) { onDone("No Hermes bundle is open") }
+                return@launch
+            }
+            _hermesBusy.value = true
+            val report = b.patchFunction(id, hasm)
+            _hermesBusy.value = false
+            val error = report.error
+            // Confirm on the main thread before the re-disassembly and
+            // re-decompilation: those take seconds on a large function and used
+            // to hold the toast back until they finished.
+            launch(Dispatchers.Main) { onDone(error) }
+            if (error == null) {
+                _hermesSummary.value = _hermesSummary.value?.let {
+                    it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
+                }
+                val dis = b.disassembly(id).takeIf { it.error == null }
+                dis?.let { _hermesDisasm.value = it }
+                refreshHermesAfterPatch(b, dis)
+                _hermesJs.value = b.decompile(id)
+            } else {
+                _hermesError.value = error
+            }
+        }
+    }
+
+    /** Replace string-table entry [id]; [onDone] mirrors [patchHermesFunction]. */
+    fun patchHermesString(id: Int, text: String, onDone: (String?) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            if (b == null) {
+                launch(Dispatchers.Main) { onDone("No Hermes bundle is open") }
+                return@launch
+            }
+            _hermesBusy.value = true
+            val report = b.patchString(id, text)
+            _hermesBusy.value = false
+            val error = report.error
+            // Same order as [patchHermesFunction]: the string is already in the
+            // bundle, so confirm now and refresh the function records after.
+            launch(Dispatchers.Main) { onDone(error) }
+            if (error == null) {
+                _hermesSummary.value = _hermesSummary.value?.let {
+                    it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
+                }
+                refreshHermesAfterPatch(b, null)
+            } else {
+                _hermesError.value = error
+            }
+        }
+    }
+
+    /** Write the (possibly patched) bundle into Download/ and report where. */
+    fun exportHermesBundle(context: Context, onResult: (SaveOutcome) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            if (b == null) {
+                launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
+                return@launch
+            }
+            val bytes = try { b.export() } catch (_: Throwable) { ByteArray(0) }
+            if (bytes.isEmpty()) {
+                launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
+                return@launch
+            }
+            val base = currentFileName.value.ifBlank { "bundle" }
+            val dot = base.lastIndexOf('.')
+            val outName = if (dot > 0) {
+                base.substring(0, dot) + "_patched" + base.substring(dot)
+            } else {
+                "${base}_patched.hbc"
+            }
+            val outcome: SaveOutcome = try {
+                SaveOutcome.Public(BinaryExport.toDownloads(context, outName, bytes))
+            } catch (_: Exception) {
+                SaveOutcome.Failed
+            }
+            launch(Dispatchers.Main) { onResult(outcome) }
+        }
+    }
+
+    /** Drop the bundle and go back to no document. */
+    fun closeHermes() {
+        _hermesSummary.value = null
+        _hermesFunctions.value = emptyList()
+        _hermesFunctionTotal.value = 0
+        _hermesSelected.value = null
+        _hermesDisasm.value = null
+        _hermesJs.value = null
+        _hermesHex.value = null
+        _hermesStrings.value = emptyList()
+        _hermesStringTotal.value = 0
+        _hermesStringsLoading.value = false
+        _hermesNavHistory.value = emptyList()
+        clearHermesStringXrefs()
+        clearHermesCalls()
+        _hermesError.value = null
+        viewModelScope.launch(nativeDispatcher) {
+            val b = hermesBridge
+            hermesBridge = null
+            try { b?.close() } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Show [address]. A user-driven selection pushes the previous position onto
+     * the navigation stack so [goBack] can return to it; restoring a position
+     * (file open, back navigation) passes `pushHistory = false`.
+     */
+    fun selectFunction(address: Long, name: String, pushHistory: Boolean = true) {
+        if (pushHistory) {
+            // Only the Flowchart keeps a call chain for its ← button. A jump
+            // from the symbol list, an xref or a string leaves that chain, so
+            // the arrow must not offer a caller you are no longer under.
+            _flowchartNavHistory.value = emptyList()
+            val prevAddr = _currentAddress.value
+            if (prevAddr != 0L && prevAddr != address) {
+                _navStack.value = (_navStack.value + NavPoint(prevAddr, _selectedSymbolName.value))
+                    .takeLast(64)
+                _canGoBack.value = true
+            }
+        }
+        // These are StateFlow writes — non-blocking, safe on the UI thread.
+        _currentAddress.value = address
+        _selectedSymbolName.value = name
+        // Everything else runs on the single native thread. No `synchronized`
+        // here: blocking the UI thread on the native lock causes ANRs.
+        viewModelScope.launch(nativeDispatcher) {
+            if (address == 0L) {
+                // Address 0 is an undefined import, not executable code.
+                _instructions.value = emptyList()
+                _decompileText.value =
+                    "/* selected symbol is an unresolved import at address 0 */"
+                _flowchartText.value = ""
+                return@launch
+            }
+            val b = _bridge.value ?: return@launch
+            _instructions.value = b.disassemble(address, 256)
+            // The C text and flowchart are built by their screens on demand:
+            // decompiling here would delay the listing with work nobody asked for.
+            _decompileText.value = ""
+            _flowchartText.value = ""
+            _decompilePending.value = false
+            invalidateLazyViews()
+            loadHexDump(address, 2048)
+            if (sessionKey.isNotEmpty()) store.savePosition(sessionKey, address, name)
+        }
+    }
+
+    /**
+     * Show [address] in the Disasm listing, named from the symbol table. The
+     * Flowchart's "view in Disasm" chip names a block's first instruction, which
+     * can sit inside the current function or at the start of another.
+     */
+    fun selectAddress(address: Long) {
+        if (address == 0L || address == _currentAddress.value) return
+        selectFunction(address, functionNameFor(address))
+    }
+
+    /** Leave the current function and show the previous one. */
+    fun goBack(): Boolean {
+        val stack = _navStack.value
+        if (stack.isEmpty()) return false
+        val prev = stack.last()
+        _navStack.value = stack.dropLast(1)
+        _canGoBack.value = _navStack.value.isNotEmpty()
+        selectFunction(prev.address, prev.name, pushHistory = false)
+        syncFlowchartHistoryAfterBack(prev.address)
+        return true
+    }
+
+    /**
+     * Follow a call from the Flowchart, IDA-style: show [calleeAddress] and keep
+     * the caller on [flowchartNavHistory] for [flowchartBack].
+     *
+     * The app-wide back stack is pushed too (the callee is a normal navigation),
+     * and any navigation started elsewhere clears the flowchart history — the
+     * arrow only makes sense inside one call chain.
+     */
+    fun flowchartJumpToCallee(
+        calleeAddress: Long,
+        calleeName: String? = null,
+        callerBlockId: Int? = null
+    ) {
+        val from = _currentAddress.value
+        if (calleeAddress == 0L || calleeAddress == from) return
+        val caller = FlowchartNavPoint(from, _selectedSymbolName.value, callerBlockId)
+        val history = _flowchartNavHistory.value
+        selectFunction(calleeAddress, calleeName ?: functionNameFor(calleeAddress))
+        if (from != 0L) {
+            _flowchartNavHistory.value = (history + caller).takeLast(MAX_FLOWCHART_NAV)
+        }
+    }
+
+    /** Return to the caller the Flowchart came from; false when there is none. */
+    fun flowchartBack(): Boolean {
+        val stack = _flowchartNavHistory.value
+        val prev = stack.lastOrNull() ?: return false
+        // The jump pushed the app-wide stack too, so its pop lands on the same
+        // caller and keeps the top bar's back arrow consistent. goBack pops the
+        // flowchart history as well; the direct select is the fallback for a
+        // call chain whose app-wide entries are gone.
+        val landed = if (goBack()) {
+            // A back step that did not land on this caller must not position
+            // the Flowchart on a block id that belongs to another function.
+            _currentAddress.value == prev.address
+        } else {
+            _flowchartNavHistory.value = stack.dropLast(1)
+            selectFunction(prev.address, prev.name, pushHistory = false)
+            true
+        }
+        if (landed && prev.blockId != null) {
+            flowchartTargetBlock.value = FlowchartTarget(prev.address, prev.blockId)
+        }
+        return true
+    }
+
+    /**
+     * Keep the Flowchart's ← in step with a back step: drop the caller that was
+     * just entered, or clear the chain when the back went somewhere it does not
+     * cover (an xref followed from another tab).
+     */
+    private fun syncFlowchartHistoryAfterBack(target: Long) {
+        val stack = _flowchartNavHistory.value
+        _flowchartNavHistory.value =
+            if (stack.lastOrNull()?.address == target) stack.dropLast(1) else emptyList()
+    }
+
+    /** Symbol name at [address], or the recovered `sub_XXXXXXXX` form. */
+    private fun functionNameFor(address: Long): String =
+        _elfInfo.value?.syms?.firstOrNull { it.value == address }?.displayName
+            ?: "sub_%08X".format(address)
+
+    /**
+     * Recover function starts in a stripped binary. The recovered functions are
+     * installed as `sub_XXXXXXXX` symbols, so the symbol list, xrefs and call
+     * hierarchy all see them; [getInfo] is refreshed on success.
+     */
+    /** String xrefs from function discovery: string vaddr -> referencing code addr. */
+    private val _stringXrefs = MutableStateFlow<List<StringXref>>(emptyList())
+    val stringXrefs: StateFlow<List<StringXref>> = _stringXrefs.asStateFlow()
+
+    /**
+     * Jump to the function containing the code that references [stringAddr].
+     * Falls back to selecting the code address directly when no function
+     * contains it.
+     */
+    fun jumpToStringReference(stringAddr: Long) {
+        val code = _stringXrefs.value.firstOrNull { it.strAddr == stringAddr }?.codeAddr ?: return
+        val fn = _elfInfo.value?.syms
+            ?.filter { it.value <= code && it.value + (it.size.takeIf { s -> s > 0 } ?: 1) > code && it.value != 0L }
+            ?.maxByOrNull { it.value }
+        selectFunction(fn?.value ?: code, fn?.displayName ?: "sub_%08X".format(code))
+    }
+
+    fun recoverFunctions(onComplete: (DiscoveryResult) -> Unit = {}) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(DiscoveryResult(error = "No binary loaded")) }
+                return@launch
+            }
+            val res = b.discoverFunctions()
+            if (res.error == null) {
+                _stringXrefs.value = res.stringRefs
+                if (res.added > 0) {
+                    _elfInfo.value = b.getInfo()
+                }
+            }
+            launch(Dispatchers.Main) { onComplete(res) }
+        }
+    }
+
+    fun toggleBookmark(address: Long, name: String) {
+        if (sessionKey.isEmpty() || address == 0L) return
+        viewModelScope.launch(nativeDispatcher) {
+            if (_bookmarks.value.any { it.address == address }) {
+                store.removeBookmark(sessionKey, address)
+            } else if (_bookmarks.value.size >= MAX_BOOKMARKS) {
+                openError.value = "Bookmark limit reached ($MAX_BOOKMARKS) — remove one to add another"
+            } else {
+                store.addBookmark(sessionKey, address, name)
+            }
+            _bookmarks.value = store.bookmarks(sessionKey)
+        }
+    }
+
+    fun removeBookmark(id: Long) {
+        if (sessionKey.isEmpty()) return
+        viewModelScope.launch(nativeDispatcher) {
+            val record = _bookmarks.value.firstOrNull { it.id == id } ?: return@launch
+            store.removeBookmark(record.fileKey, record.address)
+            _bookmarks.value = store.bookmarks(sessionKey)
+        }
+    }
+
+    /**
+     * Re-open a file from the Recent list. The picker copies every binary to the
+     * same cache path, so a session whose content hash no longer matches is
+     * dropped instead of opening the wrong binary under the wrong name.
+     */
+    fun openRecent(session: SessionRecord, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch(nativeDispatcher) {
+            val file = File(session.path)
+            val key = if (file.exists()) {
+                try { WorkspaceStore.fileKey(file) } catch (_: Exception) { null }
+            } else {
+                null
+            }
+            val ok = key != null && key == session.fileKey
+            if (ok) {
+                loadElf(session.path, session.displayName, knownKey = key)
+            } else {
+                store.forgetSession(session.fileKey)
+                _recentSessions.value = store.recentSessions()
+            }
+            launch(Dispatchers.Main) { onComplete(ok) }
+        }
+    }
+
+    private fun List<Int>.asBytes(): ByteArray = ByteArray(size) { this[it].toByte() }
+
+    /**
+     * Persist one applied patch so it survives a re-open and can be undone.
+     * The native undo stack is in-memory only; this table is the durable copy.
+     */
+    private suspend fun recordJournal(
+        address: Long,
+        kind: String,
+        original: ByteArray,
+        patched: ByteArray
+    ) {
+        if (sessionKey.isEmpty() || address == 0L) return
+        if (original.isEmpty() || patched.isEmpty()) return
+        store.appendJournal(sessionKey, address, kind, original, patched)
+    }
+
+    fun applyQuickPatch(address: Long, patchType: Int, isThumb: Boolean = false, onComplete: (PatchResult) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            val res = b.quickPatch(address, patchType, isThumb)
+            // Report on the main thread before the reload: re-disassembling and
+            // decompiling a large function takes long enough that the toast used
+            // to arrive a second or more after the tap.
+            launch(Dispatchers.Main) { onComplete(res) }
+            if (res.success) {
+                _undoDepth.value = b.undoLen()
+                recordJournal(address, "quick", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+                refreshAfterPatch(listOf(address until address + res.patched_bytes.size))
+            }
+        }
+    }
+
+    /// Revert the most recent patch (quick, assemble, plugin, propagate, or hex).
+    /// Returns the reverted address, or -1 if nothing to undo.
+    fun undoLastPatch(onComplete: (Long) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(-1L) }
+                return@launch
+            }
+            val addr = b.undoLast()
+            _undoDepth.value = b.undoLen()
+            if (addr >= 0) {
+                if (sessionKey.isNotEmpty()) store.removeLatestJournalAt(sessionKey, addr)
+                _hexBytes.value = b.readBytes(_hexStartAddress.value, 2048)
+            }
+            // Same order as the patches: confirm first, reload after. The undone
+            // byte count is not carried back, so the reload is not gated here.
+            launch(Dispatchers.Main) { onComplete(addr) }
+            if (addr >= 0) refreshAfterPatch(null)
+        }
+    }
+
+    /// Suspending variant that always runs on the single native thread.
+    /// Never call JNIBridge native methods directly from the UI thread.
+    suspend fun getXrefsFor(address: Long): List<XRefItem> =
+        withContext(nativeDispatcher) {
+            _bridge.value?.getXrefs(address) ?: emptyList()
+        }
+
+    fun loadXrefsFor(address: Long, onResult: (List<XRefItem>) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onResult(emptyList()) }
+                return@launch
+            }
+            val xrefs = b.getXrefs(address)
+            launch(Dispatchers.Main) { onResult(xrefs) }
+        }
+    }
+
+    /**
+     * Neutralise every caller in [addresses] by NOP-ing the branch instruction
+     * at each site. Sequential on the single native thread; each write goes
+     * through the validated quick-patch path and is recorded for undo.
+     */
+    fun patchCallers(
+        addresses: List<Long>,
+        onComplete: (applied: Int, skipped: Int) -> Unit
+    ) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(0, addresses.size) }
+                return@launch
+            }
+            var applied = 0
+            var skipped = 0
+            val touched = mutableListOf<LongRange>()
+            for (addr in addresses) {
+                val res = b.quickPatch(addr, 1 /* NOP */, false)
+                if (res.success) {
+                    recordJournal(addr, "nop-caller", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+                    touched += addr until addr + res.patched_bytes.size
+                    applied++
+                } else {
+                    skipped++
+                }
+            }
+            _undoDepth.value = b.undoLen()
+            // Confirm first, reload after. Call sites usually live in other
+            // functions, so the gate skips the re-disassembly for most of them.
+            launch(Dispatchers.Main) { onComplete(applied, skipped) }
+            refreshAfterPatch(touched)
+        }
+    }
+
+    /// Suspending variant that always runs on the single native thread.
+    suspend fun getHierarchy(address: Long): CallHierarchy =
+        withContext(nativeDispatcher) {
+            _bridge.value?.getHierarchy(address) ?: CallHierarchy()
+        }
+
+    fun loadHierarchy(address: Long, onResult: (CallHierarchy) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onResult(CallHierarchy()) }
+                return@launch
+            }
+            val hierarchy = b.getHierarchy(address)
+            launch(Dispatchers.Main) { onResult(hierarchy) }
+        }
+    }
+
+    /** Register the Trace dialog starts from for the loaded image's ABI. */
+    fun traceDefaultRegister(): String = (_elfInfo.value?.emuArch ?: EmuArch.UNKNOWN).traceRegister
+
+    /** Definition chain and uses of [target] in the function containing [address]. */
+    fun loadTraceValue(address: Long, target: String, onResult: (TraceValueReport) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) {
+                    onResult(TraceValueReport(target = target, error = "No binary loaded"))
+                }
+                return@launch
+            }
+            val report = b.traceValue(address, target)
+            launch(Dispatchers.Main) { onResult(report) }
+        }
+    }
+
+    fun renameFunction(address: Long, newName: String, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(false) }
+                return@launch
+            }
+            val ok = b.renameFunction(address, newName)
+            if (ok) {
+                if (sessionKey.isNotEmpty()) store.saveRename(sessionKey, address, newName)
+                _selectedSymbolName.value = newName
+                val info = b.getInfo()
+                _elfInfo.value = info
+            }
+            launch(Dispatchers.Main) { onComplete(ok) }
+            // The name annotates the listing, so the reload is never skipped.
+            if (ok) refreshAfterPatch(null)
+        }
+    }
+
+    fun assemblePatch(address: Long, text: String, onComplete: (PatchResult) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(PatchResult(error = "No binary loaded")) }
+                return@launch
+            }
+            val res = b.assemblePatch(address, text)
+            // Same order as [applyQuickPatch]: confirm first, reload after.
+            launch(Dispatchers.Main) { onComplete(res) }
+            if (res.success) {
+                _undoDepth.value = b.undoLen()
+                recordJournal(address, "assemble", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+                refreshAfterPatch(listOf(address until address + res.patched_bytes.size))
+            }
+        }
+    }
+
+    private val gson = com.google.gson.Gson()
+
+    // Both must be declared before _plugins: defaultBuiltInPlugins() (the
+    // _plugins initializer) writes to the accumulator and publishes into the
+    // flow on load failure. Kotlin initializes properties top-to-bottom;
+    // declaring the flow after _plugins caused an NPE.
+    private val builtInLoadErrorsAccumulator = mutableListOf<String>()
+    private val _builtInLoadErrorsFlow = MutableStateFlow<List<String>>(emptyList())
+    val builtInLoadErrors: StateFlow<List<String>> = _builtInLoadErrorsFlow.asStateFlow()
+
+    private val _plugins = MutableStateFlow<List<LoadedPlugin>>(defaultBuiltInPlugins())
+    val plugins: StateFlow<List<LoadedPlugin>> = _plugins.asStateFlow()
+
+    private val _isRunningPlugins = MutableStateFlow(false)
+    val isRunningPlugins: StateFlow<Boolean> = _isRunningPlugins.asStateFlow()
+
+    private fun defaultBuiltInPlugins(): List<LoadedPlugin> {
+        // Plugin manifests live in assets/plugins/*.json.
+        val builtInJsons: List<String> = try {
+            val names = appContext.assets.list("plugins")
+                ?.filter { it.endsWith(".json") }
+                ?.sorted()
+                ?: emptyList()
+            names.mapNotNull { name ->
+                try {
+                    appContext.assets.open("plugins/$name")
+                        .bufferedReader().use { it.readText() }
+                } catch (e: Exception) {
+                    builtInLoadErrorsAccumulator.add(
+                        "$name: ${e.message ?: e.javaClass.simpleName}"
+                    )
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            builtInLoadErrorsAccumulator.add(
+                "assets/plugins: ${e.message ?: e.javaClass.simpleName}"
+            )
+            emptyList()
+        }
+        // LazyColumn keys rows on manifest.id; a duplicate would crash the
+        // Plugins tab, so later files with an already-seen id are skipped.
+        val loaded = mutableListOf<LoadedPlugin>()
+        builtInJsons.forEach { raw ->
+            try {
+                val manifest = gson.fromJson(raw, PluginManifest::class.java)
+                if (loaded.any { it.manifest.id == manifest.id }) {
+                    builtInLoadErrorsAccumulator.add("${manifest.id}: duplicate plugin id, skipped")
+                } else {
+                    loaded.add(
+                        LoadedPlugin(
+                            manifest = manifest,
+                            rawJson = raw,
+                            enabled = manifest.defaultEnabled,
+                            isBuiltIn = true
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                // Best-effort plugin id for the error message; the JSON is broken
+                // so gson can't produce a manifest, but the id often still parses.
+                val guessId = Regex("\"id\"\\s*:\\s*\"([^\"]+)\"")
+                    .find(raw)?.groupValues?.getOrNull(1) ?: "<unknown>"
+                builtInLoadErrorsAccumulator.add("$guessId: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+        addHomePlugins(loaded)
+        // Publish the collected errors (field set happened during this init).
+        _builtInLoadErrorsFlow.value = builtInLoadErrorsAccumulator.toList()
+        return loaded
+    }
+
+    /**
+     * The user's own manifests (the .json files in `<home>/plugins`), the same folder the
+     * MCP server's `list_plugins` / `run_plugin` read. One with the id of a
+     * bundled plugin replaces it, as on the MCP side. Read errors (no storage
+     * access, a broken file) are reported with the built-in load errors.
+     */
+    private fun addHomePlugins(loaded: MutableList<LoadedPlugin>) {
+        val dir = java.io.File(McpServer.homeFolder(appContext), "plugins")
+        val files = runCatching {
+            dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.sortedBy { it.name }
+        }.getOrNull() ?: return
+        val seen = mutableSetOf<String>()
+        files.forEach { file ->
+            try {
+                val raw = file.readText()
+                val manifest: PluginManifest? = gson.fromJson(raw, PluginManifest::class.java)
+                if (manifest == null || manifest.id.isBlank() || manifest.name.isBlank()) {
+                    builtInLoadErrorsAccumulator.add("${file.name}: needs non-empty 'id' and 'name'")
+                    return@forEach
+                }
+                if (!seen.add(manifest.id)) {
+                    builtInLoadErrorsAccumulator.add("${file.name}: duplicate plugin id ${manifest.id}, skipped")
+                    return@forEach
+                }
+                val plugin = LoadedPlugin(
+                    manifest = manifest,
+                    rawJson = raw,
+                    enabled = manifest.defaultEnabled,
+                    isBuiltIn = false
+                )
+                val index = loaded.indexOfFirst { it.manifest.id == manifest.id }
+                if (index >= 0) loaded[index] = plugin else loaded.add(plugin)
+            } catch (e: Exception) {
+                builtInLoadErrorsAccumulator.add("${file.name}: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun importPluginJson(rawInput: String, defaultName: String = "Custom Rhai Script"): Result<PluginManifest> {
+        return try {
+            val trimmed = rawInput.trim()
+            val (manifest, finalJson) = if (trimmed.startsWith("{")) {
+                val m = gson.fromJson(trimmed, PluginManifest::class.java)
+                    ?: return Result.failure(IllegalArgumentException("Empty plugin JSON"))
+                if (m.id.isBlank() || m.name.isBlank()) {
+                    return Result.failure(IllegalArgumentException("Plugin must have non-empty 'id' and 'name'"))
+                }
+                m to trimmed
+            } else {
+                if (trimmed.isEmpty()) {
+                    return Result.failure(IllegalArgumentException("Empty script"))
+                }
+                val id = "rhai-${System.currentTimeMillis()}"
+                val m = PluginManifest(
+                    id = id,
+                    name = defaultName,
+                    version = "1.0",
+                    author = "User",
+                    description = "Custom Rhai analysis script",
+                    script = trimmed
+                )
+                m to gson.toJson(m)
+            }
+            val newPlugin = LoadedPlugin(
+                manifest = manifest,
+                rawJson = finalJson,
+                enabled = true,
+                isBuiltIn = false
+            )
+            val current = _plugins.value.toMutableList()
+            val existingIdx = current.indexOfFirst { it.manifest.id == manifest.id }
+            if (existingIdx >= 0) {
+                current[existingIdx] = newPlugin
+            } else {
+                current.add(0, newPlugin)
+            }
+            _plugins.value = current
+            Result.success(manifest)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun removePlugin(id: String) {
+        _plugins.value = _plugins.value.filterNot { it.manifest.id == id && !it.isBuiltIn }
+    }
+
+    fun runPlugin(id: String) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            val target = _plugins.value.firstOrNull { it.manifest.id == id } ?: return@launch
+            _isRunningPlugins.value = true
+            val report = b.runPlugin(target.rawJson)
+            _plugins.value = _plugins.value.map {
+                if (it.manifest.id == id) it.copy(lastReport = report) else it
+            }
+            _isRunningPlugins.value = false
+        }
+    }
+
+    fun runAllEnabledPlugins() {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            _isRunningPlugins.value = true
+            var seen = HashSet<String>()
+            val updated = _plugins.value.map { plugin ->
+                if (plugin.enabled) {
+                    val report = b.runPlugin(plugin.rawJson)
+                    // Cross-plugin dedupe: keep only the first report of an
+                    // identical (address, rule, severity, patch) finding when
+                    // several plugins surface the same thing.
+                    val deduped = report.findings.filter { f ->
+                        val key = "${f.rule_type}:${f.address}:${f.severity}:" +
+                            (f.patch?.let { "${it.mode}=${it.value}@${it.offset}" } ?: "")
+                        seen.add(key)
+                    }
+                    plugin.copy(
+                        lastReport = if (deduped.size == report.findings.size) report
+                        else report.copy(findings = deduped, total_findings = deduped.size)
+                    )
+                } else {
+                    plugin
+                }
+            }
+            _plugins.value = updated
+            _isRunningPlugins.value = false
+        }
+    }
+
+    fun applyPluginPatch(address: Long, patch: PluginPatch, onComplete: (PatchResult) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(PatchResult(error = "No binary loaded")) }
+                return@launch
+            }
+            val targetAddr = address + patch.offset
+            val res = b.applyPluginPatch(targetAddr, patch.mode, patch.value)
+            if (res.success) {
+                _undoDepth.value = b.undoLen()
+                recordJournal(targetAddr, "plugin", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+            }
+            // Confirm first, reload after: a finding in another function must not
+            // cost a re-disassembly of the one on screen, and the gate skips it.
+            launch(Dispatchers.Main) { onComplete(res) }
+            if (res.success) {
+                refreshAfterPatch(listOf(targetAddr until targetAddr + res.patched_bytes.size))
+            }
+        }
+    }
+
+    /**
+     * Apply every finding's patch in one batch (the plugin already produced the
+     * finding list). Runs sequentially on the single native thread; each patch
+     * goes through the same validated path as a manual plugin patch, and the
+     * native undo stack records all of them. Reports how many applied/skipped.
+     */
+    fun applyAllPluginPatches(
+        findings: List<PluginFinding>,
+        onComplete: (applied: Int, skipped: Int) -> Unit
+    ) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete(0, findings.size) }
+                return@launch
+            }
+            var applied = 0
+            var skipped = 0
+            val touched = mutableListOf<LongRange>()
+            for (f in findings) {
+                val patch = f.patch ?: continue
+                val targetAddr = f.address + patch.offset
+                val res = b.applyPluginPatch(targetAddr, patch.mode, patch.value)
+                if (res.success) {
+                    recordJournal(targetAddr, "plugin", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+                    touched += targetAddr until targetAddr + res.patched_bytes.size
+                    applied++
+                } else {
+                    skipped++
+                }
+            }
+            _undoDepth.value = b.undoLen()
+            // Confirm first, reload after; the gate only re-reads the function on
+            // screen when one of the applied ranges actually falls inside it.
+            launch(Dispatchers.Main) { onComplete(applied, skipped) }
+            refreshAfterPatch(touched)
+        }
+    }
+
+    /**
+     * Spread one seed patch across the binary (ExactClone = 1, Callers = 2).
+     * Run with dryRun = true first to populate a review dialog; then call again
+     * with dryRun = false for the confirmed subset (the native side re-applies
+     * the seed at every matched address through the same validation gate).
+     */
+    fun propagatePatch(
+        seedAddr: Long,
+        mode: Int,
+        patchMode: String,
+        patchValue: String,
+        dryRun: Boolean,
+        onComplete: (PatchPropagationReport) -> Unit
+    ) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) {
+                    onComplete(PatchPropagationReport(error = "No binary loaded"))
+                }
+                return@launch
+            }
+            val report = b.propagatePatch(seedAddr, mode, patchMode, patchValue, dryRun)
+            if (!dryRun && report.applied > 0) {
+                for (e in report.entries) {
+                    if (e.status == "applied") {
+                        recordJournal(e.address, "propagate", e.original_bytes.asBytes(), e.patched_bytes.asBytes())
+                    }
+                }
+            }
+            launch(Dispatchers.Main) { onComplete(report) }
+            if (!dryRun && report.applied > 0) {
+                val touched = report.entries
+                    .filter { it.status == "applied" }
+                    .map { e -> e.address until e.address + e.patched_bytes.size }
+                refreshAfterPatch(touched)
+            }
+        }
+    }
+}
+
+/**
+ * The function record for [id]: the loaded Files page when it is there,
+ * otherwise the native lookup by [name]. A string xref can name any of the
+ * bundle's tens of thousands of functions while [page] holds only the first
+ * [ELFTraceViewModel.HERMES_FUNCTION_PAGE], so a page-only lookup leaves
+ * `func_25350` — and every other function past the cut — without a record,
+ * which is what blanked the Code header and the Hex tab on the jump.
+ *
+ * [lookup] is the native name search; it returns null when no record matches.
+ */
+internal fun resolveHermesFunction(
+    id: Int,
+    name: String?,
+    page: List<HermesFunction>,
+    lookup: (String) -> HermesFunction?
+): HermesFunction? {
+    page.firstOrNull { it.id == id }?.let { return it }
+    val needle = name?.trim().orEmpty()
+    if (needle.isEmpty()) return null
+    return lookup(needle)?.takeIf { it.id == id }
+}
+
+/**
+ * Identity and body extent of a function whose list record is not loaded. The
+ * row offsets are relative to the body, so the last row closes the extent; the
+ * Hex tab reads up to that many bytes.
+ */
+internal fun hermesFunctionFromDisassembly(dis: HermesDisassembly): HermesFunction = HermesFunction(
+    id = dis.id,
+    name = dis.name,
+    offset = dis.baseOffset,
+    size = dis.rows.lastOrNull()?.let { it.offset + it.size } ?: 0L
+)
+
+/**
+ * Cache file for a package picked through SAF: keyed on the document URI and
+ * the file name, so a second pick of a different APK never reuses the copy
+ * left by the first.
+ */
+internal fun apkCacheName(uri: String, label: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("$uri\u0000$label".toByteArray(Charsets.UTF_8))
+        .joinToString("") { byte -> "%02x".format(byte) }
+        .take(24)
+    return "apk_$digest.apk"
+}

@@ -1,0 +1,296 @@
+name: Build ELFTrace
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Android Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # Pinned so the clippy/fmt gates can't start failing when stable moves.
+          toolchain: 1.93.1
+          targets: aarch64-linux-android
+          components: clippy, rustfmt
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: elftrace-core
+          shared-key: "elftrace-android-arm64"
+
+      # Lint/format gates run before the NDK download so a style regression
+      # fails in seconds instead of after a 700 MB toolchain fetch.
+      - name: Rust format check
+        run: cd elftrace-core && cargo fmt --check
+
+      - name: Rust lint (clippy)
+        run: cd elftrace-core && cargo clippy --all-targets -- -D warnings
+
+      # Cache the installed cargo-ndk binary so we don't recompile it from
+      # source on every run rust-cache does not cover `cargo install` bins.
+      - name: Cache cargo-ndk binary
+        id: cargo-ndk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-3.5.4-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install cargo-ndk
+        if: steps.cargo-ndk-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --version 3.5.4 --locked
+
+      - name: Setup Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r30
+          add-to-path: true
+
+      - name: Build Rust core for arm64-v8a
+        # cargo-ndk resolves its toolchain from these variables first; without
+        # them it falls back to the highest NDK under $ANDROID_HOME/ndk, which
+        # is the runner's preinstalled r27 setup-ndk only sets ndk-path + PATH.
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+          # CMake (the bundled Unicorn dependency) finds the NDK through this
+          # variable; it does not read the two above.
+          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+          # Unicorn's bundled CMake build passes `-lpthread`, which Android's
+          # linker cannot resolve; elftrace-core/android/libpthread.a is an empty
+          # archive that satisfies the flag (pthread lives in libc on Android).
+          LDFLAGS: -L${{ github.workspace }}/elftrace-core/android
+          # bindgen (unicorn-engine-sys) parses unicorn.h with libclang; without
+          # the NDK sysroot it picks the host's glibc headers and fails on
+          # 'bits/libc-header-start.h'. The --target must be versioned: the NDK's
+          # sys/cdefs.h rejects the unversioned triple bindgen passes itself.
+          BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android: >-
+            --target=aarch64-linux-android24
+            --sysroot=${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+            -isystem ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/aarch64-linux-android
+          # Unicorn's CMakeLists probes the host predefines when ANDROID_ABI is
+          # unset and then passes x86-64 `-m64 -mcx16` to the aarch64 compiler.
+          # The shim sets ANDROID_ABI=arm64-v8a, then includes the NDK toolchain.
+          CMAKE_TOOLCHAIN_FILE_aarch64_linux_android: ${{ github.workspace }}/elftrace-core/android/android.toolchain.cmake
+        run: |
+          set -euo pipefail
+          cd elftrace-core
+          cargo ndk -t arm64-v8a -p 24 -o ../app/src/main/jniLibs build --release
+          # The decompiler helper is an executable; ship it under a lib*.so
+          # name so Android extracts it next to the libraries.
+          cp target/aarch64-linux-android/release/elftrace_decomp \
+            ../app/src/main/jniLibs/arm64-v8a/libelftrace_decomp.so
+          cd ..
+          test -f app/src/main/jniLibs/arm64-v8a/libelftrace.so || {
+            echo "ERROR: cargo ndk did not produce libelftrace.so"
+            exit 1
+          }
+
+      - name: Install AArch64 cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      # Build the propagation clone fixture so propagation_tests does not
+      # self-skip in CI. Writes into the checkout (always writable) and exports
+      # ELFTRACE_FIXTURES_DIR for the test step below. Produces
+      # elftrace-core/test_fixtures/accuracy/fx_a64_clones.so with two
+      # byte-identical exported functions (clone_a, clone_b).
+      - name: Build propagation test fixtures
+        run: |
+          set -euo pipefail
+          export ELFTRACE_FIXTURES_DIR="$GITHUB_WORKSPACE/elftrace-core/test_fixtures/accuracy"
+          chmod +x elftrace-core/tests/fixtures_src/build_clones.sh
+          elftrace-core/tests/fixtures_src/build_clones.sh "$ELFTRACE_FIXTURES_DIR"
+          ls -la "$ELFTRACE_FIXTURES_DIR/fx_a64_clones.so"
+          echo "ELFTRACE_FIXTURES_DIR=$ELFTRACE_FIXTURES_DIR" >> "$GITHUB_ENV"
+
+      - name: Run Rust tests
+        run: |
+          set -uo pipefail
+          cd elftrace-core
+          # Many tests skip gracefully when fixtures are absent (real APK .so files
+          # aren't checked into the repo). Tests that CAN run here include:
+          #   - audit_tests: pure-logic tests (patcher, resolvers, malformed ELF)
+          #   - accuracy_tests: lifter/codegen tests using ElfContext::stub()
+          #   - self-compile gate + batch E end-to-end (find the .so built above)
+          # A failed test here blocks the APK build — that's the point.
+          cargo test --all -- --test-threads=1
+
+      - name: Verify .so — exports, stripped
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          SO=app/src/main/jniLibs/arm64-v8a/libelftrace.so
+
+          echo "=== Size ==="
+          ls -la "$SO"
+          SIZE=$(stat -c%s "$SO")
+          echo "Bytes: $SIZE ($((SIZE/1024/1024)) MB)"
+          # Measured on arm64-v8a: 11,769,712 bytes on ded64f1 — Unicorn and the
+          # emulator, not the ~8 MB it was before. No ceiling: the size is
+          # reported so a jump shows up in the log, but it does not block the
+          # build.
+          # NOTE: the release profile intentionally uses panic="unwind" (not "abort")
+          # so the JNI bridge can catch panics; that adds ~500 KB of unwind tables.
+          echo "Size check: $SIZE bytes ($((SIZE/1024/1024)) MB), no ceiling enforced"
+
+          echo "=== JNI exports survived strip (must be >= 10) ==="
+          EXPORTS=$("$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            --dyn-syms "$SO" | grep -c "Java_io_elftrace_app_core_JNIBridge" || true)
+          echo "Found $EXPORTS JNI exports"
+          if [ "$EXPORTS" -lt 10 ]; then
+            echo "ERROR: expected >= 10 JNI exports after strip, found $EXPORTS"
+            exit 1
+          fi
+
+          echo "=== Internal Rust symbols stripped (must be 0) ==="
+          INTERNAL=$("$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            --syms "$SO" 2>/dev/null | grep -c "core::fmt\|alloc::vec" || true)
+          echo "Internal symbols found: $INTERNAL (must be 0)"
+          if [ "$INTERNAL" -ne 0 ]; then
+            echo "ERROR: strip did not remove .symtab"
+            exit 1
+          fi
+
+          echo "=== Linked against NDK r30 (not the runner's preinstalled r27) ==="
+          # .note.android.ident stores the NDK release as raw bytes ("r30" =
+          # 72 33 30), which is how readelf prints the note.
+          NOTES=$("$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -n "$SO")
+          case "$NOTES" in
+            *"72 33 30 00"*) echo "NDK release: r30" ;;
+            *)
+              echo "ERROR: .so was not linked with NDK r30 — check ANDROID_NDK_HOME for cargo-ndk"
+              echo "$NOTES"
+              exit 1
+              ;;
+          esac
+
+      - name: Make Gradlew Executable
+        run: chmod +x gradlew
+
+      - name: Run Kotlin unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build Release APK
+        env:
+          # Monotonic per push so each artifact installs as an update.
+          ELFT_VERSION_CODE: ${{ github.run_number }}
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Verify .so inside APK
+        run: |
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          echo "Checking $APK"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libelftrace.so" || {
+            echo "ERROR: libelftrace.so not packaged in APK"
+            exit 1
+          }
+          UNZIPPED_SIZE=$(unzip -p "$APK" lib/arm64-v8a/libelftrace.so | wc -c)
+          ON_DISK_SIZE=$(stat -c%s app/src/main/jniLibs/arm64-v8a/libelftrace.so)
+          if [ "$UNZIPPED_SIZE" -ne "$ON_DISK_SIZE" ]; then
+            echo "ERROR: APK .so size ($UNZIPPED_SIZE) != built .so size ($ON_DISK_SIZE)"
+            exit 1
+          fi
+          echo "APK .so verified: $UNZIPPED_SIZE bytes"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libelftrace_decomp.so" || {
+            echo "ERROR: the decompiler helper (libelftrace_decomp.so) is not packaged"
+            exit 1
+          }
+
+      - name: Verify 16 KB page alignment
+        run: python3 tools/check_native_alignment.py app/build/outputs/apk/release/*.apk
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ELFTrace-Release
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Create GitHub Release (On Tag)
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: app/build/outputs/apk/release/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Installs the APK on an emulator and runs tools/device_smoke.py against the
+  # app's MCP server: tools/list, elf_info, paged decompile (and whether the
+  # Ghidra helper process is in use), patch + close_file, the bundled
+  # signature libraries, plugins and the new script functions.
+  #
+  # The app is arm64-only. The x86_64 Google APIs images from API 30 run arm64
+  # apps through Android's ARM translation, which is what makes this possible
+  # on a KVM-enabled x86_64 runner; it is slow, hence the generous timeouts.
+  device-test:
+    name: On-device smoke test (emulator)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Download Release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: ELFTrace-Release
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run smoke test on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/ci_device_smoke.sh "$(ls apk/*.apk | head -1)"
+
+      - name: Upload smoke test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: device-smoke
+          path: |
+            device_smoke.json
+            logcat.txt
+          if-no-files-found: ignore

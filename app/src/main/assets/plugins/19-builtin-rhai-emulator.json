@@ -1,0 +1,8 @@
+{
+  "id": "builtin-rhai-emulator",
+  "name": "Emulator Detector",
+  "version": "1.0",
+  "author": "ELFTrace",
+  "description": "Emulator markers: QEMU pipes, Goldfish, Genymotion, Nox, BlueStacks.",
+  "script": "let sigs = [\n  [\"qemu_pipe\", \"QEMU Pipe\", \"HIGH\", \"References /dev/qemu_pipe or qemu_pipe \u2014 standard emulator IPC channel\"],\n  [\"goldfish\", \"Goldfish Device\", \"HIGH\", \"Goldfish virtual device reference (Android emulator hardware)\"],\n  [\"ranchu\", \"Ranchu Device\", \"HIGH\", \"ranchu \u2014 the modern Android emulator board name\"],\n  [\"genymotion\", \"Genymotion Marker\", \"HIGH\", \"Genymotion emulator reference\"],\n  [\"vbox\", \"VirtualBox Marker\", \"MEDIUM\", \"VirtualBox reference (Genymotion/older emulators run on VBox)\"],\n  [\"nox\", \"Nox Player Marker\", \"HIGH\", \"Nox emulator reference\"],\n  [\"bluestacks\", \"BlueStacks Marker\", \"HIGH\", \"BlueStacks emulator reference\"],\n  [\"ro.kernel.qemu\", \"QEMU System Property\", \"HIGH\", \"ro.kernel.qemu property check \u2014 classic emulator detection\"],\n  [\"ro.build.fingerprint\", \"Build Fingerprint Probe\", \"MEDIUM\", \"Reads the build fingerprint \u2014 often used in emulator/integrity checks\"],\n  [\"init.svc.qemud\", \"QEMUD Service Probe\", \"HIGH\", \"Queries the QEMU daemon service\"],\n  [\"/dev/socket/qemud\", \"QEMUD Socket\", \"HIGH\", \"Direct QEMU daemon socket reference\"]\n];\nfor sig in sigs {\n  let hits = find_strings(sig[0]);\n  for h in hits {\n    report(sig[1], h.address, sig[2], h.value + \" (\" + sig[3] + \")\");\n  }\n}"
+}

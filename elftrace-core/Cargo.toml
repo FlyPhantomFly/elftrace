@@ -1,0 +1,71 @@
+[package]
+name = "elftrace"
+version = "3.2.0"
+edition = "2021"
+
+[lib]
+name = "elftrace"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+object = { version = "0.41", default-features = false, features = ["read_core", "elf", "std"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+jni = "0.21"
+# "full" keeps CAPSTONE_DIET off (diet mode drops mnemonic/op strings); the
+# default `support_all_archs` would compile all 18 disassemblers into the .so,
+# so enable only the architectures disasm.rs can reach.
+capstone = { version = "0.14", default-features = false, features = [
+    "full",
+    "std",
+    "arch_arm",
+    "arch_arm64",
+    "arch_x86",
+] }
+cpp_demangle = "0.5"
+rhai = "1.26"
+memmap2 = "0.9"
+libc = "0.2"
+# APK support: read and inflate the deflated entries of a zip container.
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# APK signing block: verify v2/v3 content digests and the signer signature.
+sha2 = "0.10"
+rsa = { version = "0.9", features = ["sha2"] }
+p256 = { version = "0.13", features = ["ecdsa"] }
+unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_aarch64", "arch_x86"] }
+# Hermes bytecode (.hbc / index.android.bundle): HBC parsing, HASM disassembly,
+# JS decompilation and HASM/string patch write-back. Not on crates.io, so pinned
+# to a rev for reproducible builds. Pinned to a fork commit (upstream
+# ad4c924 + the HBC v99 large-header fix, SymbioticSec/hermes-decomp#36)
+# until upstream merges it; then pin upstream's merge commit instead.
+hbc-decomp = { git = "https://github.com/FlyPhantomFly/hermes-decomp.git", rev = "12bc1fa234ad4a575de5063b11c8b8a060b7f395" }
+# hbc-decomp builds its global pool itself with 64 MB worker stacks; declaring
+# rayon here lets hermes.rs pre-build that pool with a phone-sized thread count
+# and stack so the dep's build_global() becomes a no-op.
+rayon = "1"
+# Owned (Arc) mutex guards: the MCP host locks each cached file on its own, so
+# a long call on one file no longer blocks requests on any other.
+parking_lot = { version = "0.12", features = ["arc_lock"] }
+
+[dev-dependencies]
+# Sign a synthetic APK in the signature tests, so they need no binary fixture.
+rand = "0.8"
+
+[profile.release]
+# Remove internal symbol names (Rust function/type names).
+# Keeps .dynsym (exported JNI symbols) — required for Android JNI loading.
+strip = "symbols"
+
+# Fat LTO: full cross-crate inlining + dead-code elimination. Slower to link
+# (build-time only) but yields smaller code AND better i-cache behaviour, so
+# runtime is speed-neutral-to-faster. Strictly a win for a CPU-bound tool.
+lto = "fat"
+
+# Single codegen unit: better optimization, slower compile. CI has time.
+codegen-units = 1
+
+# Unwind on panic so the JNI bridge can catch panics with catch_unwind and
+# convert them into JSON error strings instead of aborting the whole app.
+# Trade-off: keeps unwinding tables (~500 KB). Robustness against malformed
+# /adversarial ELF input is worth it for an on-device analysis tool.
+panic = "unwind"

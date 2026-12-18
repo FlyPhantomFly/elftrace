@@ -1,0 +1,73 @@
+# Building and testing ELFTrace
+
+## Build
+
+```sh
+tools/build_engine.sh                                  # arm64 engine + Ghidra helper into app/src/main/jniLibs
+./gradlew testDebugUnitTest assembleRelease            # Kotlin tests + app/build/outputs/apk/release/app-release.apk
+python3 tools/check_native_alignment.py app/build/outputs/apk/release/app-release.apk
+```
+
+Toolchain: Rust stable (CI pins 1.93.1), cargo-ndk 3.5.4, an NDK
+(`ANDROID_NDK_HOME`; CI uses r30, the development machine r29), JDK 21,
+AGP 9.5.2 / Gradle 9.6.0. `libnative_rt.so` (Ghidra) is prebuilt; to rebuild
+it see `tools/ghidra-decompiler/`.
+
+## Host tests
+
+```sh
+tools/host_test.sh                       # everything
+tools/host_test.sh --test mcp_tests      # one test binary
+cd elftrace-core && cargo fmt --check
+```
+
+- CI installs `gcc-aarch64-linux-gnu`. Without it, `host_test.sh` puts
+  NDK-clang shims on `PATH` and builds the propagation fixture into
+  `target/fixtures_accuracy`.
+- Tests run with one thread: the home folder, the plugins and signatures
+  folders, and the decompiler backend are process-global.
+- `clippy` on Rust newer than CI's 1.93.1 reports newer lints in old code.
+  Only fix lints in code you change.
+
+| Test file | Covers |
+|---|---|
+| `tests/v3_regression_tests.rs` | one test per 3.0.0 fix |
+| `tests/v31_extension_tests.rs` | close_file, paging, cancellation, SSE, server_status, user plugins, script functions, signatures |
+| `tests/helper_process_tests.rs` | the Ghidra helper against a stand-in library (`tests/fixtures_src/fake_decomp`): crash and hang recovery |
+| `tests/mcp_tests.rs` | the MCP protocol, every tool dispatches, annotations (it pins the tool count and the write-tool list) |
+| `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
+| `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, and that a cancel stays an error |
+
+`tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`
+(aapt2 and an `android.jar` from the SDK); rebuild it only when the
+manifest or resources there change.
+
+## Device
+
+Device tests run on a rooted arm64 Android phone over USB. Set
+`ANDROID_SERIAL` to its serial; the MCP server listens on 8765, reached
+through `adb forward`.
+
+```sh
+ANDROID_SERIAL=<serial> tools/ci_device_smoke.sh app/build/outputs/apk/release/app-release.apk --cancel
+```
+
+The script installs the APK and starts the service from a root shell. It
+copies the app's own libraries into `<home>/ci-smoke`, the only place the
+server reads, and runs `tools/device_smoke.py`. Afterwards it removes the
+folder and the port forward. The CI job `device-test` runs the same script
+on an emulator.
+
+Record what you change on the phone and put it back: rotation settings, port
+forwards, files in `/storage/emulated/0/ELFTrace`. The smoke script writes
+`device_smoke.json` and `logcat.txt` in the current directory; keep them out
+of the repository. Never save screenshots or logcat that show account names,
+or the MCP token.
+
+## Results so far
+
+| Version | Rust | Kotlin | Device |
+|---|---|---|---|
+| 3.2.0 | 446/446 | 149/149 | smoke 7/7; 5 targeted checks (outputSchema/structuredContent, server_status 3.2.0, hbc_info path, HASM fallback on a failing function); Code tab not driven |
+| 3.1.0 | 433/433 | 149/149 | smoke 7/7; helper restart after cancel; SSE progress and cancel on hang-up; home plugin |
+| 3.0.0 | 419/419 | 149/149 | 132-call battery identical across 3 processes, 131/132 equal to 2.0.0-fixed; token/LAN matrix; parallel server |
