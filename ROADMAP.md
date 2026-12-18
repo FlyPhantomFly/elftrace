@@ -3,12 +3,11 @@
 Ideas found while reverse engineering 2.0.0 and building 3.0.0, ordered by
 value for effort. Each one names the code it touches.
 
-**Done in 3.1.0:** 1, 2, 3, 8, 10 (libc++ only), 11, 13, 18 (written, not
-yet run on GitHub). **Done in 3.2.0:** 5, 7 (the fallback, plus
-hermes-decomp pinned to the fork with the v99 fix). hermes-decomp stays
-pinned to `FlyPhantomFly/hermes-decomp` until upstream merges
-SymbioticSec/hermes-decomp#36; then pin upstream's merge commit. See
-`CHANGELOG.md`. Still open from those items:
+**Done in 3.1.0:** 1, 2, 3, 8, 10 (libc++ only), 11, 13. **Done in 3.2.0:**
+5, 7 (the fallback, plus hermes-decomp pinned to the fork with the v99 fix),
+18 (the CI emulator job ran and passed). hermes-decomp stays pinned to
+`FlyPhantomFly/hermes-decomp` until upstream merges SymbioticSec/hermes-decomp#36;
+then pin upstream's merge commit. See `CHANGELOG.md`. Still open from those items:
 per-client sessions keyed by `Mcp-Session-Id` (2), signature libraries
 beyond libc++ (10: BoringSSL, the Flutter engine and Unity need reference
 builds with symbols), and cancelling an emulator run mid-way (1).
@@ -27,8 +26,6 @@ thread (it cannot be interrupted in-process).
 - **In-process Ghidra.** Without the helper file (desktop builds,
   `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel only after it
   returns, and a crash in it still takes the process down.
-- **CI device job.** `device-test` has not run on GitHub yet. It relies on the
-  API 30 x86_64 emulator image running arm64 code through ARM translation.
 - **Host tests.** CI installs `gcc-aarch64-linux-gnu`. Without it (as on the
   development machine), `tools/host_test.sh` provides NDK-clang shims.
 - **Plugins tab.** Loading `<home>/plugins` in the app's Plugins tab is checked
@@ -109,7 +106,8 @@ thread (it cannot be interrupted in-process).
 17. **Reproducible engine builds.** Record the Rust, NDK and cargo-ndk
     versions in the APK, for example in `serverInfo` or an asset. 2.0.0 had
     to be dated from its notes section.
-18. **[written 3.1.0, not run yet] On-device test job.** The device batteries
-    and UI flows used during development could run as an instrumented CI job
-    on an emulator, so regressions like 2.0.0's service-start bug show up
-    before release.
+18. **[done 3.2.0] On-device test job.** The CI `device-test` job runs the
+    smoke battery (`tools/device_smoke.py`) on an API 30 x86_64 emulator and
+    passed on the 3.2.0 push. The fuller device batteries and UI flows used
+    during development are still run by hand; porting them to CI would catch
+    regressions like 2.0.0's service-start bug before release.

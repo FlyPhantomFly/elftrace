@@ -68,6 +68,6 @@ or the MCP token.
 
 | Version | Rust | Kotlin | Device |
 |---|---|---|---|
-| 3.2.0 | 446/446 | 149/149 | smoke 7/7; 5 targeted checks (outputSchema/structuredContent, server_status 3.2.0, hbc_info path, HASM fallback on a failing function); Code tab not driven |
+| 3.2.0 | 446/446 | 149/149 | smoke 7/7; 5 targeted checks (outputSchema/structuredContent, server_status 3.2.0, hbc_info path, HASM fallback before the v99 pin); CI `device-test` smoke 6/6 on the emulator (no cancel check); Code tab not driven |
 | 3.1.0 | 433/433 | 149/149 | smoke 7/7; helper restart after cancel; SSE progress and cancel on hang-up; home plugin |
 | 3.0.0 | 419/419 | 149/149 | 132-call battery identical across 3 processes, 131/132 equal to 2.0.0-fixed; token/LAN matrix; parallel server |

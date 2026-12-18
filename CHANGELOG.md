@@ -2,8 +2,8 @@
 
 ## 3.2.0
 
-Output schemas for the MCP tool replies and a Hermes decompiler fallback,
-plus development tooling and an APK test fixture.
+Output schemas for the MCP tool replies, the Hermes decompiler fallback and
+pinned v99 fix, plus development tooling and an APK test fixture.
 
 ### MCP server
 
