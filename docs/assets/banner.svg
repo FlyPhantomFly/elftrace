@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">ELFTrace</title>
+  <desc id="desc">ELFTrace banner: the cyan E with its trace arrow on a dark tile, next to the name ELFTrace and the tagline ELF and Hermes bytecode analysis.</desc>
+
+  <defs>
+    <clipPath id="card">
+      <rect x="0" y="0" width="1200" height="300" rx="24"/>
+    </clipPath>
+    <radialGradient id="bg-glow" cx="380" cy="150" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0D2530" stop-opacity="0.85"/>
+      <stop offset="0.55" stop-color="#0D2530" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#15171C" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect x="0" y="0" width="1200" height="300" fill="#15171C"/>
+    <circle cx="380" cy="150" r="340" fill="url(#bg-glow)"/>
+  </g>
+
+  <rect x="0.5" y="0.5" width="1199" height="299" rx="23.5" fill="none" stroke="#232B34"/>
+
+  <!-- App icon: deep slate tile with the E and trace arrow -->
+  <g>
+    <rect x="290" y="60" width="180" height="180" rx="40" fill="#15171C" stroke="#26313C" stroke-width="2"/>
+    <circle cx="380" cy="150" r="57" fill="#0D2530"/>
+    <g transform="translate(380 150) scale(1.667) translate(-54 -54)">
+      <path fill="#00E5FF" d="M30,28 L39,28 A3,3 0 0,1 42,31 L42,77 A3,3 0 0,1 39,80 L30,80 A3,3 0 0,1 27,77 L27,31 A3,3 0 0,1 30,28 Z"/>
+      <path fill="#00E5FF" d="M39,28 L72,28 A3,3 0 0,1 75,31 L75,37 A3,3 0 0,1 72,40 L39,40 Z"/>
+      <path fill="#00E5FF" d="M39,48 L62,48 L62,44 L77,54 L62,64 L62,60 L39,60 Z"/>
+      <path fill="#00E5FF" d="M39,68 L72,68 A3,3 0 0,1 75,71 L75,77 A3,3 0 0,1 72,80 L39,80 Z"/>
+      <path fill="#FFFFFF" d="M79,54 m -2,0 a 2,2 0 1,0 4,0 a 2,2 0 1,0 -4,0"/>
+    </g>
+  </g>
+
+  <text x="530" y="158" fill="#F2F7F9" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="84" font-weight="700" letter-spacing="-1.5">ELFTrace</text>
+  <text x="532" y="209" fill="#9FB2BC" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="27" font-weight="400" letter-spacing="0.4">ELF &amp; Hermes bytecode analysis</text>
+</svg>

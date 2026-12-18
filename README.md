@@ -1,3 +1,5 @@
+![ELFTrace banner](docs/assets/banner.svg)
+
 # ELFTrace
 
 ELFTrace is an Android app and a Rust analysis engine for inspecting ELF
