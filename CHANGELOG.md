@@ -13,8 +13,18 @@
   `libelftrace.so` `103870d7…6427521035`, `libelftrace_decomp.so`
   `06769b52…3e902f769`.
 - CI keeps versionCode from `app/build.gradle.kts` and fails a build whose
-  versionCode is below 3100. It restores the stable signing key from the
-  secret `ELFT_DEBUG_KEYSTORE_B64`; without it a tag gets no APK.
+  versionCode is below 3100. It restores both keys from repository secrets
+  (`ELFT_RELEASE_KEYSTORE_B64`, `ELFT_RELEASE_KEYSTORE_PASS`,
+  `ELFT_DEBUG_KEYSTORE_B64`); without them a tag gets no APK.
+- **Release signing key.** Starting with 3.2.1, releases are signed with a
+  dedicated ELFTrace key (`CN=ELFTrace`, SHA-256 `0fc9755f…b6afa0b3`)
+  through APK Signature Scheme v3 key rotation. The lineage in
+  `tools/signing/elftrace-lineage.bin`, signed once by the old key, lets
+  Android 9 and newer update an installed 3.0.0 to 3.2.0 build in place and
+  keep the app's data. The old key still signs v2 for Android 7 and 8, as
+  rotation requires. The 3.2.0 APK on the Releases page predates this and is
+  still signed with the old key only. `tools/sign_release.sh` signs locally
+  and in CI.
 - Tag releases come from a new `release` job that runs after the emulator
   smoke test passes. The emulator run now includes the cancel check.
 

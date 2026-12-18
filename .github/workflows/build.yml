@@ -202,23 +202,24 @@ jobs:
       - name: Run Kotlin unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      # The release build is signed with the debug signing config. A runner
-      # makes a new debug keystore every run, so an APK signed with it cannot
-      # update an installed ELFTrace. The repository secret
-      # ELFT_DEBUG_KEYSTORE_B64 (base64 of the maintainer's
-      # ~/.android/debug.keystore, which signed 3.0.0 to 3.2.0) restores the
-      # stable key. Without it the build still runs, but a tag gets no APK.
-      - name: Restore the signing key
+      # Releases are signed by tools/sign_release.sh with key rotation: the
+      # ELFTrace release key signs v3 (Android 9+), and the key that signed
+      # 3.0.0 to 3.2.0 signs v2, as the lineage in tools/signing/ requires.
+      # Both keystores come from repository secrets. Without them the build
+      # still runs with Gradle's throwaway debug key, but a tag gets no APK.
+      - name: Restore the signing keys
         id: signing
         env:
-          KEYSTORE_B64: ${{ secrets.ELFT_DEBUG_KEYSTORE_B64 }}
+          RELEASE_KS_B64: ${{ secrets.ELFT_RELEASE_KEYSTORE_B64 }}
+          RELEASE_KS_PASS: ${{ secrets.ELFT_RELEASE_KEYSTORE_PASS }}
+          OLD_KS_B64: ${{ secrets.ELFT_DEBUG_KEYSTORE_B64 }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            mkdir -p ~/.android
-            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          if [ -n "$RELEASE_KS_B64" ] && [ -n "$RELEASE_KS_PASS" ] && [ -n "$OLD_KS_B64" ]; then
+            echo "$RELEASE_KS_B64" | base64 -d > "$RUNNER_TEMP/elftrace-release.jks"
+            echo "$OLD_KS_B64" | base64 -d > "$RUNNER_TEMP/old.keystore"
             echo "stable=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::ELFT_DEBUG_KEYSTORE_B64 is not set: this APK is signed with a throwaway key and cannot update an installed app"
+            echo "::warning::signing secrets are not set: this APK is signed with a throwaway key and cannot update an installed app"
             echo "stable=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -228,6 +229,14 @@ jobs:
       # versionCode installs over the same version, so CI builds keep it.
       - name: Build Release APK
         run: ./gradlew assembleRelease --stacktrace
+
+      - name: Sign with the release key
+        if: steps.signing.outputs.stable == 'true'
+        env:
+          ELFT_KEYSTORE: ${{ runner.temp }}/elftrace-release.jks
+          ELFT_KEYSTORE_PASS: ${{ secrets.ELFT_RELEASE_KEYSTORE_PASS }}
+          ELFT_OLD_KEYSTORE: ${{ runner.temp }}/old.keystore
+        run: bash tools/sign_release.sh "$(ls app/build/outputs/apk/release/*.apk | head -1)"
 
       - name: Check versionCode and signer
         run: |
@@ -337,7 +346,7 @@ jobs:
       - name: Refuse a release without the stable key
         if: needs.build.outputs.stable_key != 'true'
         run: |
-          echo "::error::set the ELFT_DEBUG_KEYSTORE_B64 secret, or attach a locally built APK to the release by hand"
+          echo "::error::set the signing secrets (ELFT_RELEASE_KEYSTORE_B64, ELFT_RELEASE_KEYSTORE_PASS, ELFT_DEBUG_KEYSTORE_B64), or attach a locally signed APK by hand"
           exit 1
 
       - name: Download Release APK

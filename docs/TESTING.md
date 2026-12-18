@@ -57,9 +57,19 @@ copies the app's own libraries into `<home>/ci-smoke`, the only place the
 server reads, and runs `tools/device_smoke.py`. Afterwards it removes the
 folder and the port forward. The CI job `device-test` runs the same script,
 with `--cancel`, on an emulator. A tag is published by the `release` job
-only after it passes, and only when the APK was signed with the stable key
-(secret `ELFT_DEBUG_KEYSTORE_B64`); CI keeps versionCode from
-`app/build.gradle.kts`.
+only after it passes, and only when the APK was signed by
+`tools/sign_release.sh` (secrets `ELFT_RELEASE_KEYSTORE_B64`,
+`ELFT_RELEASE_KEYSTORE_PASS`, `ELFT_DEBUG_KEYSTORE_B64`); CI keeps
+versionCode from `app/build.gradle.kts`.
+
+Release signing: Gradle signs every build with the debug key, then
+`tools/sign_release.sh <apk>` re-signs a release with key rotation (the
+ELFTrace key for v3 on Android 9+, the old key for v2, and the lineage in
+`tools/signing/`). This starts with 3.2.1; the 3.2.0 release APK is signed
+with the old key only. Locally the release keystore and its password file
+live in `~/.config/elftrace-signing/`, outside the repository; keep a backup
+of that folder, because without the key no later release can update an
+installed ELFTrace.
 
 Record what you change on the phone and put it back: rotation settings, port
 forwards, files in `/storage/emulated/0/ELFTrace`. The smoke script writes

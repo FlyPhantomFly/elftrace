@@ -22,3 +22,8 @@ elftrace-core/target/
 
 # Rust build artifacts
 **/*.rs.bk
+
+# Signing keys never go in the repo (tools/signing/ holds only the public lineage)
+*.jks
+*.keystore
+keystore.pass
