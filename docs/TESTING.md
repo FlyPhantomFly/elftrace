@@ -55,8 +55,11 @@ ANDROID_SERIAL=<serial> tools/ci_device_smoke.sh app/build/outputs/apk/release/a
 The script installs the APK and starts the service from a root shell. It
 copies the app's own libraries into `<home>/ci-smoke`, the only place the
 server reads, and runs `tools/device_smoke.py`. Afterwards it removes the
-folder and the port forward. The CI job `device-test` runs the same script
-on an emulator.
+folder and the port forward. The CI job `device-test` runs the same script,
+with `--cancel`, on an emulator. A tag is published by the `release` job
+only after it passes, and only when the APK was signed with the stable key
+(secret `ELFT_DEBUG_KEYSTORE_B64`); CI keeps versionCode from
+`app/build.gradle.kts`.
 
 Record what you change on the phone and put it back: rotation settings, port
 forwards, files in `/storage/emulated/0/ELFTrace`. The smoke script writes
@@ -68,6 +71,6 @@ or the MCP token.
 
 | Version | Rust | Kotlin | Device |
 |---|---|---|---|
-| 3.2.0 | 446/446 | 149/149 | smoke 7/7; 5 targeted checks (outputSchema/structuredContent, server_status 3.2.0, hbc_info path, HASM fallback before the v99 pin); CI `device-test` smoke 6/6 on the emulator (no cancel check); Code tab not driven |
+| 3.2.0 | 446/446 | 149/149 | smoke 7/7; 5 targeted checks (outputSchema/structuredContent, server_status 3.2.0, hbc_info path, HASM fallback before the v99 pin); with the v99 pin: smoke 7/7 and 9/9 targeted checks, functions 370 and 901 decompile; CI `device-test` smoke 7/7 on the emulator (with cancel check); Code tab not driven |
 | 3.1.0 | 433/433 | 149/149 | smoke 7/7; helper restart after cancel; SSE progress and cancel on hang-up; home plugin |
 | 3.0.0 | 419/419 | 149/149 | 132-call battery identical across 3 processes, 131/132 equal to 2.0.0-fixed; token/LAN matrix; parallel server |

@@ -15,6 +15,8 @@ jobs:
   build:
     name: Build Android Release APK
     runs-on: ubuntu-latest
+    outputs:
+      stable_key: ${{ steps.signing.outputs.stable }}
 
     steps:
       - name: Checkout Source Code
@@ -200,11 +202,46 @@ jobs:
       - name: Run Kotlin unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Build Release APK
+      # The release build is signed with the debug signing config. A runner
+      # makes a new debug keystore every run, so an APK signed with it cannot
+      # update an installed ELFTrace. The repository secret
+      # ELFT_DEBUG_KEYSTORE_B64 (base64 of the maintainer's
+      # ~/.android/debug.keystore, which signed 3.0.0 to 3.2.0) restores the
+      # stable key. Without it the build still runs, but a tag gets no APK.
+      - name: Restore the signing key
+        id: signing
         env:
-          # Monotonic per push so each artifact installs as an update.
-          ELFT_VERSION_CODE: ${{ github.run_number }}
+          KEYSTORE_B64: ${{ secrets.ELFT_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p ~/.android
+            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ELFT_DEBUG_KEYSTORE_B64 is not set: this APK is signed with a throwaway key and cannot update an installed app"
+            echo "stable=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # versionCode comes from app/build.gradle.kts (3200 for 3.2.0). It used to
+      # be the run number, which gave the 3.2.0 tag build versionCode 1: lower
+      # than 3.1.0's 3100, so Android refused it as a downgrade. An equal
+      # versionCode installs over the same version, so CI builds keep it.
+      - name: Build Release APK
         run: ./gradlew assembleRelease --stacktrace
+
+      - name: Check versionCode and signer
+        run: |
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$AAPT2" dump badging "$APK" | head -1
+          CODE=$("$AAPT2" dump badging "$APK" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          if [ "$CODE" -lt 3100 ]; then
+            echo "ERROR: versionCode $CODE is below 3.1.0's 3100; it would not install as an update"
+            exit 1
+          fi
+          "$APKSIGNER" verify --print-certs "$APK" | grep "SHA-256"
 
       - name: Verify .so inside APK
         run: |
@@ -235,14 +272,6 @@ jobs:
         with:
           name: ELFTrace-Release
           path: app/build/outputs/apk/release/*.apk
-
-      - name: Create GitHub Release (On Tag)
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: app/build/outputs/apk/release/*.apk
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Installs the APK on an emulator and runs tools/device_smoke.py against the
   # app's MCP server: tools/list, elf_info, paged decompile (and whether the
@@ -283,7 +312,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash tools/ci_device_smoke.sh "$(ls apk/*.apk | head -1)"
+          script: bash tools/ci_device_smoke.sh "$(ls apk/*.apk | head -1)" --cancel
 
       - name: Upload smoke test results
         if: always()
@@ -294,3 +323,32 @@ jobs:
             device_smoke.json
             logcat.txt
           if-no-files-found: ignore
+
+  # Publishes the APK on a tag, after the emulator smoke test has passed, and
+  # only when it was signed with the stable key (see "Restore the signing key").
+  release:
+    name: GitHub release (tags only)
+    needs: [build, device-test]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Refuse a release without the stable key
+        if: needs.build.outputs.stable_key != 'true'
+        run: |
+          echo "::error::set the ELFT_DEBUG_KEYSTORE_B64 secret, or attach a locally built APK to the release by hand"
+          exit 1
+
+      - name: Download Release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: ELFTrace-Release
+          path: apk
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: apk/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Build and release
+
+- **The 3.2.0 GitHub release APK is replaced.** The one CI attached had
+  versionCode 1 (CI set it to the run number) and was signed with the
+  runner's throwaway debug key, so it could not update an installed 3.1.0.
+  The replacement is built from the same source, versionCode 3200, signed
+  with the key that signed 3.0.0 and 3.1.0, and checked on the phone (smoke
+  7/7, 9/9 targeted checks). sha256: APK `95eb0be7…8d66c4c`,
+  `libelftrace.so` `103870d7…6427521035`, `libelftrace_decomp.so`
+  `06769b52…3e902f769`.
+- CI keeps versionCode from `app/build.gradle.kts` and fails a build whose
+  versionCode is below 3100. It restores the stable signing key from the
+  secret `ELFT_DEBUG_KEYSTORE_B64`; without it a tag gets no APK.
+- Tag releases come from a new `release` job that runs after the emulator
+  smoke test passes. The emulator run now includes the cancel check.
+
 ## 3.2.0
 
 Output schemas for the MCP tool replies, the Hermes decompiler fallback and
