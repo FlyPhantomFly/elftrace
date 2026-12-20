@@ -30,6 +30,10 @@
   in use". It now joins the old accept thread before binding, and maps an
   over-limit HTTP body or header block to a 413 response instead of dropping
   the connection.
+- **CORS preflight works when a token is on.** `OPTIONS` is answered before
+  the bearer check (a browser sends the preflight without credentials, then
+  the real POST with the header); previously the 401 blocked browser-based
+  clients on the LAN. The token still guards every actual request.
 - **Output arguments never overwrite the input.** `save` and `hbc_save`
   refused this, but `apk_extract out`, `build_signatures out` and
   `emulate_function output_out` could replace the input binary with the

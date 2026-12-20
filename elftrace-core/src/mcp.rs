@@ -4511,6 +4511,13 @@ fn handle_connection(
         }
     };
 
+    // CORS preflight carries no credentials, so answer it before the bearer
+    // check: a browser sends OPTIONS without Authorization and only sends the
+    // real POST (which still needs the token) when the preflight succeeds.
+    if request.method.eq_ignore_ascii_case("OPTIONS") {
+        return write_response(&mut stream, 204, "");
+    }
+
     // Token auth before anything else: the in-app server may listen on Wi-Fi,
     // where every neighbour could otherwise read the user's binaries.
     if let Some(expected) = token {
@@ -4544,7 +4551,6 @@ fn handle_connection(
         // connection", so an idle stream is what keeps them talking to us.
         ("GET", "/mcp") | ("GET", "/") => serve_sse_stream(&mut stream, stop),
         ("DELETE", "/mcp") => write_response(&mut stream, 204, ""),
-        ("OPTIONS", _) => write_response(&mut stream, 204, ""),
         _ => write_response(&mut stream, 404, "not found"),
     }
 }
@@ -4601,12 +4607,13 @@ fn origin_is_local(origin: &str) -> bool {
         let Some((host, tail)) = rest.split_once(']') else {
             return false;
         };
-        if !tail.is_empty()
-            && !(tail.starts_with(':')
-                && tail[1..].bytes().all(|b| b.is_ascii_digit())
-                && tail.len() > 1)
-        {
-            return false;
+        if !tail.is_empty() {
+            let Some(port) = tail.strip_prefix(':') else {
+                return false;
+            };
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
         }
         host
     } else if let Some((host, port)) = authority.rsplit_once(':') {
@@ -4964,6 +4971,31 @@ mod tests {
         server.join().unwrap();
         assert!(response.starts_with("HTTP/1.1 413"), "{response}");
         assert!(response.contains("request body too large"), "{response}");
+    }
+
+    #[test]
+    fn cors_preflight_is_answered_without_a_token() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let host = Host::new();
+            let _ = handle_connection(stream, &host, Some("s3cret"), None);
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(
+                b"OPTIONS /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:3000\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: authorization\r\n\r\n",
+            )
+            .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        server.join().unwrap();
+        assert!(response.starts_with("HTTP/1.1 204"), "{response}");
+        assert!(
+            response.contains("Access-Control-Allow-Headers: content-type, authorization"),
+            "{response}"
+        );
     }
 
     #[test]
