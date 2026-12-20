@@ -369,3 +369,86 @@ fn save_writes_into_the_home_folder_and_never_outside_it() {
     mcp::set_current_file(None);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// A symlink inside the home folder that points outside it cannot carry a
+/// write out through folders that do not exist yet. The check used to look
+/// only at the direct parent, which did not exist, and `create_dir_all` then
+/// followed the link.
+#[test]
+fn a_symlink_cannot_carry_a_write_out_through_new_folders() {
+    let _guard = lock_home();
+    let home = fresh_home("symlink");
+    let outside = fresh_home("symlink-outside");
+    std::os::unix::fs::symlink(&outside, format!("{home}/link")).expect("symlink");
+    mcp::set_home_dir(Some(home.clone()));
+
+    let fixture = format!(
+        "{}/tests/fixtures/emu_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ctx = elftrace::elf_parser::ElfContext::open(&fixture).expect("fixture parses");
+    let symbol = |name: &str| {
+        ctx.syms_map
+            .values()
+            .find(|sym| sym.sym == name)
+            .map(|sym| sym.value)
+            .unwrap_or_else(|| panic!("fixture exports {name}"))
+    };
+    // The open file is reachable wherever it lives, so the read side passes
+    // and only the write is judged.
+    mcp::set_current_file(Some(fixture.clone()));
+    let host = Host::new();
+    let (text, is_error) = call_tool(
+        &host,
+        "emulate_function",
+        json!({
+            "address": format!("0x{:x}", symbol("emu_fill_scratch")),
+            "output_from": {"address": format!("0x{:x}", symbol("emu_scratch")), "len": 6},
+            "output_out": "link/new/deeper/out.bin",
+        }),
+    );
+    mcp::set_current_file(None);
+    mcp::set_home_dir(None);
+    assert!(
+        is_error,
+        "the write through the symlink was accepted: {text}"
+    );
+    assert!(text.contains("outside the MCP home folder"), "{text}");
+    assert!(
+        !std::path::Path::new(&format!("{outside}/new")).exists(),
+        "a folder was created outside the home folder"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+/// `~` expands like the home-folder setting does (`$HOME` on a desktop build)
+/// instead of naming a literal `~` folder inside the home folder.
+#[test]
+fn a_tilde_path_expands_before_it_is_confined() {
+    let _guard = lock_home();
+    let home = fresh_home("tilde");
+    mcp::set_home_dir(Some(home.clone()));
+    let saved_home = std::env::var_os("HOME");
+    std::env::set_var("HOME", &home);
+    let host = Host::new();
+
+    let (inside, _) = call_tool(&host, "elf_info", json!({"path": "~/lib.so"}));
+    // Outside the home folder: denied, and not turned into `<home>/~/...`.
+    std::env::set_var("HOME", "/data/local");
+    let (outside, outside_error) = call_tool(&host, "elf_info", json!({"path": "~/lib.so"}));
+
+    match saved_home {
+        Some(value) => std::env::set_var("HOME", value),
+        None => std::env::remove_var("HOME"),
+    }
+    mcp::set_home_dir(None);
+    let _ = std::fs::remove_dir_all(&home);
+
+    assert!(
+        inside.contains(&format!("{home}/lib.so")) && !inside.contains("/~/"),
+        "'~/lib.so' must expand to the home folder: {inside}"
+    );
+    assert!(outside_error, "{outside}");
+    assert!(outside.contains("outside the MCP home folder"), "{outside}");
+}

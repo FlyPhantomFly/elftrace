@@ -22,6 +22,16 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
+      # Cargo.toml, app/build.gradle.kts and CHANGELOG.md must name the same
+      # version (and, on a tag, the tag too) before anything is built.
+      - name: Check the version agrees everywhere
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            python3 tools/check_version.py --tag "$GITHUB_REF_NAME"
+          else
+            python3 tools/check_version.py
+          fi
+
       - name: Set up Java 21
         uses: actions/setup-java@v5
         with:
@@ -103,6 +113,9 @@ jobs:
           CMAKE_TOOLCHAIN_FILE_aarch64_linux_android: ${{ github.workspace }}/elftrace-core/android/android.toolchain.cmake
         run: |
           set -euo pipefail
+          # Recorded in the engine (server_status "build", elftrace-mcp --version).
+          ELFTRACE_CARGO_NDK_VERSION=$(cargo ndk --version | head -1)
+          export ELFTRACE_CARGO_NDK_VERSION
           cd elftrace-core
           cargo ndk -t arm64-v8a -p 24 -o ../app/src/main/jniLibs build --release
           # The decompiler helper is an executable; ship it under a lib*.so
@@ -371,8 +384,18 @@ jobs:
         id: meta
         run: |
           set -euo pipefail
+          python3 tools/check_version.py --tag "$GITHUB_REF_NAME"
           VERSION="${GITHUB_REF_NAME#v}"
           mv apk/app-release.apk "apk/ELFTrace_${VERSION}.apk"
+          # Checksums of the APK and the native code it carries, attached as a
+          # file and repeated in the release body.
+          mkdir -p native
+          unzip -q -j -o "apk/ELFTrace_${VERSION}.apk" 'lib/arm64-v8a/*.so' -d native
+          (
+            cd apk && sha256sum "ELFTrace_${VERSION}.apk"
+            cd ../native && for lib in *.so; do sha256sum "$lib" | sed "s|  |  lib/arm64-v8a/|"; done
+          ) > "apk/SHA256SUMS"
+          cat apk/SHA256SUMS
           awk -v header="## ${VERSION}" '
             $0 == header { inside = 1; next }
             inside && /^## / { inside = 0 }
@@ -388,6 +411,12 @@ jobs:
             cat release-notes.md
             echo
             echo "The attached APK (\`ELFTrace_${VERSION}.apk\`) was built and signed from tag \`${GITHUB_REF_NAME}\` by the release workflow after the emulator smoke test passed."
+            echo
+            echo "SHA-256 (also attached as \`SHA256SUMS\`):"
+            echo
+            echo '```'
+            cat apk/SHA256SUMS
+            echo '```'
           } > release-body.md
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           ls -la apk release-body.md
@@ -396,7 +425,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: ELFTrace ${{ steps.meta.outputs.version }}
-          files: apk/ELFTrace_${{ steps.meta.outputs.version }}.apk
+          files: |
+            apk/ELFTrace_${{ steps.meta.outputs.version }}.apk
+            apk/SHA256SUMS
           body_path: release-body.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

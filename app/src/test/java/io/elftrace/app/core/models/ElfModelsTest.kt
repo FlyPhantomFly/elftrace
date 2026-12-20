@@ -221,6 +221,30 @@ class ElfModelsTest {
     }
 }
 
+/** The dialog's activity panel reads the engine's status JSON. */
+class McpActivityTest {
+    @Test
+    fun parsesRunningCallsAndOpenFiles() {
+        val json = """{"activity":{"open_files":[{"busy_seconds":3,"busy_with":"decompile",
+            "kind":"elf","path":"/storage/emulated/0/ELFTrace/libfoo.so"}],
+            "running":[{"done":41,"id":"7","seconds":4,"tool":"hbc_string_xrefs","total":100},
+            {"done":0,"id":"8","seconds":12,"tool":"decompile","total":0}]},
+            "auth":true,"running":true,"url":"http://127.0.0.1:8765/mcp"}"""
+        val activity = McpActivity.fromStatus(json)
+        assertEquals(2, activity.running.size)
+        assertEquals("hbc_string_xrefs · 4s · 41%", activity.running[0].label())
+        assertEquals("decompile · 12s", activity.running[1].label())
+        assertEquals("libfoo.so", activity.open_files[0].name)
+        assertEquals("decompile", activity.open_files[0].busy_with)
+    }
+
+    @Test
+    fun anOffOrBrokenStatusIsEmpty() {
+        assertTrue(McpActivity.fromStatus("""{"running":false}""").running.isEmpty())
+        assertTrue(McpActivity.fromStatus("not json").open_files.isEmpty())
+    }
+}
+
 /** The address handed to clients must be the Wi-Fi one, never a carrier address. */
 class McpServerAddressTest {
     @Test
@@ -231,6 +255,13 @@ class McpServerAddressTest {
         assertTrue(isCellularInterface("rmnet_data0"))
         assertTrue(isCellularInterface("ccmni1"))
         assertFalse(isCellularInterface("wlan1"))
+    }
+
+    @Test
+    fun homeFolderExpandsTildeAfterTrimming() {
+        assertEquals("/storage/emulated/0/ELF", McpServer.normalizeHomeFolder(" ~/ELF/ "))
+        assertEquals("/storage/emulated/0", McpServer.normalizeHomeFolder("~ "))
+        assertEquals("/sdcard/x", McpServer.normalizeHomeFolder("/sdcard/x/"))
     }
 }
 

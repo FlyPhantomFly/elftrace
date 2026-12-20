@@ -17,7 +17,7 @@
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,7 +50,22 @@ const MAX_RESULT_CHARS: usize = 16 * 1024 * 1024;
 /// every call would dominate the run time.
 const MAX_CACHED_FILES: usize = 8;
 
+/// Sessions with unsaved edits (or a request running on them) may push the
+/// cache past [`MAX_CACHED_FILES`], but not past this.
+const MAX_CACHED_FILES_HARD: usize = 16;
+
 const MAX_HTTP_BODY: usize = 16 * 1024 * 1024;
+
+/// Request line plus headers. Larger blocks get 431.
+const MAX_HTTP_HEADER: usize = 64 * 1024;
+
+/// Connections served at once (each holds a thread). Past this a new one gets
+/// 503 straight away instead of another thread.
+const MAX_HTTP_CONNECTIONS: usize = 64;
+
+/// Idle `GET /mcp` event streams held open at once. They carry only
+/// keep-alives, so a client that opens one per reconnect cannot pin threads.
+const MAX_SSE_STREAMS: usize = 8;
 
 /// How long a request waits for a file another request is using before it
 /// gives up with a "busy" error instead of hanging the client.
@@ -133,7 +148,9 @@ impl<T> Cache<T> {
 
     /// Insert a freshly parsed value, unless another request parsed the same
     /// file meanwhile: then theirs wins, so patches made through it are kept.
-    fn insert(&self, key: String, value: T) -> Slot<T> {
+    /// `dirty` says whether a cached value holds unsaved edits; see
+    /// [`evict_one`].
+    fn insert(&self, key: String, value: T, dirty: fn(&T) -> bool) -> Slot<T> {
         let mut slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(pos) = slots.iter().position(|slot| slot.key == key) {
             let slot = slots.remove(pos);
@@ -147,8 +164,39 @@ impl<T> Cache<T> {
         };
         slots.insert(0, slot.clone());
         // An evicted file stays alive while a running request still holds it.
-        slots.truncate(MAX_CACHED_FILES);
+        while slots.len() > MAX_CACHED_FILES {
+            if !evict_one(&mut slots, dirty) {
+                break;
+            }
+        }
         slot
+    }
+}
+
+/// Drop the least recently used entry that is idle and has no unsaved edits.
+/// Plain truncation used to throw away the oldest session even when it held
+/// patches or renames a client had not saved yet, silently, as soon as a ninth
+/// file was opened. Edited or busy sessions are kept beyond the soft cap, up
+/// to [`MAX_CACHED_FILES_HARD`]; past that the oldest entry goes regardless.
+/// Returns false when nothing may be evicted (the list stays over the soft cap).
+fn evict_one<T>(slots: &mut Vec<Slot<T>>, dirty: fn(&T) -> bool) -> bool {
+    // Index 0 is the entry just inserted or found: never the victim.
+    let clean = (1..slots.len()).rev().find(|&index| {
+        slots[index]
+            .value
+            .try_lock()
+            .is_some_and(|value| !dirty(&value))
+    });
+    match clean {
+        Some(index) => {
+            slots.remove(index);
+            true
+        }
+        None if slots.len() > MAX_CACHED_FILES_HARD => {
+            slots.pop();
+            true
+        }
+        None => false,
     }
 }
 
@@ -254,7 +302,7 @@ impl Host {
             ));
         }
         let ctx = ElfContext::open(&key)?;
-        let slot = self.files.insert(key, ctx);
+        let slot = self.files.insert(key, ctx, ElfContext::has_unsaved_edits);
         lock_slot(slot, path)
     }
 
@@ -291,7 +339,9 @@ impl Host {
                 .unwrap_or_else(|| key.clone())
         });
         let bundle = HermesBundle::open(bytes, &name)?;
-        let slot = self.bundles.insert(key, bundle);
+        let slot = self
+            .bundles
+            .insert(key, bundle, HermesBundle::has_unsaved_edits);
         lock_slot(slot, path)
     }
 
@@ -562,6 +612,26 @@ fn truncate_result(text: &str) -> String {
         cut,
         text.len()
     )
+}
+
+/// How this engine was built (recorded by `build.rs`). An empty value, such
+/// as the NDK of a desktop build, is null.
+pub fn build_info() -> Value {
+    fn value(text: &'static str) -> Value {
+        if text.is_empty() {
+            Value::Null
+        } else {
+            Value::String(text.to_string())
+        }
+    }
+    json!({
+        "rustc": value(env!("ELFTRACE_BUILD_RUSTC")),
+        "target": value(env!("ELFTRACE_BUILD_TARGET")),
+        "profile": value(env!("ELFTRACE_BUILD_PROFILE")),
+        "ndk": value(env!("ELFTRACE_BUILD_NDK")),
+        "cargo_ndk": value(env!("ELFTRACE_BUILD_CARGO_NDK")),
+        "hermes_decomp": value(env!("ELFTRACE_BUILD_HERMES_DECOMP")),
+    })
 }
 
 fn is_known_tool(name: &str) -> bool {
@@ -907,6 +977,7 @@ fn tool_definitions() -> Value {
                 "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self (default false; ignored when args or stack_string are given)"),
                 "synthetic_this": bool_prop("Pass a zeroed 4 KiB block as this/self when no arguments are given, so a method runs past its first field load; the report marks the object as synthetic and says field reads return 0 (default false)"),
                 "input_bytes": string_prop("Data placed in guest memory and passed as the first argument, as hex ('41 42' or '4142') or 'text:hello'. Use it for in-place routines like decrypt(buf)"),
+                "input_bytes_text": string_prop("Plain-text alternative to input_bytes: these UTF-8 bytes become the buffer (takes precedence over input_bytes)"),
                 "string_args": {
                     "type": "array",
                     "description": "Java strings for the call's parameters: [{\"index\": 1, \"value\": \"text\"}]. The slot holds an opaque jstring handle, so a native that reads a String parameter with GetStringUTFChars gets this text instead of a null. The index numbers slots the same way args does (a native's second parameter, after JNIEnv*, is index 1).",
@@ -1282,6 +1353,8 @@ fn resolve_path(raw: &str, key: &str) -> Result<String, String> {
     if current_file().as_deref() == Some(raw) {
         return Ok(raw.to_string());
     }
+    let expanded = expand_tilde(raw);
+    let raw = expanded.as_str();
     let Some(home) = home_dir() else {
         // No home folder registered (desktop binary, tests): nothing to
         // confine to, so only the shared-storage paths Android cannot open are
@@ -1317,6 +1390,33 @@ fn resolve_path(raw: &str, key: &str) -> Result<String, String> {
     Ok(joined)
 }
 
+/// Expand a leading `~` the way the home-folder setting does
+/// (`McpServer.normalizeHomeFolder`): on the phone `~` is the shared-storage
+/// root, on a desktop build it is `$HOME`. Without this, `~/x` became a
+/// literal `~` folder inside the home folder (or the working directory). The
+/// expanded path is then confined like any other absolute path.
+fn expand_tilde(raw: &str) -> String {
+    let rest = if raw == "~" {
+        ""
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        rest
+    } else {
+        return raw.to_string();
+    };
+    let base = if cfg!(target_os = "android") {
+        Some("/storage/emulated/0".to_string())
+    } else {
+        std::env::var("HOME")
+            .ok()
+            .filter(|home| home.starts_with('/'))
+    };
+    match base {
+        Some(base) if rest.is_empty() => base,
+        Some(base) => format!("{}/{rest}", base.trim_end_matches('/')),
+        None => raw.to_string(),
+    }
+}
+
 /// Follow symlinks so a link inside the home folder cannot point the tools at
 /// something outside it. An existing target is resolved whole; a target that
 /// does not exist yet (a save) is judged by its parent, so a symlinked
@@ -1328,15 +1428,24 @@ fn physically_within(path: &str, home: &str) -> bool {
     if let Ok(path) = std::fs::canonicalize(path) {
         return path.starts_with(&home);
     }
-    match std::path::Path::new(path).parent() {
-        Some(parent) => match std::fs::canonicalize(parent) {
-            Ok(parent) => parent.starts_with(&home),
-            // The parent does not exist yet either: it will be created inside
-            // the home folder, which the lexical check already confirmed.
-            Err(_) => true,
-        },
-        None => false,
+    // The target does not exist yet (a save, or a file in a folder still to be
+    // created). Judge it by its nearest existing ancestor, resolved through
+    // symlinks: checking only the direct parent let `home/link/new/out` pass
+    // when `link` pointed outside, because `home/link/new` did not exist yet
+    // and `create_dir_all` then followed the link.
+    let mut ancestor = std::path::Path::new(path).parent();
+    while let Some(dir) = ancestor {
+        if let Ok(resolved) = std::fs::canonicalize(dir) {
+            return resolved.starts_with(&home);
+        }
+        if std::fs::symlink_metadata(dir).is_ok() {
+            // It exists but does not resolve: a dangling symlink, whose
+            // target `create_dir_all` would create wherever it points.
+            return false;
+        }
+        ancestor = dir.parent();
     }
+    false
 }
 
 /// The message a permission failure earns: the one grant that fixes it.
@@ -1408,13 +1517,16 @@ fn optional_u64(args: &Value, key: &str, default: u64) -> Result<u64, String> {
 /// Bytes for an emulation buffer: a hex string ("41 42" or "4142"), or a
 /// plain text string given as `{"text": "..."}`-free form via `key`+"_text".
 fn optional_bytes(args: &Value, key: &str) -> Result<Option<Vec<u8>>, String> {
-    let Some(raw) = args.get(key).and_then(Value::as_str) else {
-        return Ok(None);
-    };
+    // `<key>_text` stands on its own: it used to be read only when `key` was
+    // present as well, so a call with just `input_bytes_text` ran with no
+    // buffer at all.
     let text_key = format!("{key}_text");
     if let Some(text) = args.get(&text_key).and_then(Value::as_str) {
         return Ok(Some(text.as_bytes().to_vec()));
     }
+    let Some(raw) = args.get(key).and_then(Value::as_str) else {
+        return Ok(None);
+    };
     if let Some(text) = raw.strip_prefix("text:") {
         return Ok(Some(text.as_bytes().to_vec()));
     }
@@ -1498,6 +1610,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "list_signatures" => tool_list_signatures(args),
         "server_status" => Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "build": build_info(),
             "running": crate::request::running()
                 .into_iter()
                 .map(|(id, tool, secs, done, total)| json!({
@@ -2011,10 +2124,12 @@ fn tool_patch(host: &Host, args: &Value) -> Result<String, String> {
                 "void" => QuickPatchType::ReturnVoid,
                 other => return Err(format!("unknown patch kind: {other}")),
             };
-            let is_thumb = ctx
-                .get_info()
-                .map(|info| info.e_machine == 40)
-                .unwrap_or(false);
+            // Same rule as the JNI bridge: Thumb when the address carries the
+            // Thumb bit or lies in a Thumb function. Every ARM32 image used to
+            // count as Thumb, so ARM-mode functions got 2-byte Thumb encodings.
+            let is_thumb = ctx.get_info().map(|info| info.e_machine).unwrap_or(183) == 40
+                && ((address & 1) != 0
+                    || crate::decompiler::find_function_range(ctx, address & !1).thumb);
             crate::patcher::apply_quick_patch(ctx, address, patch_type, is_thumb)
         }
         (None, Some(bytes)) => {
@@ -2353,7 +2468,7 @@ fn tool_hbc_string_xrefs(host: &Host, args: &Value) -> Result<String, String> {
         .first()
         .map(|string| string.value.clone())
         .ok_or_else(|| format!("no string {id} in this bundle"))?;
-    let xrefs = bundle.string_xrefs(id);
+    let xrefs = bundle.string_xrefs(id)?;
     Ok(json!({
         "id": id,
         "value": value,
@@ -3228,6 +3343,7 @@ fn tool_discover_functions(host: &Host, args: &Value) -> Result<String, String> 
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
     let report = crate::discovery::discover(ctx, max_scanned);
+    crate::request::check()?;
     let functions: Vec<Value> = report
         .functions
         .iter()
@@ -3931,6 +4047,7 @@ fn tool_identify_functions(host: &Host, args: &Value) -> Result<String, String> 
     let mut ctx_guard = host.context_mut(&path)?;
     let ctx = &mut *ctx_guard;
     let report = crate::signatures::identify(ctx, &file, apply);
+    crate::request::check()?;
     let matches: Vec<Value> = report
         .matches
         .iter()
@@ -4046,9 +4163,13 @@ pub fn serve_stdio() -> std::io::Result<()> {
 /// Serve MCP over Streamable HTTP at `http://<addr>/mcp`.
 ///
 /// Stateless: no `Mcp-Session-Id` is issued or required, and each POST is
-/// handled on its own. Without a token this must stay bound to loopback; the
-/// in-app server passes one unless the user turns auth off, and then may listen
-/// on the LAN.
+/// handled on its own. Bodies come with `Content-Length` or
+/// `Transfer-Encoding: chunked` (16 MiB either way); compressed bodies get
+/// 415, other transfer codings 501. At most [`MAX_HTTP_CONNECTIONS`]
+/// connections and [`MAX_SSE_STREAMS`] idle event streams are served at once;
+/// past that a client gets 503 with `Retry-After`. Without a token this must
+/// stay bound to loopback; the in-app server passes one unless the user turns
+/// auth off, and then may listen on the LAN.
 pub fn serve_http(addr: &str) -> std::io::Result<()> {
     let listener = TcpListener::bind(addr)?;
     let bound = listener.local_addr()?;
@@ -4059,21 +4180,78 @@ pub fn serve_http(addr: &str) -> std::io::Result<()> {
 /// Accept loop split out from [`serve_http`] so tests can bind port 0 and keep
 /// the listener that was actually bound.
 pub fn serve_http_listener(listener: TcpListener) -> std::io::Result<()> {
-    serve_listener(listener, None, None)
+    serve_listener(listener, Arc::new(Host::new()), None, None)
 }
+
+/// The in-app server's sessions. They outlive the listener, so changing the
+/// port, the token switch or the home folder (which restarts the listener)
+/// keeps unsaved MCP patches and renames instead of starting from an empty
+/// cache.
+fn app_host() -> Arc<Host> {
+    static APP_HOST: std::sync::OnceLock<Arc<Host>> = std::sync::OnceLock::new();
+    Arc::clone(APP_HOST.get_or_init(|| Arc::new(Host::new())))
+}
+
+/// What the in-app server is doing right now, for the app's MCP dialog: the
+/// running tool calls (with progress) and the files its sessions hold. Same
+/// data as the `server_status` tool, without a round trip over HTTP.
+pub fn app_activity() -> Value {
+    json!({
+        "running": crate::request::running()
+            .into_iter()
+            .map(|(id, tool, seconds, done, total)| json!({
+                "id": id, "tool": tool, "seconds": seconds, "done": done, "total": total,
+            }))
+            .collect::<Vec<_>>(),
+        "open_files": app_host().open_files(),
+    })
+}
+
+/// Counts a running connection (or event stream) until dropped.
+struct Admission(&'static AtomicUsize);
+
+impl Admission {
+    /// Take one of `limit` places, or `None` when all are taken.
+    fn try_take(counter: &'static AtomicUsize, limit: usize) -> Option<Self> {
+        let mut running = counter.load(Ordering::Acquire);
+        loop {
+            if running >= limit {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                running,
+                running + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Admission(counter)),
+                Err(now) => running = now,
+            }
+        }
+    }
+}
+
+impl Drop for Admission {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+static OPEN_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+static OPEN_SSE_STREAMS: AtomicUsize = AtomicUsize::new(0);
 
 /// Shared accept loop. `token` turns on bearer auth; `stop` switches the
 /// listener to non-blocking and makes the loop exit once the flag is set, which
 /// is how the in-app toggle shuts the server down.
 fn serve_listener(
     listener: TcpListener,
+    host: Arc<Host>,
     token: Option<Arc<String>>,
     stop: Option<Arc<AtomicBool>>,
 ) -> std::io::Result<()> {
     if stop.is_some() {
         listener.set_nonblocking(true)?;
     }
-    let host = Arc::new(Host::new());
     loop {
         if let Some(stop) = &stop {
             if stop.load(Ordering::Relaxed) {
@@ -4089,12 +4267,25 @@ fn serve_listener(
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
-            Err(_) => continue,
+            // Out of file descriptors (EMFILE) and similar: back off. A bare
+            // `continue` spun at full speed on a blocking listener, since the
+            // pending connection that caused the error stays queued.
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+        };
+        let Some(admission) = Admission::try_take(&OPEN_CONNECTIONS, MAX_HTTP_CONNECTIONS) else {
+            let mut stream = stream;
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            let _ = write_response(&mut stream, 503, "too many open connections; retry shortly");
+            continue;
         };
         let host = Arc::clone(&host);
         let token = token.clone();
         let stop = stop.clone();
         std::thread::spawn(move || {
+            let _admission = admission;
             if let Err(e) = handle_connection(
                 stream,
                 &host,
@@ -4280,7 +4471,8 @@ fn write_output(
         }
         std::path::PathBuf::from(path)
     } else {
-        if input.is_some_and(|input| same_file(input, name)) {
+        let name = expand_tilde(name);
+        if input.is_some_and(|input| same_file(input, &name)) {
             return Err(
                 "refusing to overwrite the input file; choose another output path".to_string(),
             );
@@ -4421,7 +4613,7 @@ pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
     let thread = std::thread::Builder::new()
         .name("mcp-http".into())
         .spawn(move || {
-            if let Err(e) = serve_listener(listener, token, Some(thread_stop)) {
+            if let Err(e) = serve_listener(listener, app_host(), token, Some(thread_stop)) {
                 eprintln!("elftrace-mcp: server stopped: {e}");
             }
         })
@@ -4503,12 +4695,10 @@ fn handle_connection(
     let request = match read_http_request(&mut stream) {
         Ok(Some(request)) => request,
         Ok(None) => return Ok(()),
-        Err(error) => {
-            if let Some(status) = read_failure_status(&error) {
-                return write_response(&mut stream, status, &error.to_string());
-            }
-            return Err(error);
+        Err(ReadError::Reject(status, message)) => {
+            return write_response(&mut stream, status, &message)
         }
+        Err(ReadError::Io(error)) => return Err(error),
     };
 
     // CORS preflight carries no credentials, so answer it before the bearer
@@ -4537,6 +4727,12 @@ fn handle_connection(
 
     match (request.method.as_str(), request.path.as_str()) {
         ("POST", "/mcp") | ("POST", "/") => {
+            // An empty body is never a JSON-RPC message. It used to be
+            // answered 202 like a notification, so a client whose body was
+            // lost (or sent in a form the server did not read) waited forever.
+            if request.body.trim().is_empty() {
+                return write_response(&mut stream, 400, "empty request body");
+            }
             if let Some((token, tool)) = progress_request(&request) {
                 return serve_with_progress(&mut stream, host, &request.body, token, &tool);
             }
@@ -4549,17 +4745,15 @@ fn handle_connection(
         // The spec's other GET branch: hold the connection open as a server-sent
         // event stream. Clients probe GET before POST and treat 405 as "no
         // connection", so an idle stream is what keeps them talking to us.
-        ("GET", "/mcp") | ("GET", "/") => serve_sse_stream(&mut stream, stop),
+        ("GET", "/mcp") | ("GET", "/") => {
+            match Admission::try_take(&OPEN_SSE_STREAMS, MAX_SSE_STREAMS) {
+                Some(_stream_place) => serve_sse_stream(&mut stream, stop),
+                None => write_response(&mut stream, 503, "too many open event streams"),
+            }
+        }
         ("DELETE", "/mcp") => write_response(&mut stream, 204, ""),
         _ => write_response(&mut stream, 404, "not found"),
     }
-}
-
-/// Map a request-reading failure to a status the client can see. A body or
-/// header block over the cap used to just drop the connection (`?` returned
-/// the error), so clients saw a reset instead of the 413 the server documents.
-fn read_failure_status(error: &std::io::Error) -> Option<u16> {
-    (error.kind() == std::io::ErrorKind::InvalidData).then_some(413)
 }
 
 /// Accepts `Authorization: Bearer <token>`, the bare token in `Authorization`
@@ -4636,7 +4830,125 @@ fn origin_is_local(origin: &str) -> bool {
     false
 }
 
-fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequest>> {
+/// Why a request could not be read: a status to send back, or a socket error
+/// (the peer is gone, so there is nobody to answer).
+enum ReadError {
+    Reject(u16, String),
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for ReadError {
+    fn from(error: std::io::Error) -> Self {
+        ReadError::Io(error)
+    }
+}
+
+fn reject(status: u16, message: impl Into<String>) -> ReadError {
+    ReadError::Reject(status, message.into())
+}
+
+/// The bytes after the header block, then the socket.
+struct BodyReader<'a> {
+    pending: Vec<u8>,
+    position: usize,
+    stream: &'a mut TcpStream,
+}
+
+impl BodyReader<'_> {
+    /// One more byte, or `None` at end of stream.
+    fn byte(&mut self) -> std::io::Result<Option<u8>> {
+        if self.position == self.pending.len() {
+            let mut chunk = [0u8; 8192];
+            let read = self.stream.read(&mut chunk)?;
+            if read == 0 {
+                return Ok(None);
+            }
+            self.pending.clear();
+            self.pending.extend_from_slice(&chunk[..read]);
+            self.position = 0;
+        }
+        let byte = self.pending[self.position];
+        self.position += 1;
+        Ok(Some(byte))
+    }
+
+    /// Exactly `count` bytes appended to `out`; false if the stream ended first.
+    fn take(&mut self, count: usize, out: &mut Vec<u8>) -> std::io::Result<bool> {
+        let mut left = count;
+        while left > 0 {
+            if self.position < self.pending.len() {
+                let available = (self.pending.len() - self.position).min(left);
+                out.extend_from_slice(&self.pending[self.position..self.position + available]);
+                self.position += available;
+                left -= available;
+                continue;
+            }
+            match self.byte()? {
+                Some(byte) => {
+                    out.push(byte);
+                    left -= 1;
+                }
+                None => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
+    /// One CRLF-terminated line (without the CRLF), at most `limit` bytes.
+    fn line(&mut self, limit: usize) -> Result<String, ReadError> {
+        let mut line = Vec::new();
+        loop {
+            match self.byte()? {
+                None => return Err(reject(400, "request body ended inside a chunk header")),
+                Some(b'\n') => {
+                    if line.last() == Some(&b'\r') {
+                        line.pop();
+                    }
+                    return Ok(String::from_utf8_lossy(&line).into_owned());
+                }
+                Some(byte) => {
+                    line.push(byte);
+                    if line.len() > limit {
+                        return Err(reject(400, "chunk header line too long"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Decode a `Transfer-Encoding: chunked` body, capped at [`MAX_HTTP_BODY`].
+fn read_chunked(reader: &mut BodyReader) -> Result<Vec<u8>, ReadError> {
+    let mut body = Vec::new();
+    loop {
+        let line = reader.line(1024)?;
+        // Chunk extensions (`;name=value`) are allowed and ignored.
+        let size_text = line.split(';').next().unwrap_or_default().trim();
+        let size = usize::from_str_radix(size_text, 16)
+            .map_err(|_| reject(400, format!("bad chunk size '{size_text}'")))?;
+        if size == 0 {
+            // Trailer fields until the empty line, a bounded number of them so
+            // an endless trailer cannot hold the connection thread.
+            for _ in 0..64 {
+                if reader.line(8192)?.is_empty() {
+                    return Ok(body);
+                }
+            }
+            return Err(reject(431, "too many trailer fields"));
+        }
+        if body.len().saturating_add(size) > MAX_HTTP_BODY {
+            return Err(reject(413, "request body too large"));
+        }
+        if !reader.take(size, &mut body)? {
+            return Err(reject(400, "request body ended inside a chunk"));
+        }
+        if !reader.line(2)?.is_empty() {
+            return Err(reject(400, "chunk data is not followed by CRLF"));
+        }
+    }
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, ReadError> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
     let header_end = loop {
@@ -4648,11 +4960,10 @@ fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpReque
             return Ok(None);
         }
         buffer.extend_from_slice(&chunk[..read]);
-        if buffer.len() > MAX_HTTP_BODY {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "request headers too large",
-            ));
+        // Body bytes may arrive in the same read as the headers, so only a
+        // buffer still without the blank line counts against the limit.
+        if buffer.len() > MAX_HTTP_HEADER + chunk.len() && find_header_end(&buffer).is_none() {
+            return Err(reject(431, "request headers too large"));
         }
     };
 
@@ -4671,28 +4982,87 @@ fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpReque
             Some((key.trim().to_string(), value.trim().to_string()))
         })
         .collect();
+    let values = |name: &str| -> Vec<&str> {
+        headers
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+            .collect()
+    };
 
-    let content_length = headers
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, value)| value.parse::<usize>().ok())
-        .unwrap_or(0);
-    if content_length > MAX_HTTP_BODY {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "request body too large",
+    // Compressed bodies are not decoded; say so instead of parsing garbage.
+    if let Some(encoding) = values("content-encoding")
+        .into_iter()
+        .find(|value| !value.eq_ignore_ascii_case("identity"))
+    {
+        return Err(reject(
+            415,
+            format!("Content-Encoding '{encoding}' is not supported; send the body uncompressed"),
         ));
     }
 
-    let mut body = buffer[header_end + 4..].to_vec();
-    while body.len() < content_length {
-        let read = stream.read(&mut chunk)?;
-        if read == 0 {
-            break;
+    let mut reader = BodyReader {
+        pending: buffer[header_end + 4..].to_vec(),
+        position: 0,
+        stream,
+    };
+    let transfer: Vec<&str> = values("transfer-encoding");
+    let body = if !transfer.is_empty() {
+        let codings: Vec<String> = transfer
+            .iter()
+            .flat_map(|value| value.split(','))
+            .map(|coding| coding.trim().to_ascii_lowercase())
+            .filter(|coding| !coding.is_empty())
+            .collect();
+        if codings.as_slice() != ["chunked"] {
+            return Err(reject(
+                501,
+                format!(
+                    "Transfer-Encoding '{}' is not supported; use chunked or Content-Length",
+                    codings.join(", ")
+                ),
+            ));
         }
-        body.extend_from_slice(&chunk[..read]);
-    }
-    body.truncate(content_length);
+        // RFC 9112: with chunked, a Content-Length must be ignored; a client
+        // that sends both is suspect, so refuse it rather than guess.
+        if !values("content-length").is_empty() {
+            return Err(reject(
+                400,
+                "both Transfer-Encoding and Content-Length given",
+            ));
+        }
+        read_chunked(&mut reader)?
+    } else {
+        let lengths = values("content-length");
+        let content_length = match lengths.first() {
+            None => 0,
+            Some(first) => {
+                let parsed = first
+                    .parse::<usize>()
+                    .map_err(|_| reject(400, format!("bad Content-Length '{first}'")))?;
+                if lengths.iter().any(|other| other.trim() != first.trim()) {
+                    return Err(reject(400, "conflicting Content-Length headers"));
+                }
+                parsed
+            }
+        };
+        if content_length > MAX_HTTP_BODY {
+            return Err(reject(413, "request body too large"));
+        }
+        let mut body = Vec::with_capacity(content_length.min(1 << 20));
+        if !reader.take(content_length, &mut body)? {
+            // The peer closed early. Handling a cut JSON body would answer a
+            // different request than the one sent.
+            return Err(reject(
+                400,
+                format!(
+                    "request body ended after {} of {content_length} bytes",
+                    body.len()
+                ),
+            ));
+        }
+        body
+    };
 
     Ok(Some(HttpRequest {
         method,
@@ -4841,31 +5211,51 @@ fn serve_with_progress(
 }
 
 fn write_response(stream: &mut TcpStream, status: u16, body: &str) -> std::io::Result<()> {
-    let reason = match status {
-        200 => "OK",
-        202 => "Accepted",
-        204 => "No Content",
-        400 => "Bad Request",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        413 => "Payload Too Large",
-        _ => "OK",
-    };
     let header = format!(
         "HTTP/1.1 {status} {reason}\r\n\
-         Content-Type: application/json\r\n\
+         Content-Type: {content_type}\r\n\
+         {retry}\
          Content-Length: {}\r\n\
          Access-Control-Allow-Origin: *\r\n\
          Access-Control-Allow-Methods: POST, GET, DELETE, OPTIONS\r\n\
          Access-Control-Allow-Headers: content-type, authorization, x-mcp-token, mcp-session-id, mcp-protocol-version\r\n\
          Access-Control-Expose-Headers: mcp-session-id\r\n\
          Connection: close\r\n\r\n",
-        body.len()
+        body.len(),
+        reason = status_reason(status),
+        // A JSON-RPC answer is JSON; an error status carries a plain message.
+        content_type = if status == 200 {
+            "application/json"
+        } else {
+            "text/plain; charset=utf-8"
+        },
+        retry = if status == 503 { "Retry-After: 1\r\n" } else { "" },
     );
     stream.write_all(header.as_bytes())?;
     stream.write_all(body.as_bytes())?;
     stream.flush()
+}
+
+/// The reason phrase for every status this server sends. Statuses missing
+/// from the old table (401 among them) went out as "401 OK".
+fn status_reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        202 => "Accepted",
+        204 => "No Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Content Too Large",
+        415 => "Unsupported Media Type",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        503 => "Service Unavailable",
+        _ => "Unknown",
+    }
 }
 
 #[cfg(test)]

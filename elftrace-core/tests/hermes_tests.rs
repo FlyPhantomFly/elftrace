@@ -286,7 +286,7 @@ fn string_xrefs_point_at_the_functions_that_load_a_string() {
     let mut total = 0usize;
     let mut first: Option<(u32, elftrace::hermes::StringXref)> = None;
     for entry in bundle.strings(0, 5000, "").items {
-        let xrefs = bundle.string_xrefs(entry.id);
+        let xrefs = bundle.string_xrefs(entry.id).expect("scan");
         total += xrefs.len();
         if !xrefs.is_empty() {
             referenced += 1;
@@ -335,8 +335,11 @@ fn string_xrefs_point_at_the_functions_that_load_a_string() {
 
     // The scan is cached, so a second question answers identically, and an id
     // outside the table has no references instead of panicking.
-    assert_eq!(bundle.string_xrefs(id), bundle.string_xrefs(id));
-    assert!(bundle.string_xrefs(u32::MAX).is_empty());
+    assert_eq!(
+        bundle.string_xrefs(id).unwrap(),
+        bundle.string_xrefs(id).unwrap()
+    );
+    assert!(bundle.string_xrefs(u32::MAX).unwrap().is_empty());
 }
 
 #[test]
@@ -431,7 +434,12 @@ fn decompile_reflects_a_string_patch() {
         if string.identifier || string.value.len() < 4 {
             continue;
         }
-        let Some(xref) = bundle.string_xrefs(string.id).into_iter().next() else {
+        let Some(xref) = bundle
+            .string_xrefs(string.id)
+            .expect("scan")
+            .into_iter()
+            .next()
+        else {
             continue;
         };
         let js = bundle.decompile(xref.function_id).expect("decompile");

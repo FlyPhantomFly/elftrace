@@ -35,9 +35,10 @@ cd elftrace-core && cargo fmt --check
 | `tests/v31_extension_tests.rs` | close_file, paging, cancellation, SSE, server_status, user plugins, script functions, signatures |
 | `tests/helper_process_tests.rs` | the Ghidra helper against a stand-in library (`tests/fixtures_src/fake_decomp`): crash and hang recovery |
 | `tests/mcp_tests.rs` | the MCP protocol, every tool dispatches, annotations (it pins the tool count and the write-tool list) |
-| `tests/home_folder_tests.rs` | MCP path confinement, side inputs and outputs, and that write tools never overwrite the input |
+| `tests/home_folder_tests.rs` | MCP path confinement (including symlinks through folders that do not exist yet and `~` paths), side inputs and outputs, and that write tools never overwrite the input |
+| `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
-| `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, and that a cancel stays an error |
+| `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
 
 `tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`
 (aapt2 and an `android.jar` from the SDK); rebuild it only when the
@@ -89,6 +90,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 3.3.0 | 469/469 | 152/152 | phone smoke 7/7; targeted 15/15 (build provenance and schema, chunked body, 400/501/415/413/431 statuses, connection and SSE caps with 503, `~` paths, ARM32 ARM/Thumb patch modes, cache keeps edited sessions, `input_bytes_text`, discover/identify/Hermes scan cancel, unsaved patch survives a port restart) |
 | 3.2.1 | 458/458 | 149/149 | phone smoke 7/7; targeted 11/11 (annotations/schema, strings offset, path confinement, overwrite refusals, classes.dex extract, assembler guard, Hermes rollback, CORS preflight/413); failed-bind service check 1/1 |
 | 3.2.0 | 446/446 | 149/149 | smoke 7/7; 5 targeted checks (outputSchema/structuredContent, server_status 3.2.0, hbc_info path, HASM fallback before the v99 pin); with the v99 pin: smoke 7/7 and 9/9 targeted checks, functions 370 and 901 decompile; CI `device-test` smoke 7/7 on the emulator (with cancel check); Code tab not driven |
 | 3.1.0 | 433/433 | 149/149 | smoke 7/7; helper restart after cancel; SSE progress and cancel on hang-up; home plugin |

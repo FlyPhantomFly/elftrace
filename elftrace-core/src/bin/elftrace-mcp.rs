@@ -17,6 +17,13 @@ fn main() {
         }
         if arg == "--version" || arg == "-V" {
             println!("elftrace-mcp {}", env!("CARGO_PKG_VERSION"));
+            if let Some(build) = mcp::build_info().as_object() {
+                for (key, value) in build {
+                    if let Some(value) = value.as_str() {
+                        println!("  {key}: {value}");
+                    }
+                }
+            }
             return;
         }
         if let Some(addr) = arg.strip_prefix("--http=") {

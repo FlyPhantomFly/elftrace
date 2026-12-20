@@ -392,11 +392,20 @@ pub fn scan_vtables(
 ///
 /// Pure function of (architecture, base address, bytes) so it can be tested
 /// with hand-encoded instructions and no fixture binary.
+/// How often the call sweep looks for a cancel: every 1 MiB of code.
+const SCAN_CHECK_BYTES: usize = 1 << 20;
+
+/// Collect direct call targets in `data`. Inside an MCP request the sweep
+/// stops early once the client cancels; the caller must then check
+/// `crate::request::check()` before trusting the (partial) result.
 pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut HashSet<u64>) {
     match e_machine {
         183 => {
             let mut i = 0usize;
             while i + 4 <= data.len() {
+                if i.is_multiple_of(SCAN_CHECK_BYTES) && crate::request::cancelled() {
+                    return;
+                }
                 let word = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
                 if word != 0 {
                     if let Some((to, kind, _)) = decode_arm64_branch_insn(word, base + i as u64) {
@@ -412,6 +421,9 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
             // Thumb-2 BL/BLX (16-bit halfwords) plus classic ARM BL/BLX.
             let mut i = 0usize;
             while i + 4 <= data.len() {
+                if i.is_multiple_of(SCAN_CHECK_BYTES) && crate::request::cancelled() {
+                    return;
+                }
                 let hw1 = u16::from_le_bytes(data[i..i + 2].try_into().unwrap());
                 let hw2 = u16::from_le_bytes(data[i + 2..i + 4].try_into().unwrap());
                 if (hw1 & 0xF800) == 0xF000 && (hw2 & 0xC000) == 0xC000 {
@@ -474,6 +486,9 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
             const CHUNK: usize = 1 << 16;
             let mut off = 0usize;
             while off < data.len() {
+                if crate::request::cancelled() {
+                    return;
+                }
                 let end = (off + CHUNK).min(data.len());
                 let chunk = &data[off..end];
                 if let Ok(insns) = cs.disasm_all(chunk, base + off as u64) {
@@ -644,13 +659,23 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
     // Sweep for call targets.
     let mut targets: HashSet<u64> = HashSet::new();
     let mut budget = max_scanned;
+    let total_budget = regions
+        .iter()
+        .map(|(_, data)| data.len() as u64)
+        .sum::<u64>()
+        .min(max_scanned);
     for (base, data) in &regions {
         if budget == 0 {
             report.truncated = true;
             break;
         }
+        crate::request::progress(report.scanned_bytes, total_budget, "scanning for calls");
         let slice_len = (*data).len().min(budget as usize);
         scan_region_for_calls(e_machine, *base, &data[..slice_len], &mut targets);
+        if crate::request::cancelled() {
+            // A partial sweep: the caller's `request::check()` reports it.
+            return report;
+        }
         report.scanned_bytes += slice_len as u64;
         budget = budget.saturating_sub(slice_len as u64);
         if slice_len < (*data).len() {

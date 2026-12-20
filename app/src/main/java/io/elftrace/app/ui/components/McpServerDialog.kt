@@ -41,9 +41,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.McpServerService
+import io.elftrace.app.core.models.McpActivity
 import io.elftrace.app.ui.theme.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * MCP server toggle: switch and client URLs, plus a settings panel that holds
@@ -120,6 +123,28 @@ fun McpServerDialog(
                 else "MCP server failed to start: $detail"
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    /**
+     * Replaces the access token. A running listener that demands the token is
+     * restarted at once, so the old token stops working now rather than at
+     * the next restart; open MCP sessions stay (the engine keeps them).
+     */
+    fun rotateToken() {
+        token = McpServer.regenerateToken(context)
+        if (running && McpServer.tokenRequired(context)) {
+            McpServer.publishStartError(null)
+            McpServerService.start(context, McpServer.port(context))
+            scope.launch {
+                val up = awaitRunning(true)
+                McpServer.publishRunning(up)
+                val message = if (up) "New token active — update your MCP clients"
+                else "MCP server failed to restart: ${McpServer.lastStartError.orEmpty()}"
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "New token saved", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -260,6 +285,7 @@ fun McpServerDialog(
                             portError = false
                         },
                         onTokenRequiredChange = { tokenRequired = it },
+                        onRotateToken = { rotateToken() },
                         onHomeChange = { input ->
                             homeText = input
                             homeError = false
@@ -340,6 +366,51 @@ private fun ServerBody(
                 }
             )
         }
+        ActivitySection()
+    }
+}
+
+/**
+ * What the server is doing: each running tool call with its elapsed time and
+ * progress, and the files the MCP sessions hold. Polled once a second while
+ * the dialog shows it, so a long decompile is visibly alive (or visibly stuck
+ * on a busy file) instead of looking like a hung client.
+ */
+@Composable
+private fun ActivitySection() {
+    val colors = LocalELFTraceColors.current
+    var activity by remember { mutableStateOf(McpActivity()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            activity = withContext(Dispatchers.IO) { McpServer.activity() }
+            delay(1000)
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Activity")
+    Spacer(Modifier.height(4.dp))
+    if (activity.running.isEmpty()) {
+        Text("Idle", color = colors.textSecondary, fontSize = 11.sp)
+    } else {
+        activity.running.forEach { call ->
+            Text(
+                call.label(),
+                color = colors.textPrimary, fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+    if (activity.open_files.isNotEmpty()) {
+        Spacer(Modifier.height(4.dp))
+        val files = activity.open_files.joinToString(", ") { file ->
+            file.busy_with?.let { "${file.name} (${it}, ${file.busy_seconds ?: 0}s)" } ?: file.name
+        }
+        Text(
+            "Open sessions: $files",
+            color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+            maxLines = 3, overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -354,6 +425,7 @@ private fun SettingsBody(
     allFilesGranted: Boolean,
     onPortChange: (String) -> Unit,
     onTokenRequiredChange: (Boolean) -> Unit,
+    onRotateToken: () -> Unit,
     onHomeChange: (String) -> Unit,
     onRequestAllFiles: () -> Unit
 ) {
@@ -419,6 +491,20 @@ private fun SettingsBody(
                 Toast.makeText(context, "Token copied", Toast.LENGTH_SHORT).show()
             }
         )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Replace it if it was shared by mistake; clients then need the new one.",
+                color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "NEW TOKEN", color = colors.primary, fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
+                modifier = Modifier
+                    .clickable(onClick = onRotateToken)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
     }
     Spacer(Modifier.height(12.dp))
     FieldLabel("Home folder")

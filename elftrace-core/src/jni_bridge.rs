@@ -1264,7 +1264,8 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_stopMcp0(
     }
 }
 
-/// `{"running":true,"url":"http://...","auth":true}` while the server is up.
+/// `{"running":true,"url":"http://...","auth":true,"activity":{...}}` while
+/// the server is up; `activity` is [`crate::mcp::app_activity`].
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_mcpStatus0(
     env: JNIEnv,
@@ -1276,6 +1277,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_mcpStatus0(
             "running": true,
             "url": url,
             "auth": crate::mcp::running_auth().unwrap_or(false),
+            "activity": crate::mcp::app_activity(),
         })
         .to_string(),
         None => r#"{"running":false}"#.to_string(),
@@ -1681,7 +1683,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcStringXrefs0(
 ) -> jstring {
     guard_jstring(&mut env, r#"{"error":"panic on string xrefs"}"#, |env| {
         hbc_read(env, handle, |bundle| {
-            let xrefs = bundle.string_xrefs(string_id.max(0) as u32);
+            let xrefs = bundle.string_xrefs(string_id.max(0) as u32)?;
             Ok(serde_json::to_value(xrefs).unwrap_or(serde_json::Value::Null))
         })
     })

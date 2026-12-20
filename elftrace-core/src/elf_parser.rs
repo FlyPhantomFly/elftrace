@@ -417,6 +417,10 @@ pub struct ElfContext {
     /// the original bytes. Shared by every patch path (quick, assemble,
     /// plugin, propagation, hex) so a single Undo covers all.
     undo_stack: Vec<UndoEntry>,
+    /// Functions renamed this session (`rename_function`). Renames are not on
+    /// the undo stack, so this is how the MCP cache tells an edited session
+    /// from a clean one before it evicts it.
+    renames: usize,
     /// Imported symbol name per GOT slot (relocation `r_offset`), with the PLT
     /// stub that jumps through it when the stub was decoded. Filled while the
     /// relocation tables are parsed, so a slot address can be named later
@@ -460,6 +464,7 @@ impl ElfContext {
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
             undo_stack: Vec::new(),
+            renames: 0,
             got_imports: HashMap::new(),
             revision: 0,
             image_id: 0,
@@ -945,6 +950,7 @@ impl ElfContext {
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
             undo_stack: Vec::new(),
+            renames: 0,
             got_imports,
             revision: 1,
             image_id,
@@ -1557,10 +1563,17 @@ impl ElfContext {
                 },
             );
         }
+        self.renames += 1;
         // The memoized ElfInfo (get_info) and the enclosing-symbol index both
         // derive from syms_map; drop them so the next query reflects the rename.
         self.invalidate_symbol_caches();
         true
+    }
+
+    /// True when the session holds work that exists only in memory: a patch
+    /// on the undo stack or a rename.
+    pub fn has_unsaved_edits(&self) -> bool {
+        !self.undo_stack.is_empty() || self.renames > 0
     }
 
     pub fn extract_strings(&self) -> Result<SData, String> {

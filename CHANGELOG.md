@@ -1,5 +1,102 @@
 # Changelog
 
+## 3.3.0
+
+### Fixes from the code audit
+
+- **A symlink could carry a write out of the home folder.** For a target that
+  did not exist, `physically_within` resolved only the direct parent and
+  accepted it when that did not exist either, so an output such as
+  `link/new/out.bin` (with `link` pointing outside the home folder) passed,
+  and `create_dir_all` then created `new/` behind the link. The nearest
+  existing ancestor is now resolved through symlinks, and a dangling link is
+  refused. Pinned in `tests/home_folder_tests.rs`.
+- **ARM32 quick patches used the wrong instruction set.** MCP `patch kind=`
+  treated every ARM32 image as Thumb, writing a 2-byte Thumb `nop`/`bx lr`
+  into ARM-mode functions. It now uses the JNI bridge's rule (Thumb bit set,
+  or inside a Thumb function). `apply_quick_patch` also masks the Thumb bit,
+  so `0x3d5` (a Thumb symbol value) is patched at `0x3d4` instead of failing
+  the alignment check.
+- **Edited sessions survive cache eviction.** Opening a ninth file dropped the
+  least recently used session even when it held unsaved patches or renames.
+  Eviction now skips sessions with edits (`ElfContext::has_unsaved_edits`,
+  `HermesBundle::has_unsaved_edits`) or a running request, letting the cache
+  grow to 16 before the oldest goes regardless.
+- **HTTP status lines and bodies.** A 401 went out as `401 OK` (the reason
+  table lacked it); every status now has its reason phrase, and error bodies
+  are `text/plain`. An empty body, an unparsable or conflicting
+  `Content-Length`, and a body cut short by the client were handled as an
+  empty notification (`202`) or a truncated request; they now get `400`.
+- **The accept loop no longer spins on socket errors.** An `accept` error
+  other than `WouldBlock` (for example `EMFILE`) was retried at once, pegging
+  a core while the descriptor shortage lasted; it now backs off 50 ms.
+- **`input_bytes_text` works on its own.** `emulate_function` read it only
+  when `input_bytes` was also present. It is now honoured alone and listed in
+  the tool's schema.
+- **`HermesBridge.close` is synchronised** like `JNIBridge.close`, so two
+  racing closes cannot free the native bundle twice.
+- **The home-folder setting trims before expanding `~`,** so a pasted
+  ` ~/ELFTrace` no longer becomes a literal `~` folder.
+
+### MCP server
+
+- **Chunked request bodies (roadmap 19).** `Transfer-Encoding: chunked` is
+  decoded under the same 16 MiB cap (extensions and trailers allowed). Other
+  transfer codings get `501`, a compressed body `415`, oversized headers
+  `431`, and chunked plus `Content-Length` `400`. At most 64 connections and
+  8 idle `GET /mcp` event streams are served at once; past that the client
+  gets `503` with `Retry-After`. Each status is pinned in
+  `tests/transport_session_tests.rs`.
+- **Sessions survive a settings change (roadmap 20).** The in-app server's
+  parsed files live in one process-wide `Host`, so changing the port, the
+  token switch or the home folder (which restarts the listener) keeps unsaved
+  MCP patches and renames. Tested by patching, restarting with a new token
+  and listing the patch.
+- **`~` in tool paths (roadmap 6).** `~` and `~/x` expand the way the
+  home-folder setting does (`/storage/emulated/0` on the phone, `$HOME` on a
+  desktop build) and are then confined like any other absolute path. Before,
+  `~/x` became a literal `~` folder inside the home folder.
+- **Whole-bundle scans can be cancelled (roadmap 21).** The first
+  `hbc_string_xrefs` / `hbc_function_calls` call scans every function of the
+  bundle on a worker thread that could not see the request; the worker now
+  inherits it, checks for a cancel every 256 functions and reports progress.
+  A cancelled scan is not cached. `discover_functions` checks every 1 MiB of
+  code and `identify_functions` every 256 candidates; a cancelled
+  `identify_functions apply` renames nothing.
+- **Build provenance (roadmap 17).** `build.rs` records the rustc version,
+  target, profile, NDK revision, cargo-ndk version and the pinned
+  hermes-decomp commit. `server_status` reports them under `build`, and
+  `elftrace-mcp --version` prints them.
+
+### App
+
+- **Server activity in the MCP dialog (roadmap 14).** While the server runs,
+  the dialog lists each running tool call with its elapsed time and progress
+  and the files the MCP sessions hold (and which tool is busy on one), polled
+  once a second. The data comes from `mcpStatus` (`activity`), the same as
+  `server_status`.
+- **The MCP token stays out of backups (roadmap 34).** `dataExtractionRules`
+  and `fullBackupContent` exclude the `mcp_server` preferences from cloud
+  backup and device transfer, so a restored install generates a new token.
+  The settings panel has a NEW TOKEN action; a running server that requires
+  the token restarts with it at once.
+
+### Build and CI
+
+- **One version, checked (roadmap 38).** `app/build.gradle.kts` writes the
+  version once (`appVersion`) and derives `versionCode`
+  (major×1000 + minor×100 + patch). `tools/check_version.py` fails CI unless
+  `Cargo.toml`, Gradle and the newest `CHANGELOG.md` section agree, and on a
+  tag also the tag and the top section.
+- **Release checksums (roadmap 41).** The release job attaches `SHA256SUMS`
+  (the APK and every `lib/arm64-v8a/*.so` in it) and repeats it in the
+  release body.
+- **`try_compile` stops at the first compiler that accepts the code (roadmap
+  16)**, so the self-compile gate no longer also needs
+  `clang --target=aarch64-linux-gnu` with glibc headers. Its scratch files
+  (and the other accuracy-test temporaries) go to the target directory
+  instead of `/tmp`.
+
 ## 3.2.1
 
 ### MCP server

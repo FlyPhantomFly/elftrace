@@ -77,6 +77,14 @@ pub fn apply_quick_patch(
     is_thumb: bool,
 ) -> PatchResult {
     let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
+    // A Thumb function's address carries bit 0 (symbol values, `function_at`
+    // replies); the instruction itself starts one byte lower. Unmasked, the
+    // odd address mapped to an odd file offset and failed the alignment check.
+    let address = if e_machine == 40 && is_thumb {
+        address & !1
+    } else {
+        address
+    };
 
     let type_name = match patch_type {
         QuickPatchType::Nop => "NOP",

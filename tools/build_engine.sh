@@ -15,6 +15,9 @@ export ANDROID_NDK_HOME=$NDK ANDROID_NDK_ROOT=$NDK ANDROID_NDK=$NDK
 export LDFLAGS="-L$ROOT/elftrace-core/android"
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--target=aarch64-linux-android24 --sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot -isystem $NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/aarch64-linux-android"
 export CMAKE_TOOLCHAIN_FILE_aarch64_linux_android=$ROOT/elftrace-core/android/android.toolchain.cmake
+# Recorded in the engine (server_status "build", elftrace-mcp --version).
+ELFTRACE_CARGO_NDK_VERSION=$(cargo ndk --version 2>/dev/null | head -1 || true)
+export ELFTRACE_CARGO_NDK_VERSION
 cd "$ROOT/elftrace-core"
 cargo ndk -t arm64-v8a -p 24 -o "$OUT" build --release
 TARGET=${CARGO_TARGET_DIR:-$ROOT/elftrace-core/target}

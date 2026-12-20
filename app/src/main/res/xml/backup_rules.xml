@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older auto backup: same rule as data_extraction_rules.xml,
+     the MCP access token never leaves the device. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="mcp_server.xml" />
+</full-backup-content>

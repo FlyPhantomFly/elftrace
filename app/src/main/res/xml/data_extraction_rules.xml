@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ backup and device-to-device transfer. The MCP settings hold the
+     server's access token: a backup restored on another device (or read from
+     the user's cloud backup) must not carry it, so the file is excluded and a
+     restored install generates a fresh token. The workspace (renames,
+     bookmarks, the patch journal) is still backed up. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="mcp_server.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="mcp_server.xml" />
+    </device-transfer>
+</data-extraction-rules>

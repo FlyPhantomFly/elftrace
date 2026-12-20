@@ -98,12 +98,14 @@ object McpServer {
 
     /** `~` is the phone's shared storage root; trailing slashes are dropped. */
     fun normalizeHomeFolder(folder: String): String {
+        // Trim first: " ~/x" (a pasted value) used to skip the `~` expansion.
+        val trimmed = folder.trim()
         val expanded = when {
-            folder == "~" -> "/storage/emulated/0"
-            folder.startsWith("~/") -> "/storage/emulated/0/" + folder.substring(2)
-            else -> folder
+            trimmed == "~" -> "/storage/emulated/0"
+            trimmed.startsWith("~/") -> "/storage/emulated/0/" + trimmed.substring(2)
+            else -> trimmed
         }
-        return expanded.trim().trimEnd('/')
+        return expanded.trimEnd('/')
     }
 
     fun isValidHomeFolder(folder: String): Boolean =
@@ -171,6 +173,13 @@ object McpServer {
         if (!lanEnabled(context)) return localUrl(context)
         val host = lanAddress() ?: "127.0.0.1"
         return "http://$host:${port(context)}/mcp"
+    }
+
+    /** Running calls and open sessions of the in-app server (empty when off). */
+    fun activity(): io.elftrace.app.core.models.McpActivity = try {
+        io.elftrace.app.core.models.McpActivity.fromStatus(JNIBridge.mcpStatus())
+    } catch (_: Throwable) {
+        io.elftrace.app.core.models.McpActivity()
     }
 
     /** Whether the native server is running in this process. */

@@ -4,6 +4,19 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// The one place the app version is written; tools/check_version.py checks it
+// against elftrace-core/Cargo.toml and CHANGELOG.md (CI runs it).
+val appVersion = "3.3.0"
+
+// major*1000 + minor*100 + patch: 3100 for 3.1.0, 3200 for 3.2.0, 3201 for
+// 3.2.1. One digit for the minor and two for the patch, so the code always
+// grows with the version.
+fun versionCodeOf(version: String): Int {
+    val (major, minor, patch) = version.split('.').map { it.toInt() }
+    require(minor in 0..9 && patch in 0..99) { "$version does not fit the versionCode scheme" }
+    return major * 1000 + minor * 100 + patch
+}
+
 android {
     namespace = "io.elftrace.app"
     compileSdk {
@@ -16,12 +29,10 @@ android {
         applicationId = "io.elftrace.app"
         minSdk = 24
         targetSdk = 36
-        // ELFT_VERSION_CODE overrides the code for a one-off build; normally
-        // 3201 is used so a build installs over 3.2.0 (3200) and 3.1.0
-        // (3100). CI keeps this value unless the environment sets
-        // ELFT_VERSION_CODE.
-        versionCode = System.getenv("ELFT_VERSION_CODE")?.toIntOrNull() ?: 3201
-        versionName = "3.2.1"
+        // Derived from appVersion. ELFT_VERSION_CODE overrides it for a
+        // one-off build; CI does not set it.
+        versionCode = System.getenv("ELFT_VERSION_CODE")?.toIntOrNull() ?: versionCodeOf(appVersion)
+        versionName = appVersion
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a"))

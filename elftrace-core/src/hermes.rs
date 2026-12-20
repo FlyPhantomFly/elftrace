@@ -72,17 +72,34 @@ where
     T: Send,
     F: FnOnce() -> T + Send,
 {
+    // The request state is thread-local: hand it to the worker so a long
+    // scan there can see a cancel and report progress.
+    let request = crate::request::current();
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new()
             .name("hbc-worker".into())
             .stack_size(stack_size())
-            .spawn_scoped(scope, f)
+            .spawn_scoped(scope, move || match request {
+                Some(state) => crate::request::with_request(&state, f),
+                None => f(),
+            })
             .expect("spawn hbc worker");
         match handle.join() {
             Ok(value) => value,
             Err(payload) => std::panic::resume_unwind(payload),
         }
     })
+}
+
+/// Every 256 functions of a whole-bundle scan: stop on a cancel and report
+/// how far the scan got. A 50,000-function bundle takes many seconds to scan,
+/// and before this a cancelled `hbc_string_xrefs` ran to the end regardless.
+fn scan_checkpoint(index: usize, total: u64, what: &str) -> Result<(), String> {
+    if index.is_multiple_of(256) {
+        crate::request::check()?;
+        crate::request::progress(index as u64, total, what);
+    }
+    Ok(())
 }
 
 /// One function's decompile result; see [`HermesBundle::decompile_or_disasm`].
@@ -302,6 +319,11 @@ impl HermesBundle {
             closure_edges: OnceCell::new(),
             decompiler: OnceCell::new(),
         })
+    }
+
+    /// True once a patch has been applied to this session's buffer.
+    pub fn has_unsaved_edits(&self) -> bool {
+        self.patches > 0
     }
 
     pub fn summary(&self) -> Summary {
@@ -557,22 +579,32 @@ impl HermesBundle {
     /// Every function whose bytecode loads string `id`, in file order. One row
     /// per instruction, so a function that loads the same string twice appears
     /// twice at its two offsets.
-    pub fn string_xrefs(&self, id: u32) -> Vec<StringXref> {
+    ///
+    /// The first call scans every function. Inside an MCP request that scan
+    /// reports progress and stops on a cancel; a cancelled scan is not cached,
+    /// so the next call starts it again.
+    pub fn string_xrefs(&self, id: u32) -> Result<Vec<StringXref>, String> {
         if self.parsed.strings.get(id as usize).is_none() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let index = self.string_xrefs.get_or_init(|| self.build_string_xrefs());
-        index.get(&id).cloned().unwrap_or_default()
+        if self.string_xrefs.get().is_none() {
+            let built = self.build_string_xrefs()?;
+            let _ = self.string_xrefs.set(built);
+        }
+        let index = self.string_xrefs.get().expect("index was just built");
+        Ok(index.get(&id).cloned().unwrap_or_default())
     }
 
-    fn build_string_xrefs(&self) -> HashMap<u32, Vec<StringXref>> {
+    fn build_string_xrefs(&self) -> Result<HashMap<u32, Vec<StringXref>>, String> {
         // The string operand types are the ones `hbc-decomp` itself uses for
         // `LoadConstString` and friends: a signed width the string table holds.
         let parsed = &self.parsed;
         let format = &self.format;
         let found: Vec<(u32, u32, u32, String)> = with_worker_stack(|| {
             let mut out: Vec<(u32, u32, u32, String)> = Vec::new();
+            let total = parsed.function_headers.len() as u64;
             for (function_id, _) in parsed.function_headers.iter().enumerate() {
+                scan_checkpoint(function_id, total, "indexing string references")?;
                 let Ok(instructions) =
                     parsed.decode_function_instructions(format, function_id as u32)
                 else {
@@ -604,8 +636,8 @@ impl HermesBundle {
                     out.push((string_id, function_id as u32, instruction.offset, opcode));
                 }
             }
-            out
-        });
+            Ok::<_, String>(out)
+        })?;
 
         let mut index: HashMap<u32, Vec<StringXref>> = HashMap::new();
         for (string_id, function_id, offset, opcode) in found {
@@ -621,7 +653,7 @@ impl HermesBundle {
                 opcode,
             });
         }
-        index
+        Ok(index)
     }
 
     /// Functions that create a closure for `id`, and the closures `id` creates.
@@ -640,10 +672,12 @@ impl HermesBundle {
         let name = self.function_name(header);
         let mut callers = Vec::new();
         let mut closures = Vec::new();
-        for edge in self
-            .closure_edges
-            .get_or_init(|| self.build_closure_edges())
-        {
+        if self.closure_edges.get().is_none() {
+            // Not cached when cancelled: the next call scans again.
+            let built = self.build_closure_edges()?;
+            let _ = self.closure_edges.set(built);
+        }
+        for edge in self.closure_edges.get().expect("edges were just built") {
             let (parent, child, offset, opcode) = edge;
             if *child == id {
                 callers.push(self.function_ref(*parent, *offset, opcode));
@@ -675,12 +709,14 @@ impl HermesBundle {
 
     /// Every closure-creating instruction in the bundle, as
     /// `(parent, child, instruction offset, opcode)` in file order.
-    fn build_closure_edges(&self) -> Vec<(u32, u32, u32, String)> {
+    fn build_closure_edges(&self) -> Result<Vec<(u32, u32, u32, String)>, String> {
         let parsed = &self.parsed;
         let format = &self.format;
         with_worker_stack(|| {
             let mut out: Vec<(u32, u32, u32, String)> = Vec::new();
+            let total = parsed.function_headers.len() as u64;
             for (function_id, _) in parsed.function_headers.iter().enumerate() {
+                scan_checkpoint(function_id, total, "indexing closures")?;
                 let Ok(instructions) =
                     parsed.decode_function_instructions(format, function_id as u32)
                 else {
@@ -722,7 +758,7 @@ impl HermesBundle {
                     ));
                 }
             }
-            out
+            Ok(out)
         })
     }
 
@@ -853,6 +889,27 @@ mod fallback_tests {
         assert!(again.decompiled);
         assert!(again.note.is_none());
         assert_eq!(again.code, bundle.decompile(0).unwrap());
+    }
+
+    #[test]
+    fn a_cancelled_whole_bundle_scan_stops_and_is_not_cached() {
+        let bundle = sample();
+        let state = crate::request::RequestState::new("hbc_string_xrefs");
+        state.cancel();
+        let string = bundle.strings(0, 1, "").items[0].id;
+        let cancelled = crate::request::with_request(&state, || bundle.string_xrefs(string));
+        assert_eq!(cancelled.unwrap_err(), crate::request::CANCELLED);
+        let calls = crate::request::with_request(&state, || bundle.function_calls(0));
+        assert_eq!(calls.unwrap_err(), crate::request::CANCELLED);
+        // Nothing half-built was cached: a fresh request scans in full.
+        assert!(bundle.string_xrefs.get().is_none());
+        assert!(bundle.closure_edges.get().is_none());
+        let fresh = crate::request::RequestState::new("hbc_string_xrefs");
+        let result = crate::request::with_request(&fresh, || bundle.string_xrefs(string));
+        assert!(result.is_ok());
+        assert!(bundle.string_xrefs.get().is_some());
+        // The worker reported how far it got.
+        assert!(fresh.progress().1 > 0, "{:?}", fresh.progress());
     }
 
     #[test]

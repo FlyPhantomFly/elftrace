@@ -13,7 +13,8 @@ fn assert_compiles(c_code: &str, label: &str) {
         "#include <stdint.h>\n#include <stddef.h>\nextern void dummy_callee(void);\n{}\n",
         c_code
     );
-    let path = std::env::temp_dir().join(format!("elftrace_{}.c", label));
+    let path =
+        std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("elftrace_{}.c", label));
     std::fs::write(&path, tu).unwrap();
     let mut ok = false;
     for (cc, base_args) in [
@@ -683,7 +684,7 @@ fn test_p1_4_patcher_x86_32() {
         eprintln!("SKIP: {} not found", fixture_path);
         return;
     }
-    let tmp = std::env::temp_dir().join("patch_test_x86_32.so");
+    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("patch_test_x86_32.so");
     let file_bytes = std::fs::read(fixture_path).unwrap();
     std::fs::write(&tmp, &file_bytes).unwrap();
     let mut ctx = ElfContext::open(tmp.to_str().unwrap()).unwrap();
@@ -1299,7 +1300,7 @@ fn try_compile(c_code: &str) -> Result<(), String> {
         "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n{}\n",
         c_code
     );
-    let path = std::env::temp_dir().join(format!(
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "self_gate_{}.c",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1347,6 +1348,10 @@ fn try_compile(c_code: &str) -> Result<(), String> {
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
+        // One AArch64 compiler accepting the code is the gate. Going on to
+        // the next one made every run also need `clang
+        // --target=aarch64-linux-gnu` with glibc headers installed.
+        break;
     }
     let _ = std::fs::remove_file(&path);
     if !tried_any {
@@ -2089,7 +2094,8 @@ fn test_same_path_switches_image() {
         eprintln!("SKIP: fixtures or native backend unavailable");
         return;
     }
-    let shared = std::env::temp_dir().join("elftrace_shared_input.so");
+    let shared =
+        std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("elftrace_shared_input.so");
 
     std::fs::copy(a, &shared).unwrap();
     let first = ElfContext::open(shared.to_str().unwrap()).unwrap();
@@ -2146,7 +2152,8 @@ fn test_many_opens_through_one_path() {
         eprintln!("SKIP: fixtures or native backend unavailable");
         return;
     }
-    let shared = std::env::temp_dir().join("elftrace_shared_many.so");
+    let shared =
+        std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("elftrace_shared_many.so");
     // Pass 1: the addresses that decompile when the file is opened alone.
     // (Bodies are not compared verbatim: Ghidra names a call's target lazily,
     // so the same function can render a stub name on one pass and the resolved
