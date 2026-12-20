@@ -21,7 +21,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 DEFAULT_RESULTS = "app/build/test-results/testDebugUnitTest"
-DEFAULT_SOURCES = ["app/src/test", "app/build.gradle.kts", "gradle/libs.versions.toml"]
+DEFAULT_SOURCES = ["app/src/test", "app/build.gradle.kts", "gradle.properties"]
 
 
 def newest_source_mtime(sources):

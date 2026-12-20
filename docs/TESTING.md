@@ -35,6 +35,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/v31_extension_tests.rs` | close_file, paging, cancellation, SSE, server_status, user plugins, script functions, signatures |
 | `tests/helper_process_tests.rs` | the Ghidra helper against a stand-in library (`tests/fixtures_src/fake_decomp`): crash and hang recovery |
 | `tests/mcp_tests.rs` | the MCP protocol, every tool dispatches, annotations (it pins the tool count and the write-tool list) |
+| `tests/home_folder_tests.rs` | MCP path confinement, side inputs and outputs, and that write tools never overwrite the input |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, and that a cancel stays an error |
 
@@ -53,14 +54,16 @@ ANDROID_SERIAL=<serial> tools/ci_device_smoke.sh app/build/outputs/apk/release/a
 ```
 
 The script installs the APK and starts the service from a root shell. It
-copies the app's own libraries into `<home>/ci-smoke`, the only place the
-server reads, and runs `tools/device_smoke.py`. Afterwards it removes the
-folder and the port forward. The CI job `device-test` runs the same script,
-with `--cancel`, on an emulator. A tag is published by the `release` job
-only after it passes, and only when the APK was signed by
-`tools/sign_release.sh` (secrets `ELFT_RELEASE_KEYSTORE_B64`,
-`ELFT_RELEASE_KEYSTORE_PASS`, `ELFT_DEBUG_KEYSTORE_B64`); CI keeps
-versionCode from `app/build.gradle.kts`.
+copies the app's own libraries into `<home>/ci-smoke`, the scratch folder the
+tests read from, and runs `tools/device_smoke.py`. It removes the folder and
+the port forward on exit, including after a failure, and fails fast if the
+server never answers. The CI job `device-test` runs the same script, with
+`--cancel`, on an emulator. A tag is published by the `release` job only
+after it passes, and only when the APK was signed by `tools/sign_release.sh`
+and carries the release key's certificate (secrets
+`ELFT_RELEASE_KEYSTORE_B64`, `ELFT_RELEASE_KEYSTORE_PASS`,
+`ELFT_DEBUG_KEYSTORE_B64`); CI keeps versionCode from
+`app/build.gradle.kts`.
 
 Release signing: Gradle signs every build with the debug key, then
 `tools/sign_release.sh <apk>` re-signs a release with key rotation (the
@@ -79,7 +82,10 @@ or the MCP token.
 
 ## Results so far
 
-| Version | Rust | Kotlin | Device |
+Each row records the results for the released tag; `tools/host_test.sh` and
+`tools/check_unit_test_results.py` report the current suite counts.
+
+| Released version | Rust | Kotlin | Device |
 |---|---|---|---|
 | 3.2.0 | 446/446 | 149/149 | smoke 7/7; 5 targeted checks (outputSchema/structuredContent, server_status 3.2.0, hbc_info path, HASM fallback before the v99 pin); with the v99 pin: smoke 7/7 and 9/9 targeted checks, functions 370 and 901 decompile; CI `device-test` smoke 7/7 on the emulator (with cancel check); Code tab not driven |
 | 3.1.0 | 433/433 | 149/149 | smoke 7/7; helper restart after cancel; SSE progress and cancel on hang-up; home plugin |

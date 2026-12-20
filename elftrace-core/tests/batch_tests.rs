@@ -141,6 +141,23 @@ fn filter_narrows_and_limit_truncates_without_hiding_the_count() {
 }
 
 #[test]
+fn a_low_limit_counts_and_keeps_the_first_names_deterministically() {
+    let fixture = Fixture::new("many");
+    let apk = zip_with(&[("classes.dex", b"dex\n035\0")]);
+    // More files than the old internal stop (limit * 4) so the count must be
+    // complete and the kept row the alphabetically first one.
+    for index in (0..12).rev() {
+        fixture.write(&format!("a{index:02}.apk"), &apk);
+    }
+
+    let batch = batch::scan(&fixture.path().to_string_lossy(), false, None, 1).expect("limit");
+    assert_eq!(batch.scanned, 12);
+    assert_eq!(batch.returned, 1);
+    assert!(batch.truncated);
+    assert_eq!(batch.rows[0].file, "a00.apk");
+}
+
+#[test]
 fn a_damaged_apk_becomes_a_row_with_an_error() {
     let fixture = Fixture::new("damaged");
     fixture.write("broken.apk", b"PK\x03\x04 not really");

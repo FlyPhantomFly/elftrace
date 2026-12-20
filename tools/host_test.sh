@@ -25,7 +25,7 @@ while [ \$# -gt 0 ]; do
   if [ "\$1" = "-fno-ipa-icf" ]; then shift; continue; fi
   if [ "\$1" = "-Wl,-e" ]; then args+=("-Wl,-e,\$2"); shift 2; else args+=("\$1"); shift; fi
 done
-exec $BIN/clang --target=aarch64-linux-android24 -fuse-ld=lld -Wno-unused-command-line-argument "\${args[@]}"
+exec "$BIN/clang" --target=aarch64-linux-android24 -fuse-ld=lld -Wno-unused-command-line-argument "\${args[@]}"
 SHIM
   ln -sf "$BIN/llvm-readelf" "$SHIMS/aarch64-linux-gnu-readelf"
   HOST_CLANG=$(PATH=$(echo "$PATH" | tr ':' '\n' | grep -vx "$SHIMS" | paste -sd:) command -v clang || echo /usr/bin/clang)
@@ -35,10 +35,10 @@ SHIM
 for a in "\$@"; do
   if [ "\$a" = "--target=aarch64-linux-gnu" ]; then
     args=(); for b in "\$@"; do [ "\$b" = "--target=aarch64-linux-gnu" ] && b=--target=aarch64-linux-android24; args+=("\$b"); done
-    exec $BIN/clang "\${args[@]}"
+    exec "$BIN/clang" "\${args[@]}"
   fi
 done
-exec $HOST_CLANG "\$@"
+exec "$HOST_CLANG" "\$@"
 SHIM
   chmod +x "$SHIMS/aarch64-linux-gnu-gcc" "$SHIMS/clang"
   export PATH=$SHIMS:$PATH

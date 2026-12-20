@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -239,6 +239,8 @@ jobs:
         run: bash tools/sign_release.sh "$(ls app/build/outputs/apk/release/*.apk | head -1)"
 
       - name: Check versionCode and signer
+        env:
+          STABLE_KEY: ${{ steps.signing.outputs.stable }}
         run: |
           set -euo pipefail
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
@@ -250,7 +252,14 @@ jobs:
             echo "ERROR: versionCode $CODE is below 3.1.0's 3100; it would not install as an update"
             exit 1
           fi
-          "$APKSIGNER" verify --print-certs "$APK" | grep "SHA-256"
+          CERTS=$("$APKSIGNER" verify --print-certs "$APK")
+          echo "$CERTS"
+          if [ "$STABLE_KEY" = "true" ]; then
+            if ! echo "$CERTS" | grep -F "0fc9755feb9af06162bb76f23a1bea6cc977f3e2f610d70fa66edfe3b6afa0b3" >/dev/null; then
+              echo "ERROR: the APK was not signed with the ELFTrace release key (0fc9755f...b6afa0b3)"
+              exit 1
+            fi
+          fi
 
       - name: Verify .so inside APK
         run: |

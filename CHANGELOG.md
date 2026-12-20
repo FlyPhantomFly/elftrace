@@ -2,6 +2,109 @@
 
 ## Unreleased
 
+### MCP server
+
+- **Two path arguments are confined again.** `build_signatures reference`
+  opened the raw argument and `emulate_function output_out` wrote to the raw
+  argument; both now go through `resolve_path`, so inside the app they cannot
+  leave the home folder. Both cases are pinned in
+  `tests/home_folder_tests.rs`.
+- **`strings` pages with `offset`.** It already took `limit`; `offset` makes a
+  large string table pageable like `list_symbols` and the text tools. The reply
+  now carries `offset` and the schema declares it.
+- **Write-tool annotations cover every mutating tool.** `rename_function`,
+  `identify_functions`, `emulate_function`, `apk_extract` and
+  `build_signatures` were marked read-only although they rename the session,
+  write a file, or both. They are now in `WRITE_TOOLS` (`readOnlyHint: false`),
+  and `tests/mcp_tests.rs` lists the full set in both annotation tests. The
+  `initialize` instructions and `elftrace-mcp --help` describe the same rule
+  instead of naming only `patch`/`undo`/`save`.
+- **DNS-rebinding origin check fixed.** `origin_is_local` collected numeric
+  octets with a `filter_map`, so `http://192.168.1.42.evil.com` and
+  `http://10.evil.com` counted as private addresses. It now parses the
+  authority strictly as `localhost`, an IPv4/IPv6 literal (with optional port)
+  or rejects it. Tests include the spoofed origins.
+- **Server restart waits for the old listener.** `start_server` set the stop
+  flag and retried `bind` for 250 ms without waiting for the accept loop,
+  which could fail on a quick settings change or toggle with "Address already
+  in use". It now joins the old accept thread before binding, and maps an
+  over-limit HTTP body or header block to a 413 response instead of dropping
+  the connection.
+- **Output arguments never overwrite the input.** `save` and `hbc_save`
+  refused this, but `apk_extract out`, `build_signatures out` and
+  `emulate_function output_out` could replace the input binary with the
+  extracted member, the signature JSON or the read-back bytes. `write_output`
+  now takes the input path and refuses the same file (also through symlinks or
+  `./`); pinned in `tests/home_folder_tests.rs`.
+- **Hermes patch calls keep one session lock.** `hbc_patch_function`,
+  `hbc_patch_string` and `hbc_save` locked the bundle twice in a row, so a
+  concurrent `close_file` could replace the session between the read and the
+  write. Each now holds one guard for both steps.
+- **Three argument fixes.** `assemble` and `patch` with mnemonic text handed
+  AArch64 encodings to ARM32/x86 images; mnemonics now error unless the image
+  is AArch64, while raw hex bytes still work everywhere. `triage_constant`
+  rejects an out-of-range `timeout_ms` instead of silently returning no runs.
+  `find_pattern` uses checked section bounds. The `build_signatures out`
+  description now says the default lands in the home folder, not beside the
+  reference.
+
+### Hermes
+
+- **A failed patch restores the parsed tables.** hermes-decomp mutates its
+  `BytecodeFile` in place before some errors (for example a failed finalize
+  after writing the instructions cache). A failed `patch_function` or
+  `patch_string` now re-parses the unchanged session bytes, so the next call
+  does not see half-updated tables. Covered by a new test in `src/hermes.rs`.
+
+### Analysis
+
+- **`apk_extract` can take `classes.dex`.** `pick_library` searched only native
+  entries even when `entry` named a member, although the tool description
+  promised a DEX entry. An exact member name now matches any entry; an ABI or
+  no name still picks a native library.
+- **Deflate extraction respects both caps.** `apk::extract` trusted the
+  header's size for `Vec::with_capacity` (a tiny hostile APK claiming 512 MB
+  allocated up front), stopped silently at the cap, and never compared the
+  inflated length with the header. It now grows a small buffer as bytes
+  arrive, stops one byte past `MAX_ENTRY`, and rejects a size mismatch.
+- **Malformed `resources.arsc` and AXML.** A type chunk with `type_id` 0
+  underflowed `type_id as usize - 1` (debug panic, wrapped index in release);
+  it now uses `checked_sub`. AXML UTF-16 strings decode with
+  `String::from_utf16_lossy`, so surrogate pairs become one character instead
+  of two replacement characters.
+- **`apk_batch` is deterministic with a limit.** `collect` stopped after
+  `limit * 4` entries in directory order before sorting, so a small `limit`
+  could miss the alphabetically first files and a filter could miss matching
+  files later in the folder. It now collects and sorts every match;
+  `truncated` compares the match count with `limit` rather than the row count
+  (which also omitted skipped oversized files).
+- **ARM32 Thumb veneer lookup reads the mapped file offset.** `is_thumb_veneer`
+  sliced `ctx.raw` at the virtual address; `vaddr_to_offset` makes it read
+  the right bytes on images whose file offset differs from the vaddr.
+- **ELF mapping stays inside the file.** `vaddr_to_offset` / `offset_to_vaddr`
+  use checked arithmetic and reject offsets past the buffer, and
+  `patch_bytes` uses checked bounds, so a crafted section/segment header
+  cannot panic or slice out of range in `read_bytes`, xrefs or patching.
+- **JNI entry points catch parser panics.** `init0`, `hbcOpen0`, `startMcp0`
+  and the il2cpp loaders could unwind across `extern "C"` (which aborts the
+  app) if a parser or worker-thread spawn panicked; they now return the same
+  error/null result as other failures. `save0` uses the null-safe empty array
+  helper on a bad handle.
+
+### Android app
+
+- **A failed MCP server start stops the service.** After `cannot bind ...`
+  the foreground service used to stay alive with an ongoing error notification
+  while the dialog showed "Server off", and a sticky restart could retry
+  forever. The service now publishes the error, removes the foreground
+  notification, posts a one-shot error notification without a Stop action and
+  stops itself (`START_NOT_STICKY`); the dialog shows the reason in its toast,
+  and a settings restart reports failure instead of "Saved — server restarted".
+- **Downloads export only replaces this app's own file.** `BinaryExport`
+  deleted every Downloads row with the display name; with all-files access
+  that could remove another app's or the user's file. The delete now also
+  matches `OWNER_PACKAGE_NAME`.
+
 ### Build and release
 
 - **The 3.2.0 GitHub release APK is replaced.** The one CI attached had
@@ -27,6 +130,16 @@
   and in CI.
 - Tag releases come from a new `release` job that runs after the emulator
   smoke test passes. The emulator run now includes the cancel check.
+- **Workflow permissions and signer check.** The workflow default is now
+  `contents: read` (the `release` job keeps `contents: write`), and when the
+  signing secrets are present the build fails unless the APK carries the
+  ELFTrace release certificate SHA-256.
+- **Device smoke script cleans up on every exit.** `tools/ci_device_smoke.sh`
+  removes the scratch folder and port forward through an exit trap, fails
+  fast if the server does not answer on 8765, and no longer leaves a service
+  or forward behind after a failed run. `tools/host_test.sh` quotes the NDK and
+  host clang paths, and `tools/check_unit_test_results.py` watches
+  `gradle.properties` instead of the non-existent `gradle/libs.versions.toml`.
 
 ## 3.2.0
 

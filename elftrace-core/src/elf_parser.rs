@@ -1245,7 +1245,11 @@ impl ElfContext {
                     if let Some((file_off, file_size)) = section.file_range() {
                         if delta < file_size {
                             if let Some(offset) = file_off.checked_add(delta) {
-                                return Some(offset);
+                                // A header can claim bytes past the file; only
+                                // offsets that actually exist are usable.
+                                if offset < self.raw.len() as u64 {
+                                    return Some(offset);
+                                }
                             }
                         }
                     }
@@ -1265,7 +1269,11 @@ impl ElfContext {
                     let (file_off, file_size) = segment.file_range();
                     let delta = vaddr - seg_addr;
                     if delta < file_size {
-                        return Some(file_off + delta);
+                        if let Some(offset) = file_off.checked_add(delta) {
+                            if offset < self.raw.len() as u64 {
+                                return Some(offset);
+                            }
+                        }
                     }
                 }
             }
@@ -1279,16 +1287,28 @@ impl ElfContext {
 
         for section in obj_file.sections() {
             if let Some((file_off, file_size)) = section.file_range() {
-                if offset >= file_off && offset < file_off + file_size {
-                    return Some(section.address() + (offset - file_off));
+                let Some(end) = file_off.checked_add(file_size) else {
+                    continue;
+                };
+                let end = end.min(self.raw.len() as u64);
+                if offset >= file_off && offset < end {
+                    if let Some(vaddr) = section.address().checked_add(offset - file_off) {
+                        return Some(vaddr);
+                    }
                 }
             }
         }
 
         for segment in obj_file.segments() {
             let (file_off, file_size) = segment.file_range();
-            if offset >= file_off && offset < file_off + file_size {
-                return Some(segment.address() + (offset - file_off));
+            let Some(end) = file_off.checked_add(file_size) else {
+                continue;
+            };
+            let end = end.min(self.raw.len() as u64);
+            if offset >= file_off && offset < end {
+                if let Some(vaddr) = segment.address().checked_add(offset - file_off) {
+                    return Some(vaddr);
+                }
             }
         }
 
@@ -1678,15 +1698,17 @@ impl ElfContext {
                 "Could not map virtual address 0x{:x} to file offset",
                 address
             )
-        })? as usize;
-
-        if offset + patch.len() > self.raw.len() {
-            return Err("Patch exceeds file boundary".to_string());
-        }
+        })?;
+        let offset =
+            usize::try_from(offset).map_err(|_| "Patch offset is too large".to_string())?;
+        let end = offset
+            .checked_add(patch.len())
+            .filter(|end| *end <= self.raw.len())
+            .ok_or_else(|| "Patch exceeds file boundary".to_string())?;
 
         // Record undo before mutating, so this path is reversible too.
         // A write of identical bytes is a no-op: nothing to undo, no row.
-        let original = self.raw[offset..offset + patch.len()].to_vec();
+        let original = self.raw[offset..end].to_vec();
         if original != patch {
             self.undo_stack.push(UndoEntry {
                 address,
@@ -1695,7 +1717,7 @@ impl ElfContext {
             });
             self.revision = self.revision.wrapping_add(1);
         }
-        self.raw[offset..offset + patch.len()].copy_from_slice(patch);
+        self.raw[offset..end].copy_from_slice(patch);
         Ok(())
     }
 

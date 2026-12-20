@@ -7,11 +7,12 @@
 //! Transport is newline-delimited JSON-RPC 2.0 on stdio (what desktop clients
 //! spawn) or Streamable HTTP (`elftrace-mcp --http`).
 //!
-//! Most tools only parse the target and return text. The patch set
-//! (`patch`, `undo`, `save` and their `hbc_` twins) changes an in-memory copy
-//! and, for `save`/`hbc_save`, writes a new file — never the input. `tools/list`
-//! marks those with `readOnlyHint: false` so a client can gate them before
-//! calling.
+//! Most tools only parse the target and return text. Tools listed in
+//! `WRITE_TOOLS` change a session or write a file: the patch set and the
+//! `hbc_` patches edit an in-memory copy, renames change the session symbol
+//! table, `close_file` drops a cached session, and the save/export tools write
+//! a new file — never the input. `tools/list` marks every one of them with
+//! `readOnlyHint: false` so a client can gate them before calling.
 
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -481,11 +482,13 @@ fn initialize_result(params: &Value) -> Value {
     lets every other tool work without one. For an ELF call elf_info, then \
     list_symbols, then decompile or disassemble a specific address. For a bundle call \
     hbc_info, then hbc_functions or hbc_strings, then hbc_decompile, hbc_disasm, \
-    hbc_string_xrefs or hbc_function_calls on an id. Most tools are read-only. \
-    patch, undo, save and their hbc_ twins change things: patch and hbc_patch_* edit \
+    hbc_string_xrefs or hbc_function_calls on an id. Tools marked readOnlyHint false \
+    in tools/list change a session or write files: patch, undo and hbc_patch_* edit \
     the in-memory image (an HBC patch is reassembled and re-parsed before it is \
-    accepted), undo reverts the newest ELF patch, and save / hbc_save write a new \
-    copy to disk. The input file is never overwritten.",
+    accepted), rename_function and identify_functions(apply) rename functions, \
+    close_file discards a cached session, save / hbc_save / apk_extract / \
+    build_signatures / emulate_function(output_out) write a file. The input file \
+    is never overwritten.",
     })
 }
 
@@ -621,13 +624,19 @@ pub const TOOL_NAMES: &[&str] = &[
     "list_signatures",
 ];
 
-/// Tools that change the in-memory image or write files. Everything else is
-/// read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 7] = [
+/// Tools that change a session or write files: memory edits, renames,
+/// discarding a cached file, and tools that write an output file. Everything
+/// else is read-only, and `tools/list` says so through `annotations`.
+pub const WRITE_TOOLS: [&str; 12] = [
     "close_file",
+    "rename_function",
     "patch",
     "undo",
     "save",
+    "emulate_function",
+    "apk_extract",
+    "build_signatures",
+    "identify_functions",
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
@@ -728,12 +737,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "strings",
-            "description": "Extract printable strings with their virtual addresses. Filter is a case-insensitive substring match.",
+            "description": "Extract printable strings with their virtual addresses. Filter is a case-insensitive substring match. Page a long list with offset and limit.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "filter": string_prop("Optional case-insensitive substring, e.g. 'http' or 'license'"),
                 "min_length": int_prop("Minimum string length (default 4)"),
-                "limit": int_prop("Maximum strings to return (default 200, max 5000)")
+                "limit": int_prop("Maximum strings to return (default 200, max 5000)"),
+                "offset": int_prop("Skip this many matches before returning rows")
             }), &["path"])
         },
         {
@@ -845,7 +855,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "assemble",
-            "description": "Assemble one AArch64/ARM instruction at an address and return its bytes without applying them. Use it to check syntax and encoding before calling patch.",
+            "description": "Assemble one AArch64 instruction at an address and return its bytes without applying them. Use it to check syntax and encoding before calling patch. Mnemonics are encoded for AArch64 images only; on other architectures pass raw hex bytes to patch.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address the instruction would be placed at"),
@@ -882,7 +892,7 @@ fn tool_definitions() -> Value {
             "name": "emulate_function",
             "description": "Run one function in a sandboxed CPU emulator and report what it actually does: the return value, the string the return register points at, which imported functions it called, and the memory it wrote. Runs AArch64, ARM32 (ARM and Thumb), x86-64 and i386 images. Takes the file's exported symbols and imports from the same image; imported calls land on a stub that just returns, so a result that depends on real libc data will be approximate. Bounded by max_instructions and timeout_ms. Addresses are image-relative, the same values disassemble and xrefs report.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the AArch64 ELF file"),
+                "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Function address to run (hex or decimal). Give this or 'symbol'."),
                 "symbol": string_prop("Exported function name to run instead of an address, e.g. 'JNI_OnLoad'"),
                 "args": {
@@ -940,7 +950,7 @@ fn tool_definitions() -> Value {
                     },
                     "required": ["address", "len"]
                 },
-                "output_out": string_prop("Write the bytes read back to this file instead of returning them as hex in the reply (good for a decrypted payload of hundreds of KB); the reply then gives output_file, output_bytes and output_sha256"),
+                "output_out": string_prop("Write the bytes read back to this file instead of returning them as hex in the reply (good for a decrypted payload of hundreds of KB); inside the app the file must lie in the MCP home folder. The reply then gives output_file, output_bytes and output_sha256"),
                 "stop_at": address_prop("Stop cleanly when execution reaches this image-relative address; stop_reason then reads 'reached target 0x...'"),
                 "jni": string_prop("Force the JNI dispatch table for this entry point: 'env' hands it a JNIEnv*, 'vm' a JavaVM*. Needed for a RegisterNatives target, which has no symbol naming it a JNI function"),
                 "setup": {
@@ -1048,7 +1058,7 @@ fn tool_definitions() -> Value {
             "description": "Fingerprint every named function of a reference binary and write a signature file (JSON). Build it once from a build that still has symbols (a stock libc.so, bionic, libssl, libc++_shared) and reuse it on stripped targets with identify_functions. Immediates that depend on the link address are masked, so two builds of the same source still match.",
             "inputSchema": object_schema(json!({
                 "reference": string_prop("Path to the binary WITH symbols to learn signatures from"),
-                "out": string_prop("Where to write the .json signature file (default: alongside the reference)"),
+                "out": string_prop("Where to write the .json signature file (a bare name lands in the home folder; default: <reference stem>.sig.json there)"),
                 "limit": int_prop("Most functions to fingerprint (default 20000, at most 60000)")
             }), &["reference"])
         },
@@ -1885,11 +1895,11 @@ fn tool_find_pattern(host: &Host, args: &Value) -> Result<String, String> {
     // stall the server on a huge .text.
     const MAX_SCAN_BYTES: u64 = 16 * 1024 * 1024;
     let section_size = sec.size.min(MAX_SCAN_BYTES);
-    let offset = sec.offset as usize;
-    let data = ctx
-        .raw
-        .get(offset..offset + section_size as usize)
-        .unwrap_or(&[]);
+    let offset = usize::try_from(sec.offset).unwrap_or(usize::MAX);
+    let end = offset
+        .saturating_add(section_size as usize)
+        .min(ctx.raw.len());
+    let data = ctx.raw.get(offset..end).unwrap_or(&[]);
 
     let mut matches = Vec::new();
     let mut truncated = false;
@@ -1901,7 +1911,7 @@ fn tool_find_pattern(host: &Host, args: &Value) -> Result<String, String> {
                 break;
             }
             matches.push(json!({
-                "address": hex(sec.vaddr + index as u64),
+                "address": hex(sec.vaddr.wrapping_add(index as u64)),
                 "section_offset": hex(index as u64),
             }));
         }
@@ -1970,7 +1980,8 @@ fn tool_assemble(host: &Host, args: &Value) -> Result<String, String> {
     let instruction = string_arg(args, "instruction")?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    let bytes = crate::patcher::assemble_instruction(&instruction, address)?;
+    let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
+    let bytes = crate::patcher::assemble_instruction_for(e_machine, &instruction, address)?;
     let rendered: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
     Ok(json!({
         "address": hex(address),
@@ -2007,15 +2018,18 @@ fn tool_patch(host: &Host, args: &Value) -> Result<String, String> {
             crate::patcher::apply_quick_patch(ctx, address, patch_type, is_thumb)
         }
         (None, Some(bytes)) => {
-            let patch = crate::patcher::assemble_instruction(&bytes, address)?;
+            let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
+            let patch = crate::patcher::assemble_instruction_for(e_machine, &bytes, address)?;
             let offset = ctx
                 .vaddr_to_offset(address)
                 .ok_or_else(|| format!("{} is not mapped in any program segment", hex(address)))?;
             let offset = usize::try_from(offset).map_err(|_| "file offset is too large")?;
-            let end = (offset + patch.len()).min(ctx.raw.len());
-            if end - offset != patch.len() {
+            let Some(end) = offset
+                .checked_add(patch.len())
+                .filter(|end| *end <= ctx.raw.len())
+            else {
                 return Err("patch runs past the end of the file".to_string());
-            }
+            };
             let original = ctx.raw[offset..end].to_vec();
             // `patch_bytes` records the undo entry itself.
             ctx.patch_bytes(address, &patch)?;
@@ -2118,7 +2132,7 @@ fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String>
             "refusing to overwrite the input file; pass a different name than '{name}'"
         ));
     }
-    let saved = write_output(&name, &name, bytes)?;
+    let saved = write_output(Some(path), &name, &name, bytes)?;
     let where_saved = std::path::Path::new(&saved)
         .parent()
         .map(|dir| dir.to_string_lossy().into_owned())
@@ -2283,20 +2297,21 @@ fn tool_hbc_disasm(host: &Host, args: &Value) -> Result<String, String> {
         "base_offset": disassembly.base_offset,
         "rows": disassembly.rows[start..end],
     });
-    let mut more = end < total_rows;
+    let mut next_offset = (end < total_rows).then_some(end);
     let mut page =
         json!({"line_offset": offset, "total_rows": total_rows, "returned_rows": end - start});
     if with_hasm {
         let (hasm, hasm_page) = page_lines(&disassembly.hasm, offset, limit, false);
-        more |= !hasm_page["next_line_offset"].is_null();
+        if let Some(next) = hasm_page["next_line_offset"].as_u64() {
+            next_offset = Some(next as usize);
+        }
         page["total_hasm_lines"] = hasm_page["total_lines"].clone();
         page["returned_hasm_lines"] = hasm_page["returned_lines"].clone();
         out["hasm"] = json!(hasm);
     }
-    page["next_line_offset"] = if more {
-        json!(offset + limit)
-    } else {
-        Value::Null
+    page["next_line_offset"] = match next_offset {
+        Some(next) => json!(next),
+        None => Value::Null,
     };
     if auto {
         page["note"] = json!("the whole function is too large for one reply; pass line_offset = next_line_offset for the rest");
@@ -2359,8 +2374,11 @@ fn tool_hbc_patch_function(host: &Host, args: &Value) -> Result<String, String> 
     let path = file_arg(args)?;
     let id = hbc_id_arg(args)?;
     let hasm = string_arg(args, "hasm")?;
-    let name = hbc_function_name(&*host.bundle(&path)?, id);
-    let report = host.bundle_mut(&path)?.patch_function(id, &hasm)?;
+    // One bundle guard for the lookup and the mutation, so close_file or
+    // another patch cannot swap the session between the two steps.
+    let mut guard = host.bundle_mut(&path)?;
+    let name = hbc_function_name(&guard, id);
+    let report = guard.patch_function(id, &hasm)?;
     Ok(json!({
         "id": id,
         "name": name,
@@ -2375,14 +2393,14 @@ fn tool_hbc_patch_string(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let id = hbc_id_arg(args)?;
     let text = string_arg(args, "text")?;
-    let from = host
-        .bundle(&path)?
+    let mut guard = host.bundle_mut(&path)?;
+    let from = guard
         .strings(id as usize, 1, "")
         .items
         .first()
         .map(|string| string.value.clone())
         .ok_or_else(|| format!("no string {id} in this bundle"))?;
-    let report = host.bundle_mut(&path)?.patch_string(id, &text)?;
+    let report = guard.patch_string(id, &text)?;
     Ok(json!({
         "id": id,
         "from": from,
@@ -2397,8 +2415,13 @@ fn tool_hbc_patch_string(host: &Host, args: &Value) -> Result<String, String> {
 fn tool_hbc_save(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let output = optional_string(args, "output").unwrap_or_default();
-    let bytes = host.bundle(&path)?.export().to_vec();
-    let patches = host.bundle(&path)?.summary().patches;
+    let (bytes, patches) = {
+        let bundle_guard = host.bundle(&path)?;
+        (
+            bundle_guard.export().to_vec(),
+            bundle_guard.summary().patches,
+        )
+    };
     let mut saved: Value = serde_json::from_str(&save_output(&path, &bytes, &output)?)
         .map_err(|e| format!("internal: save result is not JSON: {e}"))?;
     saved["patches"] = json!(patches);
@@ -2455,7 +2478,24 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
                 .to_string(),
         );
     }
-    let output_out = optional_string(args, "output_out").filter(|s| !s.trim().is_empty());
+    // Same home-folder rule as every other write path: a bare name lands in
+    // the home folder, a full path must already lie inside it.
+    let output_out = match optional_string(args, "output_out")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => {
+            let target = resolve_path(&raw, "output_out")?;
+            if same_file(&path, &target) {
+                return Err(
+                    "refusing to overwrite the input file; choose another output_out path"
+                        .to_string(),
+                );
+            }
+            Some(target)
+        }
+        None => None,
+    };
     if output_out.is_some() && output_from.is_none() && output_len.is_none() {
         return Err(
             "output_out writes what a run reads back, so give 'output_from' or 'output_len' too"
@@ -3141,6 +3181,7 @@ fn tool_strings(host: &Host, args: &Value) -> Result<String, String> {
     let filter = optional_string(args, "filter").map(|f| f.to_lowercase());
     let min_length = optional_usize(args, "min_length", 4)?;
     let limit = optional_usize(args, "limit", 200)?.min(5000);
+    let offset = optional_usize(args, "offset", 0)?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
     let data = ctx.extract_strings()?;
@@ -3157,7 +3198,7 @@ fn tool_strings(host: &Host, args: &Value) -> Result<String, String> {
             }
         }
         matched += 1;
-        if strings.len() >= limit {
+        if matched <= offset || strings.len() >= limit {
             continue;
         }
         strings.push(json!({
@@ -3169,6 +3210,7 @@ fn tool_strings(host: &Host, args: &Value) -> Result<String, String> {
     }
     Ok(json!({
         "total_matched": matched,
+        "offset": offset,
         "returned": strings.len(),
         "strings": strings,
     })
@@ -3527,16 +3569,15 @@ fn plugin_manifest_by_id(key: &str) -> Result<String, String> {
     ))
 }
 
-fn read_package(path: &str, args: &Value) -> Result<(crate::apk::Package, Vec<u8>), String> {
-    let path = file_arg(args).map(|_| path.to_string())?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-    let package = crate::apk::open(&path, &bytes)?;
+fn read_package(path: &str) -> Result<(crate::apk::Package, Vec<u8>), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+    let package = crate::apk::open(path, &bytes)?;
     Ok((package, bytes))
 }
 
 fn tool_apk_list(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let (package, _) = read_package(&path, args)?;
+    let (package, _) = read_package(&path)?;
     let kind = optional_string(args, "kind").filter(|k| !k.is_empty());
     let entries: Vec<&crate::apk::Entry> = package
         .entries
@@ -3557,7 +3598,7 @@ fn tool_apk_list(_host: &Host, args: &Value) -> Result<String, String> {
 
 fn tool_apk_extract(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let (package, bytes) = read_package(&path, args)?;
+    let (package, bytes) = read_package(&path)?;
     let name = optional_string(args, "entry").filter(|n| !n.is_empty());
     let abi = optional_string(args, "abi").filter(|a| !a.is_empty());
     let entry = crate::apk::pick_library(&package, abi.as_deref(), name.as_deref())
@@ -3580,7 +3621,7 @@ fn tool_apk_extract(_host: &Host, args: &Value) -> Result<String, String> {
         .map(|out| out.trim().to_string())
         .filter(|out| !out.is_empty())
         .unwrap_or_else(|| base.clone());
-    let written = write_output(&out_name, &base, &data)?;
+    let written = write_output(Some(&path), &out_name, &base, &data)?;
     Ok(json!({
         "output": written,
         "entry": entry.name,
@@ -3592,7 +3633,7 @@ fn tool_apk_extract(_host: &Host, args: &Value) -> Result<String, String> {
 
 fn tool_apk_info(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let (_, bytes) = read_package(&path, args)?;
+    let (_, bytes) = read_package(&path)?;
     let mut summary = crate::apk::summarize(&path, &bytes)?;
     if !optional_bool(args, "libraries", true) {
         summary.libraries.clear();
@@ -3602,7 +3643,7 @@ fn tool_apk_info(_host: &Host, args: &Value) -> Result<String, String> {
 
 fn tool_apk_native_links(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let (_, bytes) = read_package(&path, args)?;
+    let (_, bytes) = read_package(&path)?;
     let filter = optional_string(args, "filter");
     let missing_only = optional_bool(args, "missing_only", false);
     let limit = optional_usize(args, "limit", 500)?.min(5000);
@@ -3612,7 +3653,7 @@ fn tool_apk_native_links(_host: &Host, args: &Value) -> Result<String, String> {
 
 fn tool_apk_resources(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let (package, bytes) = read_package(&path, args)?;
+    let (package, bytes) = read_package(&path)?;
     let table = crate::apk::resource_table(&package, &bytes)?;
     let search = optional_string(args, "filter");
     let type_filter = optional_string(args, "type");
@@ -3683,7 +3724,7 @@ fn tool_apk_batch(_host: &Host, args: &Value) -> Result<String, String> {
 /// The launcher icon's bytes plus where they came from.
 fn tool_apk_icon(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let (package, bytes) = read_package(&path, args)?;
+    let (package, bytes) = read_package(&path)?;
     let icon = crate::apk::icon(&package, &bytes)?;
     serde_json::to_string(&icon).map_err(|error| error.to_string())
 }
@@ -3692,7 +3733,7 @@ fn tool_apk_icon(_host: &Host, args: &Value) -> Result<String, String> {
 /// `concerns` only lists review leads, never a proven vulnerability.
 fn tool_apk_components(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let (package, bytes) = read_package(&path, args)?;
+    let (package, bytes) = read_package(&path)?;
     let facts = crate::apk::manifest(&package, &bytes)?;
     let kind = optional_string(args, "kind").map(|k| k.trim().to_ascii_lowercase());
     let search = optional_string(args, "filter").map(|f| f.to_ascii_lowercase());
@@ -3766,9 +3807,16 @@ fn tool_triage_constant(host: &Host, args: &Value) -> Result<String, String> {
         return Err("give 'address' (e.g. 0x1a2b) or 'symbol' (a function name)".to_string());
     }
     let samples = optional_usize(args, "samples", 4)?;
+    let timeout_ms = optional_u64(args, "timeout_ms", emulator::DEFAULT_TIMEOUT_MS)?;
+    if timeout_ms == 0 || timeout_ms > emulator::MAX_TIMEOUT_MS {
+        return Err(format!(
+            "timeout_ms must be between 1 and {}",
+            emulator::MAX_TIMEOUT_MS
+        ));
+    }
     let base = EmulationOptions {
         max_instructions: emulator::DEFAULT_MAX_INSTRUCTIONS,
-        timeout_ms: optional_u64(args, "timeout_ms", emulator::DEFAULT_TIMEOUT_MS)?,
+        timeout_ms,
         capture_writes: true,
         ..Default::default()
     };
@@ -3802,7 +3850,7 @@ fn tool_triage_constant(host: &Host, args: &Value) -> Result<String, String> {
 }
 
 fn tool_build_signatures(host: &Host, args: &Value) -> Result<String, String> {
-    let reference = string_arg(args, "reference")?;
+    let reference = resolve_path(&string_arg(args, "reference")?, "reference")?;
     let limit = optional_usize(args, "limit", 20_000)?.min(crate::signatures::MAX_SIGNATURES);
     let file = {
         let ctx_guard = host.context(&reference)?;
@@ -3819,7 +3867,12 @@ fn tool_build_signatures(host: &Host, args: &Value) -> Result<String, String> {
     let out_name = optional_string(args, "out")
         .map(|out| out.trim().to_string())
         .unwrap_or_default();
-    let written = write_output(&out_name, &format!("{stem}.sig.json"), json.as_bytes())?;
+    let written = write_output(
+        Some(&reference),
+        &out_name,
+        &format!("{stem}.sig.json"),
+        json.as_bytes(),
+    )?;
     Ok(json!({
         "output": written,
         "source": file.source,
@@ -4059,6 +4112,9 @@ struct RunningServer {
     stop: Arc<AtomicBool>,
     /// Whether auth is on for this instance.
     auth: bool,
+    /// The accept loop, joined on stop/restart so the listening socket is
+    /// closed before the next bind tries the same port.
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 static RUNNING: Mutex<Option<RunningServer>> = Mutex::new(None);
@@ -4203,21 +4259,59 @@ pub fn home_dir() -> Option<String> {
 /// lands in the MCP home folder, the only tree the AI may write: a bare name
 /// goes to its root and a full path must already lie inside it. A desktop build
 /// with no home folder writes the path as given.
-fn write_output(raw: &str, default_name: &str, bytes: &[u8]) -> Result<String, String> {
+fn write_output(
+    input: Option<&str>,
+    raw: &str,
+    default_name: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
     let raw = raw.trim();
     let name = if raw.is_empty() { default_name } else { raw };
     let target = if home_dir().is_some() {
         let path = resolve_path(name, "output")?;
+        if input.is_some_and(|input| same_file(input, &path)) {
+            return Err(
+                "refusing to overwrite the input file; choose another output path".to_string(),
+            );
+        }
         if let Some(parent) = std::path::Path::new(&path).parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
         std::path::PathBuf::from(path)
     } else {
+        if input.is_some_and(|input| same_file(input, name)) {
+            return Err(
+                "refusing to overwrite the input file; choose another output path".to_string(),
+            );
+        }
         std::path::PathBuf::from(name)
     };
     std::fs::write(&target, bytes).map_err(|e| write_failure(&target, &e))?;
     Ok(target.to_string_lossy().into_owned())
+}
+
+/// True when `target` names the same file as `input`. Both paths are resolved
+/// through symlinks when they exist; otherwise their normalized components are
+/// compared (the target is normally a file that does not exist yet).
+fn same_file(input: &str, target: &str) -> bool {
+    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(input), std::fs::canonicalize(target)) {
+        return a == b;
+    }
+    let normalize = |path: &str| -> Vec<std::ffi::OsString> {
+        let mut parts: Vec<std::ffi::OsString> = Vec::new();
+        for part in std::path::Path::new(path).components() {
+            match part {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    parts.pop();
+                }
+                other => parts.push(other.as_os_str().to_os_string()),
+            }
+        }
+        parts
+    };
+    normalize(input) == normalize(target)
 }
 
 /// A failed write: a permission denial names the one grant that fixes it.
@@ -4276,12 +4370,28 @@ fn is_absolute_output(output: &str) -> bool {
 /// `X-MCP-Token`. An empty `token` serves without auth (the app's switch for
 /// clients that cannot send headers); `running_auth` reports which mode is up.
 /// Starting while already running stops the previous instance first.
+/// Stop the server in `server` (if any) and wait for its accept loop to drop
+/// the listening socket. The loop polls the stop flag every 50 ms, so this is
+/// bounded; joining removes the race where a quick restart bound the port
+/// while the old loop had not yet closed it.
+fn stop_running(server: Option<RunningServer>) -> bool {
+    let Some(server) = server else {
+        return false;
+    };
+    server.stop.store(true, Ordering::Relaxed);
+    if let Some(thread) = server.thread {
+        let _ = thread.join();
+    }
+    true
+}
+
 pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
-    // Stop first, then bind. Binding first made a restart on the same port fail
-    // with "address in use" while the old accept loop still held the socket,
-    // leaving the caller with an error even though the old server was alive.
-    // The accept loop notices the stop flag within 50 ms, so retry briefly.
-    stop_server();
+    // Stop and join the old server before binding. Previously this set the
+    // stop flag and retried the bind for only 250 ms without waiting, so a
+    // busy or slow thread could still hold the port and the start failed with
+    // "Address already in use".
+    let previous = RUNNING.lock().unwrap_or_else(|p| p.into_inner()).take();
+    stop_running(previous);
     let mut listener = None;
     let mut last_err = String::new();
     for _ in 0..10 {
@@ -4308,31 +4418,29 @@ pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
     let auth = !token.is_empty();
     let token = auth.then(|| Arc::new(token.to_string()));
     let thread_stop = Arc::clone(&stop);
-    std::thread::spawn(move || {
-        if let Err(e) = serve_listener(listener, token, Some(thread_stop)) {
-            eprintln!("elftrace-mcp: server stopped: {e}");
-        }
-    });
+    let thread = std::thread::Builder::new()
+        .name("mcp-http".into())
+        .spawn(move || {
+            if let Err(e) = serve_listener(listener, token, Some(thread_stop)) {
+                eprintln!("elftrace-mcp: server stopped: {e}");
+            }
+        })
+        .map_err(|e| format!("cannot start the server thread: {e}"))?;
 
     let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
     *running = Some(RunningServer {
         url: url.clone(),
         stop,
         auth,
+        thread: Some(thread),
     });
     Ok(url)
 }
 
 /// Stop the in-app server if it is running. Returns whether one was running.
 pub fn stop_server() -> bool {
-    let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
-    match running.take() {
-        Some(server) => {
-            server.stop.store(true, Ordering::Relaxed);
-            true
-        }
-        None => false,
-    }
+    let previous = RUNNING.lock().unwrap_or_else(|p| p.into_inner()).take();
+    stop_running(previous)
 }
 
 /// URL of the running in-app server, or `None`.
@@ -4392,9 +4500,15 @@ fn handle_connection(
 ) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     stream.set_write_timeout(Some(Duration::from_secs(15)))?;
-    let request = match read_http_request(&mut stream)? {
-        Some(request) => request,
-        None => return Ok(()),
+    let request = match read_http_request(&mut stream) {
+        Ok(Some(request)) => request,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            if let Some(status) = read_failure_status(&error) {
+                return write_response(&mut stream, status, &error.to_string());
+            }
+            return Err(error);
+        }
     };
 
     // Token auth before anything else: the in-app server may listen on Wi-Fi,
@@ -4435,6 +4549,13 @@ fn handle_connection(
     }
 }
 
+/// Map a request-reading failure to a status the client can see. A body or
+/// header block over the cap used to just drop the connection (`?` returned
+/// the error), so clients saw a reset instead of the 413 the server documents.
+fn read_failure_status(error: &std::io::Error) -> Option<u16> {
+    (error.kind() == std::io::ErrorKind::InvalidData).then_some(413)
+}
+
 /// Accepts `Authorization: Bearer <token>`, the bare token in `Authorization`
 /// (clients whose header field is filled in by hand), and `X-MCP-Token`.
 fn request_has_token(request: &HttpRequest, expected: &str) -> bool {
@@ -4467,29 +4588,45 @@ fn request_has_token(request: &HttpRequest, expected: &str) -> bool {
 }
 
 fn origin_is_local(origin: &str) -> bool {
-    let host = origin
-        .split("://")
-        .nth(1)
-        .unwrap_or(origin)
-        .trim_end_matches('/');
-    let host = match host.strip_prefix('[') {
-        // IPv6 literal: [::1]:8080
-        Some(rest) => rest.split(']').next().unwrap_or(rest),
-        None => host.split(':').next().unwrap_or(host),
+    // Parse the authority strictly. The previous byte-filtering parser turned
+    // `http://192.168.1.42.evil.com` into [192, 168, 1, 42] and accepted it,
+    // so a page on a rebinding domain could pass the DNS-rebinding guard.
+    let Some((_, authority)) = origin.split_once("://") else {
+        return false;
     };
-    if matches!(host, "localhost" | "127.0.0.1" | "::1" | "0.0.0.0") {
+    let authority = authority.split('/').next().unwrap_or_default();
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        // IPv6 literal: [::1] or [::1]:8080. Nothing may follow the bracket
+        // except an optional all-digit port.
+        let Some((host, tail)) = rest.split_once(']') else {
+            return false;
+        };
+        if !tail.is_empty()
+            && !(tail.starts_with(':')
+                && tail[1..].bytes().all(|b| b.is_ascii_digit())
+                && tail.len() > 1)
+        {
+            return false;
+        }
+        host
+    } else if let Some((host, port)) = authority.rsplit_once(':') {
+        if !port.is_empty() && !port.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        host
+    } else {
+        authority
+    };
+    if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    // Private LAN ranges: the phone's own Wi-Fi clients (a browser on the same
-    // network) send their address as the origin.
-    let octets: Vec<u8> = host
-        .split('.')
-        .filter_map(|part| part.parse::<u8>().ok())
-        .collect();
-    matches!(
-        octets.as_slice(),
-        [10, ..] | [192, 168, ..] | [172, 16..=31, ..]
-    )
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        return ip.is_loopback() || ip.is_private() || ip.is_unspecified();
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+        return ip.is_loopback() || ip.is_unspecified();
+    }
+    false
 }
 
 fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequest>> {
@@ -4808,6 +4945,28 @@ mod tests {
     }
 
     #[test]
+    fn an_over_limit_body_gets_a_413_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let host = Host::new();
+            let _ = handle_connection(stream, &host, None, None);
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(
+                b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 999999999\r\n\r\n",
+            )
+            .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        server.join().unwrap();
+        assert!(response.starts_with("HTTP/1.1 413"), "{response}");
+        assert!(response.contains("request body too large"), "{response}");
+    }
+
+    #[test]
     fn truncates_at_a_char_boundary() {
         let text = "a".repeat(MAX_RESULT_CHARS + 10);
         let cut = truncate_result(&text);
@@ -4825,6 +4984,14 @@ mod tests {
         assert!(origin_is_local("http://172.16.5.4:3000"));
         assert!(!origin_is_local("http://172.32.5.4"));
         assert!(!origin_is_local("https://evil.example"));
+        // A numeric prefix with extra labels is a foreign hostname, not a
+        // private address: the old octet filter accepted these.
+        assert!(!origin_is_local("http://192.168.1.42.evil.com"));
+        assert!(!origin_is_local("http://10.evil.com"));
+        assert!(!origin_is_local("http://127.0.0.1.evil.com"));
+        assert!(!origin_is_local("http://10.0.0.1:80@evil.com"));
+        assert!(!origin_is_local("http://[::1].evil.com"));
+        assert!(!origin_is_local("null"));
     }
 
     #[test]

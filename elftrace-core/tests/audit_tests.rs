@@ -131,6 +131,22 @@ fn test_aarch64_branch_assembly_accuracy() {
 }
 
 #[test]
+fn test_mnemonics_are_aarch64_only_but_hex_bytes_work_everywhere() {
+    assert!(
+        elftrace::patcher::assemble_instruction_for(40, "nop", 0x1000).is_err(),
+        "an ARM32 image must not receive AArch64 nop bytes"
+    );
+    assert_eq!(
+        elftrace::patcher::assemble_instruction_for(40, "00 BF", 0x1000).unwrap(),
+        vec![0x00, 0xBF]
+    );
+    assert_eq!(
+        elftrace::patcher::assemble_instruction_for(183, "nop", 0x1000).unwrap(),
+        vec![0x1F, 0x20, 0x03, 0xD5]
+    );
+}
+
+#[test]
 fn test_syscall_resolver() {
     assert_eq!(resolve_aarch64_syscall(56), Some("openat"));
     assert_eq!(resolve_aarch64_syscall(63), Some("read"));

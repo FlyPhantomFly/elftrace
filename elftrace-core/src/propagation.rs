@@ -123,7 +123,7 @@ pub fn resolve_seed_patch(
                 .map(|s| s.trim())
                 .find(|s| !s.is_empty())
                 .ok_or_else(|| "Empty patch value".to_string())?;
-            crate::patcher::assemble_instruction(first, address)
+            crate::patcher::assemble_instruction_for(e_machine, first, address)
         }
         _ => Err(format!("Unsupported patch mode: {}", mode)),
     }

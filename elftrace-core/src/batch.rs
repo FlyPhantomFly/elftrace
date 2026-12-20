@@ -64,8 +64,11 @@ fn is_apk(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Every `.apk` under `directory`, sorted, so the row order is repeatable.
-fn collect(directory: &Path, recursive: bool, limit: usize) -> Vec<PathBuf> {
+/// Every `.apk` under `directory`, sorted, so the row order and the rows a
+/// limit keeps are repeatable. Collecting all of them (instead of stopping at
+/// a multiple of the limit) also means a filter cannot miss matching files
+/// that happen to sit later in the directory.
+fn collect(directory: &Path, recursive: bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![(directory.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = pending.pop() {
@@ -88,13 +91,7 @@ fn collect(directory: &Path, recursive: bool, limit: usize) -> Vec<PathBuf> {
                         pending.push((path, depth + 1));
                     }
                 }
-                Ok(kind) if kind.is_file() && is_apk(&path) => {
-                    // Stop early: the list is truncated anyway, and walking a
-                    // huge tree to sort it would cost more than it shows.
-                    if found.len() < limit.saturating_mul(4) {
-                        found.push(path);
-                    }
-                }
+                Ok(kind) if kind.is_file() && is_apk(&path) => found.push(path),
                 _ => {}
             }
         }
@@ -170,7 +167,7 @@ pub fn scan(
     let needle = filter
         .map(|text| text.to_lowercase())
         .filter(|text| !text.is_empty());
-    let all: Vec<PathBuf> = collect(root, recursive, limit)
+    let all: Vec<PathBuf> = collect(root, recursive)
         .into_iter()
         .filter(|path| match &needle {
             Some(needle) => path
@@ -181,6 +178,7 @@ pub fn scan(
         })
         .collect();
     let scanned = all.len();
+    let truncated = scanned > limit;
     let mut skipped = Vec::new();
     let mut rows = Vec::new();
     let todo = all.len().min(limit) as u64;
@@ -224,7 +222,7 @@ pub fn scan(
         directory: directory.to_string(),
         scanned,
         returned: rows.len(),
-        truncated: scanned > rows.len(),
+        truncated,
         skipped,
         rows,
     })

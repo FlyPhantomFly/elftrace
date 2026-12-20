@@ -250,7 +250,7 @@ unsafe fn handle_write(env: &JNIEnv, handle: jlong, address: jlong, bytes: jbyte
 
 unsafe fn handle_save(env: &mut JNIEnv, handle: jlong) -> jbyteArray {
     if handle == 0 {
-        return env.new_byte_array(0).unwrap().as_raw();
+        return empty_byte_array(env);
     }
     let ctx = &*(handle as *const ElfContext);
     let len = ctx.raw.len();
@@ -292,7 +292,10 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_init0(
     _class: JClass,
     path: JString,
 ) -> jlong {
-    handle_init(&mut env, path)
+    // Opening an arbitrary file can reach a parser panic; an unwind across
+    // this extern "C" boundary would abort the app.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle_init(&mut env, path)))
+        .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -902,9 +905,11 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_loadScriptJson(
         Ok(s) => s.into(),
         Err(_) => return 0,
     };
-    match crate::il2cpp::load_script_json(ctx, &path) {
-        Ok(count) => count as jint,
-        Err(_) => 0,
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::il2cpp::load_script_json(ctx, &path)
+    })) {
+        Ok(Ok(count)) => count as jint,
+        _ => 0,
     }
 }
 
@@ -923,9 +928,11 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_loadGlobalMetadata(
         Ok(s) => s.into(),
         Err(_) => return -1,
     };
-    match crate::il2cpp::load_global_metadata(ctx, &path) {
-        Ok(_) => 0,   // validated, no symbols injected (expected)
-        Err(_) => -1, // file invalid
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::il2cpp::load_global_metadata(ctx, &path)
+    })) {
+        Ok(Ok(_)) => 0, // validated, no symbols injected (expected)
+        _ => -1,        // file invalid or parser panicked
     }
 }
 
@@ -1233,9 +1240,13 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_startMcp0(
         Ok(s) => s.into(),
         Err(_) => return jstring_or_null(&mut env, r#"{"error":"bad token"}"#.to_string()),
     };
-    let payload = match crate::mcp::start_server(&addr, &token) {
-        Ok(url) => serde_json::json!({ "url": url }).to_string(),
-        Err(err) => serde_json::json!({ "error": err }).to_string(),
+    let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::mcp::start_server(&addr, &token)
+    }));
+    let payload = match started {
+        Ok(Ok(url)) => serde_json::json!({ "url": url }).to_string(),
+        Ok(Err(err)) => serde_json::json!({ "error": err }).to_string(),
+        Err(_) => serde_json::json!({ "error": "the server panicked while starting" }).to_string(),
     };
     jstring_or_null(&mut env, payload)
 }
@@ -1520,13 +1531,24 @@ unsafe fn hbc_open(env: &mut JNIEnv, bytes: JByteArray, name: JString) -> jlong 
             return 0;
         }
     };
-    match crate::hermes::HermesBundle::open(raw, &name) {
-        Ok(bundle) => {
+    // BytecodeFile::parse_auto or the worker-stack spawn can panic on a
+    // hostile or huge bundle; catch it instead of letting it cross extern "C".
+    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::hermes::HermesBundle::open(raw, &name)
+    }));
+    match opened {
+        Ok(Ok(bundle)) => {
             set_open_error(None);
             Box::into_raw(Box::new(bundle)) as jlong
         }
-        Err(error) => {
+        Ok(Err(error)) => {
             set_open_error(Some(error));
+            0
+        }
+        Err(_) => {
+            set_open_error(Some(
+                "the Hermes parser panicked on this bundle".to_string(),
+            ));
             0
         }
     }

@@ -96,9 +96,15 @@ fn tools_list_is_well_formed_and_read_only() {
         // Write tools are exposed on purpose: they must say so in their
         // annotations instead of pretending to be read-only.
         if [
+            "close_file",
+            "rename_function",
             "patch",
             "undo",
             "save",
+            "emulate_function",
+            "apk_extract",
+            "build_signatures",
+            "identify_functions",
             "hbc_patch_function",
             "hbc_patch_string",
             "hbc_save",
@@ -528,9 +534,14 @@ fn every_advertised_tool_dispatches_and_declares_annotations() {
     let tools = response["result"]["tools"].as_array().expect("tools array");
     let write_tools = [
         "close_file",
+        "rename_function",
         "patch",
         "undo",
         "save",
+        "emulate_function",
+        "apk_extract",
+        "build_signatures",
+        "identify_functions",
         "hbc_patch_function",
         "hbc_patch_string",
         "hbc_save",

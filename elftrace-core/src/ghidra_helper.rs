@@ -129,7 +129,7 @@ impl Helper {
         let stdin = child.stdin.take()?;
         let stdout = child.stdout.take()?;
         let (tx, lines) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
+        let reader = std::thread::Builder::new()
             .name("decomp-helper-reader".into())
             .spawn(move || {
                 for line in BufReader::new(stdout).lines() {
@@ -138,8 +138,14 @@ impl Helper {
                         break;
                     }
                 }
-            })
-            .ok()?;
+            });
+        if reader.is_err() {
+            // No reader means the stdout pipe would fill and stall the child;
+            // kill it rather than leaving an orphan behind.
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
         let proc = Proc {
             child,
             stdin,

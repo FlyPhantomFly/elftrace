@@ -152,7 +152,8 @@ pub fn apply_quick_patch(
 }
 
 pub fn assemble_and_patch(ctx: &mut ElfContext, address: u64, text: &str) -> PatchResult {
-    let patch_bytes = match assemble_instruction(text, address) {
+    let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
+    let patch_bytes = match assemble_instruction_for(e_machine, text, address) {
         Ok(b) => b,
         Err(e) => {
             return PatchResult {
@@ -255,7 +256,20 @@ fn validate_patch_target(
     Ok(())
 }
 
+/// Assemble an AArch64 mnemonic (or raw hex bytes) for an AArch64 image.
 pub fn assemble_instruction(text: &str, address: u64) -> Result<Vec<u8>, String> {
+    assemble_instruction_for(183, text, address)
+}
+
+/// Assemble assembly text for the image architecture. Raw hex bytes work on
+/// every architecture; mnemonics are encoded only for AArch64, so an ARM32 or
+/// x86 image gets an error instead of four bytes of AArch64 that would patch
+/// the wrong instruction.
+pub fn assemble_instruction_for(
+    e_machine: u32,
+    text: &str,
+    address: u64,
+) -> Result<Vec<u8>, String> {
     let t = text.trim();
 
     // Raw hex bytes: e.g. "C4 26 00 14" or "C4260014".
@@ -283,6 +297,12 @@ pub fn assemble_instruction(text: &str, address: u64) -> Result<Vec<u8>, String>
     let mut parts = t.splitn(2, char::is_whitespace);
     let mnem = parts.next().unwrap_or("").to_lowercase();
     let ops = parts.next().unwrap_or("").trim();
+    if e_machine != 183 {
+        return Err(format!(
+            "assembling '{mnem}' is only supported for AArch64 images; this image is {} — pass raw hex bytes instead",
+            crate::elf_parser::arch_name(e_machine)
+        ));
+    }
 
     match mnem.as_str() {
         "nop" => Ok(vec![0x1f, 0x20, 0x03, 0xd5]),

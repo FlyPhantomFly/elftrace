@@ -187,14 +187,12 @@ fn decode_utf16(bytes: &[u8], at: usize, end: usize) -> String {
     if stop > end {
         return String::new();
     }
-    let mut out = String::with_capacity(units);
-    for i in 0..units {
-        let Some(unit) = u16_at(bytes, p + i * 2) else {
-            break;
-        };
-        out.push(char::from_u32(unit as u32).unwrap_or('\u{FFFD}'));
-    }
-    out
+    // Decode code units as UTF-16 so surrogate pairs become one character
+    // instead of two replacement characters.
+    let units: Vec<u16> = (0..units)
+        .filter_map(|i| u16_at(bytes, p + i * 2))
+        .collect();
+    String::from_utf16_lossy(&units)
 }
 
 fn parse_string_pool(bytes: &[u8], at: usize, end: usize) -> Result<Strings, String> {

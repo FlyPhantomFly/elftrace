@@ -4,8 +4,8 @@
 Expects the app installed and its MCP server reachable at --url (the CI job
 starts the service as root and runs `adb forward tcp:8765 tcp:8765`). Every
 check talks to the server only. The test files are the app's own
-libraries, copied into a folder inside the MCP home folder, the only place
-the server reads (tools/ci_device_smoke.sh does the copying).
+libraries, copied into a folder inside the MCP home folder and removed
+afterwards (tools/ci_device_smoke.sh does the copying).
 
   tools/device_smoke.py --lib-dir /storage/emulated/0/ELFTrace/ci-smoke
                         [--url URL] [--token T] [--cancel] [--json report.json]

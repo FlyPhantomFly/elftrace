@@ -196,16 +196,35 @@ pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
     let slice = bytes
         .get(data_at..end)
         .ok_or_else(|| format!("'{}' runs past the end of the file", entry.name))?;
-    let mut out = Vec::with_capacity(entry.size as usize);
+    // Do not trust the header's size for the allocation: a tiny hostile APK
+    // can claim 512 MB. Grow from a small buffer as bytes actually inflate,
+    // stop one byte past the cap, and reject a size that disagrees with the
+    // header instead of returning truncated data.
+    let mut out = Vec::with_capacity((entry.size as usize).min(1 << 20));
     flate2::read::DeflateDecoder::new(slice)
-        .take(MAX_ENTRY)
+        .take(MAX_ENTRY + 1)
         .read_to_end(&mut out)
         .map_err(|e| format!("cannot inflate '{}': {e}", entry.name))?;
+    if out.len() as u64 > MAX_ENTRY {
+        return Err(format!(
+            "'{}' inflates past the {} byte limit",
+            entry.name, MAX_ENTRY
+        ));
+    }
+    if out.len() as u64 != entry.size {
+        return Err(format!(
+            "'{}' inflates to {} bytes but the header claims {}",
+            entry.name,
+            out.len(),
+            entry.size
+        ));
+    }
     Ok(out)
 }
 
-/// Pick a library entry for an ABI (`arm64-v8a` etc.); with no ABI, prefer
-/// arm64, then arm, then anything native.
+/// Pick an entry: an explicit `name` (a `.so` or `classes.dex`), otherwise a
+/// native library for an ABI (`arm64-v8a` etc.), preferring arm64, then arm,
+/// then anything native.
 pub fn pick_library<'a>(
     package: &'a Package,
     abi: Option<&str>,
@@ -213,7 +232,10 @@ pub fn pick_library<'a>(
 ) -> Option<&'a Entry> {
     let natives = || package.entries.iter().filter(|e| e.kind == "native");
     if let Some(name) = name {
-        return natives().find(|e| e.name == name || e.name.ends_with(&format!("/{name}")));
+        if let Some(entry) = package.entries.iter().find(|e| e.name == name) {
+            return Some(entry);
+        }
+        return natives().find(|e| e.name.ends_with(&format!("/{name}")));
     }
     if let Some(abi) = abi {
         let needle = format!("lib/{abi}/");

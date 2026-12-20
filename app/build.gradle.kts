@@ -16,8 +16,9 @@ android {
         applicationId = "io.elftrace.app"
         minSdk = 24
         targetSdk = 36
-        // CI passes its run number; a local build uses 3200 so it installs
-        // over 3.1.0 (3100).
+        // ELFT_VERSION_CODE overrides the code for a one-off build; normally
+        // 3200 is used so a build installs over 3.1.0 (3100). CI keeps this
+        // value unless the environment sets ELFT_VERSION_CODE.
         versionCode = System.getenv("ELFT_VERSION_CODE")?.toIntOrNull() ?: 3200
         versionName = "3.2.0"
 

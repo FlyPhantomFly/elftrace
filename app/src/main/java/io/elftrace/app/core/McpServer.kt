@@ -194,6 +194,15 @@ object McpServer {
         _runningState.value = running
     }
 
+    /** Why the last start failed, or null after a successful start. */
+    @Volatile
+    var lastStartError: String? = null
+        private set
+
+    internal fun publishStartError(error: String?) {
+        lastStartError = error
+    }
+
     /** Reads the native listener and publishes what it reports. */
     fun syncRunning(): Boolean {
         val up = isRunning()

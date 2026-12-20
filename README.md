@@ -31,7 +31,7 @@ newer).
   rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
 - **MCP server** — 53 tools over the Streamable HTTP endpoint `/mcp`
   (default `http://127.0.0.1:8765/mcp`), with cancellation, progress
-  notifications, paged replies and per-tool output schemas. The same engine
+  notifications, paged replies and output schemas for every JSON reply. The same engine
   ships as a standalone `elftrace-mcp` binary for desktop clients (stdio or
   `--http`).
 
@@ -79,8 +79,10 @@ More detail is in [docs/TESTING.md](docs/TESTING.md).
 
 By default the server binds to loopback. Turning on the token in Settings
 opens it to the LAN and requires `Authorization: Bearer <token>`; the dialog
-shows the active mode. Every path a tool reads is confined to the ELFTrace
-home folder (`/storage/emulated/0/ELFTrace` on the phone).
+shows the active mode. On the phone every path a tool reads or writes is
+confined to the ELFTrace home folder (`/storage/emulated/0/ELFTrace`), apart
+from the file the user has open in the app; a desktop build with no home
+folder has no such restriction.
 
 For a desktop-only host, build and run the standalone server:
 

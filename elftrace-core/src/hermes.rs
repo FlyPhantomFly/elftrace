@@ -503,16 +503,33 @@ impl HermesBundle {
         })
     }
 
+    /// Re-parse the unpatched buffer after a failed mutation. The library
+    /// edits `self.parsed` in place before some of its errors, so the tables
+    /// must match `self.bytes` again before the next call uses them.
+    fn restore_parsed(&mut self) {
+        if let Ok(parsed) = with_worker_stack(|| BytecodeFile::parse_auto(&self.bytes)) {
+            self.parsed = parsed;
+        }
+    }
+
     /// Replace a function body from HASM text. The new buffer is re-parsed
     /// before it becomes the session buffer.
     pub fn patch_function(&mut self, id: u32, hasm: &str) -> Result<PatchReport, String> {
         if self.parsed.function_headers.get(id as usize).is_none() {
             return Err(format!("no function {id} in this bundle"));
         }
-        let parsed = &mut self.parsed;
-        let format = &self.format;
-        let bytes = with_worker_stack(|| assemble_function_hasm(parsed, format, id, hasm))
-            .map_err(|e| format!("assemble function {id}: {e}"))?;
+        let outcome = {
+            let parsed = &mut self.parsed;
+            let format = &self.format;
+            with_worker_stack(|| assemble_function_hasm(parsed, format, id, hasm))
+        };
+        let bytes = match outcome {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.restore_parsed();
+                return Err(format!("assemble function {id}: {error}"));
+            }
+        };
         self.reopen(bytes)
     }
 
@@ -521,11 +538,19 @@ impl HermesBundle {
         if self.parsed.strings.get(id as usize).is_none() {
             return Err(format!("no string {id} in this bundle"));
         }
-        let parsed = &mut self.parsed;
-        let format = &self.format;
-        let options = PatchOptions::default();
-        let bytes = with_worker_stack(|| patch_string_by_id(parsed, format, id, text, &options))
-            .map_err(|e| format!("patch string {id}: {e}"))?;
+        let outcome = {
+            let parsed = &mut self.parsed;
+            let format = &self.format;
+            let options = PatchOptions::default();
+            with_worker_stack(|| patch_string_by_id(parsed, format, id, text, &options))
+        };
+        let bytes = match outcome {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.restore_parsed();
+                return Err(format!("patch string {id}: {error}"));
+            }
+        };
         self.reopen(bytes)
     }
 
@@ -853,6 +878,28 @@ mod fallback_tests {
             Err(error) => assert_eq!(error, crate::request::CANCELLED),
             Ok(result) => assert!(result.decompiled),
         }
+    }
+
+    #[test]
+    fn a_failed_patch_keeps_the_parsed_tables_on_the_unpatched_bytes() {
+        let mut bundle = sample();
+        let before = bundle.disasm(0).unwrap().hasm;
+        let error = bundle
+            .patch_function(0, "not a valid HASM instruction")
+            .expect_err("bad HASM must fail");
+        assert!(error.contains("assemble function 0"), "{error}");
+        assert_eq!(bundle.summary().patches, 0);
+        assert_eq!(
+            bundle.export(),
+            std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/sample.hbc"
+            ))
+            .unwrap()
+            .as_slice()
+        );
+        assert_eq!(bundle.disasm(0).unwrap().hasm, before);
+        assert!(bundle.decompile_or_disasm(0).is_ok());
     }
 
     #[test]

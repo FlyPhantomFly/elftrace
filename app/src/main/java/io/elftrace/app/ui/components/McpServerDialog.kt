@@ -107,13 +107,19 @@ fun McpServerDialog(
     fun enableServer() {
         // Respond at once; the service corrects this as soon as it binds (and
         // puts it back to false if the bind failed).
+        McpServer.publishStartError(null)
         McpServer.publishRunning(true)
         McpServerService.start(context, McpServer.port(context))
         scope.launch {
             val up = awaitRunning(true)
             McpServer.publishRunning(up)
             refresh()
-            if (!up) Toast.makeText(context, "MCP server failed to start", Toast.LENGTH_SHORT).show()
+            if (!up) {
+                val detail = McpServer.lastStartError
+                val message = if (detail.isNullOrBlank()) "MCP server failed to start"
+                else "MCP server failed to start: $detail"
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -139,22 +145,28 @@ fun McpServerDialog(
         McpServer.setHomeFolder(context, home)
         refresh()
         if (restart) {
-            // start_server stops the previous listener and rebinds on the new
-            // port (or token) itself, so the service is only nudged: stopping it
-            // first would let its own teardown kill the fresh listener, and the
-            // old 400 ms sleep between the two is no longer needed.
+            // start_server stops (and joins) the previous listener and rebinds
+            // on the new port (or token) itself, so the service is only nudged:
+            // stopping it first would let its own teardown kill the fresh
+            // listener.
+            McpServer.publishStartError(null)
             McpServerService.start(context, McpServer.port(context))
             scope.launch {
-                McpServer.publishRunning(awaitRunning(true))
+                val up = awaitRunning(true)
+                McpServer.publishRunning(up)
                 refresh()
+                val detail = McpServer.lastStartError
+                val message = when {
+                    up -> "Saved — server restarted"
+                    detail.isNullOrBlank() -> "MCP server failed to start"
+                    else -> "MCP server failed to start: $detail"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
+        } else {
+            Toast.makeText(context, "Settings saved", Toast.LENGTH_SHORT).show()
         }
         showSettings = false
-        Toast.makeText(
-            context,
-            if (restart) "Saved — server restarted" else "Settings saved",
-            Toast.LENGTH_SHORT
-        ).show()
     }
 
     val allFilesLauncher = rememberLauncherForActivityResult(

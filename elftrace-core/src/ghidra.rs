@@ -420,7 +420,14 @@ static THUMB_RANGES: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 /// emits for out-of-range `bl` to the PLT (`movw/movt r12; add r12,pc; bx r12`),
 /// so a refusal there means "trampoline, no body", not "bad code".
 fn is_thumb_veneer(ctx: &ElfContext, address: u64) -> bool {
-    let Some(word) = ctx.raw.get(address as usize..address as usize + 16) else {
+    // `address` is a virtual address; map it to a file offset before reading.
+    let Some(offset) = ctx.vaddr_to_offset(address) else {
+        return false;
+    };
+    let Ok(offset) = usize::try_from(offset) else {
+        return false;
+    };
+    let Some(word) = ctx.raw.get(offset..offset.saturating_add(16)) else {
         return false;
     };
     let w: Vec<u32> = word

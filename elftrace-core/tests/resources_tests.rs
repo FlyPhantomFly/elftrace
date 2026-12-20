@@ -374,3 +374,19 @@ fn a_truncated_or_damaged_table_is_rejected_not_panicked() {
         let _ = resources::parse(&damaged);
     }
 }
+
+#[test]
+fn a_type_chunk_with_type_id_zero_does_not_underflow() {
+    let strings = pool(&["Hello"]);
+    let types = plain_type(0x00, &[(TYPE_STRING, 0)], false);
+    let bytes = table(vec![
+        strings,
+        package_chunk_named(0x7f, &["string"], &["hello"], vec![types]),
+    ]);
+    let parsed = resources::parse(&bytes).expect("table parses");
+    assert_eq!(
+        parsed.get(0x7f00_0000),
+        Some(Value::Str("Hello".to_string()))
+    );
+    assert!(parsed.name_of(0x7f00_0000).is_none());
+}

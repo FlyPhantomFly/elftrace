@@ -72,7 +72,7 @@ return an empty array, an empty string or `-1`; they never throw.
 | `callers(addr)` | distinct calling functions: `[#{name, start}]` |
 | `emulate(addr, [args])` | runs the function under the emulator: `#{returned, stop_reason, return_value, return_string, strings}` |
 | `report(rule, addr, severity, description)` | adds a finding |
-| `report_patch(rule, addr, severity, description, mode, value)` | adds a finding with a suggested patch (`mode` `quick`, `value` `nop`, `ret_true`, `ret_false` or `ret_void`) |
+| `report_patch(rule, addr, severity, description, mode, value)` | adds a finding with a suggested patch (`mode` `quick`, `value` `nop`, `ret_true`, `ret_false`, `ret_void`; or `asm`/`hex` with the instruction text). A seventh argument sets the patch offset from `addr` (default 0) |
 
 The 3.1 additions are `read_u8`, `read_bytes`, `function_at`, `callers` and
 `emulate`.

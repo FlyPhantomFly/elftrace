@@ -44,12 +44,16 @@ object BinaryExport {
         val resolver = context.contentResolver
         val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
 
-        // Remove a previous export we own with the same display name.
+        // Remove only a previous export this app owns with the same display
+        // name. The app holds all-files access for the MCP home folder, so a
+        // delete filtered by name alone could remove another app's (or the
+        // user's) file from Downloads.
         try {
             resolver.delete(
                 collection,
-                "${MediaStore.Downloads.DISPLAY_NAME} = ?",
-                arrayOf(displayName)
+                "${MediaStore.Downloads.DISPLAY_NAME} = ? AND " +
+                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?",
+                arrayOf(displayName, context.packageName)
             )
         } catch (_: Exception) {
         }

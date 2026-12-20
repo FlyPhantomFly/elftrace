@@ -395,6 +395,21 @@ fn reads_a_utf16_string_pool() {
 }
 
 #[test]
+fn utf16_surrogate_pairs_decode_to_one_character() {
+    let mut builder = Builder::new();
+    builder.utf16 = true;
+    let package = builder.text("com.example.\u{1F600}");
+    let attrs = vec![builder.attr("package", STR, package)];
+    let mut body = builder.start("manifest", attrs);
+    body.extend(builder.end("manifest"));
+    let root = axml::parse(&builder.finish(body)).expect("binary XML parses");
+    assert_eq!(
+        root.text("package").as_deref(),
+        Some("com.example.\u{1F600}")
+    );
+}
+
+#[test]
 fn hostile_counts_stay_inside_the_buffer() {
     assert!(axml::parse(&[]).is_err());
     assert!(axml::parse(b"\x03\x00\x08\x00").is_err());

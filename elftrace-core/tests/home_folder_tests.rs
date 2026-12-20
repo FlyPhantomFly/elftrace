@@ -102,6 +102,139 @@ fn the_home_folder_is_the_only_reachable_tree() {
 }
 
 #[test]
+fn every_tool_that_takes_a_side_path_confines_it() {
+    let _guard = lock_home();
+    let home = fresh_home("side-paths");
+    let lib = format!("{home}/lib.so");
+    std::fs::copy(
+        format!(
+            "{}/tests/fixtures/emu_sample.so",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+        &lib,
+    )
+    .expect("copy fixture");
+    mcp::set_home_dir(Some(home.clone()));
+    let host = Host::new();
+
+    // build_signatures used the raw reference argument.
+    let (text, is_error) = call_tool(
+        &host,
+        "build_signatures",
+        json!({"reference": "/etc/hostname", "out": "host.sig.json"}),
+    );
+    assert!(
+        is_error && text.contains("outside the MCP home folder"),
+        "{text}"
+    );
+
+    // emulate_function used to write output_out to the raw argument.
+    let outside = format!(
+        "{}/elftrace-outside-output-{}.bin",
+        std::env::temp_dir().display(),
+        std::process::id()
+    );
+    let _ = std::fs::remove_file(&outside);
+    let ctx = elftrace::elf_parser::ElfContext::open(&lib).expect("fixture parses");
+    let symbol = |name: &str| {
+        ctx.syms_map
+            .values()
+            .find(|sym| sym.sym == name)
+            .map(|sym| sym.value)
+            .unwrap_or_else(|| panic!("fixture exports {name}"))
+    };
+    let function = symbol("emu_fill_scratch");
+    let scratch = symbol("emu_scratch");
+    let (text, is_error) = call_tool(
+        &host,
+        "emulate_function",
+        json!({
+            "path": "lib.so",
+            "address": format!("0x{function:x}"),
+            "output_from": {"address": format!("0x{scratch:x}"), "len": 6},
+            "output_out": outside,
+        }),
+    );
+    assert!(
+        is_error && text.contains("outside the MCP home folder"),
+        "{text}"
+    );
+    assert!(!std::path::Path::new(&outside).exists());
+
+    mcp::set_home_dir(None);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn write_tools_refuse_to_overwrite_the_input_file() {
+    let _guard = lock_home();
+    let home = fresh_home("overwrite");
+    mcp::set_home_dir(Some(home.clone()));
+    let host = Host::new();
+    let fixtures = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+
+    // apk_extract used write_output without comparing the input.
+    let apk = format!("{home}/app.apk");
+    std::fs::copy(format!("{fixtures}/sample.apk"), &apk).expect("copy apk");
+    let original = std::fs::read(&apk).expect("apk bytes");
+    let (text, is_error) = call_tool(
+        &host,
+        "apk_extract",
+        json!({"path": "app.apk", "entry": "classes.dex", "out": "app.apk"}),
+    );
+    assert!(
+        is_error && text.contains("overwrite the input file"),
+        "{text}"
+    );
+    assert_eq!(std::fs::read(&apk).expect("apk bytes"), original);
+
+    // build_signatures with out == reference would replace the library with JSON.
+    let lib = format!("{home}/lib.so");
+    std::fs::copy(format!("{fixtures}/emu_sample.so"), &lib).expect("copy lib");
+    let before = std::fs::read(&lib).expect("lib bytes");
+    let (text, is_error) = call_tool(
+        &host,
+        "build_signatures",
+        json!({"reference": "lib.so", "out": "lib.so"}),
+    );
+    assert!(
+        is_error && text.contains("overwrite the input file"),
+        "{text}"
+    );
+    assert_eq!(std::fs::read(&lib).expect("lib bytes"), before);
+
+    // emulate_function(output_out) would overwrite the image with read-back data.
+    let ctx = elftrace::elf_parser::ElfContext::open(&lib).expect("fixture parses");
+    let symbol = |name: &str| {
+        ctx.syms_map
+            .values()
+            .find(|sym| sym.sym == name)
+            .map(|sym| sym.value)
+            .unwrap_or_else(|| panic!("fixture exports {name}"))
+    };
+    let function = symbol("emu_fill_scratch");
+    let scratch = symbol("emu_scratch");
+    let (text, is_error) = call_tool(
+        &host,
+        "emulate_function",
+        json!({
+            "path": "lib.so",
+            "address": format!("0x{function:x}"),
+            "output_from": {"address": format!("0x{scratch:x}"), "len": 6},
+            "output_out": "lib.so",
+        }),
+    );
+    assert!(
+        is_error && text.contains("overwrite the input file"),
+        "{text}"
+    );
+    assert_eq!(std::fs::read(&lib).expect("lib bytes"), before);
+
+    mcp::set_home_dir(None);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
 fn list_imports_lists_the_home_folder_newest_first() {
     let _guard = lock_home();
     let home = fresh_home("list");

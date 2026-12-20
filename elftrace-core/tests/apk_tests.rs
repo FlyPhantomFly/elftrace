@@ -130,6 +130,32 @@ fn picks_the_64_bit_library_by_default() {
 }
 
 #[test]
+fn an_explicit_member_name_can_take_a_dex_file() {
+    let bytes = sample();
+    let package = apk::open("app.apk", &bytes).expect("zip parses");
+    let picked = apk::pick_library(&package, None, Some("classes.dex")).expect("dex entry");
+    assert_eq!(picked.kind, "dex");
+    assert_eq!(apk::extract(&bytes, picked).unwrap(), b"dex\n035\0");
+}
+
+#[test]
+fn a_deflated_entry_must_match_its_header_size() {
+    let bytes = sample();
+    let package = apk::open("app.apk", &bytes).expect("zip parses");
+    let mut entry = package
+        .entries
+        .iter()
+        .find(|entry| entry.method == "deflate")
+        .expect("a deflated entry")
+        .clone();
+    // A small hostile header can claim a large size; inflating must not
+    // allocate that size up front, and a mismatch is an error.
+    entry.size = 256 * 1024 * 1024;
+    let err = apk::extract(&bytes, &entry).expect_err("size mismatch must fail");
+    assert!(err.contains("header claims"), "{err}");
+}
+
+#[test]
 fn a_truncated_buffer_is_rejected_not_panicked() {
     let bytes = sample();
     assert!(apk::open("half.apk", &bytes[..bytes.len() / 2]).is_err());

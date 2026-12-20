@@ -177,6 +177,37 @@ fn hbc_disasm_pages_rows() {
     }
 }
 
+#[test]
+fn strings_pages_with_offset_and_limit() {
+    let _guard = lock();
+    mcp::set_home_dir(None);
+    let host = Host::new();
+    let lib = fixture("jni_sample.so");
+    let first = ok_json(
+        &host,
+        "strings",
+        json!({"path": lib, "limit": 2, "offset": 0}),
+    );
+    let second = ok_json(
+        &host,
+        "strings",
+        json!({"path": lib, "limit": 2, "offset": 2}),
+    );
+    assert!(first["total_matched"].as_u64().unwrap() > 2, "{first}");
+    assert_eq!(first["offset"], json!(0), "{first}");
+    assert_eq!(second["offset"], json!(2), "{second}");
+    let first_rows = first["strings"].as_array().unwrap();
+    let second_rows = second["strings"].as_array().unwrap();
+    assert_eq!(first_rows.len(), 2, "{first}");
+    assert!(second_rows.len() <= 2, "{second}");
+    assert!(
+        !first_rows.iter().any(|row| second_rows
+            .iter()
+            .any(|other| row["address"] == other["address"])),
+        "pages must not overlap: {first} vs {second}"
+    );
+}
+
 /// A call waiting on a busy file stops as soon as the client cancels it,
 /// instead of sitting out the 30 s wait.
 #[test]

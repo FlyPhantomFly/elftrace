@@ -88,7 +88,7 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     (
         "strings",
-        "{total_matched: int, returned: int, \
+        "{total_matched: int, offset: int, returned: int, \
           strings: [{address: str, offset: str, size: int, string: str}]}",
     ),
     (

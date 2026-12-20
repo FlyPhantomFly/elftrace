@@ -313,7 +313,11 @@ fn type_chunk(
         .map(|rest| rest.iter().all(|b| *b == 0))
         .unwrap_or(false);
 
-    let type_name = pools.type_names.get(type_id as usize - 1).cloned();
+    // A malformed chunk can carry type_id 0; do not subtract below zero.
+    let type_name = (type_id as usize)
+        .checked_sub(1)
+        .and_then(|index| pools.type_names.get(index))
+        .cloned();
     let mut record = |index: usize, offset: usize| {
         let id = (package_id << 24) | ((type_id as u32) << 16) | index as u32;
         if let (Some(type_name), Some(key)) = (&type_name, entry_key(bytes, entries_base, offset)) {

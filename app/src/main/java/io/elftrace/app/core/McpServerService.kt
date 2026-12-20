@@ -108,22 +108,39 @@ class McpServerService : Service() {
         } catch (_: Exception) {
             ""
         }
+        val error = if (url.isEmpty()) {
+            try {
+                JSONObject(result).optString("error", "unknown error")
+            } catch (_: Exception) {
+                "unknown error"
+            }
+        } else {
+            null
+        }
         val text = if (url.isNotEmpty()) {
             // 0.0.0.0 is no address a client can use: show the one another
             // device reaches (LAN with the token on, loopback without).
             McpServer.clientUrl(this).removeSuffix("/mcp")
         } else {
-            val error = try {
-                JSONObject(result).optString("error", "unknown error")
-            } catch (_: Exception) {
-                "unknown error"
-            }
-            "Failed to start: $error"
+            "Failed to start: ${error ?: "unknown error"}"
         }
-        McpServer.publishRunning(url.isNotEmpty())
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildNotification(text, url.ifEmpty { null }))
-        return START_STICKY
+        if (url.isNotEmpty()) {
+            McpServer.publishRunning(true)
+            McpServer.publishStartError(null)
+            manager.notify(NOTIFICATION_ID, buildNotification(text, url))
+            return START_STICKY
+        }
+        // A failed bind must not leave a foreground service (and its ongoing
+        // notification) alive while the dialog says the server is off. Report
+        // the failure once, stop the service, and let the dialog show the
+        // reason from McpServer.lastStartError.
+        McpServer.publishRunning(false)
+        McpServer.publishStartError(error)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        manager.notify(NOTIFICATION_ID, buildNotification(text, null, ongoing = false))
+        stopSelf()
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -167,7 +184,12 @@ class McpServerService : Service() {
         }
     }
 
-    private fun buildNotification(text: String, url: String?, ongoing: Boolean = true): Notification {
+    private fun buildNotification(
+        text: String,
+        url: String?,
+        ongoing: Boolean = true,
+        withStopAction: Boolean = ongoing
+    ): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -178,11 +200,6 @@ class McpServerService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val stop = PendingIntent.getService(
-            this, 1,
-            Intent(this, McpServerService::class.java).apply { action = ACTION_STOP },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_elftrace)
             .setContentTitle("MCP Server")
@@ -191,7 +208,14 @@ class McpServerService : Service() {
             .setShowWhen(false)
             .setOngoing(ongoing)
             .setContentIntent(open)
-            .addAction(0, "Stop", stop)
+        if (withStopAction) {
+            val stop = PendingIntent.getService(
+                this, 1,
+                Intent(this, McpServerService::class.java).apply { action = ACTION_STOP },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(0, "Stop", stop)
+        }
         return builder.build()
     }
 }
