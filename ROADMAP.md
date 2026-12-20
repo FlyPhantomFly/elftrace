@@ -276,11 +276,11 @@ instead of finishing in a background thread.
     run them nightly with a time budget, and commit minimized crashers as
     tests. Touch `elftrace-core/fuzz/`, `tests/hostile_input_tests.rs`,
     `.github/workflows/`.
-41. **Release notes and provenance from the repository.** The `release` job
-    uploads the APK with no body, so GitHub generates notes; feed the matching
-    `CHANGELOG.md` section plus SHA-256s of the APK and native libraries, and
-    attach a checksum file. Touch `.github/workflows/build.yml`,
-    `tools/` (small release-notes script).
+41. **Release provenance and checksums.** The `release` job now names the
+    artifact `ELFTrace_<version>.apk` and uses the matching `CHANGELOG.md`
+    section as the release body; still add SHA-256s of the APK and native
+    libraries to the body and attach a checksum file. Touch
+    `.github/workflows/build.yml`, `tools/`.
 42. **Lint and documentation gates.** Add `ktlint` or Detekt for the app
     Kotlin, ShellCheck for `tools/*.sh`, a test that the README tool count
     matches `TOOL_NAMES.len()` and the docs' commands and links, and a

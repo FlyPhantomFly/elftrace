@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.2.1
 
 ### MCP server
 
@@ -20,10 +20,11 @@
   `initialize` instructions and `elftrace-mcp --help` describe the same rule
   instead of naming only `patch`/`undo`/`save`.
 - **DNS-rebinding origin check fixed.** `origin_is_local` collected numeric
-  octets with a `filter_map`, so `http://192.168.1.42.evil.com` and
-  `http://10.evil.com` counted as private addresses. It now parses the
-  authority strictly as `localhost`, an IPv4/IPv6 literal (with optional port)
-  or rejects it. Tests include the spoofed origins.
+  octets with a `filter_map`, so a hostname starting with a private IPv4
+  address and followed by extra labels (or an incomplete one) counted as a
+  private address. It now parses the authority strictly as `localhost`, an
+  IPv4/IPv6 literal (with optional port) or rejects it. Tests include the
+  spoofed origins.
 - **Server restart waits for the old listener.** `start_server` set the stop
   flag and retried `bind` for 250 ms without waiting for the accept loop,
   which could fail on a quick settings change or toggle with "Address already
@@ -97,13 +98,18 @@
 
 ### Android app
 
-- **A failed MCP server start stops the service.** After `cannot bind ...`
-  the foreground service used to stay alive with an ongoing error notification
-  while the dialog showed "Server off", and a sticky restart could retry
-  forever. The service now publishes the error, removes the foreground
-  notification, posts a one-shot error notification without a Stop action and
-  stops itself (`START_NOT_STICKY`); the dialog shows the reason in its toast,
-  and a settings restart reports failure instead of "Saved — server restarted".
+- **A failed MCP server start stops the service.** `Failed to start: cannot
+  bind 127.0.0.1:8765: Address already in use (os error 98)` means another
+  process on the phone already owns port 8765 (for example another MCP tool,
+  or a second ELFTrace server instance), so Linux refused the socket bind
+  with `EADDRINUSE` (error 98). After that error the foreground service used
+  to stay alive with an ongoing error notification while the dialog showed
+  "Server off", and a sticky restart could retry forever. The service now
+  publishes the error, removes the foreground notification, posts a one-shot
+  error notification without a Stop action and stops itself
+  (`START_NOT_STICKY`); the dialog shows the reason in its toast, and a
+  settings restart reports failure instead of "Saved — server restarted".
+  To start it, stop the other listener or pick a free port in Settings.
 - **Downloads export only replaces this app's own file.** `BinaryExport`
   deleted every Downloads row with the display name; with all-files access
   that could remove another app's or the user's file. The delete now also
@@ -144,6 +150,10 @@
   or forward behind after a failed run. `tools/host_test.sh` quotes the NDK and
   host clang paths, and `tools/check_unit_test_results.py` watches
   `gradle.properties` instead of the non-existent `gradle/libs.versions.toml`.
+- **Tag releases get the versioned APK and CHANGELOG notes.** The `release`
+  job names the built artifact `ELFTrace_<version>.apk`, uses the matching
+  `CHANGELOG.md` section as the GitHub release body, and adds a line naming
+  the tag and workflow that built the APK.
 
 ## 3.2.0
 

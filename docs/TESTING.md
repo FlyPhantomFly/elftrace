@@ -63,7 +63,9 @@ after it passes, and only when the APK was signed by `tools/sign_release.sh`
 and carries the release key's certificate (secrets
 `ELFT_RELEASE_KEYSTORE_B64`, `ELFT_RELEASE_KEYSTORE_PASS`,
 `ELFT_DEBUG_KEYSTORE_B64`); CI keeps versionCode from
-`app/build.gradle.kts`.
+`app/build.gradle.kts`. The release job names the asset
+`ELFTrace_<version>.apk` and uses the matching `CHANGELOG.md` section as the
+release body.
 
 Release signing: Gradle signs every build with the debug key, then
 `tools/sign_release.sh <apk>` re-signs a release with key rotation (the
@@ -87,6 +89,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 3.2.1 | 458/458 | 149/149 | phone smoke 7/7; targeted 11/11 (annotations/schema, strings offset, path confinement, overwrite refusals, classes.dex extract, assembler guard, Hermes rollback, CORS preflight/413); failed-bind service check 1/1 |
 | 3.2.0 | 446/446 | 149/149 | smoke 7/7; 5 targeted checks (outputSchema/structuredContent, server_status 3.2.0, hbc_info path, HASM fallback before the v99 pin); with the v99 pin: smoke 7/7 and 9/9 targeted checks, functions 370 and 901 decompile; CI `device-test` smoke 7/7 on the emulator (with cancel check); Code tab not driven |
 | 3.1.0 | 433/433 | 149/149 | smoke 7/7; helper restart after cancel; SSE progress and cancel on hang-up; home plugin |
 | 3.0.0 | 419/419 | 149/149 | 132-call battery identical across 3 processes, 131/132 equal to 2.0.0-fixed; token/LAN matrix; parallel server |

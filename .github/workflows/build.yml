@@ -223,7 +223,7 @@ jobs:
             echo "stable=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # versionCode comes from app/build.gradle.kts (3200 for 3.2.0). It used to
+      # versionCode comes from app/build.gradle.kts (3201 for 3.2.1). It used to
       # be the run number, which gave the 3.2.0 tag build versionCode 1: lower
       # than 3.1.0's 3100, so Android refused it as a downgrade. An equal
       # versionCode installs over the same version, so CI builds keep it.
@@ -358,15 +358,45 @@ jobs:
           echo "::error::set the signing secrets (ELFT_RELEASE_KEYSTORE_B64, ELFT_RELEASE_KEYSTORE_PASS, ELFT_DEBUG_KEYSTORE_B64), or attach a locally signed APK by hand"
           exit 1
 
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
       - name: Download Release APK
         uses: actions/download-artifact@v4
         with:
           name: ELFTrace-Release
           path: apk
 
+      - name: Prepare release metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mv apk/app-release.apk "apk/ELFTrace_${VERSION}.apk"
+          awk -v header="## ${VERSION}" '
+            $0 == header { inside = 1; next }
+            inside && /^## / { inside = 0 }
+            inside { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "ERROR: no '## ${VERSION}' section in CHANGELOG.md" >&2
+            exit 1
+          fi
+          {
+            echo "ELFTrace ${VERSION}"
+            echo
+            cat release-notes.md
+            echo
+            echo "The attached APK (\`ELFTrace_${VERSION}.apk\`) was built and signed from tag \`${GITHUB_REF_NAME}\` by the release workflow after the emulator smoke test passed."
+          } > release-body.md
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          ls -la apk release-body.md
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: apk/*.apk
+          name: ELFTrace ${{ steps.meta.outputs.version }}
+          files: apk/ELFTrace_${{ steps.meta.outputs.version }}.apk
+          body_path: release-body.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

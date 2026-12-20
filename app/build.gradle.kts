@@ -17,10 +17,11 @@ android {
         minSdk = 24
         targetSdk = 36
         // ELFT_VERSION_CODE overrides the code for a one-off build; normally
-        // 3200 is used so a build installs over 3.1.0 (3100). CI keeps this
-        // value unless the environment sets ELFT_VERSION_CODE.
-        versionCode = System.getenv("ELFT_VERSION_CODE")?.toIntOrNull() ?: 3200
-        versionName = "3.2.0"
+        // 3201 is used so a build installs over 3.2.0 (3200) and 3.1.0
+        // (3100). CI keeps this value unless the environment sets
+        // ELFT_VERSION_CODE.
+        versionCode = System.getenv("ELFT_VERSION_CODE")?.toIntOrNull() ?: 3201
+        versionName = "3.2.1"
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a"))
