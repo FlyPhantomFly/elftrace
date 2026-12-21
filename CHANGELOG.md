@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### MCP server
+
+- **Per-client sessions keyed by `Mcp-Session-Id` (roadmap 2).** Over HTTP,
+  `initialize` now creates a client session and returns its id in the
+  `Mcp-Session-Id` response header. Every request carrying that header runs in
+  that session's own view: it has its own files and caches, so a patch, rename
+  or `close_file` in one client no longer reaches another, and its own
+  request-id namespace, so `notifications/cancelled` for id 3 only stops that
+  session's call. The parsed base image is shared, and a session's ELF or
+  Hermes copy gets its own private mapping rather than a second heap copy.
+  Unknown session ids (on POST, GET or DELETE) get 404 so the client
+  initializes again; `DELETE /mcp` ends the session and cancels its running
+  calls; the app's activity panel lists files from all sessions once. Requests
+  without the header (and stdio) keep using the default session, and the
+  session list evicts idle sessions past 32 (128 hard cap) while keeping
+  edited or busy ones. Pinned in `tests/transport_session_tests.rs`.
+
 ### Hermes
 
 - **Bundles open through a native mapping (roadmap 33).** Opening a Hermes

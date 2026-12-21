@@ -62,7 +62,13 @@ std::thread_local! {
     static CURRENT: RefCell<Option<Arc<RequestState>>> = const { RefCell::new(None) };
 }
 
-static REGISTRY: Mutex<Vec<(String, Arc<RequestState>)>> = Mutex::new(Vec::new());
+struct Entry {
+    session: String,
+    key: String,
+    state: Arc<RequestState>,
+}
+
+static REGISTRY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 
 /// Run `f` with `state` as this thread's current request.
 pub fn with_request<R>(state: &Arc<RequestState>, f: impl FnOnce() -> R) -> R {
@@ -114,20 +120,33 @@ pub fn key(id: &serde_json::Value) -> String {
 }
 
 /// Register a running request so `notifications/cancelled` can reach it.
-/// The returned guard unregisters it.
-pub fn register(id: &serde_json::Value, state: &Arc<RequestState>) -> Registered {
+/// The returned guard unregisters it. `session` scopes the id: two MCP
+/// clients both number their requests from 1, and a cancel from one must not
+/// stop the other's call with the same id.
+pub fn register_in(session: &str, id: &serde_json::Value, state: &Arc<RequestState>) -> Registered {
     let key = key(id);
     REGISTRY
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .push((key.clone(), Arc::clone(state)));
+        .push(Entry {
+            session: session.to_string(),
+            key: key.clone(),
+            state: Arc::clone(state),
+        });
     Registered {
+        session: session.to_string(),
         key,
         state: Arc::clone(state),
     }
 }
 
+/// Register on the default (stdio or session-less) client.
+pub fn register(id: &serde_json::Value, state: &Arc<RequestState>) -> Registered {
+    register_in("", id, state)
+}
+
 pub struct Registered {
+    session: String,
     key: String,
     state: Arc<RequestState>,
 }
@@ -135,38 +154,77 @@ pub struct Registered {
 impl Drop for Registered {
     fn drop(&mut self) {
         let mut registry = REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(pos) = registry
-            .iter()
-            .position(|(key, state)| *key == self.key && Arc::ptr_eq(state, &self.state))
-        {
+        if let Some(pos) = registry.iter().position(|entry| {
+            entry.session == self.session
+                && entry.key == self.key
+                && Arc::ptr_eq(&entry.state, &self.state)
+        }) {
             registry.remove(pos);
         }
     }
 }
 
-/// Cancel every running request with this id. Returns how many were found.
-pub fn cancel(id: &serde_json::Value) -> usize {
+/// Cancel every running request with this id in `session`. Returns how many
+/// were found.
+pub fn cancel_in(session: &str, id: &serde_json::Value) -> usize {
     let key = key(id);
     let registry = REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     let mut found = 0;
-    for (_, state) in registry.iter().filter(|(k, _)| *k == key) {
-        state.cancel();
+    for entry in registry
+        .iter()
+        .filter(|entry| entry.session == session && entry.key == key)
+    {
+        entry.state.cancel();
         found += 1;
     }
     found
 }
 
-/// Snapshot of the running requests: `(id, tool, seconds, done, total)`.
+/// Cancel every running request of a client session (used when its session
+/// is deleted). Returns how many were found.
+pub fn cancel_session(session: &str) -> usize {
+    let registry = REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
+    let mut found = 0;
+    for entry in registry.iter().filter(|entry| entry.session == session) {
+        entry.state.cancel();
+        found += 1;
+    }
+    found
+}
+
+/// Cancel every running request with this id in the default session.
+pub fn cancel(id: &serde_json::Value) -> usize {
+    cancel_in("", id)
+}
+
+/// Snapshot of one session's running requests:
+/// `(id, tool, seconds, done, total)`.
+pub fn running_in(session: &str) -> Vec<(String, String, u64, u64, u64)> {
+    snapshot(|entry| entry.session == session)
+}
+
+/// Snapshot of every running request in the process (the app's activity
+/// panel), same tuple layout.
+pub fn running_all() -> Vec<(String, String, u64, u64, u64)> {
+    snapshot(|_| true)
+}
+
+/// Snapshot of the default session's running requests.
 pub fn running() -> Vec<(String, String, u64, u64, u64)> {
+    running_in("")
+}
+
+fn snapshot(filter: impl Fn(&Entry) -> bool) -> Vec<(String, String, u64, u64, u64)> {
     let registry = REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     registry
         .iter()
-        .map(|(key, state)| {
-            let (done, total, _) = state.progress();
+        .filter(|entry| filter(entry))
+        .map(|entry| {
+            let (done, total, _) = entry.state.progress();
             (
-                key.clone(),
-                state.tool.clone(),
-                state.started.elapsed().as_secs(),
+                entry.key.clone(),
+                entry.state.tool.clone(),
+                entry.state.started.elapsed().as_secs(),
                 done,
                 total,
             )

@@ -481,6 +481,34 @@ impl ElfContext {
         Self::build("<memory>", RawImage::Owned(bytes))
     }
 
+    /// A fresh, unpatched session over this parsed image: the symbol tables
+    /// are cloned so a rename in one MCP client session never reaches another,
+    /// and a mapped file gets its own private mapping instead of a heap copy.
+    /// The undo log and renames start empty; the shared base is never edited.
+    pub fn session_copy(&self) -> Result<Self, String> {
+        let raw = match &self.raw {
+            RawImage::Mapped(_) => match RawImage::open(&self.path) {
+                Ok(map) if map.len() == self.raw.len() => map,
+                // The file changed or vanished since the base was parsed; the
+                // base bytes are the truth this session was opened against.
+                _ => RawImage::Owned(self.raw.to_vec()),
+            },
+            RawImage::Owned(_) => RawImage::Owned(self.raw.to_vec()),
+        };
+        Ok(Self {
+            path: self.path.clone(),
+            raw,
+            syms_map: self.syms_map.clone(),
+            info_cache: std::sync::RwLock::new(None),
+            symbol_index: std::sync::RwLock::new(None),
+            undo_stack: Vec::new(),
+            renames: 0,
+            got_imports: self.got_imports.clone(),
+            revision: self.revision,
+            image_id: self.image_id,
+        })
+    }
+
     fn build(path: &str, raw: RawImage) -> Result<Self, String> {
         if raw.len() < 4 || &raw[0..4] != b"\x7fELF" {
             return Err("Not a valid ELF file".to_string());

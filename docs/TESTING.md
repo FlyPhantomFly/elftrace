@@ -36,7 +36,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/helper_process_tests.rs` | the Ghidra helper against a stand-in library (`tests/fixtures_src/fake_decomp`): crash and hang recovery |
 | `tests/mcp_tests.rs` | the MCP protocol, every tool dispatches, annotations (it pins the tool count and the write-tool list) |
 | `tests/home_folder_tests.rs` | MCP path confinement (including symlinks through folders that do not exist yet and `~` paths), side inputs and outputs, and that write tools never overwrite the input |
-| `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
+| `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
 

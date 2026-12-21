@@ -30,10 +30,10 @@ newer).
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
 - **MCP server** — 53 tools over the Streamable HTTP endpoint `/mcp`
-  (default `http://127.0.0.1:8765/mcp`), with cancellation, progress
-  notifications, paged replies and output schemas for every JSON reply. The same engine
-  ships as a standalone `elftrace-mcp` binary for desktop clients (stdio or
-  `--http`).
+  (default `http://127.0.0.1:8765/mcp`), with per-client sessions
+  (`Mcp-Session-Id`), cancellation, progress notifications, paged replies and
+  output schemas for every JSON reply. The same engine ships as a standalone
+  `elftrace-mcp` binary for desktop clients (stdio or `--http`).
 
 ## Install
 

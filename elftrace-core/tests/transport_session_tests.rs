@@ -69,6 +69,460 @@ fn raw(address: SocketAddr, request: &[u8]) -> String {
     response
 }
 
+fn http_post(address: SocketAddr, body: &str, session: Option<&str>) -> String {
+    let session_header = match session {
+        Some(id) => format!("Mcp-Session-Id: {id}\r\n"),
+        None => String::new(),
+    };
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\
+         Accept: application/json, text/event-stream\r\n{session_header}\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    raw(address, request.as_bytes())
+}
+
+fn response_header(response: &str, name: &str) -> Option<String> {
+    let head = response.split("\r\n\r\n").next()?;
+    head.split("\r\n").find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name)
+            .then(|| value.trim().to_string())
+    })
+}
+
+fn response_json(response: &str) -> Value {
+    let body = response.split("\r\n\r\n").nth(1).unwrap_or_default();
+    serde_json::from_str(body.trim()).unwrap_or_else(|_| json!({"raw": body}))
+}
+
+fn initialize_session(address: SocketAddr) -> (String, String) {
+    let body = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "session-test", "version": "1"},
+        },
+    })
+    .to_string();
+    let response = http_post(address, &body, None);
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    let id = response_header(&response, "mcp-session-id").expect("session id header");
+    (id, response)
+}
+
+fn tool_call_http(
+    address: SocketAddr,
+    session: Option<&str>,
+    name: &str,
+    arguments: Value,
+) -> Value {
+    let body = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    })
+    .to_string();
+    let response = http_post(address, &body, session);
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    let value = response_json(&response);
+    let text = value["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        value["result"]["isError"].as_bool() != Some(true),
+        "tool {name} failed: {text}"
+    );
+    serde_json::from_str(text).unwrap_or_else(|_| json!({"raw": text}))
+}
+
+/// `initialize` creates a session and returns its id; two clients get
+/// different ids, each with its own patches, renames and `close_file`.
+#[test]
+fn initialize_issues_a_session_id_and_isolates_patches_between_clients() {
+    let address = spawn_server();
+    let (id_a, first) = initialize_session(address);
+    let (id_b, _) = initialize_session(address);
+    assert_ne!(id_a, id_b, "each initialize must get its own session id");
+    assert_eq!(id_a.len(), 32, "{id_a}");
+    assert!(id_a.bytes().all(|byte| byte.is_ascii_hexdigit()), "{id_a}");
+    assert_eq!(
+        response_header(&first, "mcp-session-id").as_deref(),
+        Some(id_a.as_str())
+    );
+
+    // A request without a session header stays on the legacy default session
+    // and gets no session id handed out.
+    let body = ping_body();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let response = raw(address, request.as_bytes());
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(
+        response_header(&response, "mcp-session-id").is_none(),
+        "{response}"
+    );
+
+    let path = scratch_copy("arm32_sample.so", "sessions_isolated");
+    let patched = tool_call_http(
+        address,
+        Some(&id_a),
+        "patch",
+        json!({"path": path, "address": "0x3b4", "kind": "nop"}),
+    );
+    assert_eq!(patched["undo_entries"], 1, "{patched}");
+
+    let in_a = tool_call_http(address, Some(&id_a), "list_patches", json!({"path": path}));
+    assert_eq!(in_a["count"], 1, "session A lost its own patch: {in_a}");
+    let in_b = tool_call_http(address, Some(&id_b), "list_patches", json!({"path": path}));
+    assert_eq!(in_b["count"], 0, "session B saw session A's patch: {in_b}");
+    let in_default = tool_call_http(address, None, "list_patches", json!({"path": path}));
+    assert_eq!(
+        in_default["count"], 0,
+        "the default session saw session A's patch: {in_default}"
+    );
+
+    // B patches the same file on a separate copy.
+    let patched_b = tool_call_http(
+        address,
+        Some(&id_b),
+        "patch",
+        json!({"path": path, "address": "0x3d5", "kind": "nop"}),
+    );
+    assert_eq!(patched_b["undo_entries"], 1, "{patched_b}");
+    let in_a = tool_call_http(address, Some(&id_a), "list_patches", json!({"path": path}));
+    assert_eq!(in_a["count"], 1, "session A saw session B's patch: {in_a}");
+    let in_b = tool_call_http(address, Some(&id_b), "list_patches", json!({"path": path}));
+    assert_eq!(in_b["count"], 1, "{in_b}");
+
+    // close_file forgets only the calling session's copy.
+    let closed = tool_call_http(address, Some(&id_a), "close_file", json!({"path": path}));
+    assert_eq!(closed["was_open"], true, "{closed}");
+    let in_a = tool_call_http(address, Some(&id_a), "list_patches", json!({"path": path}));
+    assert_eq!(in_a["count"], 0, "session A kept the closed file: {in_a}");
+    let in_b = tool_call_http(address, Some(&id_b), "list_patches", json!({"path": path}));
+    assert_eq!(in_b["count"], 1, "closing in A dropped B's session: {in_b}");
+}
+
+/// Hermes bundles are isolated per session too: a string patch in one
+/// client's session leaves another's parse and export on the original bytes.
+#[test]
+fn hermes_patch_sessions_are_isolated_too() {
+    let address = spawn_server();
+    let (id_a, _) = initialize_session(address);
+    let (id_b, _) = initialize_session(address);
+    let path = fixture("hermes/jsx_cycle_v96.hbc");
+    let strings = tool_call_http(
+        address,
+        Some(&id_a),
+        "hbc_strings",
+        json!({"path": path, "limit": 1}),
+    );
+    let string_id = strings["strings"][0]["id"].as_u64().expect("string id");
+    let report = tool_call_http(
+        address,
+        Some(&id_a),
+        "hbc_patch_string",
+        json!({"path": path, "id": string_id, "text": "patched-in-session-a"}),
+    );
+    assert_eq!(report["patches"], 1, "{report}");
+
+    let info_a = tool_call_http(address, Some(&id_a), "hbc_info", json!({"path": path}));
+    assert_eq!(info_a["patches"], 1, "{info_a}");
+    let info_b = tool_call_http(address, Some(&id_b), "hbc_info", json!({"path": path}));
+    assert_eq!(
+        info_b["patches"], 0,
+        "session B saw session A's Hermes patch: {info_b}"
+    );
+    let strings_b = tool_call_http(
+        address,
+        Some(&id_b),
+        "hbc_strings",
+        json!({"path": path, "limit": 5000}),
+    );
+    assert!(
+        !strings_b["strings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|string| string["value"] == "patched-in-session-a"),
+        "session B's string table carries session A's patch: {strings_b}"
+    );
+}
+
+/// Unknown session ids are answered 404 (so the client initializes again),
+/// and DELETE ends a session so its old id stops working.
+#[test]
+fn unknown_session_ids_get_404_and_delete_ends_the_session() {
+    let address = spawn_server();
+    let body = ping_body();
+    let post_unknown = format!(
+        "POST /mcp HTTP/1.1\r\nHost: x\r\nMcp-Session-Id: not-a-session\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    for request in [
+        post_unknown,
+        "GET /mcp HTTP/1.1\r\nHost: x\r\nMcp-Session-Id: not-a-session\r\n\r\n".to_string(),
+        "DELETE /mcp HTTP/1.1\r\nHost: x\r\nMcp-Session-Id: not-a-session\r\n\r\n".to_string(),
+    ] {
+        let response = raw(address, request.as_bytes());
+        assert!(
+            response.starts_with("HTTP/1.1 404 Not Found"),
+            "unknown session id must be 404: {response}"
+        );
+        assert!(response.contains("unknown MCP session"), "{response}");
+    }
+
+    let (id, _) = initialize_session(address);
+    let post = format!(
+        "POST /mcp HTTP/1.1\r\nHost: x\r\nMcp-Session-Id: {id}\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    assert!(
+        raw(address, post.as_bytes()).starts_with("HTTP/1.1 200 OK"),
+        "the initialized session must work"
+    );
+
+    let delete = format!("DELETE /mcp HTTP/1.1\r\nHost: x\r\nMcp-Session-Id: {id}\r\n\r\n");
+    let response = raw(address, delete.as_bytes());
+    assert!(
+        response.starts_with("HTTP/1.1 204 No Content"),
+        "{response}"
+    );
+
+    for request in [
+        post,
+        format!("GET /mcp HTTP/1.1\r\nHost: x\r\nMcp-Session-Id: {id}\r\n\r\n"),
+    ] {
+        let response = raw(address, request.as_bytes());
+        assert!(
+            response.starts_with("HTTP/1.1 404 Not Found"),
+            "a deleted session id must be 404: {response}"
+        );
+    }
+
+    // DELETE without a header stays a harmless no-op for legacy clients, and
+    // the client can initialize again with a fresh id.
+    let response = raw(address, b"DELETE /mcp HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(
+        response.starts_with("HTTP/1.1 204 No Content"),
+        "{response}"
+    );
+    let (fresh, _) = initialize_session(address);
+    assert_ne!(fresh, id, "re-initializing must issue a new session id");
+}
+
+/// Cancellation and running-request reports are scoped to the session; two
+/// clients using request id 9 do not cancel each other, and deleting a
+/// session cancels its running calls.
+#[test]
+fn request_ids_are_scoped_to_their_session() {
+    use elftrace::request::{self, RequestState};
+    let sessions = mcp::SessionManager::new();
+    let (id_a, host_a) = sessions.create();
+    let (id_b, host_b) = sessions.create();
+    assert_ne!(id_a, id_b);
+
+    let state_a = RequestState::new("decompile");
+    let state_b = RequestState::new("decompile");
+    let guard_a = request::register_in(&id_a, &json!(9), &state_a);
+    let guard_b = request::register_in(&id_b, &json!(9), &state_b);
+    assert_eq!(request::running_in(&id_a).len(), 1);
+    assert_eq!(request::running_in(&id_b).len(), 1);
+    assert!(request::running_in("").is_empty());
+    assert_eq!(request::running_all().len(), 2);
+
+    let cancel = json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": {"requestId": 9},
+    })
+    .to_string();
+    assert!(mcp::handle_message(&host_b, &cancel).is_none());
+    assert!(
+        !state_a.is_cancelled(),
+        "a cancel in session B stopped session A's request with the same id"
+    );
+    assert!(state_b.is_cancelled());
+    assert!(mcp::handle_message(&host_a, &cancel).is_none());
+    assert!(state_a.is_cancelled());
+
+    // server_status reports the calling session's running requests only.
+    drop(guard_b);
+    let status = tool_text(
+        &host_a,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "server_status", "arguments": {}}}),
+    );
+    let running = status["running"].as_array().unwrap();
+    assert!(
+        running
+            .iter()
+            .any(|row| row["id"] == "9" && row["tool"] == "decompile"),
+        "{status}"
+    );
+    let status = tool_text(
+        &host_b,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "server_status", "arguments": {}}}),
+    );
+    let running = status["running"].as_array().unwrap();
+    assert!(
+        running
+            .iter()
+            .all(|row| row["id"] != "9" && row["tool"] != "decompile"),
+        "session B saw session A's running call: {status}"
+    );
+
+    drop(guard_a);
+
+    let state_c = RequestState::new("decompile");
+    let _guard_c = request::register_in(&id_b, &json!(12), &state_c);
+    assert!(sessions.remove(&id_b));
+    assert!(
+        state_c.is_cancelled(),
+        "deleting a session must cancel its running calls"
+    );
+    assert!(sessions.get(&id_b).is_none());
+    assert!(
+        !sessions.remove(""),
+        "the default session cannot be deleted"
+    );
+}
+
+/// Past the session cap, idle sessions are dropped while a session with
+/// unsaved edits stays; the default session is never evicted.
+#[test]
+fn session_eviction_drops_idle_sessions_and_keeps_edited_ones() {
+    let sessions = mcp::SessionManager::new();
+    let (kept_id, kept_host) = sessions.create();
+    let path = scratch_copy("arm32_sample.so", "session_evict");
+    let (text, is_error) = call_tool(
+        &kept_host,
+        "patch",
+        json!({"path": path, "address": "0x3b4", "kind": "nop"}),
+    );
+    assert!(!is_error, "{text}");
+
+    let mut ids = Vec::new();
+    for _ in 0..64 {
+        let (id, _host) = sessions.create();
+        ids.push(id);
+    }
+    let alive = ids.iter().filter(|id| sessions.get(id).is_some()).count();
+    assert!(
+        alive < ids.len(),
+        "64 sessions created past the cap must have evicted some"
+    );
+    assert!(
+        alive < 31,
+        "session count stayed above the cap: {alive} idle + kept + default > 32"
+    );
+    assert!(
+        sessions.get(&kept_id).is_some(),
+        "an edited session must survive eviction"
+    );
+    assert!(
+        sessions.get("").is_some(),
+        "the default session is permanent"
+    );
+    let (text, _) = call_tool(&kept_host, "list_patches", json!({"path": path}));
+    let listed: Value = serde_json::from_str(&text).expect("list_patches JSON");
+    assert_eq!(
+        listed["count"], 1,
+        "the kept session lost its patch: {text}"
+    );
+}
+
+/// `server_status` takes a JSON-RPC message and returns the parsed tool JSON.
+fn tool_text(host: &Host, message: Value) -> Value {
+    let response = rpc(host, message);
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no tool text in {response}"));
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("not JSON: {text}"))
+}
+
+/// The in-app activity panel sees files opened by every client session; the
+/// same path held by two sessions is listed once.
+#[test]
+fn app_activity_lists_open_files_from_all_client_sessions() {
+    let _guard = lock_server();
+    let url = mcp::start_server("127.0.0.1:0", "activity-token").expect("start");
+    let address: SocketAddr = url
+        .trim_start_matches("http://")
+        .trim_end_matches("/mcp")
+        .parse()
+        .unwrap();
+    let path = scratch_copy("jni_sample.so", "activity");
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let body = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "activity-test", "version": "1"},
+            },
+        })
+        .to_string();
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer activity-token\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let response = raw(address, request.as_bytes());
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        let id = response_header(&response, "mcp-session-id").expect("session id");
+        let body = json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "elf_info", "arguments": {"path": path}},
+        })
+        .to_string();
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer activity-token\r\n\
+             Mcp-Session-Id: {id}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let response = raw(address, request.as_bytes());
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(
+            response.contains("\"result\""),
+            "elf_info failed: {response}"
+        );
+        ids.push(id);
+    }
+
+    let activity = mcp::app_activity();
+    let files = activity["open_files"].as_array().expect("open_files");
+    let matches: Vec<_> = files
+        .iter()
+        .filter(|file| file["path"].as_str() == Some(path.as_str()))
+        .collect();
+    assert_eq!(
+        matches.len(),
+        1,
+        "the same file open in two sessions must be listed once: {activity}"
+    );
+    assert_eq!(matches[0]["kind"], "elf", "{activity}");
+
+    for id in ids {
+        let delete =
+            format!("DELETE /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer activity-token\r\nMcp-Session-Id: {id}\r\n\r\n");
+        let response = raw(address, delete.as_bytes());
+        assert!(
+            response.starts_with("HTTP/1.1 204 No Content"),
+            "{response}"
+        );
+    }
+    assert!(mcp::stop_server());
+}
+
 /// `start_server` is process global: the tests that use it take turns.
 fn lock_server() -> std::sync::MutexGuard<'static, ()> {
     static SERVER: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -20,14 +20,11 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 - **In-process Ghidra.** Without the helper file (desktop builds,
   `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel only after it
   returns, and a crash in it still takes the process down.
-- **Shared request ids.** Cancellation is keyed by the JSON-RPC id alone, and
-  clients number their requests from 1, so a `notifications/cancelled` from
-  one HTTP client also cancels another client's running call with the same
-  id. Every client also sees every other client's unsaved patches. See
-  idea 2.
-- **Session cache.** Up to 8 parsed files stay cached; sessions with unsaved
-  edits (or a running request) are kept beyond that, but past 16 entries the
-  oldest is dropped even if edited.
+- **Session cache.** Per client session, up to 8 parsed files stay cached;
+  files with unsaved edits (or a running request) are kept beyond that, but
+  past 16 entries the oldest is dropped even if edited. Up to 32 client
+  sessions stay warm (128 hard cap, dropping the oldest even if edited); idle
+  sessions are evicted when a new one initializes.
 - **Host tests.** CI installs `gcc-aarch64-linux-gnu`. Without it (as on the
   development machine), `tools/host_test.sh` provides NDK-clang shims.
 - **Plugins tab.** Loading `<home>/plugins` in the app's Plugins tab is checked
@@ -39,14 +36,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-2. **Per-client sessions keyed by `Mcp-Session-Id`.** `close_file` (3.1.0)
-   discards a session, but every client still shares one cache and one
-   request-id namespace: one client sees another's unsaved patches (the full
-   Hermes run hit exactly this: function 2855 showed a string patched by an
-   earlier run), and a cancel for id 3 stops every client's id 3. Issue a
-   session id on `initialize`, scope the cache view and the cancel registry
-   by it (keeping the shared parse underneath), and answer an unknown id
-   with 404 so clients re-initialize. Touch `src/mcp.rs`, `src/request.rs`.
 35. **Cancel and progress in the app's own decompile/emulate screens.** JNI
     calls run on the single native dispatcher with no cancel hook, so a large
     Ghidra or Hermes decompile leaves the Code tab waiting; expose a request
@@ -192,6 +181,13 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 ## Done
 
 Unreleased:
+
+2. **Per-client sessions keyed by `Mcp-Session-Id`.** `initialize` over HTTP
+   creates a session and returns `Mcp-Session-Id`; each session has its own
+   cache view over a shared base parse and its own request-id namespace.
+   `DELETE /mcp` ends a session (cancelling its calls), unknown ids get 404,
+   and the default session keeps stdio and session-less clients working.
+   Touch `src/mcp.rs`, `src/request.rs`.
 
 33. **Stream Hermes bundles into native memory.** `HermesBundle::open_path`
     maps the file with `RawImage`, the parser's duplicate `raw_bytes` copy is

@@ -290,22 +290,59 @@ pub struct HermesBundle {
     /// request returns at once and releases the bundle while the abandoned
     /// computation finishes on its own copy.
     decompiler: OnceCell<std::sync::Arc<Decompiler>>,
+    /// The file this bundle was mapped from, when opened via
+    /// [`HermesBundle::open_path`]. A session copy maps it again from here.
+    source_path: Option<String>,
 }
 
 impl HermesBundle {
     /// Parse a bundle held in memory. The name is only for display.
     pub fn open(bytes: Vec<u8>, file: &str) -> Result<Self, String> {
-        Self::open_image(RawImage::Owned(bytes), file)
+        Self::open_image(RawImage::Owned(bytes), file, None)
     }
 
     /// Parse a bundle straight from its file through a private mapping. The
     /// bytes never pass through a `Vec` in the JVM or another heap buffer.
     pub fn open_path(path: &str, file: &str) -> Result<Self, String> {
         let raw = RawImage::open(path).map_err(|e| format!("cannot read '{path}': {e}"))?;
-        Self::open_image(raw, file)
+        Self::open_image(raw, file, Some(path.to_string()))
     }
 
-    fn open_image(bytes: RawImage, file: &str) -> Result<Self, String> {
+    /// A fresh, unpatched session over this parsed bundle: the tables are
+    /// cloned (so a patch in one MCP client session never reaches another) and
+    /// a file-backed bundle gets its own private mapping instead of a copy.
+    pub fn session_copy(&self) -> Result<Self, String> {
+        let bytes = match &self.bytes {
+            RawImage::Mapped(_) => match self.source_path.as_deref() {
+                Some(path) => match RawImage::open(path) {
+                    Ok(map) if map.len() == self.bytes.len() => map,
+                    _ => RawImage::Owned(self.bytes.to_vec()),
+                },
+                None => RawImage::Owned(self.bytes.to_vec()),
+            },
+            RawImage::Owned(_) => RawImage::Owned(self.bytes.to_vec()),
+        };
+        let mut parsed = self.parsed.clone();
+        parsed.raw_bytes = None;
+        Ok(Self {
+            file: self.file.clone(),
+            bytes,
+            opened_bytes: self.opened_bytes,
+            parsed,
+            format: self.format.clone(),
+            patches: 0,
+            string_xrefs: OnceCell::new(),
+            closure_edges: OnceCell::new(),
+            decompiler: OnceCell::new(),
+            source_path: self.source_path.clone(),
+        })
+    }
+
+    fn open_image(
+        bytes: RawImage,
+        file: &str,
+        source_path: Option<String>,
+    ) -> Result<Self, String> {
         if bytes.len() < 12 {
             return Err(format!(
                 "not a Hermes bundle: {} bytes is shorter than the header",
@@ -338,6 +375,7 @@ impl HermesBundle {
             string_xrefs: OnceCell::new(),
             closure_edges: OnceCell::new(),
             decompiler: OnceCell::new(),
+            source_path,
         })
     }
 
@@ -814,6 +852,8 @@ impl HermesBundle {
                 self.string_xrefs = OnceCell::new();
                 self.closure_edges = OnceCell::new();
                 self.decompiler = OnceCell::new();
+                // The patched image is an in-memory copy, no longer the file.
+                self.source_path = None;
                 Ok(PatchReport {
                     patches: self.patches,
                     size_bytes: self.bytes.len(),

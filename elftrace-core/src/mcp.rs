@@ -268,23 +268,90 @@ fn lock_slot<T>(slot: Slot<T>, path: &str) -> Result<Locked<T>, String> {
     }
 }
 
-/// Holds the parsed ELFs and Hermes bundles for the lifetime of the server.
+/// The shared base parse for all client sessions.
+///
+/// The base is never edited: a session clones the parsed image on its first
+/// call for a file (`ElfContext::session_copy` / `HermesBundle::session_copy`),
+/// so the expensive parse happens once while patches and renames stay
+/// isolated per client. A file-backed image gets its own private mapping, not
+/// a copy of its bytes.
+#[derive(Default)]
+struct BaseCache {
+    files: Cache<ElfContext>,
+    bundles: Cache<HermesBundle>,
+}
+
+impl BaseCache {
+    fn context(&self, path: &str, key: &str) -> Result<Locked<ElfContext>, String> {
+        if let Some(slot) = self.files.find(key) {
+            return lock_slot(slot, path);
+        }
+        let ctx = ElfContext::open(key)?;
+        let slot = self.files.insert(key.to_string(), ctx, |_| false);
+        lock_slot(slot, path)
+    }
+
+    fn bundle(&self, path: &str, key: &str) -> Result<Locked<HermesBundle>, String> {
+        if let Some(slot) = self.bundles.find(key) {
+            return lock_slot(slot, path);
+        }
+        let name = display_name(key);
+        let bundle = HermesBundle::open_path(key, &name)?;
+        let slot = self.bundles.insert(key.to_string(), bundle, |_| false);
+        lock_slot(slot, path)
+    }
+}
+
+/// The file name to show for a cached path: the open file's user-visible name
+/// when it is that file, else the path's own last component.
+fn display_name(key: &str) -> String {
+    open_file_name(key).unwrap_or_else(|| {
+        std::path::Path::new(key)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| key.to_string())
+    })
+}
+
+/// Holds the parsed ELFs and Hermes bundles for one client session.
 ///
 /// Each file has its own lock, so the server answers requests in parallel:
 /// a long `hbc_decompile` or `decompile` only holds back requests on the same
 /// file, and `initialize`, `tools/list` and every other file stay responsive.
 /// Before, one lock around the whole host made the server serial.
+///
+/// A session created by [`SessionManager`] clones its files from the shared
+/// [`BaseCache`]; a standalone host (`Host::new()`, what stdio and the tests
+/// use) parses them itself.
 #[derive(Default)]
 pub struct Host {
     files: Cache<ElfContext>,
     /// Parsed Hermes bundles. They carry their own patch session, so a second
     /// `hbc_*` call must find this value rather than re-parse the file.
     bundles: Cache<HermesBundle>,
+    /// Shared parse source, when this is a client session.
+    base: Option<Arc<BaseCache>>,
+    /// Client session id; empty for the default (stdio) session.
+    session: String,
 }
 
 impl Host {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn session_host(session: String, base: Arc<BaseCache>) -> Self {
+        Self {
+            base: Some(base),
+            session,
+            ..Self::default()
+        }
+    }
+
+    /// The client session id this view belongs to (empty for the default,
+    /// stateless session used by stdio and session-less HTTP clients).
+    pub fn session(&self) -> &str {
+        &self.session
     }
 
     /// Parse `path` once and lock the cached context for this call.
@@ -301,7 +368,10 @@ impl Host {
                  hbc_functions or hbc_strings, then hbc_decompile or hbc_disasm"
             ));
         }
-        let ctx = ElfContext::open(&key)?;
+        let ctx = match &self.base {
+            Some(base) => base.context(path, &key)?.session_copy()?,
+            None => ElfContext::open(&key)?,
+        };
         let slot = self.files.insert(key, ctx, ElfContext::has_unsaved_edits);
         lock_slot(slot, path)
     }
@@ -335,14 +405,13 @@ impl Host {
                  elf_info, disassemble and decompile"
             ));
         }
-        let name = open_file_name(&key).unwrap_or_else(|| {
-            std::path::Path::new(&key)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| key.clone())
-        });
-        // Mapped straight from disk: the bundle bytes never enter the heap twice.
-        let bundle = HermesBundle::open_path(&key, &name)?;
+        let bundle = match &self.base {
+            Some(base) => base.bundle(path, &key)?.session_copy()?,
+            None => {
+                let name = display_name(&key);
+                HermesBundle::open_path(&key, &name)?
+            }
+        };
         let slot = self
             .bundles
             .insert(key, bundle, HermesBundle::has_unsaved_edits);
@@ -352,6 +421,18 @@ impl Host {
     /// Same cache: `hbc_patch_*` rewrite the session buffer through the guard.
     pub fn bundle_mut(&self, path: &str) -> Result<Locked<HermesBundle>, String> {
         self.bundle(path)
+    }
+
+    /// True when any cached file in this session carries unsaved edits.
+    fn has_unsaved_edits(&self) -> bool {
+        fn any_dirty<T>(cache: &Cache<T>, dirty: fn(&T) -> bool) -> bool {
+            let slots = cache.slots.lock().unwrap_or_else(|p| p.into_inner());
+            slots
+                .iter()
+                .any(|slot| slot.value.try_lock().is_some_and(|value| dirty(&value)))
+        }
+        any_dirty(&self.files, ElfContext::has_unsaved_edits)
+            || any_dirty(&self.bundles, HermesBundle::has_unsaved_edits)
     }
 
     /// The cached files, most recent first: `(kind, path, busy tool, seconds)`.
@@ -376,9 +457,9 @@ impl Host {
         out
     }
 
-    /// Forget the parsed copy of `path` (ELF and Hermes), with every unsaved
-    /// patch and rename made through it. Patched sessions otherwise live for
-    /// the whole process and every client sees them.
+    /// Forget this session's parsed copy of `path` (ELF and Hermes), with
+    /// every unsaved patch and rename made through it. Other client sessions
+    /// keep their copies; the next request in this session opens it afresh.
     pub fn close(&self, path: &str) -> Result<Value, String> {
         let canonical =
             std::fs::canonicalize(path).map_err(|e| format!("cannot open '{path}': {e}"))?;
@@ -394,12 +475,196 @@ impl Host {
                 bundle.summary().patches as usize
             }));
         }
+        // Drop the shared parse too, so the next open in any session reads the
+        // file as it is now (other sessions keep their own copies unchanged).
+        if let Some(base) = &self.base {
+            base.files.remove(&key);
+            base.bundles.remove(&key);
+        }
         Ok(json!({
             "path": key,
             "was_open": !closed.is_empty(),
             "closed": closed,
         }))
     }
+}
+
+/// Client sessions kept warm before idle ones are dropped.
+const MAX_SESSIONS: usize = 32;
+/// Sessions with unsaved edits or a running call may push past
+/// [`MAX_SESSIONS`] up to this.
+const MAX_SESSIONS_HARD: usize = 128;
+
+struct SessionEntry {
+    id: String,
+    host: Arc<Host>,
+    last_used: Instant,
+}
+
+/// Owns the shared parse cache and one cache view per MCP client session.
+///
+/// The transport creates a session on `initialize` and returns its
+/// `Mcp-Session-Id`; every request carrying that header runs in that session's
+/// view (its own unsaved patches, renames, cached files and request-id
+/// namespace). An unknown id is answered with 404 so the client initializes
+/// again. The default session (`""`) serves stdio and HTTP clients that never
+/// send the header.
+pub struct SessionManager {
+    base: Arc<BaseCache>,
+    sessions: Mutex<Vec<SessionEntry>>,
+}
+
+impl Default for SessionManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SessionManager {
+    pub fn new() -> Self {
+        let base = Arc::new(BaseCache::default());
+        let default = SessionEntry {
+            id: String::new(),
+            host: Arc::new(Host::session_host(String::new(), Arc::clone(&base))),
+            last_used: Instant::now(),
+        };
+        Self {
+            base,
+            sessions: Mutex::new(vec![default]),
+        }
+    }
+
+    /// Create a fresh client session and its id.
+    pub fn create(&self) -> (String, Arc<Host>) {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        if sessions.len() >= MAX_SESSIONS {
+            // Drop the oldest idle session that holds no unsaved edits. Past
+            // the hard cap even an edited or busy session goes, with its
+            // running calls cancelled first.
+            let idle = |entry: &SessionEntry| {
+                !entry.id.is_empty()
+                    && crate::request::running_in(&entry.id).is_empty()
+                    && !entry.host.has_unsaved_edits()
+            };
+            let mut victim = sessions
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| idle(entry))
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(index, _)| index);
+            if victim.is_none() && sessions.len() >= MAX_SESSIONS_HARD {
+                victim = sessions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| !entry.id.is_empty())
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(index, _)| index);
+            }
+            if let Some(index) = victim {
+                let removed = sessions.remove(index);
+                crate::request::cancel_session(&removed.id);
+            }
+        }
+        let mut id = new_session_id();
+        while sessions.iter().any(|entry| entry.id == id) {
+            id = new_session_id();
+        }
+        let host = Arc::new(Host::session_host(id.clone(), Arc::clone(&self.base)));
+        sessions.insert(
+            0,
+            SessionEntry {
+                id: id.clone(),
+                host: Arc::clone(&host),
+                last_used: Instant::now(),
+            },
+        );
+        (id, host)
+    }
+
+    /// The session with this id, refreshing its recency.
+    pub fn get(&self, id: &str) -> Option<Arc<Host>> {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        let entry = sessions.iter_mut().find(|entry| entry.id == id)?;
+        entry.last_used = Instant::now();
+        Some(Arc::clone(&entry.host))
+    }
+
+    /// The session for requests that carry no `Mcp-Session-Id`.
+    pub fn default_host(&self) -> Arc<Host> {
+        self.get("").expect("the default session always exists")
+    }
+
+    /// Delete a client session and cancel its running calls. Returns false
+    /// when no such session exists (the default session cannot be deleted).
+    pub fn remove(&self, id: &str) -> bool {
+        if id.is_empty() {
+            return false;
+        }
+        let removed = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(index) = sessions.iter().position(|entry| entry.id == id) else {
+                return false;
+            };
+            sessions.remove(index)
+        };
+        crate::request::cancel_session(&removed.id);
+        true
+    }
+
+    /// Open files across every session for the app's activity panel, each path
+    /// once even if several sessions hold it.
+    pub fn all_open_files(&self) -> Vec<Value> {
+        let hosts: Vec<Arc<Host>> = {
+            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            sessions
+                .iter()
+                .map(|entry| Arc::clone(&entry.host))
+                .collect()
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for host in hosts {
+            for row in host.open_files() {
+                let path = row
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                if seen.insert(path) {
+                    out.push(row);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A fresh session id: 16 random bytes as 32 hex characters. Falls back to
+/// time, pid and a counter if `/dev/urandom` cannot be read.
+fn new_session_id() -> String {
+    let mut bytes = [0u8; 16];
+    let random = std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut bytes))
+        .is_ok();
+    if !random {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let mut state = nanos ^ ((std::process::id() as u128) << 64);
+        for chunk in bytes.chunks_mut(8) {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let raw = ((state >> 64) as u64 ^ state as u64).to_le_bytes();
+            chunk.copy_from_slice(&raw[..chunk.len()]);
+        }
+    }
+    let mut id = String::with_capacity(32);
+    for byte in bytes {
+        id.push_str(&format!("{byte:02x}"));
+    }
+    id
 }
 
 /// Hermes bytecode header magic: the first eight bytes of every `.hbc` and
@@ -474,7 +739,7 @@ fn handle_one(host: &Host, msg: &Value) -> Option<Value> {
         // running (it then returns "cancelled by the client").
         if msg.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
             if let Some(request) = msg.pointer("/params/requestId") {
-                crate::request::cancel(request);
+                crate::request::cancel_in(host.session(), request);
             }
         }
         return None;
@@ -501,7 +766,7 @@ fn handle_one(host: &Host, msg: &Value) -> Option<Value> {
         .unwrap_or_default();
     let state =
         crate::request::current().unwrap_or_else(|| crate::request::RequestState::new(tool));
-    let _registered = crate::request::register(&id, &state);
+    let _registered = crate::request::register_in(host.session(), &id, &state);
     Some(crate::request::with_request(&state, run))
 }
 
@@ -1615,7 +1880,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "server_status" => Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "build": build_info(),
-            "running": crate::request::running()
+            "running": crate::request::running_in(host.session())
                 .into_iter()
                 .map(|(id, tool, secs, done, total)| json!({
                     "id": id, "tool": tool, "seconds": secs, "done": done, "total": total,
@@ -4166,8 +4431,12 @@ pub fn serve_stdio() -> std::io::Result<()> {
 
 /// Serve MCP over Streamable HTTP at `http://<addr>/mcp`.
 ///
-/// Stateless: no `Mcp-Session-Id` is issued or required, and each POST is
-/// handled on its own. Bodies come with `Content-Length` or
+/// Each `initialize` creates a client session whose id is returned in the
+/// `Mcp-Session-Id` response header. Requests carrying that header run in the
+/// session's own cache view (the parse is shared, patches and renames are
+/// not), an unknown id gets 404 so the client initializes again, and
+/// `DELETE /mcp` ends the session. Requests without the header keep using
+/// the default session, as does stdio. Bodies come with `Content-Length` or
 /// `Transfer-Encoding: chunked` (16 MiB either way); compressed bodies get
 /// 415, other transfer codings 501. At most [`MAX_HTTP_CONNECTIONS`]
 /// connections and [`MAX_SSE_STREAMS`] idle event streams are served at once;
@@ -4184,16 +4453,16 @@ pub fn serve_http(addr: &str) -> std::io::Result<()> {
 /// Accept loop split out from [`serve_http`] so tests can bind port 0 and keep
 /// the listener that was actually bound.
 pub fn serve_http_listener(listener: TcpListener) -> std::io::Result<()> {
-    serve_listener(listener, Arc::new(Host::new()), None, None)
+    serve_listener(listener, Arc::new(SessionManager::new()), None, None)
 }
 
-/// The in-app server's sessions. They outlive the listener, so changing the
-/// port, the token switch or the home folder (which restarts the listener)
+/// The in-app server's client sessions. They outlive the listener, so changing
+/// the port, the token switch or the home folder (which restarts the listener)
 /// keeps unsaved MCP patches and renames instead of starting from an empty
 /// cache.
-fn app_host() -> Arc<Host> {
-    static APP_HOST: std::sync::OnceLock<Arc<Host>> = std::sync::OnceLock::new();
-    Arc::clone(APP_HOST.get_or_init(|| Arc::new(Host::new())))
+fn app_sessions() -> Arc<SessionManager> {
+    static APP_SESSIONS: std::sync::OnceLock<Arc<SessionManager>> = std::sync::OnceLock::new();
+    Arc::clone(APP_SESSIONS.get_or_init(|| Arc::new(SessionManager::new())))
 }
 
 /// What the in-app server is doing right now, for the app's MCP dialog: the
@@ -4201,13 +4470,13 @@ fn app_host() -> Arc<Host> {
 /// data as the `server_status` tool, without a round trip over HTTP.
 pub fn app_activity() -> Value {
     json!({
-        "running": crate::request::running()
+        "running": crate::request::running_all()
             .into_iter()
             .map(|(id, tool, seconds, done, total)| json!({
                 "id": id, "tool": tool, "seconds": seconds, "done": done, "total": total,
             }))
             .collect::<Vec<_>>(),
-        "open_files": app_host().open_files(),
+        "open_files": app_sessions().all_open_files(),
     })
 }
 
@@ -4249,7 +4518,7 @@ static OPEN_SSE_STREAMS: AtomicUsize = AtomicUsize::new(0);
 /// is how the in-app toggle shuts the server down.
 fn serve_listener(
     listener: TcpListener,
-    host: Arc<Host>,
+    sessions: Arc<SessionManager>,
     token: Option<Arc<String>>,
     stop: Option<Arc<AtomicBool>>,
 ) -> std::io::Result<()> {
@@ -4285,14 +4554,14 @@ fn serve_listener(
             let _ = write_response(&mut stream, 503, "too many open connections; retry shortly");
             continue;
         };
-        let host = Arc::clone(&host);
+        let sessions = Arc::clone(&sessions);
         let token = token.clone();
         let stop = stop.clone();
         std::thread::spawn(move || {
             let _admission = admission;
             if let Err(e) = handle_connection(
                 stream,
-                &host,
+                &sessions,
                 token.as_ref().map(|t| t.as_str()),
                 stop.as_deref(),
             ) {
@@ -4617,7 +4886,7 @@ pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
     let thread = std::thread::Builder::new()
         .name("mcp-http".into())
         .spawn(move || {
-            if let Err(e) = serve_listener(listener, app_host(), token, Some(thread_stop)) {
+            if let Err(e) = serve_listener(listener, app_sessions(), token, Some(thread_stop)) {
                 eprintln!("elftrace-mcp: server stopped: {e}");
             }
         })
@@ -4690,7 +4959,7 @@ impl HttpRequest {
 
 fn handle_connection(
     mut stream: TcpStream,
-    host: &Host,
+    sessions: &SessionManager,
     token: Option<&str>,
     stop: Option<&AtomicBool>,
 ) -> std::io::Result<()> {
@@ -4729,6 +4998,24 @@ fn handle_connection(
         }
     }
 
+    // `Mcp-Session-Id` selects the client session whose cache view and
+    // request-id namespace this request uses. An unknown id gets 404 so the
+    // client initializes again instead of silently sharing another client's
+    // state, as the Streamable HTTP spec asks.
+    let session_header = request
+        .header("mcp-session-id")
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let existing = match session_header {
+        Some(id) => match sessions.get(id) {
+            Some(host) => Some((id.to_string(), host)),
+            None => {
+                return write_response(&mut stream, 404, "unknown MCP session; initialize again")
+            }
+        },
+        None => None,
+    };
+
     match (request.method.as_str(), request.path.as_str()) {
         ("POST", "/mcp") | ("POST", "/") => {
             // An empty body is never a JSON-RPC message. It used to be
@@ -4737,13 +5024,27 @@ fn handle_connection(
             if request.body.trim().is_empty() {
                 return write_response(&mut stream, 400, "empty request body");
             }
+            // `initialize` without a session header starts a client session
+            // and returns its id in the `Mcp-Session-Id` response header.
+            // Requests without the header (and stdio) keep using the default
+            // session, so stateless clients behave as before.
+            let (session_id, host) = match existing {
+                Some((id, host)) => (Some(id), host),
+                None if is_initialize(&request.body) => {
+                    let (id, host) = sessions.create();
+                    (Some(id), host)
+                }
+                None => (None, sessions.default_host()),
+            };
             if let Some((token, tool)) = progress_request(&request) {
-                return serve_with_progress(&mut stream, host, &request.body, token, &tool);
+                return serve_with_progress(&mut stream, &host, &request.body, token, &tool);
             }
-            let response = handle_message(host, &request.body);
+            let response = handle_message(&host, &request.body);
             match response {
-                Some(text) => write_response(&mut stream, 200, &text),
-                None => write_response(&mut stream, 202, ""),
+                Some(text) => {
+                    write_response_with_session(&mut stream, 200, &text, session_id.as_deref())
+                }
+                None => write_response_with_session(&mut stream, 202, "", session_id.as_deref()),
             }
         }
         // The spec's other GET branch: hold the connection open as a server-sent
@@ -4755,9 +5056,23 @@ fn handle_connection(
                 None => write_response(&mut stream, 503, "too many open event streams"),
             }
         }
-        ("DELETE", "/mcp") => write_response(&mut stream, 204, ""),
+        // DELETE ends the client session (cancelling its running calls).
+        ("DELETE", "/mcp") => {
+            if let Some((id, _)) = existing {
+                sessions.remove(&id);
+            }
+            write_response(&mut stream, 204, "")
+        }
         _ => write_response(&mut stream, 404, "not found"),
     }
+}
+
+/// True when a request body carries an `initialize` method call (a single
+/// JSON object, not a batch).
+fn is_initialize(body: &str) -> bool {
+    serde_json::from_str::<Value>(body.trim())
+        .ok()
+        .is_some_and(|value| value.get("method").and_then(Value::as_str) == Some("initialize"))
 }
 
 /// Accepts `Authorization: Bearer <token>`, the bare token in `Authorization`
@@ -5215,10 +5530,26 @@ fn serve_with_progress(
 }
 
 fn write_response(stream: &mut TcpStream, status: u16, body: &str) -> std::io::Result<()> {
+    write_response_with_session(stream, status, body, None)
+}
+
+/// Like [`write_response`], adding the `Mcp-Session-Id` header when the
+/// response belongs to a client session.
+fn write_response_with_session(
+    stream: &mut TcpStream,
+    status: u16,
+    body: &str,
+    session: Option<&str>,
+) -> std::io::Result<()> {
+    let session_header = match session {
+        Some(id) if !id.is_empty() => format!("Mcp-Session-Id: {id}\r\n"),
+        _ => String::new(),
+    };
     let header = format!(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: {content_type}\r\n\
          {retry}\
+         {session_header}\
          Content-Length: {}\r\n\
          Access-Control-Allow-Origin: *\r\n\
          Access-Control-Allow-Methods: POST, GET, DELETE, OPTIONS\r\n\
@@ -5351,8 +5682,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            let host = Host::new();
-            let _ = handle_connection(stream, &host, None, None);
+            let sessions = SessionManager::new();
+            let _ = handle_connection(stream, &sessions, None, None);
         });
         let mut client = TcpStream::connect(addr).unwrap();
         client
@@ -5373,8 +5704,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            let host = Host::new();
-            let _ = handle_connection(stream, &host, Some("s3cret"), None);
+            let sessions = SessionManager::new();
+            let _ = handle_connection(stream, &sessions, Some("s3cret"), None);
         });
         let mut client = TcpStream::connect(addr).unwrap();
         client
