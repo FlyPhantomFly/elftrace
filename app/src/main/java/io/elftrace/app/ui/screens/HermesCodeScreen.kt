@@ -98,6 +98,17 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     val selected by viewModel.hermesSelected.collectAsState()
     val disasm by viewModel.hermesDisasm.collectAsState()
     val busy by viewModel.hermesBusy.collectAsState()
+    val fn = selected
+    var decompileSeconds by remember { mutableStateOf(0) }
+    LaunchedEffect(busy, fn?.id) {
+        if (busy) {
+            decompileSeconds = 0
+            while (true) {
+                kotlinx.coroutines.delay(1000)
+                decompileSeconds += 1
+            }
+        }
+    }
     val calls by viewModel.hermesCalls.collectAsState()
     val callsBusy by viewModel.hermesCallsBusy.collectAsState()
     val navHistory by viewModel.hermesNavHistory.collectAsState()
@@ -106,7 +117,6 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     var editingRow by remember { mutableStateOf<HermesRow?>(null) }
     var patchingString by remember { mutableStateOf(false) }
 
-    val fn = selected
     val dis = disasm
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -212,7 +222,19 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
             }
 
             busy -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = colors.primary, modifier = Modifier.size(24.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = colors.primary, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Decompiling · ${decompileSeconds}s",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { viewModel.cancelHermesDecompile() }) {
+                        Text("Cancel", color = colors.primary, fontSize = 12.sp)
+                    }
+                }
             }
 
             else -> Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp)) {

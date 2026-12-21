@@ -112,8 +112,8 @@ class HermesBridge private constructor(
         HermesDisassembly(id = functionId, error = "Cannot disassemble this function")
     )
 
-    fun decompile(functionId: Int): HermesJs = parse(
-        JNIBridge.hbcDecompile(handle, functionId),
+    fun decompile(functionId: Int, token: Long = 0L): HermesJs = parse(
+        JNIBridge.hbcDecompile(handle, functionId, token),
         HermesJs(id = functionId, error = "Cannot decompile this function")
     )
 

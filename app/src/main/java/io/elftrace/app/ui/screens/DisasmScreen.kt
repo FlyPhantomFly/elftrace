@@ -1133,6 +1133,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         emulate = viewModel::emulateFunction,
                         pathToOffset = viewModel::pathToOffset,
                         onRunningChange = { emulateRunning = it },
+                        onCancel = { viewModel.cancelEmulation() },
                         onClose = { showEmulateDialog = false },
                         onOpenTrace = { addr, sym ->
                             showEmulateDialog = false

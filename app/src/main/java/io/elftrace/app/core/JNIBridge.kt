@@ -45,6 +45,9 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun setPluginsDir0(path: String?)
         @JvmStatic private external fun setSignaturesDir0(path: String?)
 
+        fun createToken(tool: String): Long = tokenCreate0(tool)
+        fun cancelToken(token: Long): Boolean = tokenCancel0(token)
+
         fun startMcp(addr: String, token: String): String = startMcp0(addr, token)
         fun stopMcp(): Boolean {
             val stopped = stopMcp0()
@@ -108,7 +111,9 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun finalize0(handle: Long)
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String
         @JvmStatic private external fun disasm0(handle: Long, address: Long, size: Long, thumb: Boolean): String
-        @JvmStatic private external fun dec0(mode: Int, handle: Long, address: Long): String
+        @JvmStatic private external fun dec0(mode: Int, handle: Long, address: Long, token: Long = 0L): String
+        @JvmStatic private external fun tokenCreate0(tool: String): Long
+        @JvmStatic private external fun tokenCancel0(token: Long): Boolean
         @JvmStatic private external fun strings0(handle: Long): String
         @JvmStatic private external fun registerNatives0(handle: Long): String
         @JvmStatic private external fun write0(handle: Long, address: Long, bytes: ByteArray): Boolean
@@ -164,7 +169,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         ): String
 
         // Unicorn emulation of one function. argsJson: {"args":[..], "stack_string":".."}.
-        @JvmStatic private external fun emulateFunction(handle: Long, address: Long, argsJson: String): String
+        @JvmStatic private external fun emulateFunction(handle: Long, address: Long, argsJson: String, token: Long = 0L): String
 
         // Hermes bytecode sessions. One handle per bundle, separate from the ELF
         // context above; the declarations live here because the JNI exports are
@@ -184,7 +189,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun hbcStringXrefs0(handle: Long, stringId: Int): String
         @JvmStatic private external fun hbcFunctionCalls0(handle: Long, functionId: Int): String
         @JvmStatic private external fun hbcDisasm0(handle: Long, functionId: Int): String
-        @JvmStatic private external fun hbcDecompile0(handle: Long, functionId: Int): String
+        @JvmStatic private external fun hbcDecompile0(handle: Long, functionId: Int, token: Long = 0L): String
         @JvmStatic private external fun hbcPatchFunction0(handle: Long, functionId: Int, hasm: String): String
         @JvmStatic private external fun hbcPatchString0(handle: Long, stringId: Int, text: String): String
         @JvmStatic private external fun hbcHex0(handle: Long, offset: Long, length: Long): String
@@ -204,7 +209,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         internal fun hbcFunctionCalls(handle: Long, functionId: Int): String =
             hbcFunctionCalls0(handle, functionId)
         internal fun hbcDisasm(handle: Long, functionId: Int): String = hbcDisasm0(handle, functionId)
-        internal fun hbcDecompile(handle: Long, functionId: Int): String = hbcDecompile0(handle, functionId)
+        internal fun hbcDecompile(handle: Long, functionId: Int, token: Long = 0L): String = hbcDecompile0(handle, functionId, token)
         internal fun hbcPatchFunction(handle: Long, functionId: Int, hasm: String): String =
             hbcPatchFunction0(handle, functionId, hasm)
         internal fun hbcPatchString(handle: Long, stringId: Int, text: String): String =
@@ -242,8 +247,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
     }
 
     /** C pseudocode for one function: structured, `switch` recovered (mode 4). */
-    fun decompile(address: Long): String {
-        return dec0(4, handle, address)
+    fun decompile(address: Long, token: Long = 0L): String {
+        return dec0(4, handle, address, token)
     }
 
     /**
@@ -252,12 +257,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
      * on a phone; this text is ready immediately and is used when [decompile]
      * has nothing to show.
      */
-    fun decompileInHouse(address: Long): String {
-        return dec0(5, handle, address)
+    fun decompileInHouse(address: Long, token: Long = 0L): String {
+        return dec0(5, handle, address, token)
     }
 
-    fun getFlowchartText(address: Long): String {
-        return dec0(3, handle, address) // Mode 3: Control flow graph
+    fun getFlowchartText(address: Long, token: Long = 0L): String {
+        return dec0(3, handle, address, token) // Mode 3: Control flow graph
     }
 
     fun getStrings(): List<StringItem> {
@@ -449,8 +454,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
      * carries the return value, imports called, memory writes and any strings
      * the function built. Nothing is patched: emulation never writes the file.
      */
-    fun emulateFunction(address: Long, argsJson: String = "{}"): EmulationReport {
-        val json = emulateFunction(handle, address, argsJson)
+    fun emulateFunction(address: Long, argsJson: String = "{}", token: Long = 0L): EmulationReport {
+        val json = emulateFunction(handle, address, argsJson, token)
         return try {
             gson.fromJson(json, EmulationReport::class.java)
                 ?: EmulationReport(error = "Empty emulation response")

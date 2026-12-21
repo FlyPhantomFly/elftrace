@@ -37,14 +37,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-35. **Cancel and progress in the app's own decompile/emulate screens.** JNI
-    calls run on the single native dispatcher with no cancel hook, so a large
-    Ghidra or Hermes decompile leaves the Code tab waiting; expose a request
-    token to JNI (the MCP `request` state already supports cancel/progress,
-    and the Hermes worker now inherits it), show elapsed time and a Cancel
-    button, and keep the in-house preview. Touch `src/request.rs`,
-    `src/jni_bridge.rs`, `viewmodel/ELFTraceViewModel.kt`,
-    `DecompileScreen.kt`, `HermesCodeScreen.kt`.
 44. **Stop work that cannot be cancelled today.** Run hermes-decomp in the
     helper process (like Ghidra) so a cancelled Hermes decompile is killed
     instead of finishing in a background thread, and cancel an emulator run
@@ -171,6 +163,14 @@ Unreleased:
     and the app's Compare Builds sheet shows the same report. Touch
     `src/diff.rs`, `src/signatures.rs`, `src/mcp.rs`, `src/jni_bridge.rs`,
     `ui/screens/BuildDiffSheet.kt`, `viewmodel/ELFTraceViewModel.kt`.
+
+35. **Cancel and progress in the app's own decompile/emulate screens.** Long
+    native calls now take a cancellation token: the emulator stops on a block
+    hook, the Ghidra and Hermes helpers see the same request state as MCP, and
+    the app's Decompile/Emulate/Hermes screens show elapsed time and a Cancel
+    button while the in-house preview stays visible. Touch `src/request.rs`,
+    `src/jni_bridge.rs`, `src/emulator.rs`, `viewmodel/ELFTraceViewModel.kt`,
+    `DecompileScreen.kt`, `HermesCodeScreen.kt`.
 
 31. **Ghidra throughput and health.** The Ghidra bridge caches annotated
     listings in a bounded LRU keyed by image identity (path, globally unique

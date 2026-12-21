@@ -280,10 +280,18 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     fun emulateFunction(address: Long, argsJson: String, onResult: (EmulationReport) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value
-            val report = b?.emulateFunction(address, argsJson)
+            val token = JNIBridge.createToken("emulate")
+            _emulationToken.value = token
+            val report = b?.emulateFunction(address, argsJson, token)
                 ?: EmulationReport(error = "No file is open")
+            _emulationToken.value = null
             launch(Dispatchers.Main) { onResult(report) }
         }
+    }
+
+    fun cancelEmulation() {
+        _emulationToken.value?.let { token -> JNIBridge.cancelToken(token) }
+        _emulationToken.value = null
     }
 
     /** Static branch decisions from the function entry to [address]. */
@@ -351,6 +359,23 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _decompilePending = MutableStateFlow(false)
     val decompilePending: StateFlow<Boolean> = _decompilePending.asStateFlow()
 
+    /// Token for the decompile call that is running right now, or null. The
+    /// screen cancels it with [cancelDecompile].
+    private val _decompileToken = MutableStateFlow<Long?>(null)
+    val decompileToken: StateFlow<Long?> = _decompileToken.asStateFlow()
+
+    fun cancelDecompile() {
+        _decompileToken.value?.let { token ->
+            JNIBridge.cancelToken(token)
+        }
+        _decompileToken.value = null
+    }
+
+    /// Token for the emulation call that is running right now, or null. The
+    /// screen cancels it with [cancelEmulation].
+    private val _emulationToken = MutableStateFlow<Long?>(null)
+    val emulationToken: StateFlow<Long?> = _emulationToken.asStateFlow()
+
     /// Bytes covered by the 256 instructions `disassemble` returns.
     private val listingBytes = 256L * 4
 
@@ -375,12 +400,23 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (addr == 0L) return
         val want = addr to _codeRevision.value
         if (decompileBuiltFor == want) return
+        // The in-house decompiler is the preview: show it before the (much
+        // slower) Ghidra run, so the user never stares at an empty panel.
+        val preview = viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            if (_decompileText.value.isBlank() && _currentAddress.value == addr) {
+                inHouseText(b, addr)?.let { _decompileText.value = it }
+            }
+        }
+        val token = JNIBridge.createToken("decompile")
+        _decompileToken.value = token
         viewModelScope.launch(nativeDispatcher) {
+            preview.join()
             if (decompileBuiltFor == want) return@launch
             val b = _bridge.value ?: return@launch
             _decompilePending.value = true
             val text: String? = try {
-                b.decompile(addr)
+                b.decompile(addr, token)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -390,12 +426,20 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 null
             } finally {
                 _decompilePending.value = false
+                _decompileToken.value = null
             }
             if (_currentAddress.value != addr) return@launch
             decompileBuiltFor = want
-            _decompileText.value = text?.takeIf { it.isNotBlank() }
-                ?: inHouseText(b, addr)
-                ?: "// Decompilation failed for this function."
+            // If the Ghidra run was cancelled, keep the in-house preview rather
+            // than replacing it with a failure message.
+            if (text.isNullOrBlank()) {
+                if (_decompileText.value.isBlank()) {
+                    _decompileText.value = inHouseText(b, addr)
+                        ?: "// Decompilation failed for this function."
+                }
+            } else {
+                _decompileText.value = text
+            }
         }
     }
 
@@ -846,6 +890,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _hermesBusy = MutableStateFlow(false)
     val hermesBusy: StateFlow<Boolean> = _hermesBusy.asStateFlow()
 
+    /// Token for the Hermes decompile call that is running right now, or null.
+    /// The screen cancels it with [cancelHermesDecompile].
+    private val _hermesDecompileToken = MutableStateFlow<Long?>(null)
+    val hermesDecompileToken: StateFlow<Long?> = _hermesDecompileToken.asStateFlow()
+
     private val _hermesError = MutableStateFlow<String?>(null)
     val hermesError: StateFlow<String?> = _hermesError.asStateFlow()
 
@@ -1106,9 +1155,20 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _selectedSymbolName.value = fn.name.ifBlank { "fn_$id" }
                 _currentAddress.value = fn.offset
             }
-            _hermesJs.value = b.decompile(id)
+            val token = JNIBridge.createToken("hbc_decompile")
+            _hermesDecompileToken.value = token
+            _hermesJs.value = try {
+                b.decompile(id, token)
+            } finally {
+                _hermesDecompileToken.value = null
+            }
             _hermesBusy.value = false
         }
+    }
+
+    fun cancelHermesDecompile() {
+        _hermesDecompileToken.value?.let { token -> JNIBridge.cancelToken(token) }
+        _hermesDecompileToken.value = null
     }
 
     /**

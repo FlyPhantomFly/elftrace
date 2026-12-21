@@ -41,11 +41,13 @@ cd elftrace-core && cargo fmt --check
 | `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
+| `src/request.rs` | the cancellation tokens the app passes to JNI and how `with_token` runs a call under them |
 
 `./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
 `app/src/test/`; `core/IncomingFileTest.kt` pins the Open with / Share intent
 filters, `FileProvider` paths and input classification, and
-`ui/BuildDiffSheetTest.kt` renders the build-diff sheet.
+`ui/BuildDiffSheetTest.kt` renders the build-diff sheet; the Compose tests
+also cover the cancel/elapsed UI in the decompile, emulate and Hermes screens.
 
 `tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`
 (aapt2 and an `android.jar` from the SDK); rebuild it only when the

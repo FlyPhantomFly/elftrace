@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -243,6 +244,16 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val codeRevision by viewModel.codeRevision.collectAsState()
     LaunchedEffect(currentAddr, codeRevision) { viewModel.requestDecompile() }
     val decompilePending by viewModel.decompilePending.collectAsState()
+    var decompileElapsed by remember { mutableStateOf(0) }
+    LaunchedEffect(decompilePending, currentAddr, codeRevision) {
+        if (decompilePending) {
+            decompileElapsed = 0
+            while (true) {
+                delay(1000)
+                decompileElapsed += 1
+            }
+        }
+    }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var currentMatchIdx by remember { mutableStateOf(0) }
@@ -342,6 +353,30 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
             )
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (decompilePending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "$decompileElapsed s",
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    TextButton(
+                        onClick = { viewModel.cancelDecompile() },
+                        enabled = true,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("Cancel", color = colors.primary, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 IconButton(
                     onClick = {
                         showSearch = !showSearch

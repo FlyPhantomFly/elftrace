@@ -67,6 +67,16 @@
 
 ### App
 
+- **Cancel and elapsed time in the app's own decompile/emulate screens (roadmap 35).**
+  Long native calls no longer leave the tab waiting: `dec0`, `emulateFunction`
+  and `hbcDecompile0` accept a cancellation token, and the emulator installs a
+  block hook that stops the run when the flag is set. The Decompile tab shows
+  the in-house preview while the Ghidra run is in flight plus elapsed seconds
+  and a Cancel button, and the Emulate panel shows the same for a run. The
+  Hermes disassembly screen cancels its decompile with the same token. Pinned
+  in `src/request.rs`, `src/emulator.rs`,
+  `app/src/test/.../ui/components/EmulationPanelCancelTest.kt`.
+
 - **Compare Builds in the open-file menu (roadmap 28).** The app now runs the
   same engine over the open image and a picked older `.so`; the sheet shows the
   summary counts, the changed/added/removed functions, and a side-by-side

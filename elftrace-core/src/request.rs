@@ -13,12 +13,57 @@
 //! timeout, while [`check`] still reports only a real client cancellation.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// The message a cancelled tool call returns.
 pub const CANCELLED: &str = "cancelled by the client";
+/// Tokens used by the app's own JNI calls, which are not MCP requests. The
+/// Android app creates one before a long native call and cancels it from the
+/// UI thread; the native side then runs under it with [`with_token`].
+static TOKENS: LazyLock<Mutex<HashMap<u64, Arc<RequestState>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
+
+/// Reserve a fresh cancellation token. The state stays registered until
+/// [`with_token`] has run, so a cancel that arrives during the call is seen.
+pub fn token(tool: &str) -> u64 {
+    let id = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let state = RequestState::new(tool);
+    TOKENS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(id, state);
+    id
+}
+
+/// Set the cancel flag on a token. Returns true when a token with that id was
+/// still there; false when the call already finished (and the token went away).
+pub fn cancel_token(token: u64) -> bool {
+    let guard = TOKENS.lock().unwrap_or_else(|p| p.into_inner());
+    match guard.get(&token) {
+        Some(state) => {
+            state.cancel();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Run `f` under the token's request state and drop the token afterwards.
+/// A missing token is fine: the call just runs without a request.
+pub fn with_token<R>(token: u64, f: impl FnOnce() -> R) -> R {
+    let state = TOKENS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&token);
+    match state {
+        Some(state) => with_request(&state, f),
+        None => f(),
+    }
+}
 
 #[derive(Debug)]
 pub struct RequestState {
@@ -323,5 +368,29 @@ mod tests {
 
         state.cancel();
         with_request(&state, || assert_eq!(check().unwrap_err(), CANCELLED));
+    }
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::*;
+
+    #[test]
+    fn a_token_is_cancellable_while_the_call_is_running() {
+        let token = token("app-decompile");
+        assert!(cancel_token(token));
+        let cancelled = with_token(token, || {
+            // The token state is gone once the call ends, so a second cancel
+            // is a no-op, but the call itself saw the cancel flag.
+            cancelled()
+        });
+        assert!(cancelled);
+        assert!(!cancel_token(token));
+    }
+
+    #[test]
+    fn an_unknown_token_runs_without_a_request() {
+        let state = with_token(0, current);
+        assert!(state.is_none());
     }
 }

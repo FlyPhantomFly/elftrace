@@ -17,9 +17,10 @@ newer).
   and security scans, function discovery, libc++ signature identification and
   a build diff across two versions of a library.
 - **Decompilation** — Ghidra runs in a helper process so a crash or hang only
-  costs one call, with an in-process fallback when the helper is unavailable.
+  costs one call, with an in-process fallback when the helper is unavailable;
+  the app shows elapsed time and a Cancel button while a run is in flight.
 - **Emulation** — run a function under Unicorn with argument and memory
-  setup, results and fault reporting.
+  setup, results and fault reporting; a run can be cancelled from the app.
 - **Hermes / HBC** — bundle info, functions, strings, HASM disassembly,
   JavaScript decompilation, string/function xrefs and calls, and patching
   and saving of a bundle.

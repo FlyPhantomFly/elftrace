@@ -1745,3 +1745,17 @@ fn executable_ranges_end_where_code_ends() {
         "the listed executable range must end at the last executable section, not at start+end"
     );
 }
+
+#[test]
+fn a_cancelled_token_stops_the_run() {
+    let token = elftrace::request::token("emulate_function");
+    assert!(elftrace::request::cancel_token(token), "the token is fresh");
+    let ctx = fixture_context();
+    let address = function_address(&ctx, "emu_add");
+    let run = elftrace::request::with_token(token, || {
+        emulate_function(&ctx.raw[..], address, &args(&[2, 3]))
+    })
+    .expect("cancel still returns a report");
+    assert_eq!(run.stop_reason, "cancelled");
+    assert!(!run.returned);
+}

@@ -184,7 +184,13 @@ unsafe fn handle_disasm(
     }
 }
 
-unsafe fn handle_dec(env: &JNIEnv, mode: jint, handle: jlong, address: jlong) -> jstring {
+unsafe fn handle_dec(
+    env: &JNIEnv,
+    mode: jint,
+    handle: jlong,
+    address: jlong,
+    token: jlong,
+) -> jstring {
     if handle == 0 {
         return env
             .new_string("// Error: invalid ELF handle\n")
@@ -193,24 +199,27 @@ unsafe fn handle_dec(env: &JNIEnv, mode: jint, handle: jlong, address: jlong) ->
     }
     let ctx = &*(handle as *const ElfContext);
     let vaddr = address as u64;
-
-    let output = match mode {
-        1 => decompile_to_c(ctx, vaddr),
-        2 => generate_disassembly_text(ctx, vaddr),
-        3 => generate_flowchart_text(ctx, vaddr),
-        // Mode 4: structured decompiler. Emits real if/while/do-while and (via
-        // jump-table recovery) `switch` statements instead of the linear
-        // per-block listing mode 1 produces. Kept as a separate mode so the
-        // existing Decompile output is unchanged for callers that expect it.
-        4 => crate::decompiler::decompile_to_c_structured(ctx, vaddr),
-        // Mode 5: the same structured listing without the Ghidra backend. The
-        // backend parses its sleigh spec on first use, which can take minutes
-        // on a phone, so the screen shows this text at once and swaps in the
-        // mode 4 text when that lands.
-        5 => crate::decompiler::decompile_to_c_structured_in_house(ctx, vaddr),
-        _ => format!("// Unknown mode: {}\n", mode),
-    };
-    env.new_string(output).unwrap().as_raw() as jstring
+    // A token puts the native call under the same request state MCP uses, so
+    // the Ghidra helper and the Hermes worker see a cancel the app made.
+    crate::request::with_token(token.max(0) as u64, || {
+        let output = match mode {
+            1 => decompile_to_c(ctx, vaddr),
+            2 => generate_disassembly_text(ctx, vaddr),
+            3 => generate_flowchart_text(ctx, vaddr),
+            // Mode 4: structured decompiler. Emits real if/while/do-while and (via
+            // jump-table recovery) `switch` statements instead of the linear
+            // per-block listing mode 1 produces. Kept as a separate mode so the
+            // existing Decompile output is unchanged for callers that expect it.
+            4 => crate::decompiler::decompile_to_c_structured(ctx, vaddr),
+            // Mode 5: the same structured listing without the Ghidra backend. The
+            // backend parses its sleigh spec on first use, which can take minutes
+            // on a phone, so the screen shows this text at once and swaps in the
+            // mode 4 text when that lands.
+            5 => crate::decompiler::decompile_to_c_structured_in_house(ctx, vaddr),
+            _ => format!("// Unknown mode: {}\n", mode),
+        };
+        env.new_string(output).unwrap().as_raw() as jstring
+    })
 }
 
 unsafe fn handle_strings(env: &JNIEnv, handle: jlong) -> jstring {
@@ -364,9 +373,10 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dec0(
     mode: jint,
     handle: jlong,
     address: jlong,
+    token: jlong,
 ) -> jstring {
     guard_jstring(&mut env, "// Error: panic during decompilation\n", |env| {
-        handle_dec(env, mode, handle, address)
+        handle_dec(env, mode, handle, address, token)
     })
 }
 
@@ -554,6 +564,38 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_finalize0(
     handle_finalize(handle)
 }
 
+/// A cancellation token for a long native call that is not an MCP request.
+/// The app creates one before `dec0` / `emulateFunction` / `hbcDecompile0` and
+/// can cancel it from another thread while the call runs.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_tokenCreate0(
+    mut env: JNIEnv,
+    _class: JClass,
+    tool: JString,
+) -> jlong {
+    let tool: String = match env.get_string(&tool) {
+        Ok(s) => s.into(),
+        Err(_) => String::new(),
+    };
+    crate::request::token(if tool.is_empty() { "app" } else { &tool }) as jlong
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_tokenCancel0(
+    _env: JNIEnv,
+    _class: JClass,
+    token: jlong,
+) -> jboolean {
+    if token <= 0 {
+        return 0;
+    }
+    if crate::request::cancel_token(token as u64) {
+        1
+    } else {
+        0
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_getXrefs(
     mut env: JNIEnv,
@@ -673,6 +715,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
     handle: jlong,
     address: jlong,
     args_str: JString,
+    token: jlong,
 ) -> jstring {
     if handle == 0 {
         return env
@@ -685,123 +728,129 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
         Err(_) => String::new(),
     };
     guard_jstring(&mut env, "{\"error\":\"panic while emulating\"}", |env| {
-        let ctx = &*(handle as *const ElfContext);
-        let args_json: serde_json::Value =
-            serde_json::from_str(&args_text).unwrap_or(serde_json::Value::Null);
-        // Register values arrive as numbers or "0x..." strings.
-        let arg_u64 = |v: &serde_json::Value| -> Option<u64> {
-            if let Some(n) = v.as_u64() {
-                return Some(n);
+        crate::request::with_token(token.max(0) as u64, || {
+            let ctx = &*(handle as *const ElfContext);
+            let args_json: serde_json::Value =
+                serde_json::from_str(&args_text).unwrap_or(serde_json::Value::Null);
+            // Register values arrive as numbers or "0x..." strings.
+            let arg_u64 = |v: &serde_json::Value| -> Option<u64> {
+                if let Some(n) = v.as_u64() {
+                    return Some(n);
+                }
+                v.as_str().and_then(|s| {
+                    let s = s.trim();
+                    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                        u64::from_str_radix(hex, 16).ok()
+                    } else {
+                        s.parse::<u64>().ok()
+                    }
+                })
+            };
+            let mut options = crate::emulator::EmulationOptions::default();
+            if let Some(list) = args_json.get("args").and_then(|v| v.as_array()) {
+                options.args = list.iter().filter_map(&arg_u64).collect();
             }
-            v.as_str().and_then(|s| {
-                let s = s.trim();
-                if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-                    u64::from_str_radix(hex, 16).ok()
-                } else {
-                    s.parse::<u64>().ok()
-                }
-            })
-        };
-        let mut options = crate::emulator::EmulationOptions::default();
-        if let Some(list) = args_json.get("args").and_then(|v| v.as_array()) {
-            options.args = list.iter().filter_map(&arg_u64).collect();
-        }
-        if let Some(s) = args_json
-            .get("stack_string")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-        {
-            options.stack_string = Some(s.to_string());
-        }
-        options.construct_this = args_json
-            .get("construct_this")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        options.synthetic_this = args_json
-            .get("synthetic_this")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        options.stop_at = args_json.get("stop_at").and_then(&arg_u64);
-        let json = match crate::emulator::emulate_function(&ctx.raw[..], address as u64, &options) {
-            Ok(run) => {
-                let mut warnings: Vec<serde_json::Value> = Vec::new();
-                if run.stop_reason == "instruction_limit" {
-                    warnings.push(serde_json::json!(
-                        "instruction budget reached; result is partial"
-                    ));
-                }
-                if let Some(hint) = run
-                    .null_argument_hint(!options.args.is_empty() || options.stack_string.is_some())
-                {
-                    warnings.push(serde_json::json!(hint));
-                }
-                if run.skipped_relocations > 0 {
-                    warnings.push(serde_json::json!(format!(
-                        "{} unresolved",
-                        crate::plural(run.skipped_relocations, "relocation", "relocations")
-                    )));
-                }
-                if let Some(note) = &run.construct_note {
-                    warnings.push(serde_json::json!(note));
-                }
-                if let Some(note) = &run.lock_note {
-                    warnings.push(serde_json::json!(note));
-                }
-                for note in &run.stub_notes {
-                    warnings.push(serde_json::json!(note));
-                }
-                serde_json::json!({
-                    "function": run.function,
-                    "returned": run.returned,
-                    "stop_reason": run.stop_reason,
-                    "fault": run.fault.as_ref().map(|fault| serde_json::json!({
-                        "access": fault.access,
-                        "address": fault.address,
-                    })),
-                    "return_value": run.return_value,
-                    "arg_registers": run.arg_registers,
-                    "imports_called": run
-                        .imports_called
-                        .iter()
-                        .map(|(name, calls)| serde_json::json!({"name": name, "calls": calls}))
-                        .collect::<Vec<_>>(),
-                    "writes": run
-                        .writes
-                        .iter()
-                        .map(|(addr, end)| serde_json::json!({"address": addr, "size": end - addr}))
-                        .collect::<Vec<_>>(),
-                    "write_bytes": run.write_bytes,
-                    "trace": run
-                        .trace
-                        .iter()
-                        .map(|step| serde_json::json!({
-                            "address": step.address,
-                            "symbol": step.symbol,
-                            "kind": step.kind,
-                            "count": step.count,
-                        }))
-                        .collect::<Vec<_>>(),
-                    "trace_dropped": run.trace_dropped,
-                    "strings": run.strings,
-                    "return_string": run.return_string,
-                    "constructed": run.constructed,
-                    "jni": run.jni.as_ref().map(|jni| serde_json::json!({
-                        "table": jni.table,
-                        "live_vm": jni.live_vm,
-                        "served": jni
-                            .served
+            if let Some(s) = args_json
+                .get("stack_string")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                options.stack_string = Some(s.to_string());
+            }
+            options.construct_this = args_json
+                .get("construct_this")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            options.synthetic_this = args_json
+                .get("synthetic_this")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            options.stop_at = args_json.get("stop_at").and_then(&arg_u64);
+            let json = match crate::emulator::emulate_function(
+                &ctx.raw[..],
+                address as u64,
+                &options,
+            ) {
+                Ok(run) => {
+                    let mut warnings: Vec<serde_json::Value> = Vec::new();
+                    if run.stop_reason == "instruction_limit" {
+                        warnings.push(serde_json::json!(
+                            "instruction budget reached; result is partial"
+                        ));
+                    }
+                    if let Some(hint) = run.null_argument_hint(
+                        !options.args.is_empty() || options.stack_string.is_some(),
+                    ) {
+                        warnings.push(serde_json::json!(hint));
+                    }
+                    if run.skipped_relocations > 0 {
+                        warnings.push(serde_json::json!(format!(
+                            "{} unresolved",
+                            crate::plural(run.skipped_relocations, "relocation", "relocations")
+                        )));
+                    }
+                    if let Some(note) = &run.construct_note {
+                        warnings.push(serde_json::json!(note));
+                    }
+                    if let Some(note) = &run.lock_note {
+                        warnings.push(serde_json::json!(note));
+                    }
+                    for note in &run.stub_notes {
+                        warnings.push(serde_json::json!(note));
+                    }
+                    serde_json::json!({
+                        "function": run.function,
+                        "returned": run.returned,
+                        "stop_reason": run.stop_reason,
+                        "fault": run.fault.as_ref().map(|fault| serde_json::json!({
+                            "access": fault.access,
+                            "address": fault.address,
+                        })),
+                        "return_value": run.return_value,
+                        "arg_registers": run.arg_registers,
+                        "imports_called": run
+                            .imports_called
                             .iter()
                             .map(|(name, calls)| serde_json::json!({"name": name, "calls": calls}))
                             .collect::<Vec<_>>(),
-                        "refused": jni.refused,
-                    })),
-                    "warnings": warnings,
-                    "summary": run.summary(),
-                })
-            }
-            Err(e) => serde_json::json!({ "error": e }),
-        };
-        env.new_string(json.to_string()).unwrap().as_raw() as jstring
+                        "writes": run
+                            .writes
+                            .iter()
+                            .map(|(addr, end)| serde_json::json!({"address": addr, "size": end - addr}))
+                            .collect::<Vec<_>>(),
+                        "write_bytes": run.write_bytes,
+                        "trace": run
+                            .trace
+                            .iter()
+                            .map(|step| serde_json::json!({
+                                "address": step.address,
+                                "symbol": step.symbol,
+                                "kind": step.kind,
+                                "count": step.count,
+                            }))
+                            .collect::<Vec<_>>(),
+                        "trace_dropped": run.trace_dropped,
+                        "strings": run.strings,
+                        "return_string": run.return_string,
+                        "constructed": run.constructed,
+                        "jni": run.jni.as_ref().map(|jni| serde_json::json!({
+                            "table": jni.table,
+                            "live_vm": jni.live_vm,
+                            "served": jni
+                                .served
+                                .iter()
+                                .map(|(name, calls)| serde_json::json!({"name": name, "calls": calls}))
+                                .collect::<Vec<_>>(),
+                            "refused": jni.refused,
+                        })),
+                        "warnings": warnings,
+                        "summary": run.summary(),
+                    })
+                }
+                Err(e) => serde_json::json!({ "error": e }),
+            };
+            env.new_string(json.to_string()).unwrap().as_raw() as jstring
+        })
     })
 }
 
@@ -1840,16 +1889,19 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcDecompile0(
     _class: JClass,
     handle: jlong,
     function_id: jint,
+    token: jlong,
 ) -> jstring {
     guard_jstring(&mut env, r#"{"error":"panic while decompiling"}"#, |env| {
-        hbc_read(env, handle, |bundle| {
-            let result = bundle.decompile_or_disasm(function_id.max(0) as u32)?;
-            Ok(serde_json::json!({
-                "id": function_id,
-                "js": result.code,
-                "decompiled": result.decompiled,
-                "note": result.note,
-            }))
+        crate::request::with_token(token.max(0) as u64, || {
+            hbc_read(env, handle, |bundle| {
+                let result = bundle.decompile_or_disasm(function_id.max(0) as u32)?;
+                Ok(serde_json::json!({
+                    "id": function_id,
+                    "js": result.code,
+                    "decompiled": result.decompiled,
+                    "note": result.note,
+                }))
+            })
         })
     })
 }

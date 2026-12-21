@@ -465,6 +465,8 @@ struct HookState {
     last_block: u64,
     /// The `stop_at` address when execution reached it.
     target_hit: Option<u64>,
+    /// Set by the cancel hook when the caller asks the run to stop early.
+    canceled: bool,
 }
 
 /// One control-flow target the guest reached, and how often it was hit again.
@@ -4564,6 +4566,17 @@ pub fn emulate_function(
             record_trace(&mut st, "block", at, symbol);
         })
         .map_err(|e| format!("Failed to hook the code trace: {}", e))?;
+        // The cancel hook is a separate block hook so the trace hook keeps its
+        // own state: stopping the run from inside the same hook would drop the
+        // trace rows for the block that is about to execute.
+        let canceled = Rc::clone(&state);
+        emu.add_block_hook(*start, *end, move |uc, _addr, _size| {
+            if crate::request::cancelled() {
+                canceled.borrow_mut().canceled = true;
+                let _ = uc.emu_stop();
+            }
+        })
+        .map_err(|e| format!("Failed to hook the emulator cancel: {}", e))?;
     }
 
     // Targeted stop: a code hook on the one instruction keeps `stop_at` exact
@@ -4969,7 +4982,9 @@ pub fn emulate_function(
 
     let (stop_reason, returned) = match result {
         Ok(()) => {
-            if let Some(target) = state.borrow().target_hit {
+            if state.borrow().canceled {
+                ("cancelled".to_string(), false)
+            } else if let Some(target) = state.borrow().target_hit {
                 (format!("reached target 0x{:x}", target), false)
             } else if jni_refused {
                 ("jni_unsupported".to_string(), false)

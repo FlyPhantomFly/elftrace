@@ -54,6 +54,8 @@ fun EmulationPanel(
     constructorName: String? = null,
     emulate: (Long, String, (EmulationReport) -> Unit) -> Unit,
     onRunningChange: (Boolean) -> Unit = {},
+    /** Called when the user asks to cancel a running emulation. */
+    onCancel: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     /** Jump to a trace row's address in Code > Disasm. Absent = rows not tappable. */
     onOpenTrace: ((Long, String?) -> Unit)? = null,
@@ -77,8 +79,18 @@ fun EmulationPanel(
     var running by remember(address) { mutableStateOf(false) }
     var report by remember(address) { mutableStateOf<EmulationReport?>(null) }
     var traceExpanded by remember(address) { mutableStateOf(false) }
+    var runningSeconds by remember(address) { mutableStateOf(0) }
 
     LaunchedEffect(running) { onRunningChange(running) }
+    LaunchedEffect(running) {
+        if (running) {
+            runningSeconds = 0
+            while (true) {
+                kotlinx.coroutines.delay(1000)
+                runningSeconds += 1
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         val current = report
@@ -321,7 +333,34 @@ fun EmulationPanel(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (onClose != null) {
+                if (running) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Running · ${runningSeconds}s",
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                if (onCancel != null && running) {
+                    OutlinedButton(
+                        onClick = onCancel,
+                        enabled = true,
+                        modifier = Modifier.height(36.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        Text("Cancel", color = colors.primary, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                } else if (onClose != null) {
                     OutlinedButton(
                         onClick = onClose,
                         enabled = !running,
@@ -330,7 +369,11 @@ fun EmulationPanel(
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                         border = BorderStroke(1.dp, colors.border)
                     ) {
-                        Text("Cancel", color = colors.textSecondary, fontSize = 13.sp)
+                        Text(
+                            text = if (onCancel != null) "Close" else "Cancel",
+                            color = colors.textSecondary,
+                            fontSize = 13.sp
+                        )
                     }
                     Spacer(Modifier.width(8.dp))
                 }
