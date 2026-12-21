@@ -11,6 +11,14 @@
 #include <vector>
 #include "libdecomp.hh"
 
+// Optional progress callback installed by the helper process (`elftrace-decomp`)
+// so the MCP server can stream "recovering function", etc. while a function runs.
+static void (*progressCb)(const char *) = 0;
+
+static void progress(const char *message) {
+  if (progressCb != 0) progressCb(message);
+}
+
 namespace ghidra {
 
 // One architecture per process; the load image is swapped per binary.
@@ -392,6 +400,7 @@ public:
   bool decompile(uintb addr, const std::string &name, std::string &out) {
     if (!conf) return false;
     try {
+      progress("recovering function");
       Address a(conf->getDefaultCodeSpace(), addr);
       std::string basename;
       Scope *scope = conf->symboltab->findCreateScopeFromSymbolName(name, basename, (Scope *)0);
@@ -402,6 +411,7 @@ public:
       // The open form names only `env`/`thiz`; its arity comes from the first
       // pass, so it is applied between the two passes instead of before them.
       if (!open) applySignature(fd, name);
+      progress("decompiling function");
       Action *act = conf->allacts.getCurrent();
       act->reset(*fd);
       int4 res = act->perform(*fd);
@@ -409,11 +419,13 @@ public:
       if (open && typeJavaEntry(fd)) {
         // Locked inputs survive clear(), so the second pass starts from the
         // recovered arity with the two JNI parameters typed.
+        progress("typing JNI entry");
         fd->clear();
         act->reset(*fd);
         res = act->perform(*fd);
         if (res < 0) { out = "/* decompile interrupted */"; return false; }
       }
+      progress("formatting listing");
       std::ostringstream os;
       conf->print->setOutputStream(&os);
       conf->print->docFunction(fd);
@@ -496,6 +508,10 @@ GHIDRA_EXPORT int ghidra_set_jumptable(unsigned long long jmpaddr, unsigned long
     if (engine) engine->note("jumptable: unknown exception");
     return -1;
   }
+}
+
+GHIDRA_EXPORT void ghidra_set_progress(void (*cb)(const char *)) {
+  progressCb = cb;
 }
 
 GHIDRA_EXPORT char *ghidra_decompile_addr(unsigned long long addr, const char *name) {

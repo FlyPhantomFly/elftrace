@@ -167,6 +167,9 @@ pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
     if let Some(text) = crate::ghidra::decompile(ctx, address, &range.name) {
         return text;
     }
+    if crate::request::timed_out() {
+        return "/* Decompilation error: timed out */\n".to_string();
+    }
     decompile_linear_in_house(ctx, address)
 }
 
@@ -222,6 +225,9 @@ pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
     let fn_range = find_function_range(ctx, address);
     if let Some(text) = crate::ghidra::decompile(ctx, address, &fn_range.name) {
         return text;
+    }
+    if crate::request::timed_out() {
+        return "/* Decompilation error: timed out */\n".to_string();
     }
     decompile_to_c_structured_in_house(ctx, address)
 }

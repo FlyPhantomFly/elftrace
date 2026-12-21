@@ -303,6 +303,99 @@ impl Backend {
 static BACKEND: OnceLock<Option<Backend>> = OnceLock::new();
 static LOADED: Mutex<Option<String>> = Mutex::new(None);
 
+/// Bounds on the decompiled-listing cache: a few hundred functions fit, and a
+/// large listing cannot evict the whole cache by itself.
+const LISTING_CACHE_ENTRIES: usize = 128;
+const LISTING_CACHE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Everything a cached listing depends on. The image key includes the globally
+/// unique patch revision and symbol epoch, so an edited session never hits a
+/// listing made before the edit, while session copies of the same untouched
+/// image do share entries. `generation` changes when the helper restarts and
+/// `address`/`name`/`arm32`/`is_64`/`thumb` are the decompile options.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ListingKey {
+    path: String,
+    revision: u64,
+    image_id: u64,
+    symbol_epoch: u64,
+    generation: u64,
+    address: u64,
+    name: String,
+    arm32: bool,
+    is_64: bool,
+    thumb: bool,
+}
+
+struct ListingEntry {
+    key: ListingKey,
+    text: String,
+    bytes: usize,
+}
+
+struct ListingCache {
+    entries: Vec<ListingEntry>,
+    bytes: usize,
+}
+
+impl ListingCache {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    fn get(&mut self, key: &ListingKey) -> Option<String> {
+        let pos = self.entries.iter().position(|entry| &entry.key == key)?;
+        let entry = self.entries.remove(pos);
+        let text = entry.text.clone();
+        self.entries.push(entry);
+        Some(text)
+    }
+
+    fn put(&mut self, key: ListingKey, text: &str) {
+        if let Some(pos) = self.entries.iter().position(|entry| entry.key == key) {
+            let old = self.entries.remove(pos);
+            self.bytes = self.bytes.saturating_sub(old.bytes);
+        }
+        let bytes = text.len()
+            + key.path.len()
+            + key.name.len()
+            + std::mem::size_of::<ListingKey>()
+            + std::mem::size_of::<ListingEntry>();
+        if bytes > LISTING_CACHE_BYTES {
+            return;
+        }
+        self.bytes += bytes;
+        self.entries.push(ListingEntry {
+            key,
+            text: text.to_string(),
+            bytes,
+        });
+        while self.entries.len() > LISTING_CACHE_ENTRIES || self.bytes > LISTING_CACHE_BYTES {
+            if self.entries.is_empty() {
+                break;
+            }
+            let evicted = self.entries.remove(0);
+            self.bytes = self.bytes.saturating_sub(evicted.bytes);
+        }
+    }
+}
+
+static LISTINGS: Mutex<ListingCache> = Mutex::new(ListingCache::new());
+
+fn cached_listing(key: &ListingKey) -> Option<String> {
+    LISTINGS.lock().unwrap_or_else(|p| p.into_inner()).get(key)
+}
+
+fn store_listing(key: ListingKey, text: &str) {
+    LISTINGS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .put(key, text);
+}
+
 /// `(sleigh home, cache dir)` supplied by the app over JNI.
 static PATHS: Mutex<(Option<String>, Option<String>)> = Mutex::new((None, None));
 
@@ -503,12 +596,8 @@ fn push_jump_tables(ctx: &ElfContext, address: u64, be: &Backend) -> bool {
 /// Decompile one function through the backend. `None` means "not available or
 /// the backend refused" and the caller should fall back to the in-house engine.
 pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
-    // One `Engine` per process holds one image with its own mutable state, and
-    // libdecomp makes no thread-safety promise: two threads inside it at once
-    // corrupt the symbol table and segfault. The Android app and the test
-    // harness both call in from several threads, so the whole backend call —
-    // load, context, signature, decompile — is serialised here.
-    let _guard = DECOMP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Validate the backend and its configuration before consulting the cache:
+    // a host without either must keep returning `None` (in-house fallback).
     let be = backend()?;
     let home = sleigh_home()?;
     // ARM32 pointers carry the Thumb bit: passing one decompiles the halfword
@@ -522,10 +611,36 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     let is_64 = ctx.get_info().map(|i| i.is_64).unwrap_or(true);
     let thumb_pointer = arm32 && address & 1 != 0;
     let address = if thumb_pointer { address & !1 } else { address };
+    let key = listing_key(ctx, be, address, name, arm32, is_64, thumb_pointer);
+    if let Some(text) = cached_listing(&key) {
+        return Some(text);
+    }
+    // One `Engine` per process holds one image with its own mutable state, and
+    // libdecomp makes no thread-safety promise: two threads inside it at once
+    // corrupt the symbol table and segfault. The Android app and the test
+    // harness both call in from several threads, so the whole backend call —
+    // load, context, signature, decompile — is serialised here. A cache hit
+    // above never waits for this lock.
+    let _guard = DECOMP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Another request may have filled the cache while this one waited.
+    if let Some(text) = cached_listing(&key) {
+        return Some(text);
+    }
     ensure_loaded(ctx, be, &home)?;
     if thumb_pointer {
         mark_thumb(ctx, be, address);
     }
+    // Loading the image replaced the TMode ranges, so the effective mode (and
+    // therefore the cache key) can differ from the pre-lock guess.
+    let key = listing_key(ctx, be, address, name, arm32, is_64, thumb_pointer);
+    if let Some(text) = cached_listing(&key) {
+        return Some(text);
+    }
+    let finish = |text: String| -> String {
+        let key = listing_key(ctx, be, address, name, arm32, is_64, thumb_pointer);
+        store_listing(key, &text);
+        text
+    };
     let c_name = CString::new(name).ok()?;
     if let (true, Some((ret, kinds))) = (be.has_signature(), known_signature(name)) {
         be.set_signature(name, ret, kinds);
@@ -584,7 +699,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
                             && !(retry.trim_start().starts_with("/* error")
                                 || retry.trim_start().starts_with("/* load failed"))
                         {
-                            return Some(annotate_c_listing(&retry, ctx, is_64));
+                            return Some(finish(annotate_c_listing(&retry, ctx, is_64)));
                         }
                     }
                 }
@@ -605,7 +720,8 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
                             || retry.trim_start().starts_with("/* load failed"))
                             && has_body(&retry)
                         {
-                            return Some(annotate_c_listing(&retry, ctx, is_64));
+                            drop(ranges);
+                            return Some(finish(annotate_c_listing(&retry, ctx, is_64)));
                         }
                     }
                 }
@@ -613,7 +729,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
         }
         return None;
     }
-    Some(annotate_c_listing(&text, ctx, is_64))
+    Some(finish(annotate_c_listing(&text, ctx, is_64)))
 }
 
 /// True when the listing holds a statement beyond the signature, the locals,
@@ -666,12 +782,45 @@ fn mark_thumb(ctx: &ElfContext, be: &Backend, address: u64) {
     }
 }
 
+/// True when `address` lies in a TMode range currently applied to the backend
+/// image (Thumb code in an ARM32 image).
+fn in_thumb_range(address: u64) -> bool {
+    THUMB_RANGES
+        .lock()
+        .map(|ranges| ranges.iter().any(|&(lo, hi)| address >= lo && address < hi))
+        .unwrap_or(false)
+}
+
+fn listing_key(
+    ctx: &ElfContext,
+    be: &Backend,
+    address: u64,
+    name: &str,
+    arm32: bool,
+    is_64: bool,
+    thumb_pointer: bool,
+) -> ListingKey {
+    ListingKey {
+        path: ctx.path.clone(),
+        revision: ctx.revision(),
+        image_id: ctx.image_id(),
+        symbol_epoch: ctx.symbol_epoch(),
+        generation: be.generation(),
+        address,
+        name: name.to_string(),
+        arm32,
+        is_64,
+        thumb: thumb_pointer || (arm32 && in_thumb_range(address)),
+    }
+}
+
 fn ensure_loaded(ctx: &ElfContext, be: &Backend, home: &str) -> Option<()> {
     let key = format!(
-        "{}#{}#{}#{}",
+        "{}#{}#{}#{}#{}",
         ctx.path,
         ctx.revision(),
         ctx.image_id(),
+        ctx.symbol_epoch(),
         be.generation()
     );
     let mut loaded = LOADED.lock().ok()?;
@@ -2526,5 +2675,78 @@ mod tests {
             "{java}"
         );
         assert!(!java.contains("typedef struct JNIEnv"), "{java}");
+    }
+
+    fn key(tag: &str) -> ListingKey {
+        ListingKey {
+            path: "/tmp/image.so".into(),
+            revision: 1,
+            image_id: 2,
+            symbol_epoch: 0,
+            generation: 3,
+            address: 0x1000,
+            name: tag.into(),
+            arm32: false,
+            is_64: true,
+            thumb: false,
+        }
+    }
+
+    #[test]
+    fn listing_cache_is_lru_and_bounded_by_entries_and_bytes() {
+        let mut cache = ListingCache::new();
+        for i in 0..LISTING_CACHE_ENTRIES {
+            cache.put(key(&format!("f{i}")), &format!("body {i}"));
+        }
+        assert_eq!(cache.entries.len(), LISTING_CACHE_ENTRIES);
+        // Touch the oldest so it is no longer the eviction candidate.
+        assert_eq!(cache.get(&key("f0")).as_deref(), Some("body 0"));
+        cache.put(key("new"), "body new");
+        assert_eq!(cache.entries.len(), LISTING_CACHE_ENTRIES);
+        assert!(cache.get(&key("f0")).is_some(), "recently used entry kept");
+        assert!(cache.get(&key("f1")).is_none(), "oldest entry evicted");
+        assert!(cache.get(&key("new")).is_some());
+
+        // A single listing larger than the byte budget is not cached.
+        let mut small = ListingCache::new();
+        let huge = "x".repeat(LISTING_CACHE_BYTES + 1);
+        small.put(key("huge"), &huge);
+        assert!(small.entries.is_empty());
+        assert!(small.get(&key("huge")).is_none());
+
+        // Oversized totals evict from the front until the budget is met.
+        let mut cache = ListingCache::new();
+        let chunk = "y".repeat(1024 * 1024);
+        for i in 0..12 {
+            cache.put(key(&format!("big{i}")), &chunk);
+        }
+        assert!(cache.bytes <= LISTING_CACHE_BYTES);
+        assert!(cache.entries.len() <= LISTING_CACHE_ENTRIES);
+        assert!(cache.get(&key("big0")).is_none());
+        assert!(cache.get(&key("big11")).is_some());
+    }
+
+    #[test]
+    fn listing_key_separates_addresses_names_and_image_keys() {
+        let base = key("f");
+        let mut other = base.clone();
+        assert_eq!(base, other);
+        other.address = 0x2000;
+        assert_ne!(base, other);
+        other = base.clone();
+        other.revision = 2;
+        assert_ne!(base, other);
+        other = base.clone();
+        other.symbol_epoch = 1;
+        assert_ne!(base, other);
+        other = base.clone();
+        other.generation = 4;
+        assert_ne!(base, other);
+        other = base.clone();
+        other.thumb = true;
+        assert_ne!(base, other);
+        other = base.clone();
+        other.name = "g".into();
+        assert_ne!(base, other);
     }
 }

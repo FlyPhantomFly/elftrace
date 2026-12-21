@@ -32,8 +32,9 @@ cd elftrace-core && cargo fmt --check
 | Test file | Covers |
 |---|---|
 | `tests/v3_regression_tests.rs` | one test per 3.0.0 fix |
-| `tests/v31_extension_tests.rs` | close_file, paging, cancellation, SSE, server_status, user plugins, script functions, signatures |
-| `tests/helper_process_tests.rs` | the Ghidra helper against a stand-in library (`tests/fixtures_src/fake_decomp`): crash and hang recovery |
+| `tests/v31_extension_tests.rs` | close_file, paging, decompile `timeout_ms`, cancellation, SSE, server_status, user plugins, script functions, signatures |
+| `tests/helper_process_tests.rs` | the Ghidra helper against a stand-in library (`tests/fixtures_src/fake_decomp`): crash, cancel, hang and deadline recovery, progress forwarding, stderr tail |
+| `tests/ghidra_cache_tests.rs` | Ghidra listing cache hits and invalidation (rename, patch, undo, helper restart), helper health and `server_status`, driven through the helper binary and the stand-in library |
 | `tests/mcp_tests.rs` | the MCP protocol, every tool dispatches, annotations (it pins the tool count and the write-tool list) |
 | `tests/home_folder_tests.rs` | MCP path confinement (including symlinks through folders that do not exist yet and `~` paths), side inputs and outputs, and that write tools never overwrite the input |
 | `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |

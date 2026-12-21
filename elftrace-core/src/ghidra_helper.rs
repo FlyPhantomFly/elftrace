@@ -11,6 +11,9 @@
 //!   waiting at once; either way the child is killed, the call fails (the
 //!   caller falls back to the in-house decompiler) and the next call starts a
 //!   fresh child, whose [`Helper::generation`] tells the image cache to reload;
+//! - the child's stderr is drained into a bounded tail for `server_status`,
+//!   and `{"progress": "..."}` lines are forwarded to the current MCP request
+//!   while the reply is pending;
 //! - a crash is just a closed pipe: same recovery.
 //!
 //! Without the helper binary (desktop builds, tests) the decompiler is loaded
@@ -18,12 +21,12 @@
 
 use serde_json::{json, Value};
 use std::ffi::c_int;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// File name the app ships the helper under: `lib*.so`, so the package manager
@@ -38,6 +41,10 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(300);
 const DECOMPILE_TIMEOUT: Duration = Duration::from_secs(120);
 const SETTER_TIMEOUT: Duration = Duration::from_secs(30);
 const START_TIMEOUT: Duration = Duration::from_secs(20);
+/// How much of the helper's stderr is kept for `server_status`.
+pub const STDERR_TAIL_LIMIT: usize = 4096;
+/// How often a blocked call checks its deadline, cancel flag and request budget.
+const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Caps {
@@ -60,22 +67,68 @@ impl Drop for Proc {
     }
 }
 
+/// The changing part of the helper's health report: restart count and the
+/// tail of what it wrote to stderr (its own diagnostics plus anything the
+/// decompiler library printed). Shared with the drain thread of every child,
+/// so the tail survives restarts.
+#[derive(Default)]
+struct Shared {
+    restarts: u64,
+    stderr_tail: Vec<u8>,
+}
+
+/// What `server_status` reports while the helper process is the backend.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub helper: String,
+    pub restarts: u64,
+    pub stderr_tail: String,
+}
+
 pub struct Helper {
     exe: PathBuf,
     lib: PathBuf,
     proc: Mutex<Option<Proc>>,
     caps: Mutex<Option<Caps>>,
     generation: AtomicU64,
-    /// Calls that ended with the child killed or dead, for `server_status`.
-    restarts: AtomicU64,
+    shared: Arc<Mutex<Shared>>,
 }
 
-/// Counters for status reports: `(helper in use, restarts)`.
-pub fn status() -> Option<(String, u64)> {
-    STATUS.lock().ok().and_then(|s| s.clone())
+/// The helper in use and its health, for `server_status`.
+pub fn status() -> Option<Status> {
+    let status = STATUS.lock().ok()?;
+    let (helper, shared) = status.as_ref()?;
+    let shared = shared.lock().unwrap_or_else(|p| p.into_inner());
+    Some(Status {
+        helper: helper.clone(),
+        restarts: shared.restarts,
+        stderr_tail: bounded_tail(&shared.stderr_tail),
+    })
 }
 
-static STATUS: Mutex<Option<(String, u64)>> = Mutex::new(None);
+static STATUS: Mutex<Option<(String, Arc<Mutex<Shared>>)>> = Mutex::new(None);
+
+/// Append bytes to the bounded stderr tail, dropping the oldest bytes when it
+/// grows past [`STDERR_TAIL_LIMIT`].
+fn append_stderr(shared: &Mutex<Shared>, chunk: &[u8]) {
+    let mut shared = shared.lock().unwrap_or_else(|p| p.into_inner());
+    shared.stderr_tail.extend_from_slice(chunk);
+    if shared.stderr_tail.len() > STDERR_TAIL_LIMIT {
+        let drop = shared.stderr_tail.len() - STDERR_TAIL_LIMIT;
+        shared.stderr_tail.drain(..drop);
+    }
+}
+
+/// Lossy UTF-8 view of the tail, capped at the byte limit even when invalid
+/// bytes expand to replacement characters.
+fn bounded_tail(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut end = text.len().min(STDERR_TAIL_LIMIT);
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
+}
 
 impl Helper {
     /// The helper next to this library (or `ELFTRACE_DECOMP_HELPER`), if
@@ -101,8 +154,9 @@ impl Helper {
         if !exe.is_file() || !lib.is_file() {
             return None;
         }
+        let shared = Arc::new(Mutex::new(Shared::default()));
         if let Ok(mut status) = STATUS.lock() {
-            *status = Some((exe.display().to_string(), 0));
+            *status = Some((exe.display().to_string(), Arc::clone(&shared)));
         }
         Some(Self {
             exe,
@@ -110,7 +164,7 @@ impl Helper {
             proc: Mutex::new(None),
             caps: Mutex::new(None),
             generation: AtomicU64::new(0),
-            restarts: AtomicU64::new(0),
+            shared,
         })
     }
 
@@ -123,11 +177,12 @@ impl Helper {
             .arg(&self.lib)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .ok()?;
         let stdin = child.stdin.take()?;
         let stdout = child.stdout.take()?;
+        let stderr = child.stderr.take()?;
         let (tx, lines) = std::sync::mpsc::channel();
         let reader = std::thread::Builder::new()
             .name("decomp-helper-reader".into())
@@ -139,9 +194,22 @@ impl Helper {
                     }
                 }
             });
-        if reader.is_err() {
-            // No reader means the stdout pipe would fill and stall the child;
-            // kill it rather than leaving an orphan behind.
+        let shared = Arc::clone(&self.shared);
+        let stderr_reader = std::thread::Builder::new()
+            .name("decomp-helper-stderr".into())
+            .spawn(move || {
+                let mut pipe = stderr;
+                let mut buf = [0u8; 1024];
+                loop {
+                    match pipe.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => append_stderr(&shared, &buf[..n]),
+                    }
+                }
+            });
+        if reader.is_err() || stderr_reader.is_err() {
+            // No reader means the pipe would fill and stall the child; kill it
+            // rather than leaving an orphan behind.
             let _ = child.kill();
             let _ = child.wait();
             return None;
@@ -151,17 +219,28 @@ impl Helper {
             stdin,
             lines,
         };
-        // The first line says whether the library loaded.
-        match proc.lines.recv_timeout(START_TIMEOUT) {
-            Ok(line)
-                if serde_json::from_str::<Value>(&line)
-                    .ok()
-                    .and_then(|v| v.get("ready").and_then(Value::as_bool))
-                    == Some(true) =>
-            {
-                Some(proc)
+        // The first line says whether the library loaded. Poll so a cancel or
+        // deadline during startup does not wait out the whole start timeout.
+        let started = Instant::now();
+        loop {
+            match proc.lines.recv_timeout(POLL_INTERVAL) {
+                Ok(line) => {
+                    let ready = serde_json::from_str::<Value>(&line)
+                        .ok()
+                        .and_then(|v| v.get("ready").and_then(Value::as_bool))
+                        == Some(true);
+                    return ready.then_some(proc);
+                }
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {
+                    if started.elapsed() >= START_TIMEOUT
+                        || crate::request::cancelled()
+                        || crate::request::timed_out()
+                    {
+                        return None;
+                    }
+                }
             }
-            _ => None,
         }
     }
 
@@ -169,18 +248,21 @@ impl Helper {
     fn reset(&self, slot: &mut Option<Proc>) {
         if slot.take().is_some() {
             self.generation.fetch_add(1, Ordering::Relaxed);
-            let restarts = self.restarts.fetch_add(1, Ordering::Relaxed) + 1;
-            if let Ok(mut status) = STATUS.lock() {
-                if let Some(s) = status.as_mut() {
-                    s.1 = restarts;
-                }
-            }
+            let mut shared = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+            shared.restarts += 1;
         }
     }
 
     /// One request, one reply. `None` when the child could not start, died,
-    /// timed out, or the MCP request was cancelled; the child is then gone.
+    /// timed out, or the MCP request was cancelled or ran past its budget; the
+    /// child is then gone, except when the budget was already spent before
+    /// anything was sent.
     fn call(&self, request: Value, timeout: Duration) -> Option<Value> {
+        // A request whose deadline (or cancel) arrived before sending has no
+        // work to do and must not cost the idle helper its loaded image.
+        if crate::request::cancelled() || crate::request::timed_out() {
+            return None;
+        }
         let mut slot = self.proc.lock().unwrap_or_else(|p| p.into_inner());
         if slot.is_none() {
             // A fresh child holds no image: the cache key must change even if
@@ -198,15 +280,35 @@ impl Helper {
         }
         let started = Instant::now();
         loop {
-            match proc.lines.recv_timeout(Duration::from_millis(200)) {
-                Ok(line) => return serde_json::from_str(&line).ok(),
+            let stop = |started: &Instant| {
+                started.elapsed() >= timeout
+                    || crate::request::cancelled()
+                    || crate::request::timed_out()
+            };
+            match proc.lines.recv_timeout(POLL_INTERVAL) {
+                Ok(line) => {
+                    let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                        return None;
+                    };
+                    if let Some(message) = value.get("progress").and_then(Value::as_str) {
+                        // A progress note, not the reply: surface it on the
+                        // MCP request and keep waiting for the answer.
+                        crate::request::progress(0, 0, message);
+                        if stop(&started) {
+                            self.reset(&mut slot);
+                            return None;
+                        }
+                        continue;
+                    }
+                    return Some(value);
+                }
                 Err(RecvTimeoutError::Disconnected) => {
                     // Crashed: a closed pipe, nothing else.
                     self.reset(&mut slot);
                     return None;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    if started.elapsed() >= timeout || crate::request::cancelled() {
+                    if stop(&started) {
                         self.reset(&mut slot);
                         return None;
                     }
@@ -305,4 +407,35 @@ fn own_library_dir() -> Option<PathBuf> {
         .to_string_lossy()
         .into_owned();
     Path::new(&path).parent().map(Path::to_path_buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stderr_tail_keeps_the_newest_bytes_and_stays_bounded() {
+        let shared = Mutex::new(Shared::default());
+        append_stderr(&shared, b"oldest ");
+        append_stderr(&shared, &vec![b'x'; STDERR_TAIL_LIMIT]);
+        let guard = shared.lock().unwrap();
+        assert_eq!(guard.stderr_tail.len(), STDERR_TAIL_LIMIT);
+        assert!(guard.stderr_tail.iter().all(|&b| b == b'x'));
+        drop(guard);
+        append_stderr(&shared, b"newest");
+        let status = bounded_tail(&shared.lock().unwrap().stderr_tail);
+        assert_eq!(status.len(), STDERR_TAIL_LIMIT);
+        assert!(status.ends_with("newest"));
+        assert!(status.starts_with('x'));
+    }
+
+    #[test]
+    fn invalid_utf8_in_the_tail_is_replaced_within_the_limit() {
+        let mut bytes = vec![0xff; 32];
+        bytes.extend_from_slice(b"tail");
+        let text = bounded_tail(&bytes);
+        assert!(text.len() <= STDERR_TAIL_LIMIT);
+        assert!(text.ends_with("tail"));
+        assert!(text.contains('\u{fffd}'));
+    }
 }

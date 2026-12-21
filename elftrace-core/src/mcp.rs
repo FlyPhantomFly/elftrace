@@ -71,6 +71,12 @@ const MAX_SSE_STREAMS: usize = 8;
 /// gives up with a "busy" error instead of hanging the client.
 const BUSY_WAIT: Duration = Duration::from_secs(30);
 
+/// Default wall-clock budget for one `decompile` call: enough for the helper's
+/// image open (300 s) plus one function (120 s) when `timeout_ms` is omitted.
+const DEFAULT_DECOMPILE_TIMEOUT_MS: u64 = 420_000;
+/// Largest `timeout_ms` a client may pass to `decompile`.
+const MAX_DECOMPILE_TIMEOUT_MS: u64 = 600_000;
+
 type Shared<T> = Arc<parking_lot::Mutex<T>>;
 
 /// Who holds a cached file: the tool name and when it took the lock.
@@ -237,7 +243,16 @@ fn lock_slot<T>(slot: Slot<T>, path: &str) -> Result<Locked<T>, String> {
     let mut guard = None;
     while started.elapsed() < BUSY_WAIT {
         crate::request::check()?;
-        if let Some(locked) = slot.value.try_lock_arc_for(Duration::from_millis(200)) {
+        if crate::request::timed_out() {
+            return Err(busy_message(&slot, path));
+        }
+        let step = crate::request::remaining()
+            .map(|left| left.min(Duration::from_millis(200)))
+            .unwrap_or(Duration::from_millis(200));
+        if step.is_zero() {
+            return Err(busy_message(&slot, path));
+        }
+        if let Some(locked) = slot.value.try_lock_arc_for(step) {
             guard = Some(locked);
             break;
         }
@@ -251,21 +266,24 @@ fn lock_slot<T>(slot: Slot<T>, path: &str) -> Result<Locked<T>, String> {
                 busy: slot.busy,
             })
         }
-        None => {
-            let holder = slot.busy.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let detail = match holder {
-                Some((tool, since)) if !tool.is_empty() => format!(
-                    "another request ({tool}) has been running on it for {}s",
-                    since.elapsed().as_secs()
-                ),
-                _ => "another request is still running on it".to_string(),
-            };
-            Err(format!(
-                "'{path}' is busy: {detail}. Requests on other files are not blocked; \
-                 retry this one when that request finishes."
-            ))
-        }
+        None => Err(busy_message(&slot, path)),
     }
+}
+
+/// The error for a file another request kept busy until the wait ended.
+fn busy_message<T>(slot: &Slot<T>, path: &str) -> String {
+    let holder = slot.busy.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let detail = match holder {
+        Some((tool, since)) if !tool.is_empty() => format!(
+            "another request ({tool}) has been running on it for {}s",
+            since.elapsed().as_secs()
+        ),
+        _ => "another request is still running on it".to_string(),
+    };
+    format!(
+        "'{path}' is busy: {detail}. Requests on other files are not blocked; \
+         retry this one when that request finishes."
+    )
 }
 
 /// The shared base parse for all client sessions.
@@ -1022,7 +1040,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "decompile",
-            "description": "Decompile the function containing an address to pseudo-C, returned as plain text (the only tool whose reply is not JSON; a paged reply ends with a comment naming the next line_offset). style: structured (default, real if/while/switch), linear (non-structured; both styles use the same engine chain, so they differ only where the backend cannot serve the file), disassembly (annotated listing), flowchart (text graph).",
+            "description": "Decompile the function containing an address to pseudo-C, returned as plain text (the only tool whose reply is not JSON; a paged reply ends with a comment naming the next line_offset). style: structured (default, real if/while/switch), linear (non-structured; both styles use the same engine chain, so they differ only where the backend cannot serve the file), disassembly (annotated listing), flowchart (text graph). The call has a wall-clock budget set by timeout_ms; a cached listing answers immediately, and progress is streamed while the decompiler helper works on a function.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address inside the function"),
@@ -1032,7 +1050,8 @@ fn tool_definitions() -> Value {
                     "description": "Output style (default structured)"
                 },
                 "line_offset": int_prop("Page: first line to return (default 0). Paging starts when either line_offset or line_limit is given"),
-                "line_limit": int_prop("Page: lines to return (default 2000, at most 200000). A reply too large for one message is paged automatically and says next_line_offset")
+                "line_limit": int_prop("Page: lines to return (default 2000, at most 200000). A reply too large for one message is paged automatically and says next_line_offset"),
+                "timeout_ms": int_prop("Wall-clock budget for the whole call in milliseconds (default 420000, at most 600000); when it expires a running decompiler helper is restarted and the call fails")
             }), &["path", "address"])
         },
         {
@@ -1173,7 +1192,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "server_status",
-            "description": "What the server is doing: the tool calls running now (JSON-RPC id, tool, seconds, progress), the files it holds parsed (and which call is using each), and where the Ghidra decompiler runs ('helper' process with its restart count, or in-process). A running call can be stopped with the MCP notifications/cancelled message.",
+            "description": "What the server is doing: the tool calls running now (JSON-RPC id, tool, seconds, progress), the files it holds parsed (and which call is using each), and where the Ghidra decompiler runs ('helper' process with its restart count and latest stderr tail, or in-process). A running call can be stopped with the MCP notifications/cancelled message.",
             "inputSchema": object_schema(json!({}), &[])
         },
         {
@@ -1890,7 +1909,12 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
             // `available` also picks the backend, so the answer is right
             // before the first decompile too.
             "decompiler": match (crate::ghidra::available(), crate::ghidra_helper::status()) {
-                (true, Some((exe, restarts))) => json!({"mode": "helper", "helper": exe, "restarts": restarts}),
+                (true, Some(status)) => json!({
+                    "mode": "helper",
+                    "helper": status.helper,
+                    "restarts": status.restarts,
+                    "stderr_tail": status.stderr_tail,
+                }),
                 (true, None) => json!({"mode": "in-process"}),
                 (false, _) => json!({"mode": "unavailable", "note": "the in-house decompiler is used"}),
             },
@@ -3391,8 +3415,27 @@ fn tool_decompile(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let address = address_arg(args, "address")?;
     let style = optional_string(args, "style").unwrap_or_else(|| "structured".to_string());
-    let ctx_guard = host.context(&path)?;
+    let timeout_ms = optional_u64(args, "timeout_ms", DEFAULT_DECOMPILE_TIMEOUT_MS)?;
+    if timeout_ms == 0 || timeout_ms > MAX_DECOMPILE_TIMEOUT_MS {
+        return Err(format!(
+            "timeout_ms must be between 1 and {}",
+            MAX_DECOMPILE_TIMEOUT_MS
+        ));
+    }
+    // The budget starts here and covers waiting for the file, loading the
+    // Ghidra image and decompiling the function.
+    crate::request::set_timeout_ms(timeout_ms);
+    let timeout_error = || format!("decompile timed out after {timeout_ms} ms");
+    let ctx_guard = match host.context(&path) {
+        Ok(guard) => guard,
+        Err(_) if crate::request::timed_out() => return Err(timeout_error()),
+        Err(error) => return Err(error),
+    };
     let ctx = &*ctx_guard;
+    crate::request::check()?;
+    if crate::request::timed_out() {
+        return Err(timeout_error());
+    }
     reject_undefined_import(ctx, address)?;
     let text = match style.as_str() {
         "structured" | "c" => crate::decompiler::decompile_to_c_structured(ctx, address),
@@ -3408,6 +3451,9 @@ fn tool_decompile(host: &Host, args: &Value) -> Result<String, String> {
     // A cancel that arrived during the call killed the decompiler helper, and
     // the in-house fallback then answered; the client asked for no answer.
     crate::request::check()?;
+    if crate::request::timed_out() {
+        return Err(timeout_error());
+    }
     if let Some(message) = decompile_failure(&text) {
         return Err(message);
     }

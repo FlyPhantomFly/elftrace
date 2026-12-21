@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// View of the relocation data used for PLT/import scanning:
 /// (relocations, is_rela, plt_start, plt_regions).
@@ -426,10 +427,17 @@ pub struct ElfContext {
     /// relocation tables are parsed, so a slot address can be named later
     /// without re-reading the ELF.
     got_imports: HashMap<u64, (String, Option<u64>)>,
-    /// Monotonic counter bumped by every patch and undo. The Ghidra bridge
+    /// Globally unique counter set by every patch and undo. The Ghidra bridge
     /// caches its loaded image per revision, so patched bytes are never read
-    /// from a stale snapshot.
+    /// from a stale snapshot. Values are process-unique rather than per
+    /// context: session copies start with the same revision and path, and
+    /// their first patches must not collide in the shared bridge cache.
     revision: u64,
+    /// Globally unique edition of the symbol table, bumped whenever symbols
+    /// are renamed or added (rename_function, discover_functions, Il2Cpp).
+    /// The Ghidra bridge keys both its loaded image and its decompiled-text
+    /// cache on this, since symbol tables are cloned per MCP session.
+    symbol_epoch: AtomicU64,
     /// Content fingerprint of the image at open time. The picker's copy is
     /// content-addressed, but a file opened straight from the home folder can
     /// be rewritten between opens, so the bridge keys its image on the bytes
@@ -445,6 +453,21 @@ fn content_id(raw: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
+}
+
+/// Process-unique values for [`ElfContext::revision`] and
+/// [`ElfContext::symbol_epoch`]. Session views share a base parse, so two
+/// sessions editing the same file would otherwise both call their first patch
+/// revision 2 and hit the same Ghidra cache entry.
+static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
+static NEXT_SYMBOL_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+fn next_revision() -> u64 {
+    NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
+}
+
+fn next_symbol_epoch() -> u64 {
+    NEXT_SYMBOL_EPOCH.fetch_add(1, Ordering::Relaxed)
 }
 
 impl ElfContext {
@@ -467,6 +490,7 @@ impl ElfContext {
             renames: 0,
             got_imports: HashMap::new(),
             revision: 0,
+            symbol_epoch: AtomicU64::new(0),
             image_id: 0,
         }
     }
@@ -505,6 +529,7 @@ impl ElfContext {
             renames: 0,
             got_imports: self.got_imports.clone(),
             revision: self.revision,
+            symbol_epoch: AtomicU64::new(self.symbol_epoch()),
             image_id: self.image_id,
         })
     }
@@ -980,7 +1005,8 @@ impl ElfContext {
             undo_stack: Vec::new(),
             renames: 0,
             got_imports,
-            revision: 1,
+            revision: next_revision(),
+            symbol_epoch: AtomicU64::new(0),
             image_id,
         };
         ctx.scan_dynamic_jni();
@@ -1248,12 +1274,22 @@ impl ElfContext {
     /// symbol injection) so the next `get_info()` / `enclosing_symbol()` rebuild
     /// from the current symbol table instead of returning stale data.
     pub fn invalidate_symbol_caches(&self) {
+        // A fresh process-unique edition: annotations and the Ghidra image
+        // keyed on it must not serve a listing made before the change.
+        self.symbol_epoch
+            .store(next_symbol_epoch(), Ordering::Relaxed);
         if let Ok(mut g) = self.info_cache.write() {
             *g = None;
         }
         if let Ok(mut g) = self.symbol_index.write() {
             *g = None;
         }
+    }
+
+    /// This context's symbol-table edition. Changes on every rename, discovery
+    /// pass or Il2Cpp symbol injection.
+    pub fn symbol_epoch(&self) -> u64 {
+        self.symbol_epoch.load(Ordering::Relaxed)
     }
 
     pub fn vaddr_to_offset(&self, vaddr: u64) -> Option<u64> {
@@ -1756,7 +1792,7 @@ impl ElfContext {
                 original,
                 patched: patch.to_vec(),
             });
-            self.revision = self.revision.wrapping_add(1);
+            self.revision = next_revision();
         }
         self.raw[offset..end].copy_from_slice(patch);
         Ok(())
@@ -1775,7 +1811,7 @@ impl ElfContext {
             original,
             patched,
         });
-        self.revision = self.revision.wrapping_add(1);
+        self.revision = next_revision();
     }
 
     /// Changes whenever the in-memory image changes (patch or undo).
@@ -1797,7 +1833,7 @@ impl ElfContext {
     /// the stack is empty or the address no longer maps.
     pub fn undo_last(&mut self) -> Option<u64> {
         let entry = self.undo_stack.pop()?;
-        self.revision = self.revision.wrapping_add(1);
+        self.revision = next_revision();
         let address = entry.address;
         let original = entry.original;
         let offset = self.vaddr_to_offset(address)? as usize;

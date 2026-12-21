@@ -18,8 +18,9 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 - **Emulator cancel.** An emulator run cannot be cancelled mid-run (the
   Unicorn handle is not `Send`); runs are capped at 10 s. See idea 44.
 - **In-process Ghidra.** Without the helper file (desktop builds,
-  `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel only after it
-  returns, and a crash in it still takes the process down.
+  `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel or its
+  timeout only after it returns, and a crash in it still takes the process
+  down.
 - **Session cache.** Per client session, up to 8 parsed files stay cached;
   files with unsaved edits (or a running request) are kept beyond that, but
   past 16 entries the oldest is dropped even if edited. Up to 32 client
@@ -83,12 +84,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     This reuses the cached image the helper already holds and saves a round
     trip per function. Touch `src/mcp.rs`, `src/ghidra.rs`,
     `src/ghidra_helper.rs`, `app/.../DecompileScreen.kt`.
-31. **Ghidra throughput and health.** The helper holds one image and rebuilds
-    it on every revision change; cache decompiled text per image key +
-    address + options, stream progress while a function runs, expose helper
-    restarts/stderr tail in `server_status`, and add a per-call timeout
-    argument. Touch `src/ghidra.rs`, `src/ghidra_helper.rs`,
-    `src/bin/elftrace_decomp.rs`, `tools/ghidra-decompiler/`.
 22. **Queue status and per-call deadlines.** `lock_slot` waits a fixed 30 s
     on a busy file and the single Ghidra helper serializes every decompile;
     expose queue position in `server_status` (and the dialog's activity
@@ -176,6 +171,18 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 ## Done
 
 Unreleased:
+
+31. **Ghidra throughput and health.** The Ghidra bridge caches annotated
+    listings in a bounded LRU keyed by image identity (path, globally unique
+    revision, content id, symbol edition, helper generation), address, name
+    and mode options; the helper forwards progress lines from the adapter's
+    `ghidra_set_progress` callback and its own stages, drains stderr into a
+    bounded tail with restarts in `server_status`, and `decompile` takes a
+    `timeout_ms` budget that covers sync wait and kills a hung helper without
+    discarding an idle one for an already-spent deadline. Touch
+    `src/ghidra.rs`, `src/ghidra_helper.rs`, `src/bin/elftrace_decomp.rs`,
+    `tools/ghidra-decompiler/`, `src/mcp.rs`, `src/request.rs`,
+    `src/elf_parser.rs`.
 
 2. **Per-client sessions keyed by `Mcp-Session-Id`.** `initialize` over HTTP
    creates a session and returns `Mcp-Session-Id`; each session has its own

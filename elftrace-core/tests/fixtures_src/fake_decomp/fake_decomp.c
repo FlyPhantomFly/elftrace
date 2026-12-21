@@ -11,12 +11,20 @@
 static int opened;
 static int context_calls;
 static int jumptables;
+static int decompiles;
 static char last_sig[128];
+static void (*progress_cb)(const char *);
+
+void ghidra_set_progress(void (*cb)(const char *)) {
+    progress_cb = cb;
+}
 
 int ghidra_open(const char *home, const char *xml) {
     (void)home; (void)xml;
     printf("noise from the decompiler library\n");
     fflush(stdout);
+    fprintf(stderr, "fake stderr from open\n");
+    fflush(stderr);
     opened++;
     return 0;
 }
@@ -42,8 +50,12 @@ int ghidra_set_jumptable(unsigned long long at, unsigned long long start, const 
 char *ghidra_decompile_addr(unsigned long long addr, const char *name) {
     if (addr == 0xdead) abort();
     if (addr == 0xbeef) for (;;) sleep(1);
+    decompiles++;
+    if (progress_cb) progress_cb("fake: halfway");
     char *out = malloc(512);
-    snprintf(out, 512, "void %s(void)\n{\n  /* opened %d, sig %s, ctx %d, jt %d, pid %d */\n  return;\n}\n",
-             name, opened, last_sig, context_calls, jumptables, (int)getpid());
+    snprintf(out, 512,
+             "void %s(void)\n{\n  /* opened %d, sig %s, ctx %d, jt %d, calls %d, pid %d */\n"
+             "  progress_note();\n}\n",
+             name, opened, last_sig, context_calls, jumptables, decompiles, (int)getpid());
     return out;
 }

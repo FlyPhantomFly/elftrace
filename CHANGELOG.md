@@ -4,6 +4,28 @@
 
 ### MCP server
 
+- **Ghidra cache, progress, health and timeouts (roadmap 31).** The Ghidra
+  bridge now keeps a bounded LRU cache of annotated decompiler listings keyed
+  by the loaded image identity (path, globally unique patch revision, content
+  fingerprint, symbol edition, helper generation) plus effective address,
+  function name and machine/mode options. Repeating a decompile (including
+  from another MCP session with the same untouched image) skips the decompiler
+  entirely and never waits on its lock; a patch, undo, rename, symbol
+  discovery, helper restart or Thumb-mode change makes a fresh entry. While a
+  function is running, the helper forwards progress lines from the adapter's
+  new optional `ghidra_set_progress` callback (plus its own loading and
+  decompiling stages) to the MCP request, so SSE clients see the current stage
+  instead of only elapsed time. `server_status` now reports the helper's
+  restarts and a bounded tail of its captured stderr, which still holds
+  diagnostics from a crashed child after the restart. `decompile` accepts
+  `timeout_ms` (default 420000, at most 600000): the budget starts before
+  waiting for a busy file, a blocked call stops waiting on its deadline, and a
+  running helper that passes it is killed and restarted; a deadline that was
+  already spent before a helper call sends anything leaves the idle child and
+  its loaded image alone. Pinned in `tests/ghidra_cache_tests.rs`,
+  `tests/helper_process_tests.rs`, `tests/v31_extension_tests.rs` and unit
+  tests in `src/ghidra.rs`, `src/ghidra_helper.rs` and `src/request.rs`.
+
 - **Per-client sessions keyed by `Mcp-Session-Id` (roadmap 2).** Over HTTP,
   `initialize` now creates a client session and returns its id in the
   `Mcp-Session-Id` response header. Every request carrying that header runs in

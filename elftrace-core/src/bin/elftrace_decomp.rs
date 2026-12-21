@@ -9,7 +9,9 @@
 //! "reg", "value", "lo", "hi"}`, `{"op": "jni_slots", "names"}`, `{"op":
 //! "jumptable", "at", "start", "targets"}`, `{"op": "caps"}`.
 //! Replies: `{"rc": n}`, `{"text": s | null}` or `{"caps": {...}}`;
-//! `{"error": s}` when the request was not understood.
+//! `{"error": s}` when the request was not understood. While a request runs,
+//! `{"progress": s}` lines report stages (from the helper itself and, when the
+//! library exports `ghidra_set_progress`, from inside the decompiler).
 //!
 //! Usage: `elftrace-decomp /path/to/libnative_rt.so`
 
@@ -24,6 +26,8 @@ type SignatureFn = unsafe extern "C" fn(*const c_char, c_int, *const c_int, c_in
 type ContextFn = unsafe extern "C" fn(*const c_char, i64, u64, u64) -> c_int;
 type JniSlotsFn = unsafe extern "C" fn(*const *const c_char, c_int) -> c_int;
 type JumpTableFn = unsafe extern "C" fn(u64, u64, *const u64, c_int) -> c_int;
+type ProgressCb = extern "C" fn(*const c_char);
+type SetProgressFn = unsafe extern "C" fn(Option<ProgressCb>);
 
 struct Lib {
     open: OpenFn,
@@ -32,6 +36,33 @@ struct Lib {
     context: Option<ContextFn>,
     jni_slots: Option<JniSlotsFn>,
     jumptable: Option<JumpTableFn>,
+    progress: Option<SetProgressFn>,
+}
+
+/// The protocol channel, shared between replies and progress callbacks: the
+/// library may call back from any thread, and a progress line must not
+/// interleave with a reply or another progress line.
+static PROTOCOL: std::sync::Mutex<Option<std::io::BufWriter<std::fs::File>>> =
+    std::sync::Mutex::new(None);
+
+fn emit(value: &Value) -> bool {
+    let mut guard = PROTOCOL.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(out) = guard.as_mut() else {
+        return false;
+    };
+    writeln!(out, "{value}").is_ok() && out.flush().is_ok()
+}
+
+/// `ghidra_set_progress` callback: one progress line on the protocol channel.
+extern "C" fn on_progress(message: *const c_char) {
+    if message.is_null() {
+        return;
+    }
+    let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
+    let text: String = text.chars().take(512).collect();
+    if !text.is_empty() {
+        let _ = emit(&json!({"progress": text}));
+    }
 }
 
 unsafe fn sym(handle: *mut libc::c_void, name: &CStr) -> *mut libc::c_void {
@@ -71,6 +102,8 @@ fn load(path: &str) -> Result<Lib, String> {
                 .map(|p| std::mem::transmute::<*mut libc::c_void, JniSlotsFn>(p)),
             jumptable: opt(c"ghidra_set_jumptable")
                 .map(|p| std::mem::transmute::<*mut libc::c_void, JumpTableFn>(p)),
+            progress: opt(c"ghidra_set_progress")
+                .map(|p| std::mem::transmute::<*mut libc::c_void, SetProgressFn>(p)),
         })
     }
 }
@@ -96,11 +129,21 @@ fn handle(lib: &Lib, req: &Value) -> Value {
             "open" => {
                 let home = cstring(req, "home");
                 let xml = cstring(req, "xml");
+                emit(&json!({"progress": "loading image"}));
                 json!({"rc": (lib.open)(home.as_ptr(), xml.as_ptr())})
             }
             "decompile" => {
+                let addr = u64_of(req, "addr");
+                let name_text = req.get("name").and_then(Value::as_str).unwrap_or("");
+                emit(&json!({"progress": format!("decompiling {name_text} at 0x{addr:x}")}));
                 let name = cstring(req, "name");
-                let ptr = (lib.decompile)(u64_of(req, "addr"), name.as_ptr());
+                if let Some(set_progress) = lib.progress {
+                    set_progress(Some(on_progress));
+                }
+                let ptr = (lib.decompile)(addr, name.as_ptr());
+                if let Some(set_progress) = lib.progress {
+                    set_progress(None);
+                }
                 if ptr.is_null() {
                     json!({"text": null})
                 } else {
@@ -186,17 +229,17 @@ fn main() {
         eprintln!("elftrace-decomp: cannot set up the protocol channel");
         std::process::exit(2);
     }
-    let mut out = std::io::BufWriter::new(unsafe { std::fs::File::from_raw_fd(protocol_fd) });
+    *PROTOCOL.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::io::BufWriter::new(unsafe {
+        std::fs::File::from_raw_fd(protocol_fd)
+    }));
     let lib = match load(&lib_path) {
         Ok(lib) => lib,
         Err(e) => {
-            let _ = writeln!(out, "{}", json!({"fatal": e}));
-            let _ = out.flush();
+            emit(&json!({"fatal": e}));
             std::process::exit(3);
         }
     };
-    let _ = writeln!(out, "{}", json!({"ready": true}));
-    let _ = out.flush();
+    emit(&json!({"ready": true}));
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -206,7 +249,7 @@ fn main() {
             Ok(req) => handle(&lib, &req),
             Err(e) => json!({"error": format!("bad request: {e}")}),
         };
-        if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
+        if !emit(&reply) {
             break;
         }
     }

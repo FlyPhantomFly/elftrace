@@ -269,6 +269,73 @@ fn cancelled_request_stops_waiting() {
     holder.join().unwrap();
 }
 
+/// `decompile` takes a wall-clock budget: out-of-range values are refused
+/// and a budget that covers a busy-file wait stops it with a timeout error
+/// instead of the fixed 30 s busy error.
+#[test]
+fn decompile_timeout_argument_is_validated_and_covers_busy_wait() {
+    let _guard = lock();
+    mcp::set_home_dir(None);
+    let host = std::sync::Arc::new(Host::new());
+    let lib = fixture("jni_sample.so");
+    for (bad, expected) in [
+        (json!(0), "timeout_ms must be between 1 and 600000"),
+        (json!(600001), "timeout_ms must be between 1 and 600000"),
+        (json!(-5), "non-negative integer"),
+    ] {
+        let (text, is_error) = call_tool(
+            &host,
+            "decompile",
+            json!({"path": lib, "address": "0x10e4c", "timeout_ms": bad}),
+        );
+        assert!(is_error, "{text}");
+        assert!(text.contains(expected), "{text}");
+    }
+    let (text, is_error) = call_tool(
+        &host,
+        "decompile",
+        json!({"path": lib, "address": "0x10e4c", "timeout_ms": 10000}),
+    );
+    assert!(!is_error, "a generous budget still answers: {text}");
+
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = {
+        let host = std::sync::Arc::clone(&host);
+        let lib = lib.clone();
+        std::thread::spawn(move || {
+            let _ctx = host.context(&lib).expect("open file");
+            held_tx.send(()).unwrap();
+            let _ = release_rx.recv_timeout(Duration::from_secs(20));
+        })
+    };
+    held_rx.recv().unwrap();
+    let waiter = {
+        let host = std::sync::Arc::clone(&host);
+        let lib = lib.clone();
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let reply = mcp::handle_message(
+                &host,
+                &message(
+                    5150,
+                    "decompile",
+                    json!({"path": lib, "address": "0x10e4c", "timeout_ms": 250}),
+                ),
+            )
+            .expect("a response");
+            (reply, started.elapsed())
+        })
+    };
+    let (reply, elapsed) = waiter.join().unwrap();
+    let (text, is_error) = result_of(&reply);
+    assert!(is_error, "{text}");
+    assert!(text.contains("timed out"), "{text}");
+    assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+}
+
 #[test]
 fn server_status_reports_running_calls_and_files() {
     let _guard = lock();

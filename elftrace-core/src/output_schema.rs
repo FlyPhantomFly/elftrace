@@ -146,7 +146,7 @@ const SHAPES: &[(&str, &str)] = &[
         "{version: str, \
           build: {rustc: str?, target: str?, profile: str?, ndk: str?, cargo_ndk: str?, \
           hermes_decomp: str?}, \
-          decompiler: {mode: str, helper?: str, restarts?: int, note?: str}, \
+          decompiler: {mode: str, helper?: str, restarts?: int, stderr_tail?: str, note?: str}, \
           running: [{id: str, tool: str, seconds: int, done: int, total: int}], \
           open_files: [{path: str, kind: str, busy_with: str?, busy_seconds: int?}]}",
     ),

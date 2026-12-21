@@ -1,4 +1,4 @@
-//! Per-request state for the MCP server: cancellation and progress.
+//! Per-request state for the MCP server: cancellation, progress and deadlines.
 //!
 //! Every `tools/call` registers a [`RequestState`] under its JSON-RPC id and
 //! installs it as the current request of the thread that runs it. Code with a
@@ -6,11 +6,16 @@
 //! [`progress`] (work done / total). `notifications/cancelled` from the client
 //! sets the flag through [`cancel`]; the HTTP layer reads the progress to send
 //! `notifications/progress`, and cancels the request when the client hangs up.
+//!
+//! A tool with a `timeout_ms` argument sets a wall-clock budget with
+//! [`set_timeout_ms`]. That deadline is separate from cancellation: a timeout
+//! makes [`timed_out`] true so blocking calls stop and the tool reports a
+//! timeout, while [`check`] still reports only a real client cancellation.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The message a cancelled tool call returns.
 pub const CANCELLED: &str = "cancelled by the client";
@@ -20,6 +25,8 @@ pub struct RequestState {
     cancelled: AtomicBool,
     done: AtomicU64,
     total: AtomicU64,
+    /// Wall-clock budget in milliseconds; 0 means none.
+    timeout_ms: AtomicU64,
     message: Mutex<String>,
     pub tool: String,
     pub started: Instant,
@@ -31,6 +38,7 @@ impl RequestState {
             cancelled: AtomicBool::new(false),
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
+            timeout_ms: AtomicU64::new(0),
             message: Mutex::new(String::new()),
             tool: tool.to_string(),
             started: Instant::now(),
@@ -43,6 +51,32 @@ impl RequestState {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
+    }
+
+    /// Give this request a wall-clock budget measured from when it started.
+    pub fn set_timeout_ms(&self, ms: u64) {
+        self.timeout_ms.store(ms, Ordering::Relaxed);
+    }
+
+    pub fn timeout_ms(&self) -> Option<u64> {
+        match self.timeout_ms.load(Ordering::Relaxed) {
+            0 => None,
+            ms => Some(ms),
+        }
+    }
+
+    /// True once the request's own budget, if any, has run out.
+    pub fn timed_out(&self) -> bool {
+        match self.timeout_ms() {
+            Some(ms) => self.started.elapsed() >= Duration::from_millis(ms),
+            None => false,
+        }
+    }
+
+    /// Time left before the request's deadline; `None` when it has no budget.
+    pub fn remaining(&self) -> Option<Duration> {
+        self.timeout_ms()
+            .map(|ms| Duration::from_millis(ms).saturating_sub(self.started.elapsed()))
     }
 
     /// `(done, total, message)`; `total` 0 means unknown.
@@ -92,6 +126,28 @@ pub fn current() -> Option<Arc<RequestState>> {
 /// True once the client cancelled the current request.
 pub fn cancelled() -> bool {
     current().is_some_and(|state| state.is_cancelled())
+}
+
+/// Give the current request a wall-clock budget in milliseconds.
+pub fn set_timeout_ms(ms: u64) {
+    if let Some(state) = current() {
+        state.set_timeout_ms(ms);
+    }
+}
+
+/// The current request's budget, if it has one.
+pub fn timeout_ms() -> Option<u64> {
+    current().and_then(|state| state.timeout_ms())
+}
+
+/// True once the current request has run past its own deadline.
+pub fn timed_out() -> bool {
+    current().is_some_and(|state| state.timed_out())
+}
+
+/// Time left before the current request's deadline (`None` = no deadline).
+pub fn remaining() -> Option<Duration> {
+    current().and_then(|state| state.remaining())
 }
 
 /// `Err` once the client cancelled the current request: `?` it in long loops.
@@ -230,4 +286,42 @@ fn snapshot(filter: impl Fn(&Entry) -> bool) -> Vec<(String, String, u64, u64, u
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deadline_is_separate_from_a_client_cancel() {
+        let state = RequestState::new("decompile");
+        assert_eq!(state.timeout_ms(), None);
+        assert_eq!(state.remaining(), None);
+        assert!(!state.timed_out());
+
+        state.set_timeout_ms(20);
+        assert_eq!(state.timeout_ms(), Some(20));
+        assert!(
+            state.remaining().unwrap() <= Duration::from_millis(20),
+            "remaining must count down from the start"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(state.timed_out());
+        assert_eq!(state.remaining(), Some(Duration::ZERO));
+        assert!(!state.is_cancelled());
+
+        // `check` is still only about cancellation: a timeout lets the tool
+        // report its own message (and use its fallback) instead.
+        with_request(&state, || {
+            assert!(timed_out());
+            assert_eq!(timeout_ms(), Some(20));
+            assert!(check().is_ok());
+            set_timeout_ms(0);
+            assert_eq!(timeout_ms(), None);
+            assert!(!timed_out());
+        });
+
+        state.cancel();
+        with_request(&state, || assert_eq!(check().unwrap_err(), CANCELLED));
+    }
 }
