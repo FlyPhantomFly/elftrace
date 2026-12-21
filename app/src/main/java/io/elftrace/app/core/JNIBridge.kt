@@ -168,6 +168,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // `Java_..._JNIBridge_hbcOpen0_00024app`, which libelftrace.so does not
         // export: an UnsatisfiedLinkError on the first bundle opened.
         @JvmStatic private external fun hbcOpen0(bytes: ByteArray, name: String): Long
+        @JvmStatic private external fun hbcOpenPath0(path: String, name: String): Long
         @JvmStatic private external fun hbcLastError0(): String
         @JvmStatic private external fun hbcSummary0(handle: Long): String
         @JvmStatic private external fun hbcFunctions0(handle: Long, offset: Int, limit: Int, filter: String): String
@@ -183,6 +184,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun hbcClose0(handle: Long)
 
         internal fun hbcOpen(bytes: ByteArray, name: String): Long = hbcOpen0(bytes, name)
+        internal fun hbcOpenPath(path: String, name: String): Long = hbcOpenPath0(path, name)
         internal fun hbcLastError(): String = hbcLastError0()
         internal fun hbcSummary(handle: Long): String = hbcSummary0(handle)
         internal fun hbcFunctions(handle: Long, offset: Int, limit: Int, filter: String): String =

@@ -23,6 +23,8 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::Once;
 
+use crate::elf_parser::RawImage;
+
 use hbc_decomp::{
     assemble_function_hasm, disassemble_function, patch_string_by_id, BytecodeFile, BytecodeFormat,
     DecompileOptionsV2, Decompiler, DisasmOptions, FunctionHeader, OperandType, PatchOptions,
@@ -267,7 +269,10 @@ pub struct PatchReport {
 pub struct HermesBundle {
     file: String,
     /// The live buffer: what `export` hands back and what every patch rewrites.
-    bytes: Vec<u8>,
+    /// A bundle opened from disk is a private mapping, so the file bytes are
+    /// never read into the JVM heap and the session holds no second heap copy
+    /// of a 100 MB+ bundle; a patch replaces it with the new in-memory buffer.
+    bytes: RawImage,
     opened_bytes: usize,
     parsed: BytecodeFile,
     format: BytecodeFormat,
@@ -290,6 +295,17 @@ pub struct HermesBundle {
 impl HermesBundle {
     /// Parse a bundle held in memory. The name is only for display.
     pub fn open(bytes: Vec<u8>, file: &str) -> Result<Self, String> {
+        Self::open_image(RawImage::Owned(bytes), file)
+    }
+
+    /// Parse a bundle straight from its file through a private mapping. The
+    /// bytes never pass through a `Vec` in the JVM or another heap buffer.
+    pub fn open_path(path: &str, file: &str) -> Result<Self, String> {
+        let raw = RawImage::open(path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+        Self::open_image(raw, file)
+    }
+
+    fn open_image(bytes: RawImage, file: &str) -> Result<Self, String> {
         if bytes.len() < 12 {
             return Err(format!(
                 "not a Hermes bundle: {} bytes is shorter than the header",
@@ -297,7 +313,7 @@ impl HermesBundle {
             ));
         }
         tune_workers();
-        let parsed = with_worker_stack(|| BytecodeFile::parse_auto(&bytes))
+        let mut parsed = with_worker_stack(|| BytecodeFile::parse_auto(&bytes))
             .map_err(|e| format!("not a Hermes bundle: {e}"))?;
         let version = parsed.header.version;
         let (format, used) = BytecodeFormat::for_version_or_latest(version)
@@ -308,6 +324,10 @@ impl HermesBundle {
             ));
         }
         let opened_bytes = bytes.len();
+        // `parse_auto` clones the whole input into `raw_bytes` for the write
+        // path. The session already holds the bytes in `bytes`, so drop the
+        // duplicate; `ensure_raw_bytes` hands it back when a patch needs it.
+        parsed.raw_bytes = None;
         Ok(Self {
             file: file.to_string(),
             bytes,
@@ -529,8 +549,18 @@ impl HermesBundle {
     /// edits `self.parsed` in place before some of its errors, so the tables
     /// must match `self.bytes` again before the next call uses them.
     fn restore_parsed(&mut self) {
-        if let Ok(parsed) = with_worker_stack(|| BytecodeFile::parse_auto(&self.bytes)) {
+        if let Ok(mut parsed) = with_worker_stack(|| BytecodeFile::parse_auto(&self.bytes)) {
+            parsed.raw_bytes = None;
             self.parsed = parsed;
+        }
+    }
+
+    /// The write path reads the current buffer from `BytecodeFile::raw_bytes`.
+    /// A freshly parsed session drops that duplicate of the session buffer;
+    /// hand it back only when a patch actually needs it.
+    fn ensure_raw_bytes(&mut self) {
+        if self.parsed.raw_bytes.is_none() {
+            self.parsed.raw_bytes = Some(self.bytes.to_vec());
         }
     }
 
@@ -540,6 +570,7 @@ impl HermesBundle {
         if self.parsed.function_headers.get(id as usize).is_none() {
             return Err(format!("no function {id} in this bundle"));
         }
+        self.ensure_raw_bytes();
         let outcome = {
             let parsed = &mut self.parsed;
             let format = &self.format;
@@ -560,6 +591,7 @@ impl HermesBundle {
         if self.parsed.strings.get(id as usize).is_none() {
             return Err(format!("no string {id} in this bundle"));
         }
+        self.ensure_raw_bytes();
         let outcome = {
             let parsed = &mut self.parsed;
             let format = &self.format;
@@ -764,7 +796,7 @@ impl HermesBundle {
 
     /// The patched bundle, ready to write out.
     pub fn export(&self) -> &[u8] {
-        &self.bytes
+        &self.bytes[..]
     }
 
     fn reopen(&mut self, bytes: Vec<u8>) -> Result<PatchReport, String> {
@@ -772,8 +804,9 @@ impl HermesBundle {
         // new buffer, so a buffer that fails to re-parse must also roll the
         // tables back to the bytes the session is still on.
         match with_worker_stack(|| BytecodeFile::parse_auto(&bytes)) {
-            Ok(parsed) => {
-                self.bytes = bytes;
+            Ok(mut parsed) => {
+                parsed.raw_bytes = None;
+                self.bytes = RawImage::Owned(bytes);
                 self.parsed = parsed;
                 self.patches += 1;
                 // Offsets and the string table both move under a patch, so the
@@ -788,10 +821,7 @@ impl HermesBundle {
                 })
             }
             Err(error) => {
-                let current = &self.bytes;
-                if let Ok(parsed) = with_worker_stack(|| BytecodeFile::parse_auto(current)) {
-                    self.parsed = parsed;
-                }
+                self.restore_parsed();
                 Err(format!("patched bundle no longer parses: {error}"))
             }
         }
@@ -964,6 +994,33 @@ mod fallback_tests {
         let bundle = sample();
         let error = bundle.decompile_or_disasm(999_999).unwrap_err();
         assert!(error.contains("no function 999999"), "{error}");
+    }
+
+    #[test]
+    fn a_bundle_opened_from_a_path_is_mapped_without_a_heap_copy() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample.hbc");
+        let mut bundle = HermesBundle::open_path(path, "sample.hbc").unwrap();
+        assert!(
+            matches!(bundle.bytes, crate::elf_parser::RawImage::Mapped(_)),
+            "open_path must map the file, not read it into a Vec"
+        );
+        assert!(
+            bundle.parsed.raw_bytes.is_none(),
+            "the parser's full-buffer copy must be dropped after parsing"
+        );
+        // Patching still supplies raw_bytes on demand.
+        let strings = bundle.strings(0, 64, "");
+        let target = strings
+            .items
+            .iter()
+            .find(|s| !s.identifier && s.value.len() > 3)
+            .expect("a patchable string");
+        let report = bundle.patch_string(target.id, "MAPPED_PATCH").unwrap();
+        assert_eq!(report.patches, 1);
+        assert!(
+            bundle.parsed.raw_bytes.is_none(),
+            "reopen drops the copy again"
+        );
     }
 
     #[test]

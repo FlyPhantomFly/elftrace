@@ -45,6 +45,20 @@ class HermesBridge private constructor(
          */
         fun open(bytes: ByteArray, name: String): Result<HermesBridge> {
             val h = JNIBridge.hbcOpen(bytes, name)
+            return opened(h, name)
+        }
+
+        /**
+         * Open a bundle from its path. The native side maps the file and parses
+         * from the mapping, so the bytes never enter the JVM heap or cross JNI
+         * (the old path read the whole file into a `ByteArray` first).
+         */
+        fun openPath(path: String, name: String): Result<HermesBridge> {
+            val h = JNIBridge.hbcOpenPath(path, name)
+            return opened(h, name)
+        }
+
+        private fun opened(h: Long, name: String): Result<HermesBridge> {
             if (h != 0L) return Result.success(HermesBridge(h, name))
             val reason = try {
                 JNIBridge.hbcLastError()

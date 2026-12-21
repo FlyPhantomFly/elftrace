@@ -320,11 +320,14 @@ impl Host {
         if let Some(slot) = self.bundles.find(&key) {
             return lock_slot(slot, path);
         }
-        let bytes = std::fs::read(&key).map_err(|e| format!("cannot open '{path}': {e}"))?;
-        let hermes = bytes.len() >= 8 && {
-            let mut head = [0u8; 8];
-            head.copy_from_slice(&bytes[..8]);
-            u64::from_le_bytes(head) == HBC_MAGIC
+        let mut head = [0u8; 8];
+        let hermes = match std::fs::File::open(&key) {
+            Ok(mut file) => match std::io::Read::read_exact(&mut file, &mut head) {
+                Ok(()) => u64::from_le_bytes(head) == HBC_MAGIC,
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => false,
+                Err(e) => return Err(format!("cannot open '{path}': {e}")),
+            },
+            Err(e) => return Err(format!("cannot open '{path}': {e}")),
         };
         if !hermes {
             return Err(format!(
@@ -338,7 +341,8 @@ impl Host {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| key.clone())
         });
-        let bundle = HermesBundle::open(bytes, &name)?;
+        // Mapped straight from disk: the bundle bytes never enter the heap twice.
+        let bundle = HermesBundle::open_path(&key, &name)?;
         let slot = self
             .bundles
             .insert(key, bundle, HermesBundle::has_unsaved_edits);

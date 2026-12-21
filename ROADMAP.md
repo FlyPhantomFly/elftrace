@@ -94,12 +94,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     This reuses the cached image the helper already holds and saves a round
     trip per function. Touch `src/mcp.rs`, `src/ghidra.rs`,
     `src/ghidra_helper.rs`, `app/.../DecompileScreen.kt`.
-33. **Stream Hermes bundles into native memory.** `loadHermes` reads the
-    whole bundle into a JVM `ByteArray` and `hbcOpen0` copies it again; add a
-    native file-open/mmap path (like ELF's `RawImage`) so only the native
-    session holds the bytes, cutting peak memory for 100 MB+ bundles. Touch
-    `src/jni_bridge.rs`, `src/hermes.rs`, `core/HermesBridge.kt`,
-    `viewmodel/ELFTraceViewModel.kt`.
 32. **Open files from other apps.** Add `ACTION_VIEW` / `ACTION_SEND` intent
     filters and a `FileProvider` for `.so`, `.apk` and `.hbc` so a file manager
     or chat attachment opens straight into ELFTrace through `InputCache` and
@@ -197,7 +191,13 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ## Done
 
-Newest first within each release. Details are in `CHANGELOG.md`.
+Unreleased:
+
+33. **Stream Hermes bundles into native memory.** `HermesBundle::open_path`
+    maps the file with `RawImage`, the parser's duplicate `raw_bytes` copy is
+    dropped until a patch needs it, and the app opens bundles by path through
+    `hbcOpenPath0`. Touch `src/jni_bridge.rs`, `src/hermes.rs`,
+    `core/HermesBridge.kt`, `viewmodel/ELFTraceViewModel.kt`.
 
 ### 3.3.0
 

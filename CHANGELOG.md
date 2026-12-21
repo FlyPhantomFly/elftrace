@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Hermes
+
+- **Bundles open through a native mapping (roadmap 33).** Opening a Hermes
+  bundle from the app used to read the whole file into a Kotlin `ByteArray`,
+  copy it across JNI, parse it into another heap buffer and clone it again
+  inside the parser. `HermesBundle::open_path` maps the file with a private
+  `RawImage` (the ELF path), and the parser's duplicate `raw_bytes` copy is
+  dropped after parsing and restored only when a patch needs it. The MCP
+  server also opens bundles by path now.
+
 ## 3.3.0
 
 ### Fixes from the code audit

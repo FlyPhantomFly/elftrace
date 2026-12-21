@@ -1517,6 +1517,29 @@ unsafe fn hbc_handle(handle: jlong) -> Option<&'static mut crate::hermes::Hermes
     }
 }
 
+/// Turn a `HermesBundle::open*` outcome into the handle the JVM keeps, or 0
+/// with the reason in `LAST_OPEN_ERROR`.
+unsafe fn hbc_finish_open(
+    opened: Result<Result<crate::hermes::HermesBundle, String>, Box<dyn std::any::Any + Send>>,
+) -> jlong {
+    match opened {
+        Ok(Ok(bundle)) => {
+            set_open_error(None);
+            Box::into_raw(Box::new(bundle)) as jlong
+        }
+        Ok(Err(error)) => {
+            set_open_error(Some(error));
+            0
+        }
+        Err(_) => {
+            set_open_error(Some(
+                "the Hermes parser panicked on this bundle".to_string(),
+            ));
+            0
+        }
+    }
+}
+
 unsafe fn hbc_open(env: &mut JNIEnv, bytes: JByteArray, name: JString) -> jlong {
     if bytes.is_null() {
         set_open_error(Some("no bytes: the file could not be read".to_string()));
@@ -1538,22 +1561,28 @@ unsafe fn hbc_open(env: &mut JNIEnv, bytes: JByteArray, name: JString) -> jlong 
     let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::hermes::HermesBundle::open(raw, &name)
     }));
-    match opened {
-        Ok(Ok(bundle)) => {
-            set_open_error(None);
-            Box::into_raw(Box::new(bundle)) as jlong
-        }
-        Ok(Err(error)) => {
-            set_open_error(Some(error));
-            0
-        }
+    hbc_finish_open(opened)
+}
+
+/// Open a bundle from its path: the native side maps the file and parses from
+/// the mapping, so the bytes never cross the JNI boundary or sit in the JVM
+/// heap (the old path read the whole file into a Kotlin `ByteArray` first).
+unsafe fn hbc_open_path(env: &mut JNIEnv, path: JString, name: JString) -> jlong {
+    let path: String = match env.get_string(&path) {
+        Ok(path) => path.into(),
         Err(_) => {
-            set_open_error(Some(
-                "the Hermes parser panicked on this bundle".to_string(),
-            ));
-            0
+            set_open_error(Some("could not read the bundle path".to_string()));
+            return 0;
         }
-    }
+    };
+    let name: String = match env.get_string(&name) {
+        Ok(name) => name.into(),
+        Err(_) => "bundle.hbc".to_string(),
+    };
+    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::hermes::HermesBundle::open_path(&path, &name)
+    }));
+    hbc_finish_open(opened)
 }
 
 /// JSON for a read-only call on a live bundle; `{}` for a bad handle.
@@ -1594,7 +1623,20 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcOpen0(
     hbc_open(&mut env, bytes, name)
 }
 
-/// The reason the last `hbcOpen0` failed, or `""` when it succeeded.
+/// Open a bundle from its path through the native mapping (the memory-saving
+/// path the app uses).
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcOpenPath0(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    name: JString,
+) -> jlong {
+    hbc_open_path(&mut env, path, name)
+}
+
+/// The reason the last `hbcOpen0` / `hbcOpenPath0` failed, or `""` when it
+/// succeeded.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcLastError0(
     mut env: JNIEnv,

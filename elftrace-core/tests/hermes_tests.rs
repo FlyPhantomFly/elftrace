@@ -12,6 +12,58 @@ fn bundle(name: &str) -> HermesBundle {
     HermesBundle::open(fixture(name), name).expect("open fixture")
 }
 
+fn fixture_path(name: &str) -> String {
+    format!(
+        "{}/tests/fixtures/hermes/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+#[test]
+fn open_path_maps_the_bundle_and_still_patches() {
+    let path = fixture_path("jsx_cycle_v96.hbc");
+    let mut bundle = HermesBundle::open_path(&path, "jsx_cycle_v96.hbc").expect("open from path");
+    let summary = bundle.summary();
+    assert_eq!(summary.file, "jsx_cycle_v96.hbc");
+    assert_eq!(summary.size_bytes, fixture("jsx_cycle_v96.hbc").len());
+    assert!(!bundle.disasm(0).unwrap().rows.is_empty());
+
+    // Parsing from a path drops the parser's full-buffer copy; a patch must
+    // still get its raw bytes back and land the change in the export.
+    let target = bundle
+        .strings(0, usize::MAX, "")
+        .items
+        .into_iter()
+        .find(|s| {
+            !s.identifier && s.value.len() > 3 && s.value.chars().all(|c| c.is_ascii_graphic())
+        })
+        .expect("no patchable string in the fixture");
+    let report = bundle
+        .patch_string(target.id, "ELFTRACE_PATH_PATCH")
+        .expect("patch string");
+    assert_eq!(report.patches, 1);
+    let reopened = HermesBundle::open(bundle.export().to_vec(), "patched.hbc").expect("re-parses");
+    assert!(reopened
+        .strings(0, usize::MAX, "")
+        .items
+        .iter()
+        .any(|s| s.value == "ELFTRACE_PATH_PATCH"));
+}
+
+#[test]
+fn open_path_rejects_missing_and_non_hermes_files() {
+    assert!(HermesBundle::open_path("/no/such/file.hbc", "x").is_err());
+    let elf = format!(
+        "{}/tests/fixtures/arm32_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let error = match HermesBundle::open_path(&elf, "arm32_sample.so") {
+        Err(error) => error,
+        Ok(_) => panic!("an ELF must not open as a Hermes bundle"),
+    };
+    assert!(error.contains("not a Hermes bundle"), "{error}");
+}
+
 #[test]
 fn open_reports_header_for_v96() {
     let bytes = fixture("jsx_cycle_v96.hbc");

@@ -973,14 +973,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val name = fileName.ifBlank { File(path).name }
             _hermesBusy.value = true
             _hermesError.value = null
-            val bytes = try {
-                File(path).readBytes()
-            } catch (e: Exception) {
-                _hermesError.value = "Cannot read $name: ${e.message}"
-                _hermesBusy.value = false
-                return@launch
-            }
-            val opened = HermesBridge.open(bytes, name)
+            val opened = HermesBridge.openPath(path, name)
             opened.onFailure { failure ->
                 _hermesError.value = failure.message ?: "Not a Hermes bytecode bundle"
                 _hermesBusy.value = false
