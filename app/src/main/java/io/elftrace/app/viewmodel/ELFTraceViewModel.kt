@@ -1845,6 +1845,48 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Build diff: compare the open ELF against a second .so on disk. The
+    // report is one page, so a large library can still be read.
+    private val _buildDiff = MutableStateFlow<BuildDiffReport?>(null)
+    val buildDiff: StateFlow<BuildDiffReport?> = _buildDiff.asStateFlow()
+
+    private val _buildDiffLoading = MutableStateFlow(false)
+    val buildDiffLoading: StateFlow<Boolean> = _buildDiffLoading.asStateFlow()
+
+    private val _buildDiffError = MutableStateFlow<String?>(null)
+    val buildDiffError: StateFlow<String?> = _buildDiffError.asStateFlow()
+
+    private var buildDiffJob: Job? = null
+
+    /**
+     * Compare the open ELF against [otherPath]. `limit` bounds the report rows
+     * and `detailLimit` bounds the side-by-side listing per changed function;
+     * both default to the engine's own page sizes.
+     */
+    fun compareBuilds(otherPath: String, limit: Int = 200, detailLimit: Int = 40) {
+        buildDiffJob?.cancel()
+        _buildDiff.value = null
+        _buildDiffError.value = null
+        _buildDiffLoading.value = true
+        buildDiffJob = viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value
+            val report = b?.diffBuilds(otherPath, limit, detailLimit)
+                ?: BuildDiffReport(error = "Open a .so first")
+            _buildDiff.value = report.takeIf { it.error == null }
+            _buildDiffError.value = report.error
+            _buildDiffLoading.value = false
+        }
+    }
+
+    /** Drop the current report and stop any run behind it. */
+    fun clearBuildDiff() {
+        buildDiffJob?.cancel()
+        buildDiffJob = null
+        _buildDiff.value = null
+        _buildDiffError.value = null
+        _buildDiffLoading.value = false
+    }
+
     fun runAllEnabledPlugins() {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: return@launch

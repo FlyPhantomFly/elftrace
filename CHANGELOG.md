@@ -4,6 +4,20 @@
 
 ### MCP server
 
+- **Function similarity and build diff (roadmap 28).** The new `diff_builds`
+  tool compares two builds of one library: it extracts every function (symbol
+  starts plus discovery for a stripped build), hashes the function's basic
+  blocks with the same link-address masks `build_signatures` uses, and records
+  the strings it loads and the calls it makes. Matching then uses stable names,
+  exact bodies and a one-to-one score over that evidence, so a function that
+  moved but did not change is unchanged, while a new/removed literal, a changed
+  call, an added function or a vanished one is reported. Rows are ordered
+  changed → added → removed → unchanged, paged (`offset`/`limit`) and filtered
+  by name; each changed/added/removed row carries a bounded side-by-side
+  listing. Pinned in `tests/diff_tests.rs` (fixtures `diff_v1.so` /
+  `diff_v2.so`), `tests/home_folder_tests.rs`, `tests/output_schema_tests.rs`
+  and `tests/mcp_tests.rs`.
+
 - **Ghidra cache, progress, health and timeouts (roadmap 31).** The Ghidra
   bridge now keeps a bounded LRU cache of annotated decompiler listings keyed
   by the loaded image identity (path, globally unique patch revision, content
@@ -52,6 +66,14 @@
   server also opens bundles by path now.
 
 ### App
+
+- **Compare Builds in the open-file menu (roadmap 28).** The app now runs the
+  same engine over the open image and a picked older `.so`; the sheet shows the
+  summary counts, the changed/added/removed functions, and a side-by-side
+  listing for a selected row. The second file is copied into its own `diff`
+  cache folder (so it does not evict the open document) and nothing is patched
+  or written. Pinned in `app/src/test/.../core/models/BuildDiffModelsTest.kt`
+  and `app/src/test/.../ui/BuildDiffSheetTest.kt`.
 
 - **Open `.so`, `.apk` and `.hbc` files from other apps (roadmap 32).**
   ELFTrace now appears in the Open with / Share chooser for content URIs

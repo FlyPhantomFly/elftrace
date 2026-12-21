@@ -14,7 +14,8 @@ newer).
 
 - **ELF analysis** — sections, segments, symbols, imports and exports, JNI
   links, disassembly, xrefs, call hierarchy, value tracing, strings, entropy
-  and security scans, function discovery and libc++ signature identification.
+  and security scans, function discovery, libc++ signature identification and
+  a build diff across two versions of a library.
 - **Decompilation** — Ghidra runs in a helper process so a crash or hang only
   costs one call, with an in-process fallback when the helper is unavailable.
 - **Emulation** — run a function under Unicorn with argument and memory
@@ -32,7 +33,7 @@ newer).
   also be shared back through the app's `FileProvider`.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
-- **MCP server** — 53 tools over the Streamable HTTP endpoint `/mcp`
+- **MCP server** — 54 tools over the Streamable HTTP endpoint `/mcp`
   (default `http://127.0.0.1:8765/mcp`), with per-client sessions
   (`Mcp-Session-Id`), cancellation, progress notifications, paged replies and
   output schemas for every JSON reply. The same engine ships as a standalone

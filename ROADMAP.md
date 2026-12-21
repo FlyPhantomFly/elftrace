@@ -70,14 +70,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### Medium
 
-28. **Function similarity and build diff (includes idea 12).**
-    `compare_functions`-style diffing between two versions of a library, which
-    the reverse-engineering phase did by hand between 1.0.0 and 2.0.0. Exact
-    prologue signatures miss small changes; combine basic-block hashing,
-    string and call-reference sets to match functions across builds, report
-    added/removed/changed functions, and show a side-by-side diff in the app.
-    Expose as an MCP tool with a JSON schema. Touch `src/signatures.rs`, a new
-    `src/diff.rs`, `src/mcp.rs`, app screen.
 25. **Batch decompile, export and a function list project.** Decompile every
     named function in one helper session and export a text/JSON project (or
     the current function plus its callees), with cancellation and progress.
@@ -171,6 +163,14 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 ## Done
 
 Unreleased:
+
+28. **Function similarity and build diff.** `diff_builds` compares two builds
+    of one library: functions match on stable names, exact bodies, basic-block
+    hashes and string/call sets, and rows are ordered changed → added →
+    removed → unchanged. A matched row carries a bounded side-by-side listing
+    and the app's Compare Builds sheet shows the same report. Touch
+    `src/diff.rs`, `src/signatures.rs`, `src/mcp.rs`, `src/jni_bridge.rs`,
+    `ui/screens/BuildDiffSheet.kt`, `viewmodel/ELFTraceViewModel.kt`.
 
 31. **Ghidra throughput and health.** The Ghidra bridge caches annotated
     listings in a bounded LRU keyed by image identity (path, globally unique

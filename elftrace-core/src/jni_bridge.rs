@@ -992,6 +992,75 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_discoverFunctions(
     )
 }
 
+/// Compare the open image against a second `.so` on disk: names, basic blocks,
+/// strings and calls across builds. Nothing is patched or written.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_diffBuilds0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    other_path: JString,
+    limit: jint,
+    detail_limit: jint,
+) -> jstring {
+    guard_jstring(
+        &mut env,
+        r#"{"error":"panic while diffing the builds"}"#,
+        |env| {
+            if handle == 0 {
+                return env
+                    .new_string(r#"{"error":"No binary loaded"}"#)
+                    .map(|s| s.into_raw())
+                    .unwrap_or(std::ptr::null_mut());
+            }
+            let other: String = match env.get_string(&other_path) {
+                Ok(s) => s.into(),
+                Err(_) => {
+                    return env
+                        .new_string(r#"{"error":"No second build was given"}"#)
+                        .map(|s| s.into_raw())
+                        .unwrap_or(std::ptr::null_mut());
+                }
+            };
+            let ctx = &*(handle as *const ElfContext);
+            let options = crate::diff::DiffOptions {
+                limit: if limit > 0 { limit as usize } else { 200 },
+                detail_limit: if detail_limit > 0 {
+                    detail_limit as usize
+                } else {
+                    40
+                },
+                ..Default::default()
+            };
+            let other_ctx = match crate::elf_parser::ElfContext::open(&other) {
+                Ok(ctx) => ctx,
+                Err(error) => {
+                    let json = serde_json::json!({ "error": error });
+                    return env
+                        .new_string(serde_json::to_string(&json).unwrap_or_default())
+                        .map(|s| s.into_raw())
+                        .unwrap_or(std::ptr::null_mut());
+                }
+            };
+            let report = match crate::diff::diff_builds(&other_ctx, ctx, &options) {
+                Ok(report) => report,
+                Err(error) => {
+                    let json = serde_json::json!({ "error": error });
+                    return env
+                        .new_string(serde_json::to_string(&json).unwrap_or_default())
+                        .map(|s| s.into_raw())
+                        .unwrap_or(std::ptr::null_mut());
+                }
+            };
+            let json = serde_json::to_string(&report)
+                .unwrap_or_else(|_| r#"{"error":"cannot encode the build diff"}"#.to_string());
+            env.new_string(json)
+                .map(|s| s.into_raw())
+                .unwrap_or(std::ptr::null_mut())
+        },
+    )
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_runPlugin(
     mut env: JNIEnv,

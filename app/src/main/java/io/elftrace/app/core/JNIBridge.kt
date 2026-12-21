@@ -155,6 +155,14 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // Function discovery for stripped binaries (recovers sub_XXXXXXXX).
         @JvmStatic private external fun discoverFunctions(handle: Long, maxScanned: Long): String
 
+        // Build diff against a second .so on disk; returns a JSON report.
+        @JvmStatic private external fun diffBuilds0(
+            handle: Long,
+            otherPath: String,
+            limit: Int,
+            detailLimit: Int
+        ): String
+
         // Unicorn emulation of one function. argsJson: {"args":[..], "stack_string":".."}.
         @JvmStatic private external fun emulateFunction(handle: Long, address: Long, argsJson: String): String
 
@@ -373,6 +381,26 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
                 ?: DiscoveryResult(error = "Empty discovery response")
         } catch (e: Exception) {
             DiscoveryResult(error = e.message)
+        }
+    }
+
+    /**
+     * Compare the open image against [otherPath]: function names, basic blocks,
+     * strings and calls across builds. `limit` is how many rows the report
+     * carries and `detailLimit` how many side-by-side rows each changed
+     * function gets. Nothing is patched or written.
+     */
+    fun diffBuilds(otherPath: String, limit: Int = 200, detailLimit: Int = 40): BuildDiffReport {
+        val json = try {
+            diffBuilds0(handle, otherPath, limit, detailLimit)
+        } catch (e: Exception) {
+            return BuildDiffReport(error = e.message ?: "Build diff failed")
+        }
+        return try {
+            gson.fromJson(json, BuildDiffReport::class.java)
+                ?: BuildDiffReport(error = "Empty build diff response")
+        } catch (e: Exception) {
+            BuildDiffReport(error = e.message ?: "Bad build diff response")
         }
     }
 

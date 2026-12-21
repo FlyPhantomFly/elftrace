@@ -14,6 +14,7 @@ pub mod batch;
 pub mod cross;
 pub mod dataflow;
 pub mod decompiler;
+pub mod diff;
 pub mod disasm;
 pub mod discovery;
 pub mod elf_parser;

@@ -957,6 +957,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "path_to_offset",
     "build_signatures",
     "identify_functions",
+    "diff_builds",
     "triage_constant",
     "apk_list",
     "apk_extract",
@@ -1430,6 +1431,18 @@ fn tool_definitions() -> Value {
                 "apply": bool_prop("Install the matched names in the symbol table (default false: report only)"),
                 "limit": int_prop("Most matches to return (default 200, max 5000)")
             }), &["path", "signatures"])
+        },
+        {
+            "name": "diff_builds",
+            "description": "Compare two builds of the same library: match functions by stable names, exact bodies, basic-block hashes and string/call references, then report {old, new, matched, unchanged, changed, added, removed, offset, returned, total_functions, truncated, functions}. Rows are ordered changed first, then added, removed and unchanged; each row is {status, name, match_reason, similarity, block_similarity, string_similarity, call_similarity, old, new, strings_added, strings_removed, calls_added, calls_removed, blocks_added, blocks_removed, detail_truncated, detail}. 'old'/'new' refs are {address, name, size, thumb, blocks, strings, calls}; 'detail' rows are {kind, old, new} with {address, text} on the side they belong to. Both paths must be the same architecture.",
+            "inputSchema": object_schema(json!({
+                "old": string_prop("Path to the older build (.so)"),
+                "new": string_prop("Path to the newer build (.so)"),
+                "filter": string_prop("Case-insensitive substring of the function name"),
+                "offset": int_prop("First function row to return (default 0)"),
+                "limit": int_prop("Rows to return (default 200, max 2000)"),
+                "detail_limit": int_prop("Most side-by-side rows per changed/added/removed function (default 40, max 200)")
+            }), &["old", "new"])
         },
         {
             "name": "hbc_info",
@@ -1933,6 +1946,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "path_to_offset" => tool_path_to_offset(host, args),
         "build_signatures" => tool_build_signatures(host, args),
         "identify_functions" => tool_identify_functions(host, args),
+        "diff_builds" => tool_diff_builds(host, args),
         "triage_constant" => tool_triage_constant(host, args),
         "apk_list" => tool_apk_list(host, args),
         "apk_extract" => tool_apk_extract(host, args),
@@ -4378,6 +4392,20 @@ fn tool_identify_functions(host: &Host, args: &Value) -> Result<String, String> 
         "matches": matches,
     })
     .to_string())
+}
+
+fn tool_diff_builds(host: &Host, args: &Value) -> Result<String, String> {
+    let old_path = dir_arg(args, "old")?;
+    let new_path = dir_arg(args, "new")?;
+    let options = crate::diff::DiffOptions::from_args(args)?;
+    // The newer build goes through the shared parse cache; the older one is
+    // opened directly so a client can diff a file against itself without two
+    // locks on one slot.
+    let new_guard = host.context(&new_path)?;
+    let old_ctx = crate::elf_parser::ElfContext::open(&old_path)?;
+    let report = crate::diff::diff_builds(&old_ctx, &new_guard, &options)?;
+    crate::request::check()?;
+    serde_json::to_string(&report).map_err(|e| format!("cannot encode the build diff: {e}"))
 }
 
 fn tool_run_plugin(host: &Host, args: &Value) -> Result<String, String> {

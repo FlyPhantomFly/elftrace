@@ -166,6 +166,27 @@ fn every_tool_that_takes_a_side_path_confines_it() {
 }
 
 #[test]
+fn diff_builds_confines_both_paths() {
+    let _guard = lock_home();
+    let home = fresh_home("diff-paths");
+    mcp::set_home_dir(Some(home.clone()));
+    let host = Host::new();
+
+    let (text, is_error) = call_tool(
+        &host,
+        "diff_builds",
+        json!({"old": "/etc/hostname", "new": "lib.so"}),
+    );
+    assert!(
+        is_error && text.contains("outside the MCP home folder"),
+        "{text}"
+    );
+
+    mcp::set_home_dir(None);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
 fn write_tools_refuse_to_overwrite_the_input_file() {
     let _guard = lock_home();
     let home = fresh_home("overwrite");

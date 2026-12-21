@@ -37,13 +37,15 @@ cd elftrace-core && cargo fmt --check
 | `tests/ghidra_cache_tests.rs` | Ghidra listing cache hits and invalidation (rename, patch, undo, helper restart), helper health and `server_status`, driven through the helper binary and the stand-in library |
 | `tests/mcp_tests.rs` | the MCP protocol, every tool dispatches, annotations (it pins the tool count and the write-tool list) |
 | `tests/home_folder_tests.rs` | MCP path confinement (including symlinks through folders that do not exist yet and `~` paths), side inputs and outputs, and that write tools never overwrite the input |
+| `tests/diff_tests.rs` | build diffing: identical builds, changed/added/removed functions and paging (fixtures `diff_v1.so` / `diff_v2.so`) |
 | `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
 
 `./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
 `app/src/test/`; `core/IncomingFileTest.kt` pins the Open with / Share intent
-filters, `FileProvider` paths and input classification.
+filters, `FileProvider` paths and input classification, and
+`ui/BuildDiffSheetTest.kt` renders the build-diff sheet.
 
 `tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`
 (aapt2 and an `android.jar` from the SDK); rebuild it only when the

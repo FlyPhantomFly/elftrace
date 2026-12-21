@@ -114,7 +114,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var searchQuery by remember { mutableStateOf("") }
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showNativeLinks by remember { mutableStateOf(false) }
-
+    var showBuildDiff by remember { mutableStateOf(false) }
+    var diffPath by remember { mutableStateOf<String?>(null) }
+    val buildDiff by viewModel.buildDiff.collectAsState()
+    val buildDiffLoading by viewModel.buildDiffLoading.collectAsState()
+    val buildDiffError by viewModel.buildDiffError.collectAsState()
     // The links sheet closes itself once a row has landed in Disasm.
     LaunchedEffect(nativeLinkJump) {
         if (nativeLinkJump > 0) showNativeLinks = false
@@ -310,6 +314,30 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
+    // The build-diff picker copies the second .so into its own cache folder, so
+    // the report can read both images while the current one stays the open file.
+    val diffPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let { selectedUri ->
+            coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val file = copyForDiff(context, selectedUri)
+                    withContext(Dispatchers.Main) { diffPath = file?.absolutePath }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            context,
+                            "Failed to read the second build: ${e.message}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
     val windowLayout = rememberWindowLayout()
     // Landscape is wide and short: keep the file list at a readable measure
     // instead of stretching every card to the edges, and let the rail carry
@@ -642,6 +670,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             il2cppPicker.launch(arrayOf("application/json", "*/*"))
                         },
                         OverflowAction("Bookmarks") { showBookmarksDialog = true },
+                        OverflowAction("Compare Builds") { showBuildDiff = true },
                         OverflowAction("Recover Functions") {
                             viewModel.recoverFunctions { res ->
                                 val msg = when {
@@ -1147,6 +1176,26 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             )
         }
 
+        // Compare Builds: the open image is the newer side; the picked .so is
+        // the older one. The sheet shows counts, changed rows and side-by-side
+        // listing per selected function.
+        if (showBuildDiff && elfInfo != null) {
+            BuildDiffDialog(
+                report = buildDiff,
+                loading = buildDiffLoading,
+                error = buildDiffError,
+                pickedPath = diffPath,
+                onPickOther = { diffPicker.launch(arrayOf("*/*")) },
+                onRun = {
+                    diffPath?.let { path -> viewModel.compareBuilds(path) }
+                },
+                onDismiss = {
+                    showBuildDiff = false
+                    viewModel.clearBuildDiff()
+                }
+            )
+        }
+
         // Dependencies, segments and sections, opened from the file card's single row.
         if (showBinaryDialog && elfInfo != null) {
             val info = elfInfo!!
@@ -1589,6 +1638,31 @@ private fun shareDocument(context: Context, path: String?, fileName: String) {
         Toast.makeText(context, "Could not share file: ${e.message}", Toast.LENGTH_SHORT).show()
     }
 }
+
+/**
+ * Copy a URI into the build-diff cache folder, so the report can read both
+ * images while the current file stays the open document. Only the last two
+ * copies survive; a comparison does not use the shared [InputCache] and must
+ * not evict the file the user has open.
+ */
+private suspend fun copyForDiff(context: Context, uri: Uri): File? =
+    withContext(Dispatchers.IO) {
+        val name = InputCache.displayName(context, uri, "compare.so")
+        val safe = name.substringAfterLast('/').substringAfterLast('\\')
+            .ifEmpty { "compare.so" }
+        val dir = File(context.cacheDir, "diff").apply { mkdirs() }
+        val out = File(dir, "${System.nanoTime()}_$safe")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(out).use { output -> input.copyTo(output) }
+        } ?: return@withContext null
+        // Keep the most recent copy plus one; more than that is rarely useful.
+        dir.listFiles()
+            ?.filter { it.isFile && it != out }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(1)
+            ?.forEach { it.delete() }
+        out
+    }
 
 /**
  * Enumerates launchable installed apps with their APK paths. Readable without

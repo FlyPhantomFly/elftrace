@@ -264,6 +264,25 @@ const SHAPES: &[(&str, &str)] = &[
           matches: [{address: str, from: str, to: str}]}",
     ),
     (
+        "diff_builds",
+        "{old: {path: str, arch: str, function_count: int, named: int}, \
+          new: {path: str, arch: str, function_count: int, named: int}, \
+          matched: int, unchanged: int, changed: int, added: int, removed: int, \
+          offset: int, returned: int, total_functions: int, truncated: bool, \
+          functions: [{status: str, name: str, match_reason: str, \
+            similarity: num, block_similarity: num, string_similarity: num, \
+            call_similarity: num, \
+            old?: {address: str, name: str, size: int, thumb: bool, blocks: int, \
+              strings: int, calls: int}, \
+            new?: {address: str, name: str, size: int, thumb: bool, blocks: int, \
+              strings: int, calls: int}, \
+            strings_added: [str], strings_removed: [str], calls_added: [str], \
+            calls_removed: [str], blocks_added: int, blocks_removed: int, \
+            detail_truncated: bool, \
+            detail: [{kind: str, old?: {address: str, text: str}, \
+              new?: {address: str, text: str}}]}]}",
+    ),
+    (
         "hbc_info",
         "{path: str, kind: str, name: str, version: int, function_count: int, string_count: int, \
           size_bytes: int, opened_bytes: int, patches: int, source_hash: str}",

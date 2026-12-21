@@ -349,7 +349,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        53
+        54
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
