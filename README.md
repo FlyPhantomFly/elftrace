@@ -27,6 +27,9 @@ newer).
   of APKs.
 - **Patching and saving** — patch instructions or data in memory, undo,
   rename functions, assemble instructions, and save a patched ELF image.
+- **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
+  manager or chat app opens straight in ELFTrace; the open cached copy can
+  also be shared back through the app's `FileProvider`.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
 - **MCP server** — 53 tools over the Streamable HTTP endpoint `/mcp`

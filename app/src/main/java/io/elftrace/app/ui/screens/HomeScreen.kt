@@ -1,10 +1,10 @@
 package io.elftrace.app.ui.screens
 
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.widget.Toast
-import java.io.InputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -50,6 +50,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.models.NativeLinkRow
@@ -63,6 +64,7 @@ import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,6 +97,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val nativeLinksError by viewModel.nativeLinksError.collectAsState()
     val nativeLinkOpening by viewModel.nativeLinkOpening.collectAsState()
     val nativeLinkJump by viewModel.nativeLinkJump.collectAsState()
+    val incomingFile by viewModel.incomingFile.collectAsState()
 
     LaunchedEffect(openError) {
         openError?.let {
@@ -134,15 +137,152 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showSettingsMenu by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
 
+    // Opens a URI handed over by the document picker or another app's
+    // VIEW/SEND intent: probe the magic bytes, cache a copy as needed and route
+    // the file to the ViewModel. Shared and picked files take the same path.
+    suspend fun importUri(selectedUri: Uri, fallbackName: String = "target.so") {
+        withContext(Dispatchers.Main) { isScanningApk = true }
+
+        val fileName = InputCache.displayName(context, selectedUri, fallbackName)
+        val header = InputCache.peek(context, selectedUri)
+
+        when (InputCache.classify(fileName, header)) {
+            InputCache.Kind.HERMES -> {
+                // .hbc / index.android.bundle (or any file with the Hermes
+                // magic): copy into the cache and open.
+                try {
+                    val tempFile = InputCache.storeUri(context, selectedUri, fileName)
+                    withContext(Dispatchers.Main) {
+                        isScanningApk = false
+                        viewModel.setApkSource(null)
+                        viewModel.loadHermes(tempFile.absolutePath, fileName)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        isScanningApk = false
+                        Toast.makeText(context, "Failed to load bundle: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            InputCache.Kind.ELF -> {
+                // .so: copy into the cache.
+                try {
+                    val tempFile = InputCache.storeUri(context, selectedUri, fileName)
+                    withContext(Dispatchers.Main) {
+                        isScanningApk = false
+                        // A standalone library is no longer the APK's code.
+                        viewModel.setApkSource(null)
+                        viewModel.loadElf(tempFile.absolutePath, fileName)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        isScanningApk = false
+                        Toast.makeText(context, "Failed to load ELF: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            InputCache.Kind.ZIP -> {
+                // APK / XAPK / ZIP: stream-scan the .so entries instead of
+                // copying the archive, so 1 GB+ APKs stay cheap.
+                val soList = mutableListOf<ApkSoEntry>()
+                try {
+                    context.contentResolver.openInputStream(selectedUri)?.use { stream ->
+                        val zip = ZipInputStream(stream)
+                        var entry = zip.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory) {
+                                val name = entry.name
+                                if (name.endsWith(".so", ignoreCase = true) ||
+                                    name.endsWith(".hbc", ignoreCase = true) ||
+                                    name.endsWith(".bundle", ignoreCase = true)
+                                ) {
+                                    soList.add(ApkSoEntry(name, entry.size.coerceAtLeast(0)))
+                                } else if (name.endsWith(".apk", ignoreCase = true)) {
+                                    // Split APK nested inside an .xapk bundle.
+                                    try {
+                                        val nestedZip = ZipInputStream(zip)
+                                        var nestedEntry = nestedZip.nextEntry
+                                        while (nestedEntry != null) {
+                                            if (!nestedEntry.isDirectory &&
+                                                (nestedEntry.name.endsWith(".so", ignoreCase = true) ||
+                                                    nestedEntry.name.endsWith(".hbc", ignoreCase = true) ||
+                                                    nestedEntry.name.endsWith(".bundle", ignoreCase = true))
+                                            ) {
+                                                val compositeName = "$name!/${nestedEntry.name}"
+                                                soList.add(ApkSoEntry(compositeName, nestedEntry.size.coerceAtLeast(0)))
+                                            }
+                                            nestedEntry = nestedZip.nextEntry
+                                        }
+                                    } catch (_: Exception) {}
+                                }
+                            }
+                            entry = zip.nextEntry
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                withContext(Dispatchers.Main) {
+                    isScanningApk = false
+                    // Keep the package for Native Links even when it ships
+                    // no libraries: the DEX side is still worth reading.
+                    viewModel.setApkSource(ApkSource(label = fileName, uri = selectedUri.toString()))
+                    if (soList.isNotEmpty()) {
+                        apkSoList = soList.sortedByDescending { it.size }
+                        selectedApkUri = selectedUri
+                        showApkPicker = true
+                    } else {
+                        Toast.makeText(context, "No native libraries or Hermes bundles found in this package", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            InputCache.Kind.OTHER -> {
+                // Anything else: load it directly.
+                try {
+                    val tempFile = InputCache.storeUri(context, selectedUri, fileName)
+                    withContext(Dispatchers.Main) {
+                        isScanningApk = false
+                        viewModel.loadElf(tempFile.absolutePath, fileName)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        isScanningApk = false
+                        Toast.makeText(context, "Failed to read file: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    // A file shared from another app (ACTION_VIEW / ACTION_SEND) is queued in
+    // the ViewModel; import it once Files is on screen. Cancellation (rotation
+    // or leaving the screen) keeps it queued for the next composition.
+    LaunchedEffect(incomingFile?.id) {
+        val incoming = incomingFile ?: return@LaunchedEffect
+        try {
+            withContext(Dispatchers.IO) { importUri(incoming.uri, incoming.fallbackName) }
+            viewModel.clearIncomingFile(incoming)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            viewModel.clearIncomingFile(incoming)
+            Toast.makeText(context, "Failed to open shared file: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val il2cppPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         uri?.let { selectedUri ->
             coroutineScope.launch(Dispatchers.IO) {
-                val fileName = queryFileName(context, selectedUri)
+                val fileName = InputCache.displayName(context, selectedUri)
                 try {
-                    val tempFile = openRequiredStream(context, selectedUri)
-                        .use { input -> InputCache.store(context, input, fileName) }
+                    val tempFile = InputCache.storeUri(context, selectedUri, fileName)
                     withContext(Dispatchers.Main) {
                         viewModel.resolveIl2CppMetadata(tempFile.absolutePath) { count ->
                             val msg = when {
@@ -162,136 +302,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    // Streams ZIP headers instead of the archive, so 1 GB+ APKs stay cheap.
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         uri?.let { selectedUri ->
-            coroutineScope.launch(Dispatchers.IO) {
-                withContext(Dispatchers.Main) { isScanningApk = true }
-
-                val fileName = queryFileName(context, selectedUri)
-
-                // Probe the first 4 magic bytes.
-                val header = ByteArray(4)
-                var bytesRead = 0
-                try {
-                    context.contentResolver.openInputStream(selectedUri)?.use { input ->
-                        bytesRead = readUpTo(input, header)
-                    }
-                } catch (_: Exception) {}
-
-                val isElf = bytesRead == 4 && header[0] == 0x7F.toByte() && header[1] == 'E'.code.toByte() && header[2] == 'L'.code.toByte() && header[3] == 'F'.code.toByte()
-                val isZip = bytesRead == 4 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
-                // Hermes has no signature at offset 0 (the magic is part of the
-                // header), so the extension and the React Native bundle name are
-                // what route a picked file to the bytecode reader.
-                val isHermesName = fileName.endsWith(".hbc", ignoreCase = true) ||
-                    fileName.endsWith(".bundle", ignoreCase = true) ||
-                    fileName.equals("index.android.bundle", ignoreCase = true)
-
-                if (isHermesName) {
-                    // .hbc / index.android.bundle: copy into the cache and open.
-                    try {
-                        val tempFile = openRequiredStream(context, selectedUri)
-                            .use { input -> InputCache.store(context, input, fileName) }
-                        withContext(Dispatchers.Main) {
-                            isScanningApk = false
-                            viewModel.setApkSource(null)
-                            viewModel.loadHermes(tempFile.absolutePath, fileName)
-                        }
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.Main) {
-                            isScanningApk = false
-                            Toast.makeText(context, "Failed to load bundle: ${e.message}", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                } else if (isElf) {
-                    // .so: copy into the cache.
-                    try {
-                        val tempFile = openRequiredStream(context, selectedUri)
-                            .use { input -> InputCache.store(context, input, fileName) }
-                        withContext(Dispatchers.Main) {
-                            isScanningApk = false
-                            // A standalone library is no longer the APK's code.
-                            viewModel.setApkSource(null)
-                            viewModel.loadElf(tempFile.absolutePath, fileName)
-                        }
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.Main) {
-                            isScanningApk = false
-                            Toast.makeText(context, "Failed to load ELF: ${e.message}", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                } else if (isZip) {
-                    // APK / XAPK / ZIP: stream-scan the .so entries.
-                    val soList = mutableListOf<ApkSoEntry>()
-                    try {
-                        context.contentResolver.openInputStream(selectedUri)?.use { stream ->
-                            val zip = ZipInputStream(stream)
-                            var entry = zip.nextEntry
-                            while (entry != null) {
-                                if (!entry.isDirectory) {
-                                    val name = entry.name
-                                    if (name.endsWith(".so", ignoreCase = true) ||
-                                        name.endsWith(".hbc", ignoreCase = true) ||
-                                        name.endsWith(".bundle", ignoreCase = true)
-                                    ) {
-                                        soList.add(ApkSoEntry(name, entry.size.coerceAtLeast(0)))
-                                    } else if (name.endsWith(".apk", ignoreCase = true)) {
-                                        // Split APK nested inside an .xapk bundle.
-                                        try {
-                                            val nestedZip = ZipInputStream(zip)
-                                            var nestedEntry = nestedZip.nextEntry
-                                            while (nestedEntry != null) {
-                                                if (!nestedEntry.isDirectory &&
-                                                    (nestedEntry.name.endsWith(".so", ignoreCase = true) ||
-                                                        nestedEntry.name.endsWith(".hbc", ignoreCase = true) ||
-                                                        nestedEntry.name.endsWith(".bundle", ignoreCase = true))
-                                                ) {
-                                                    val compositeName = "$name!/${nestedEntry.name}"
-                                                    soList.add(ApkSoEntry(compositeName, nestedEntry.size.coerceAtLeast(0)))
-                                                }
-                                                nestedEntry = nestedZip.nextEntry
-                                            }
-                                        } catch (_: Exception) {}
-                                    }
-                                }
-                                entry = zip.nextEntry
-                            }
-                        }
-                    } catch (_: Exception) {}
-
-                    withContext(Dispatchers.Main) {
-                        isScanningApk = false
-                        // Keep the package for Native Links even when it ships
-                        // no libraries: the DEX side is still worth reading.
-                        viewModel.setApkSource(ApkSource(label = fileName, uri = selectedUri.toString()))
-                        if (soList.isNotEmpty()) {
-                            apkSoList = soList.sortedByDescending { it.size }
-                            selectedApkUri = selectedUri
-                            showApkPicker = true
-                        } else {
-                            Toast.makeText(context, "No native libraries or Hermes bundles found in this package", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                } else {
-                    // Anything else: load it directly.
-                    try {
-                        val tempFile = openRequiredStream(context, selectedUri)
-                            .use { input -> InputCache.store(context, input, fileName) }
-                        withContext(Dispatchers.Main) {
-                            isScanningApk = false
-                            viewModel.loadElf(tempFile.absolutePath, fileName)
-                        }
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.Main) {
-                            isScanningApk = false
-                            Toast.makeText(context, "Failed to read file: ${e.message}", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            }
+            coroutineScope.launch(Dispatchers.IO) { importUri(selectedUri) }
         }
     }
 
@@ -640,6 +655,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
+                        OverflowAction("Share") {
+                            shareDocument(
+                                context,
+                                viewModel.currentDocumentPath(),
+                                currentFileName.ifEmpty { "target.so" }
+                            )
+                        },
                         // Only meaningful while a package is the source, so an
                         // APK's Java natives cannot be offered over a bare .so.
                         apkSource?.let {
@@ -697,6 +719,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                         Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
                                 }
                             }
+                        },
+                        OverflowAction("Share") {
+                            shareDocument(
+                                context,
+                                viewModel.currentDocumentPath(),
+                                summary.file.ifEmpty { currentFileName.ifEmpty { "bundle.hbc" } }
+                            )
                         },
                         OverflowAction("Close Bundle") { viewModel.closeHermes() }
                     )
@@ -1532,38 +1561,33 @@ private fun extractSoFromUri(context: Context, uri: Uri, entryName: String, outF
 }
 
 /**
- * `openInputStream` returns null when the URI is gone or the provider refuses.
- * The `?.use {}` form silently skips the copy in that case, leaving the previous
- * file in place so the app loads a stale binary under the new name. Fail loudly.
+ * Hand the open cached document to another app through the app's FileProvider.
+ * The receiver gets a temporary read grant on the cache URI; nothing outside
+ * cacheDir is ever offered.
  */
-private fun openRequiredStream(context: Context, uri: Uri): InputStream =
-    context.contentResolver.openInputStream(uri)
-        ?: throw java.io.IOException("Cannot read the selected file")
-
-/** `InputStream.read` may return fewer bytes than asked for; keep reading. */
-private fun readUpTo(input: InputStream, buffer: ByteArray): Int {
-    var total = 0
-    while (total < buffer.size) {
-        val n = input.read(buffer, total, buffer.size - total)
-        if (n <= 0) break
-        total += n
+private fun shareDocument(context: Context, path: String?, fileName: String) {
+    val file = path?.let { File(it) }
+    if (file == null || !file.exists()) {
+        Toast.makeText(context, "The open file is no longer in the cache", Toast.LENGTH_SHORT).show()
+        return
     }
-    return total
-}
-
-private fun queryFileName(context: Context, uri: Uri): String {
-    var name = "target.so"
-    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (nameIndex != -1 && cursor.moveToFirst()) {
-            name = cursor.getString(nameIndex) ?: name
+    try {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        val mime = when {
+            fileName.endsWith(".apk", ignoreCase = true) -> "application/vnd.android.package-archive"
+            fileName.endsWith(".so", ignoreCase = true) -> "application/x-sharedlib"
+            else -> "application/octet-stream"
         }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(context.contentResolver, fileName, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, "Share $fileName"))
+    } catch (e: Exception) {
+        Toast.makeText(context, "Could not share file: ${e.message}", Toast.LENGTH_SHORT).show()
     }
-    // DISPLAY_NAME is provider-supplied: a hostile or sloppy provider can send
-    // "../databases/x" or an absolute path, and this name is used as a file name
-    // under cacheDir. Keep only the last path component.
-    val base = name.substringAfterLast('/').substringAfterLast('\\').trim()
-    return base.ifEmpty { "target.so" }
 }
 
 /**

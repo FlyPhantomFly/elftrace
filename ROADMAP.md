@@ -83,11 +83,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     This reuses the cached image the helper already holds and saves a round
     trip per function. Touch `src/mcp.rs`, `src/ghidra.rs`,
     `src/ghidra_helper.rs`, `app/.../DecompileScreen.kt`.
-32. **Open files from other apps.** Add `ACTION_VIEW` / `ACTION_SEND` intent
-    filters and a `FileProvider` for `.so`, `.apk` and `.hbc` so a file manager
-    or chat attachment opens straight into ELFTrace through `InputCache` and
-    the ViewModel. Touch `AndroidManifest.xml`, `MainActivity.kt`,
-    `HomeScreen.kt`, `core/InputCache.kt`.
 31. **Ghidra throughput and health.** The helper holds one image and rebuilds
     it on every revision change; cache decompiled text per image key +
     address + options, stream progress while a function runs, expose helper
@@ -188,6 +183,13 @@ Unreleased:
    `DELETE /mcp` ends a session (cancelling its calls), unknown ids get 404,
    and the default session keeps stdio and session-less clients working.
    Touch `src/mcp.rs`, `src/request.rs`.
+
+32. **Open files from other apps.** `ACTION_VIEW` / `ACTION_SEND` filters for
+    `.so`, `.apk` and `.hbc` hand the URI from `MainActivity` to `HomeScreen`,
+    which imports it through `InputCache` and the ViewModel (Hermes also
+    recognised by header magic); a `FileProvider` over `cache/` backs Share in
+    the open-file menu. Touch `AndroidManifest.xml`, `MainActivity.kt`,
+    `HomeScreen.kt`, `core/InputCache.kt`, `viewmodel/ELFTraceViewModel.kt`.
 
 33. **Stream Hermes bundles into native memory.** `HermesBundle::open_path`
     maps the file with `RawImage`, the parser's duplicate `raw_bytes` copy is

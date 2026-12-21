@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paths the FileProvider may serve to another app with a temporary read
+     grant. Our own input copies (InputCache) and extracted libraries live
+     under cacheDir, which is all Home > Share needs to expose. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="cache" path="." />
+</paths>

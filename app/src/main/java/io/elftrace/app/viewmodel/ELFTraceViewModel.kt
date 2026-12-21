@@ -124,6 +124,30 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * A file another app handed us (`ACTION_VIEW` / `ACTION_SEND`). HomeScreen
+     * consumes it when it is composed on the Files screen.
+     */
+    data class IncomingFile(val id: Long, val uri: Uri, val fallbackName: String)
+
+    private val _incomingFile = MutableStateFlow<IncomingFile?>(null)
+    val incomingFile: StateFlow<IncomingFile?> = _incomingFile.asStateFlow()
+    private var nextIncomingId = 0L
+
+    /**
+     * Queue a URI from another app and bring the Files screen up so it can
+     * import it. A newer share replaces an unprocessed one.
+     */
+    fun receiveIncomingFile(uri: Uri, fallbackName: String) {
+        _incomingFile.value = IncomingFile(++nextIncomingId, uri, fallbackName)
+        _currentScreen.value = Screen.Files
+    }
+
+    /** Drop [incoming] once it was imported, unless a newer file replaced it. */
+    fun clearIncomingFile(incoming: IncomingFile) {
+        _incomingFile.compareAndSet(incoming, null)
+    }
+
     private val _bridge = MutableStateFlow<JNIBridge?>(null)
     val bridge: StateFlow<JNIBridge?> = _bridge.asStateFlow()
 
@@ -485,6 +509,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(nativeDispatcher) { openElf(path, fileName, knownKey) }
     }
 
+    /** The file behind the open document, for sharing it with another app. */
+    fun currentDocumentPath(): String? = _bridge.value?.path ?: hermesPath
+
     /**
      * The work behind [loadElf], suspended on the native thread so callers that
      * need the bridge afterwards (a Native Links row) can run in sequence.
@@ -495,6 +522,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         // One document at a time: an ELF replaces an open bundle.
         val hb = hermesBridge
         hermesBridge = null
+        hermesPath = null
         try { hb?.close() } catch (_: Throwable) {}
         _hermesSummary.value = null
         _hermesFunctions.value = emptyList()
@@ -790,6 +818,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     private var hermesBridge: HermesBridge? = null
 
+    /** Path of the mapped bundle while one is open; cleared with the bridge. */
+    private var hermesPath: String? = null
+
     // The filter the Files list shows, so a patch can re-read the same page.
     private var hermesFunctionQuery = ""
 
@@ -1009,6 +1040,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
             val old = hermesBridge
             hermesBridge = b
+            hermesPath = path
             try { old?.close() } catch (_: Throwable) {}
 
             currentFileName.value = name
@@ -1227,6 +1259,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Drop the bundle and go back to no document. */
     fun closeHermes() {
+        hermesPath = null
         _hermesSummary.value = null
         _hermesFunctions.value = emptyList()
         _hermesFunctionTotal.value = 0

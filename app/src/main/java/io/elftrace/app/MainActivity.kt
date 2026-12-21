@@ -1,5 +1,6 @@
 package io.elftrace.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.NativeBackend
 import io.elftrace.app.ui.screens.*
@@ -42,6 +44,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A first launch from another app's Open with / Share arrives here.
+        // Rotation and restoration pass a saved state: the ViewModel already
+        // holds any pending file, so do not import the old intent again.
+        if (savedInstanceState == null) receiveIncomingIntent(intent)
         // Pin the status-bar icon style to the app's own theme. The default call
         // reads the system night mode, so an app forced dark on a light phone
         // got dark icons on its dark background.
@@ -189,6 +195,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveIncomingIntent(intent)
+    }
+
+    /** Hand a VIEW/SEND intent's content URI to the ViewModel to import. */
+    private fun receiveIncomingIntent(intent: Intent?) {
+        val incoming = InputCache.incomingFromIntent(intent) ?: return
+        viewModel.receiveIncomingFile(incoming.uri, incoming.fallbackName)
     }
 
     // SystemUI can re-apply the system-night-mode icon style when the window

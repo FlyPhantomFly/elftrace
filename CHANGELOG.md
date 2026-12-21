@@ -29,6 +29,23 @@
   dropped after parsing and restored only when a patch needs it. The MCP
   server also opens bundles by path now.
 
+### App
+
+- **Open `.so`, `.apk` and `.hbc` files from other apps (roadmap 32).**
+  ELFTrace now appears in the Open with / Share chooser for content URIs
+  carrying an APK, shared-library or octet-stream MIME type, and `.hbc`
+  bundles are also recognised by their header magic when the provider supplies
+  no filename. `MainActivity` (`singleTop`, so a second share lands in
+  `onNewIntent`) queues the URI, brings up Files, and `HomeScreen` imports it
+  through `InputCache` with the same magic probe and routing as the document
+  picker: ELF and Hermes copies are cached and loaded through the ViewModel
+  (updating the MCP current file), and APKs are scanned for `.so`/`.hbc`
+  entries. Provider display names are still reduced to one path component.
+  A `FileProvider` over `cache/` backs a new Share action in the open file's
+  overflow menu for both ELF and Hermes documents. Pinned in
+  `app/src/test/.../core/IncomingFileTest.kt` (classification, intent
+  extraction, manifest resolution, provider path confinement).
+
 ## 3.3.0
 
 ### Fixes from the code audit

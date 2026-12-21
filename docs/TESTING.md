@@ -40,6 +40,10 @@ cd elftrace-core && cargo fmt --check
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
 
+`./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
+`app/src/test/`; `core/IncomingFileTest.kt` pins the Open with / Share intent
+filters, `FileProvider` paths and input classification.
+
 `tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`
 (aapt2 and an `android.jar` from the SDK); rebuild it only when the
 manifest or resources there change.
