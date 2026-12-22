@@ -164,6 +164,10 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         // Function Renaming
         @JvmStatic private external fun renameFunction(handle: Long, address: Long, newName: String): Boolean
+        @JvmStatic private external fun renameFunctions0(handle: Long, names: String): Int
+
+        // The bundled and the user's signature libraries against the open file.
+        @JvmStatic private external fun identifyFunctions0(handle: Long, token: Long): String
 
         // In-Place Instruction Assembler
         @JvmStatic private external fun assemblePatch(handle: Long, address: Long, text: String): String
@@ -423,6 +427,20 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
     fun renameFunction(address: Long, newName: String): Boolean {
         return renameFunction(handle, address, newName)
+    }
+
+    /** Many names at once; restoring a file or a library's functions can be tens of thousands. */
+    fun renameFunctions(names: List<Pair<Long, String>>): Boolean {
+        if (names.isEmpty()) return true
+        val json = gson.toJson(names.map { (address, name) -> listOf(address, name) })
+        return renameFunctions0(handle, json) == names.size
+    }
+
+    fun identifyFunctions(token: Long): IdentifyReport = try {
+        gson.fromJson(identifyFunctions0(handle, token), IdentifyReport::class.java)
+            ?: IdentifyReport(error = "Empty reply")
+    } catch (e: Exception) {
+        IdentifyReport(error = e.message ?: "The reply could not be read")
     }
 
     /**

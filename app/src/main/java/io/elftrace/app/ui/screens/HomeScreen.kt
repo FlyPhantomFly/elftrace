@@ -118,6 +118,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showNativeLinks by remember { mutableStateOf(false) }
     var showBuildDiff by remember { mutableStateOf(false) }
     var diffPath by remember { mutableStateOf<String?>(null) }
+    val identify by viewModel.functionIdentifier.state.collectAsState()
     val buildDiff by viewModel.buildDiff.collectAsState()
     val buildDiffLoading by viewModel.buildDiffLoading.collectAsState()
     val buildDiffError by viewModel.buildDiffError.collectAsState()
@@ -688,6 +689,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
+                        OverflowAction("Library Functions") { viewModel.functionIdentifier.show() },
                         OverflowAction("Share") {
                             shareDocument(
                                 context,
@@ -1246,6 +1248,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 }
             )
         }
+
+        IdentifyDialog(identify, viewModel.functionIdentifier)
 
         // Dependencies, segments and sections, opened from the file card's single row.
         if (showBinaryDialog && elfInfo != null) {

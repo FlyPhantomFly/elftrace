@@ -15,6 +15,10 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   hermes-decomp on a thread, which a cancel abandons but cannot stop.
 - **Very large Hermes functions.** `export_code` writes a function over 512 KB
   as HASM: hermes-decomp needs many minutes for one.
+- **Signatures.** They fit the compiler and options of the reference: the same
+  OpenSSL release built by someone else matches in part or not at all. Only
+  arm64 has whole-body signatures; the other architectures compare the first
+  24 bytes, and no library for them ships.
 - **In-process Ghidra.** Without the helper file (desktop builds,
   `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel or its
   timeout only after it returns, and a crash in it still takes the process
@@ -37,11 +41,6 @@ Nothing at the moment.
 
 ### Medium
 
-10. **More signature libraries.** libc++/libc++abi/libunwind signatures from
-    three NDK releases ship since 3.1.0. Still wanted: OpenSSL/BoringSSL, the
-    Flutter engine and Unity, which need reference builds with symbols, so
-    stripped binaries come back with names. Touch `tools/build_signature_libs.sh`,
-    `app/src/main/assets/signatures/`.
 43. **Publish the desktop MCP server too.** The same engine builds an
     `elftrace-mcp` binary with stdio and HTTP transports; build Linux and
     macOS (and optionally Windows) binaries in the release job, document how
@@ -100,6 +99,11 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+10. **More signature libraries.** OpenSSL, BoringSSL and the Flutter engine,
+    from `tools/build_signature_libs.sh` with pinned references, matched by
+    whole bodies and by callers (`src/signatures.rs`) and named from the app
+    (`FunctionIdentifier.kt`, `IdentifySheet.kt`). Unity publishes no engine
+    with symbols; `build_signatures` works on an editor's `libunity.sym.so`.
 29. **Hermes: newer bytecode tables and bundle tooling.** The v98 and v99
     tables match the released compilers. `tools/check_hermes_version.py`
     compares them with the sources of each compiler on npm every night

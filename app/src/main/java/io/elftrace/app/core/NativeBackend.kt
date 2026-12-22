@@ -27,12 +27,12 @@ object NativeBackend {
         val app = context.applicationContext
         val specDir = unpack(app, "sleigh", File(app.filesDir, "sleigh"), refresh = false)
         JNIBridge.setBackendDirs(specDir?.absolutePath, app.cacheDir.absolutePath)
-        // Plugins are refreshed on every start: an app update may change a
+        // Plugins are refreshed after an update of the app: it may change a
         // built-in manifest, and a stale copy would keep the old rules.
         val pluginDir = unpack(app, "plugins", File(app.filesDir, "plugins"), refresh = true)
         JNIBridge.setPluginsDir(pluginDir?.absolutePath)
-        // Signature libraries for identify_functions (libc++ and friends from
-        // several NDK releases); refreshed for the same reason as plugins.
+        // Signature libraries (libc++, OpenSSL, BoringSSL, Flutter), refreshed
+        // for the same reason.
         val signatureDir =
             unpack(app, "signatures", File(app.filesDir, "signatures"), refresh = true)
         JNIBridge.setSignaturesDir(signatureDir?.absolutePath)
@@ -40,17 +40,24 @@ object NativeBackend {
     }
 
     /**
-     * Copies every file of the asset folder [asset] into [target]. Returns the
-     * folder when it holds the complete set, `null` otherwise: the decompiler
-     * throws while opening an architecture from a partial spec set.
+     * Copies every file of the asset folder [asset] into [target], again after
+     * each update of the app when [refresh] is set, and removes what the app no
+     * longer ships. Returns the folder when it holds the complete set, `null`
+     * otherwise: the decompiler throws while opening an architecture from a
+     * partial spec set.
      */
-    private fun unpack(context: Context, asset: String, target: File, refresh: Boolean): File? {
+    internal fun unpack(context: Context, asset: String, target: File, refresh: Boolean): File? {
         val names = runCatching { context.assets.list(asset)?.toList() ?: emptyList() }
             .getOrDefault(emptyList())
         if (names.isEmpty()) return null
-        if (refresh || !names.all { File(target, it).isFile }) {
+        val complete = { names.all { File(target, it).isFile } }
+        val stamp = File(target, STAMP)
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
+        val stale = refresh && runCatching { stamp.readText() }.getOrNull() != version
+        if (stale || !complete()) {
             runCatching {
                 target.mkdirs()
+                if (refresh) target.listFiles()?.filter { it.name !in names }?.forEach { it.delete() }
                 names.forEach { name ->
                     val out = File(target, name)
                     val tmp = File(target, "$name.tmp")
@@ -58,10 +65,13 @@ object NativeBackend {
                         tmp.outputStream().use { output -> input.copyTo(output) }
                     }
                     // Rename so a reader never sees a half-written file.
-                    if (!tmp.renameTo(out)) tmp.delete()
+                    check(tmp.renameTo(out)) { "cannot write $name" }
                 }
+                if (refresh) stamp.writeText(version)
             }
         }
-        return target.takeIf { names.all { File(target, it).isFile } }
+        return target.takeIf { complete() }
     }
+
+    private const val STAMP = ".app-version"
 }

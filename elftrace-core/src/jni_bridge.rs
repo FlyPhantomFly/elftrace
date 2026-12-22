@@ -2154,6 +2154,58 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcPreviewString0(
     })
 }
 
+/// Match every signature library for the open file's architecture:
+/// `signatures::IdentifyReport`. Nothing is renamed.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_identifyFunctions0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = if handle == 0 {
+            Err("no library is open".to_string())
+        } else {
+            let ctx = &mut *(handle as *mut ElfContext);
+            crate::request::with_token(token.max(0) as u64, || {
+                let arch = crate::signatures::arch_of(ctx.get_info()?.e_machine);
+                let file = crate::mcp::all_signature_libraries(arch)?;
+                let report = crate::signatures::identify(ctx, &file, false);
+                crate::request::check()?;
+                serde_json::to_value(report).map_err(|e| e.to_string())
+            })
+        };
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// Rename many functions at once: `names` is `[[address, "name"], ...]`.
+/// Returns how many, or -1.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_renameFunctions0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    names: JString,
+) -> jint {
+    let names: String = match env.get_string(&names) {
+        Ok(text) if handle != 0 => text.into(),
+        _ => return -1,
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(names) = serde_json::from_str::<Vec<(i64, String)>>(&names) else {
+            return -1;
+        };
+        let ctx = &mut *(handle as *mut ElfContext);
+        for (address, name) in &names {
+            ctx.rename_function(*address as u64, name);
+        }
+        names.len() as jint
+    }))
+    .unwrap_or(-1)
+}
+
 /// Compare the open bundle with an older one; the report of `diffBuilds0`.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcDiffBuilds0(

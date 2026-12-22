@@ -310,7 +310,7 @@ const SHAPES: &[(&str, &str)] = &[
     (
         "identify_functions",
         "{libraries: [str], considered: int, matched: int, renamed: int, returned: int, \
-          matches: [{address: str, from: str, to: str}]}",
+          matches: [{address: str, from: str, to: str, by: str, library: str}]}",
     ),
     (
         "diff_builds",

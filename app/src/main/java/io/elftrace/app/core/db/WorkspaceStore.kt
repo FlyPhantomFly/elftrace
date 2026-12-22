@@ -109,6 +109,9 @@ interface WorkspaceDao {
     @Upsert
     suspend fun saveRename(rename: RenameRecord)
 
+    @Upsert
+    suspend fun saveRenames(renames: List<RenameRecord>)
+
     @Query("SELECT * FROM renames WHERE fileKey = :fileKey ORDER BY address")
     suspend fun renames(fileKey: String): List<RenameRecord>
 
@@ -207,6 +210,10 @@ class WorkspaceStore private constructor(private val db: WorkspaceDatabase) {
 
     suspend fun saveRename(fileKey: String, address: Long, name: String) =
         db.dao().saveRename(RenameRecord(fileKey, address, name))
+
+    /** All or none: Room writes a list in one transaction. */
+    suspend fun saveRenames(fileKey: String, names: List<Pair<Long, String>>) =
+        db.dao().saveRenames(names.map { (address, name) -> RenameRecord(fileKey, address, name) })
 
     suspend fun renames(fileKey: String): List<RenameRecord> = db.dao().renames(fileKey)
 

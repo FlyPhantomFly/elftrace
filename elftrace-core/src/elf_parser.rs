@@ -1624,9 +1624,11 @@ impl ElfContext {
     /// under (without the Thumb bit on 32-bit ARM, as given elsewhere).
     pub fn rename_function(&mut self, address: u64, new_name: &str) -> u64 {
         let clean_addr = self.code_address(address);
+        // A C++ symbol is shown as one of this file is.
+        let shown = demangle_name(new_name).unwrap_or_else(|| new_name.to_string());
         if let Some(sym) = self.syms_map.get_mut(&clean_addr) {
             sym.sym = new_name.to_string();
-            sym.demangled = Some(new_name.to_string());
+            sym.demangled = Some(shown);
         } else {
             self.syms_map.insert(
                 clean_addr,
@@ -1635,7 +1637,7 @@ impl ElfContext {
                     value: clean_addr,
                     size: 0,
                     thumb: false,
-                    demangled: Some(new_name.to_string()),
+                    demangled: Some(shown),
                     jni_class: None,
                     jni_method: Some(new_name.to_string()),
                     json: None,
@@ -2009,7 +2011,7 @@ pub(crate) fn relocate(obj: &object::File, data: &mut [(u64, Vec<u8>)]) {
     }
 }
 
-fn demangle_name(sym: &str) -> Option<String> {
+pub(crate) fn demangle_name(sym: &str) -> Option<String> {
     if sym.starts_with("_Z") {
         if let Ok(sym_obj) = cpp_demangle::Symbol::new(sym) {
             return Some(sym_obj.demangle().unwrap_or_else(|_| sym.to_string()));

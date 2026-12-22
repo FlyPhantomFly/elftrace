@@ -62,7 +62,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/structuring_tests.rs`, `tests/jumptable_tests.rs`, `tests/ladder_tests.rs` | loops, conditions and early exits, and `br xN` jump tables |
 | `tests/switch_tests.rs` | switches as Clang (`-O0`, `-O2`) and older GCC compile them for every architecture (`build-switches.sh`): every case found, tables in the code, the flowchart and paths, and what is refused |
 | `src/decompiler/structuring/place.rs` | a proof that the structured form takes the same steps as the control-flow graph, on random graphs and on every function of the fixtures |
-| `tests/propagation_tests.rs`, `tests/signature_tests.rs` | patch propagation to equivalent code, and building and matching function signatures |
+| `tests/propagation_tests.rs`, `tests/signature_tests.rs` | patch propagation to equivalent code, and function signatures: what a body hash ignores, merging releases, files of older versions, names from callers, and the shipped libraries |
 | `tests/hermes_tests.rs`, `tests/mapped_image_tests.rs`, `tests/plugin_manifest_check.rs` | the Hermes session, the copy-on-write ELF mapping, and that every bundled plugin runs without a script error |
 | `tests/hermes_tables_tests.rs` | a generated bundle of every bytecode version, and the opcode and builtin numbers of v98 and v99; `tools/check_hermes_version.py` (needs the network, nightly in CI) compares the tables with the released compilers |
 | `tests/hermes_worker_tests.rs` | the process hermes-decomp runs in: same answers as in-process, one worker per open bundle, killed by a cancel or a deadline, a crash costs one function, and the helper running it from the engine library |
@@ -77,6 +77,8 @@ renders every place of the package screen (both themes, 200% text, landscape)
 to `app/build/reports/screenshots/` and `viewmodel/PackageBrowserTest.kt`
 drives its state against a recording engine, as `ui/CodeExportSheetTest.kt`
 and `viewmodel/CodeExporterTest.kt` do for the code export and
+`ui/IdentifySheetTest.kt` and `viewmodel/FunctionIdentifierTest.kt` for the
+library functions,
 `ui/HermesStringEditViewTest.kt` and `viewmodel/HermesStringEditorTest.kt` for
 the string editor; the Compose tests
 also cover the cancel/elapsed UI in the decompile, emulate and Hermes screens.

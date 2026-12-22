@@ -566,6 +566,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         codeExporter.close()
         instructionEditor.reset()
         stringEditor.close()
+        functionIdentifier.close()
         clearBuildDiff()
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         val store = this.store
@@ -614,6 +615,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         clearHermesStringXrefs()
         clearHermesCalls()
         stringEditor.close()
+        functionIdentifier.close()
 
         currentFileName.value = name
         // Addresses found in the previous library mean nothing in this one.
@@ -650,7 +652,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         // journal: replaying through the normal native path keeps undo and
         // the views consistent with what the user left behind.
         if (sessionKey.isNotEmpty()) {
-            for (r in store.renames(sessionKey)) b.renameFunction(r.address, r.name)
+            b.renameFunctions(store.renames(sessionKey).map { it.address to it.name })
             for (j in store.journal(sessionKey)) {
                 if (j.patched.isNotEmpty()) b.patchBytes(j.address, j.patched)
             }
@@ -756,6 +758,33 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     ?: HermesStringPreview(error = "No Hermes bundle is open")
 
             override fun newToken() = JNIBridge.createToken("hbc_patch_string")
+            override fun cancel(token: Long) {
+                JNIBridge.cancelToken(token)
+            }
+        },
+        io = nativeDispatcher
+    )
+
+    /** Library functions found in a stripped file, before they are named. */
+    val functionIdentifier = FunctionIdentifier(
+        scope = viewModelScope,
+        engine = object : IdentifyEngine {
+            override fun search(token: Long) =
+                _bridge.value?.identifyFunctions(token) ?: IdentifyReport(error = "No library is open")
+
+            override suspend fun name(matches: List<IdentifyMatch>): Boolean {
+                val bridge = _bridge.value ?: return false
+                val names = matches.map { it.address to it.to }
+                if (!bridge.renameFunctions(names)) return false
+                _elfInfo.value = bridge.getInfo()
+                matches.firstOrNull { it.address == _currentAddress.value }
+                    ?.let { _selectedSymbolName.value = it.shown }
+                if (sessionKey.isNotEmpty()) store.saveRenames(sessionKey, names)
+                refreshAfterPatch(null)
+                return true
+            }
+
+            override fun newToken() = JNIBridge.createToken("identify_functions")
             override fun cancel(token: Long) {
                 JNIBridge.cancelToken(token)
             }
@@ -1541,6 +1570,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         clearHermesStringXrefs()
         clearHermesCalls()
         stringEditor.close()
+        functionIdentifier.close()
         clearBuildDiff()
         _hermesError.value = null
         viewModelScope.launch(nativeDispatcher) {

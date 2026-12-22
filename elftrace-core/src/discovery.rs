@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 pub const MAX_SCANNED_BYTES: u64 = 32 * 1024 * 1024;
 /// Upper bound on the number of discovered functions (keeps the symbol table,
 /// the JSON response and the UI list bounded).
-pub const MAX_FUNCTIONS: usize = 40_000;
+pub const MAX_FUNCTIONS: usize = 100_000;
 /// Hard cap on recovered string references. A packed 100+ MB binary can
 /// otherwise produce millions of adrp/add pairs, and the report JSON (and the
 /// Kotlin-side list built from it) grows past the phone's heap and kills the

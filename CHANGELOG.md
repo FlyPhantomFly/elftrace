@@ -86,6 +86,27 @@
 - arm64 syscall 65 is labelled `readv` and 57 `close`; 65 was called `close`.
   About 30 more syscalls have a name.
 
+### Library functions
+
+- Signature libraries for OpenSSL (1.1.1 to 3.6), BoringSSL and the Flutter
+  engine (nine releases, 3.27 to 3.50) come with the app, beside libc++. In a
+  stripped `libflutter.so` of a known release 21,500 of 34,400 functions get
+  their name back; most of the rest are fragments the compiler made. The APK
+  grows by about 4 MB.
+- arm64 signatures cover the whole function instead of its first 24 bytes, and
+  ignore only what the linker fills in. A matched function also names the ones
+  it calls, small ones included. From one Flutter release to the next, 27% of
+  the old names were wrong; now 0.3% to 5% differ, mostly functions whose
+  class or namespace was renamed. Files of older versions still work.
+- New in the app: Library Functions in the menu of an open library lists what
+  is known, by library, and names it when you say so. The names are kept.
+- `identify_functions` uses every library when none is given, and says for each
+  match how it was found and in which library. `build_signatures` can add
+  further releases to a file (`append`) and compresses one named `.sigz`.
+- Function discovery finds up to 100,000 functions instead of 40,000, which
+  `libflutter.so` exceeds.
+- A function renamed to a C++ symbol is shown demangled.
+
 ### Hermes
 
 - Bundles of current React Native (bytecode v99) are read correctly. The opcode

@@ -14,8 +14,8 @@ newer).
 
 - **ELF analysis** — sections, segments, symbols, imports and exports, JNI
   links, disassembly, xrefs, call hierarchy, value tracing, strings, entropy
-  and security scans, function discovery, libc++ signature identification and
-  a build diff across two versions of a library.
+  and security scans, function discovery, names for libc++, OpenSSL,
+  BoringSSL and Flutter engine functions in stripped files, and a build diff across two versions of a library.
 - **Decompilation** — Ghidra runs in a helper process so a crash or hang only
   costs one call, with an in-process fallback when the helper is unavailable;
   the app shows elapsed time and a Cancel button while a run is in flight.

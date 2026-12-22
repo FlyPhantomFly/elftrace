@@ -1489,7 +1489,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "list_signatures",
-            "description": "Signature libraries identify_functions can use by name: the ones the app ships (libc++/libc++abi/libunwind from several NDK releases, arm64) and any *.sig.json in <home>/signatures (same name wins). Make your own with build_signatures from a build of the library that still has symbols.",
+            "description": "Signature libraries identify_functions can use by name: the ones the app ships (arm64: libcxx-ndk for libc++/libc++abi/libunwind, openssl, boringssl, and flutter for the Flutter engine, each from several releases) and any *.sigz or *.sig.json in <home>/signatures (same name wins). Make your own with build_signatures from a build that still has symbols.",
             "inputSchema": object_schema(json!({}), &[])
         },
         {
@@ -1778,22 +1778,23 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "build_signatures",
-            "description": "Fingerprint every named function of a reference binary and write a signature file (JSON). Build it once from a build that still has symbols (a stock libc.so, bionic, libssl, libc++_shared) and reuse it on stripped targets with identify_functions. Immediates that depend on the link address are masked, so two builds of the same source still match.",
+            "description": "Fingerprint every named function of a reference binary and write a signature file. Build it once from a build that still has symbols (Unity's libunity.sym.so, libssl, your own release before stripping) and reuse it on stripped targets with identify_functions. arm64 signatures cover the whole body and whom it calls, without what the linker fills in, so they fit another link of the same compiled code; other architectures use the first 24 bytes. With append, further releases of the same library go into one file.",
             "inputSchema": object_schema(json!({
                 "reference": string_prop("Path to the binary WITH symbols to learn signatures from"),
-                "out": string_prop("Where to write the .json signature file (a bare name lands in the home folder; default: <reference stem>.sig.json there)"),
-                "limit": int_prop("Most functions to fingerprint (default 20000, at most 60000)")
+                "out": string_prop("Where to write the signature file (a bare name lands in the home folder; default: <reference stem>.sig.json there). A name ending in .sigz is compressed; put it in <home>/signatures to use it by name"),
+                "limit": int_prop("Most functions to fingerprint (default and most 60000)"),
+                "append": bool_prop("Add to the file at 'out' if it exists (default false: replace it). Add older releases first")
             }), &["reference"])
         },
         {
             "name": "identify_functions",
-            "description": "Match signatures against the unnamed functions of a binary (its `sub_*` symbols plus the functions discovery finds in a stripped image) and optionally rename them. A name whose prologue matches more than one place is left out. Returns {libraries, considered, matched, renamed, matches:[{address, from, to}]}. The signatures' architecture must match the target.",
+            "description": "Match signatures against the unnamed functions of a binary (its `sub_*` symbols plus the functions discovery finds in a stripped image) and optionally rename them. A match is by its whole body, or by 'calls': a matched function calls it. A name that fits more than one place is left out. Returns {libraries, considered, matched, renamed, matches:[{address, from, to, by, library}]}. The signatures' architecture must match the target.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the stripped target binary"),
-                "signatures": string_prop("A signature library name from list_signatures (e.g. 'libcxx-ndk' selects every libcxx-ndk-* release and merges them), or the path of a file written by build_signatures"),
+                "signatures": string_prop("A signature library name from list_signatures ('flutter' selects every flutter-*), or the path of a file written by build_signatures (default: every library for the binary's architecture)"),
                 "apply": bool_prop("Install the matched names in the symbol table (default false: report only)"),
                 "limit": int_prop("Most matches to return (default 200, max 5000)")
-            }), &["path", "signatures"])
+            }), &["path"])
         },
         {
             "name": "diff_builds",
@@ -4503,9 +4504,9 @@ fn signature_sources() -> Vec<(&'static str, std::path::PathBuf)> {
     out
 }
 
-const SIGNATURE_SUFFIX: &str = ".sig.json";
+const SIGNATURE_SUFFIXES: [&str; 2] = [".sigz", ".sig.json"];
 
-/// Every `*.sig.json` in the sources: `(name, source, path)`. A user library
+/// Every `*.sigz` and `*.sig.json` in the sources: `(name, source, path)`. A user library
 /// with the same name as a bundled one replaces it.
 fn signature_libraries() -> Vec<(String, &'static str, std::path::PathBuf)> {
     let mut out: Vec<(String, &'static str, std::path::PathBuf)> = Vec::new();
@@ -4517,7 +4518,10 @@ fn signature_libraries() -> Vec<(String, &'static str, std::path::PathBuf)> {
             .filter_map(Result::ok)
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
-                let stem = name.strip_suffix(SIGNATURE_SUFFIX)?.to_string();
+                let stem = SIGNATURE_SUFFIXES
+                    .iter()
+                    .find_map(|suffix| name.strip_suffix(suffix))?
+                    .to_string();
                 Some((stem, e.path()))
             })
             .collect();
@@ -4532,19 +4536,20 @@ fn signature_libraries() -> Vec<(String, &'static str, std::path::PathBuf)> {
 }
 
 /// A `signatures` argument that names libraries rather than a file: no path
-/// separator and no `.json`. `libcxx-ndk` selects every `libcxx-ndk-*`
-/// library, so one call covers several NDK releases.
+/// separator and no `.json` or `.sigz`. `openssl` selects every `openssl-*`
+/// library, and nothing or `all` selects them all.
 fn named_signature_libraries(
     arg: &str,
 ) -> Option<Result<Vec<(String, std::path::PathBuf)>, String>> {
     let arg = arg.trim();
-    if arg.is_empty() || arg.contains('/') || arg.ends_with(".json") {
+    if arg.contains('/') || arg.ends_with(".json") || arg.ends_with(".sigz") {
         return None;
     }
+    let all = arg.is_empty() || arg == "all";
     let libraries = signature_libraries();
     let picked: Vec<(String, std::path::PathBuf)> = libraries
         .iter()
-        .filter(|(name, _, _)| name == arg || name.starts_with(&format!("{arg}-")))
+        .filter(|(name, _, _)| all || name == arg || name.starts_with(&format!("{arg}-")))
         .map(|(name, _, path)| (name.clone(), path.clone()))
         .collect();
     if picked.is_empty() {
@@ -4561,14 +4566,50 @@ fn named_signature_libraries(
     Some(Ok(picked))
 }
 
+/// The libraries that are for `arch`, put together. A body that two of them
+/// name differently names nothing, which is the safe answer.
+fn load_signature_libraries(
+    picked: Vec<(String, std::path::PathBuf)>,
+    arch: &str,
+) -> Result<(Vec<String>, crate::signatures::SignatureFile), String> {
+    let mut used = Vec::new();
+    let mut files = Vec::new();
+    let mut other_arch = Vec::new();
+    for (name, path) in picked {
+        crate::request::check()?;
+        let mut file = crate::signatures::read(&path)?;
+        if file.arch == arch {
+            let library: std::sync::Arc<str> = name.as_str().into();
+            for signature in &mut file.functions {
+                signature.library = library.clone();
+            }
+            used.push(name);
+            files.push(file);
+        } else {
+            other_arch.push(format!("{name} ({})", file.arch));
+        }
+    }
+    if files.is_empty() {
+        return Err(format!(
+            "no matching signature library for this {arch} binary; found {}",
+            other_arch.join(", ")
+        ));
+    }
+    Ok((used, crate::signatures::merge(files)?))
+}
+
+/// Every signature library for `arch`: the user's own and the ones the app
+/// ships.
+pub fn all_signature_libraries(arch: &str) -> Result<crate::signatures::SignatureFile, String> {
+    let picked = named_signature_libraries("all").ok_or("no signature libraries")??;
+    Ok(load_signature_libraries(picked, arch)?.1)
+}
+
 fn tool_list_signatures(_args: &Value) -> Result<String, String> {
     let rows: Vec<Value> = signature_libraries()
         .into_iter()
-        .map(|(name, source, path)| {
-            let parsed = std::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|t| crate::signatures::from_json(&t));
-            match parsed {
+        .map(
+            |(name, source, path)| match crate::signatures::read(&path) {
                 Ok(file) => json!({
                     "name": name,
                     "source": source,
@@ -4577,8 +4618,8 @@ fn tool_list_signatures(_args: &Value) -> Result<String, String> {
                     "functions": file.functions.len(),
                 }),
                 Err(e) => json!({"name": name, "source": source, "error": e}),
-            }
-        })
+            },
+        )
         .collect();
     Ok(json!({
         "dirs": signature_sources()
@@ -4982,13 +5023,13 @@ fn tool_triage_constant(host: &Host, args: &Value) -> Result<String, String> {
 
 fn tool_build_signatures(host: &Host, args: &Value) -> Result<String, String> {
     let reference = resolve_path(&string_arg(args, "reference")?, "reference")?;
-    let limit = optional_usize(args, "limit", 20_000)?.min(crate::signatures::MAX_SIGNATURES);
-    let file = {
+    let limit = optional_usize(args, "limit", crate::signatures::MAX_SIGNATURES)?
+        .min(crate::signatures::MAX_SIGNATURES);
+    let mut file = {
         let ctx_guard = host.context(&reference)?;
         let ctx = &*ctx_guard;
         crate::signatures::build(ctx, limit)?
     };
-    let json = crate::signatures::to_json(&file)?;
     let stem = std::path::Path::new(&reference)
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -4998,12 +5039,16 @@ fn tool_build_signatures(host: &Host, args: &Value) -> Result<String, String> {
     let out_name = optional_string(args, "out")
         .map(|out| out.trim().to_string())
         .unwrap_or_default();
-    let written = write_output(
-        Some(&reference),
-        &out_name,
-        &format!("{stem}.sig.json"),
-        json.as_bytes(),
-    )?;
+    let default_name = format!("{stem}.sig.json");
+    if optional_bool(args, "append", false) {
+        let target = output_target(Some(&reference), &out_name, &default_name)?;
+        if target.exists() {
+            let known = crate::signatures::read(&target)?;
+            file = crate::signatures::merge(vec![known, file])?;
+        }
+    }
+    let bytes = crate::signatures::encode(&file, &out_name)?;
+    let written = write_output(Some(&reference), &out_name, &default_name, &bytes)?;
     Ok(json!({
         "output": written,
         "source": file.source,
@@ -5015,74 +5060,30 @@ fn tool_build_signatures(host: &Host, args: &Value) -> Result<String, String> {
 
 fn tool_identify_functions(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let signature_arg = string_arg(args, "signatures")?;
+    let signature_arg = optional_string(args, "signatures").unwrap_or_default();
+    let arch = {
+        let ctx_guard = host.context(&path)?;
+        crate::signatures::arch_of(ctx_guard.get_info()?.e_machine)
+    };
     let mut libraries_used: Vec<String> = Vec::new();
-    let text = if signature_arg.trim_start().starts_with('{') {
-        signature_arg
+    let file = if signature_arg.trim_start().starts_with('{') {
+        crate::signatures::from_json(&signature_arg)?
     } else if let Some(named) = named_signature_libraries(&signature_arg) {
-        // One or more named libraries, merged into one set. A prologue two
-        // releases name differently is then ambiguous, and `identify` leaves
-        // it alone, which is the safe answer.
-        let arch = {
-            let ctx_guard = host.context(&path)?;
-            crate::signatures::arch_of(ctx_guard.get_info()?.e_machine)
-        };
-        let mut merged: Option<crate::signatures::SignatureFile> = None;
-        let mut other_arch: Vec<String> = Vec::new();
-        for (name, path) in named? {
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("cannot read signatures '{}': {e}", path.display()))?;
-            let file = crate::signatures::from_json(&text)?;
-            if file.arch != arch {
-                other_arch.push(format!("{name} ({})", file.arch));
-                continue;
-            }
-            if merged
-                .as_ref()
-                .is_some_and(|all| all.prefix_len != file.prefix_len)
-            {
-                // Hashes over different lengths cannot be compared.
-                continue;
-            }
-            libraries_used.push(name);
-            match merged.as_mut() {
-                None => merged = Some(file),
-                Some(all) => {
-                    let seen: std::collections::HashSet<(String, u64)> = all
-                        .functions
-                        .iter()
-                        .map(|f| (f.name.clone(), f.hash))
-                        .collect();
-                    all.functions.extend(
-                        file.functions
-                            .into_iter()
-                            .filter(|f| !seen.contains(&(f.name.clone(), f.hash))),
-                    );
-                }
-            }
-        }
-        let merged = merged.ok_or_else(|| {
-            format!(
-                "no matching signature library for this {arch} binary; found {}",
-                other_arch.join(", ")
-            )
-        })?;
-        crate::signatures::to_json(&merged)?
+        let (used, file) = load_signature_libraries(named?, arch)?;
+        libraries_used = used;
+        file
     } else {
         // Same confinement as every other path: relative to the home folder,
         // and never outside it. This read used the raw argument, so a bare
         // name was opened against the process cwd (`/` on Android) and an
         // absolute path could read any file the app can.
         let signature_path = resolve_path(&signature_arg, "signatures")?;
-        std::fs::read_to_string(&signature_path)
-            .map_err(|e| format!("cannot read signatures '{signature_path}': {e}"))?
+        crate::signatures::read(std::path::Path::new(&signature_path))?
     };
-    let file = crate::signatures::from_json(&text)?;
     let apply = optional_bool(args, "apply", false);
     let limit = optional_usize(args, "limit", 200)?.min(5000);
     let mut ctx_guard = host.context_mut(&path)?;
     let ctx = &mut *ctx_guard;
-    let arch = crate::signatures::arch_of(ctx.get_info()?.e_machine);
     if file.arch != arch {
         return Err(format!(
             "these signatures are for {}, the binary is {arch}",
@@ -5098,7 +5099,10 @@ fn tool_identify_functions(host: &Host, args: &Value) -> Result<String, String> 
         .matches
         .iter()
         .take(limit)
-        .map(|m| json!({"address": hex(m.address), "from": m.from, "to": m.to}))
+        .map(|m| {
+            json!({"address": hex(m.address), "from": m.from, "to": m.to, "by": m.by,
+                   "library": m.library})
+        })
         .collect();
     Ok(json!({
         "libraries": libraries_used,
