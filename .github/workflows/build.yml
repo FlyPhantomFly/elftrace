@@ -394,7 +394,7 @@ jobs:
         include:
           - { name: linux-x86_64, runner: ubuntu-22.04 }
           - { name: linux-arm64, runner: ubuntu-22.04-arm }
-          - { name: macos-arm64, runner: macos-14 }
+          - { name: macos-arm64, runner: macos-15 }
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout Source Code
