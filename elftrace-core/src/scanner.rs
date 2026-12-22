@@ -155,7 +155,7 @@ const SHA1_FIFTH_WORD: u32 = 0xc3d2_e1f0;
 fn crypto_constants(raw: &[u8]) -> Vec<(usize, &'static str, &'static str, &'static str, String)> {
     let mut found = Vec::new();
     for (name, severity, description, masked) in CRYPTO {
-        if crate::request::cancelled() {
+        if crate::request::stopped() {
             break;
         }
         // Unmasked only in memory; see XOR_KEY.

@@ -170,7 +170,7 @@ fn libc_signature(name: &str) -> Option<(c_int, &'static [c_int])> {
 }
 
 // SAFETY: the backend is stateless apart from the engine it owns internally;
-// `decompile` calls are serialized by `DECOMP_LOCK`.
+// `decompile` calls take turns (`decompile_queue`).
 unsafe impl Send for NativeFns {}
 unsafe impl Sync for NativeFns {}
 
@@ -538,10 +538,6 @@ fn is_thumb_veneer(ctx: &ElfContext, address: u64) -> bool {
         && (w2 >> 16) == 0x4760
 }
 
-/// Serialises every call into the backend: one `Engine`, one image, and no
-/// thread safety inside libdecomp.
-static DECOMP_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-
 /// Calls the backend's decompile entry and takes the text it returns.
 fn backend_decompile(be: &Backend, address: u64, name: &CStr) -> Option<String> {
     be.decompile(address, &name.to_string_lossy())
@@ -623,7 +619,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     // harness both call in from several threads, so the whole backend call —
     // load, context, signature, decompile — is serialised here. A cache hit
     // above never waits for this lock.
-    let _guard = crate::request::lock_unless_stopped(&DECOMP_LOCK)?;
+    let _turn = crate::decompile_queue::enter()?;
     // Another request may have filled the cache while this one waited.
     if let Some(text) = cached_listing(&key) {
         return Some(text);

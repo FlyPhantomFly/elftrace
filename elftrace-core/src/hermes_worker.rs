@@ -58,15 +58,6 @@ impl Drop for Image {
     }
 }
 
-/// `Err` once the request was cancelled or has used up its time.
-fn stopped() -> Result<(), String> {
-    crate::request::check()?;
-    match crate::request::timed_out() {
-        true => Err("the decompiler was stopped at the deadline".to_string()),
-        false => Ok(()),
-    }
-}
-
 struct Worker {
     child: Child,
     stdin: ChildStdin,
@@ -177,7 +168,7 @@ impl Worker {
                     return Err(format!("{doing}: the decompiler process crashed"))
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    stopped()?;
+                    crate::request::check()?;
                     let seconds = started.elapsed().as_secs();
                     if seconds != shown {
                         shown = seconds;
@@ -226,7 +217,7 @@ impl Worker {
 
 /// Decompile function `id` of the bundle `bytes` in the worker process.
 pub fn decompile(image: &Image, bytes: &[u8], id: u32) -> Result<String, Failure> {
-    stopped().map_err(Failure::Failed)?;
+    crate::request::check().map_err(Failure::Failed)?;
     let idle = IDLE.lock().unwrap_or_else(|p| p.into_inner()).take();
     // Another bundle's worker goes first, to free its memory.
     if let Some(worker) = idle.filter(|worker| worker.image == image.0) {
@@ -234,7 +225,7 @@ pub fn decompile(image: &Image, bytes: &[u8], id: u32) -> Result<String, Failure
             Ok(text) => return text.map_err(Failure::Failed),
             // Android may end an idle process at any time; that says nothing
             // about this function, so it gets a fresh one. A cancel does not.
-            Err(_) if stopped().is_ok() => {}
+            Err(_) if crate::request::check().is_ok() => {}
             Err(error) => return Err(Failure::Failed(error)),
         }
     }

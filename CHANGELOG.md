@@ -14,6 +14,11 @@
   file is a C listing or a JSON project with each function's calls. It runs on a
   copy, so the library stays usable meanwhile, and a time limit leaves a whole
   file and the offset to go on from. 61 tools now.
+- Every tool that reads a file takes `timeout_ms`. It covers the whole call,
+  the wait for a busy file included, which was a fixed 30 seconds.
+- Calls for the one Ghidra decompiler get their turn in order. `server_status`
+  gives each running call's `queue_position` and the length of the queue, a
+  progress note says how many are ahead, and the app's activity list shows it.
 - `open_workspace` returns a handle for a separate set of edits, and every tool
   takes it as `workspace`. Clients without a session used to share one set of
   patches and renames. `close_workspace` ends it.

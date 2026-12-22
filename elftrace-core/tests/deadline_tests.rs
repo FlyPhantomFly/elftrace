@@ -1,6 +1,8 @@
 //! A deadline or a cancel holds everywhere, and nothing takes far longer than
 //! its input suggests (`tests/fixtures_src/deep_nesting.c`).
 
+mod common;
+
 use elftrace::decompiler::{decompile_to_c_in_house, decompile_to_c_structured_in_house};
 use elftrace::elf_parser::ElfContext;
 use elftrace::request::{lock_unless_stopped, with_request, RequestState};
@@ -71,4 +73,89 @@ fn a_lock_is_given_up_with_the_request() {
     with_request(&state, || {
         assert!(lock_unless_stopped(&mutex).is_none(), "nothing left to do")
     });
+}
+
+fn call(
+    host: &elftrace::mcp::Host,
+    id: u64,
+    tool: &str,
+    arguments: serde_json::Value,
+) -> (String, bool) {
+    let message = serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": {"name": tool, "arguments": arguments}});
+    let reply = elftrace::mcp::handle_message(host, &message.to_string()).unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    let result = &reply["result"];
+    (
+        result["content"][0]["text"].as_str().unwrap().to_string(),
+        result["isError"].as_bool().unwrap(),
+    )
+}
+
+/// Every tool takes `timeout_ms`, and the wait for a busy file is part of it.
+#[test]
+fn a_deadline_covers_the_wait_for_a_busy_file() {
+    let host = elftrace::mcp::Host::new();
+    let path = common::fixture("emu_sample.so");
+    let held = host.context(&path).expect("open file");
+    let started = Instant::now();
+    let (text, is_error) = std::thread::scope(|scope| {
+        let (host, path) = (&host, &path);
+        scope
+            .spawn(move || {
+                call(
+                    host,
+                    1,
+                    "elf_info",
+                    serde_json::json!({"path": path, "timeout_ms": 300}),
+                )
+            })
+            .join()
+            .unwrap()
+    });
+    assert!(
+        is_error && text.contains("busy") && text.contains("timed out"),
+        "{text}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    drop(held);
+    let arguments = serde_json::json!({"path": path, "timeout_ms": 20_000});
+    assert!(!call(&host, 2, "elf_info", arguments).1);
+
+    for bad in [0u64, 3_600_001] {
+        let arguments = serde_json::json!({"path": path, "timeout_ms": bad});
+        let (text, is_error) = call(&host, 3, "elf_info", arguments);
+        assert!(is_error && text.contains("timeout_ms"), "{text}");
+    }
+}
+
+/// Whatever stopped early is an error, never a short answer that looks whole.
+#[test]
+fn no_reading_tool_answers_with_a_partial_result_after_its_deadline() {
+    let host = elftrace::mcp::Host::new();
+    let path = common::fixture("heap_sample.so");
+    // Parsed beforehand, so each call gets as far as its own work.
+    assert!(!call(&host, 1, "elf_info", serde_json::json!({"path": path})).1);
+    for tool in ["entropy", "security_scan", "strings", "discover_functions"] {
+        let state = RequestState::new(tool);
+        std::thread::sleep(Duration::from_millis(5));
+        let arguments = serde_json::json!({"path": path, "timeout_ms": 1});
+        let (text, is_error) = with_request(&state, || call(&host, 1, tool, arguments));
+        assert!(is_error && text.contains("timed out"), "{tool}: {text}");
+    }
+}
+
+#[test]
+fn a_running_call_says_where_it_is_in_the_queue() {
+    let state = RequestState::new("decompile");
+    let id = serde_json::json!("queued");
+    let _registered = elftrace::request::register_in("queue-test", &id, &state);
+    let row = || elftrace::request::running_in("queue-test")[0].clone();
+    assert_eq!(row().queue, None);
+    with_request(&state, || {
+        let _turn = elftrace::decompile_queue::enter().unwrap();
+        assert_eq!(row().queue, Some(0));
+        assert_eq!(row().to_json()["queue_position"], 0);
+    });
+    assert_eq!(row().queue, None);
 }

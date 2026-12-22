@@ -245,7 +245,7 @@ fn cancelled_request_stops_waiting() {
     for _ in 0..50 {
         if elftrace::request::running()
             .iter()
-            .any(|(id, ..)| id == "4242")
+            .any(|call| call.id == "4242")
         {
             seen = true;
             break;

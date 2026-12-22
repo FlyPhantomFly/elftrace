@@ -2,15 +2,14 @@
 //!
 //! Every `tools/call` registers a [`RequestState`] under its JSON-RPC id and
 //! installs it as the current request of the thread that runs it. Code with a
-//! long loop calls [`check`] (returns an error once the client cancelled) and
+//! long loop calls [`check`] (returns an error once the call should stop) and
 //! [`progress`] (work done / total). `notifications/cancelled` from the client
 //! sets the flag through [`cancel`]; the HTTP layer reads the progress to send
 //! `notifications/progress`, and cancels the request when the client hangs up.
 //!
 //! A tool with a `timeout_ms` argument sets a wall-clock budget with
-//! [`set_timeout_ms`]. That deadline is separate from cancellation: a timeout
-//! makes [`timed_out`] true so blocking calls stop and the tool reports a
-//! timeout, while [`check`] still reports only a real client cancellation.
+//! [`set_timeout_ms`]. Past it [`check`] fails like after a cancel, with a
+//! message of its own; [`cancelled`] and [`timed_out`] tell the two apart.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,6 +19,8 @@ use std::time::{Duration, Instant};
 
 /// The message a cancelled tool call returns.
 pub const CANCELLED: &str = "cancelled by the client";
+/// How the message of a call past its deadline starts.
+const TIMED_OUT: &str = "timed out after";
 /// Tokens used by the app's own JNI calls, which are not MCP requests. The
 /// Android app creates one before a long native call and cancels it from the
 /// UI thread; the native side then runs under it with [`with_token`].
@@ -254,12 +255,30 @@ pub fn remaining() -> Option<Duration> {
     current().and_then(|state| state.remaining())
 }
 
-/// `Err` once the client cancelled the current request: `?` it in long loops.
+/// `Err` once the current request was cancelled or ran past its deadline:
+/// `?` it in long loops.
 pub fn check() -> Result<(), String> {
-    if cancelled() {
-        Err(CANCELLED.to_string())
-    } else {
-        Ok(())
+    match current() {
+        Some(state) if state.is_cancelled() => Err(CANCELLED.to_string()),
+        Some(state) if state.timed_out() => Err(format!(
+            "{TIMED_OUT} {} ms, the deadline of this call",
+            state.timeout_ms().unwrap_or_default()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// True for the errors [`check`] returns: the call was stopped, so no other
+/// way to answer it is worth trying.
+pub fn is_stop(error: &str) -> bool {
+    error == CANCELLED || error.starts_with(TIMED_OUT)
+}
+
+/// Say what the current request is doing or waiting for, without touching its
+/// counts.
+pub fn note(message: &str) {
+    if let Some(state) = current() {
+        *state.message.lock().unwrap_or_else(|p| p.into_inner()) = message.to_string();
     }
 }
 
@@ -370,37 +389,63 @@ pub fn cancel(id: &serde_json::Value) -> usize {
     cancel_in("", id)
 }
 
-/// Snapshot of one session's running requests:
-/// `(id, tool, seconds, done, total)`.
-pub fn running_in(session: &str) -> Vec<(String, String, u64, u64, u64)> {
+/// One running request, for `server_status` and the app's activity panel.
+#[derive(Debug, Clone)]
+pub struct Running {
+    pub id: String,
+    pub tool: String,
+    pub seconds: u64,
+    pub done: u64,
+    pub total: u64,
+    /// Calls ahead of it at the decompiler; 0 has the turn, `None` is not
+    /// waiting for it.
+    pub queue: Option<usize>,
+}
+
+impl Running {
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "tool": self.tool,
+            "seconds": self.seconds,
+            "done": self.done,
+            "total": self.total,
+            "queue_position": self.queue,
+        })
+    }
+}
+
+/// Snapshot of one session's running requests.
+pub fn running_in(session: &str) -> Vec<Running> {
     snapshot(|entry| entry.is_in(session))
 }
 
 /// Snapshot of every running request in the process (the app's activity
-/// panel), same tuple layout.
-pub fn running_all() -> Vec<(String, String, u64, u64, u64)> {
+/// panel).
+pub fn running_all() -> Vec<Running> {
     snapshot(|_| true)
 }
 
 /// Snapshot of the default session's running requests.
-pub fn running() -> Vec<(String, String, u64, u64, u64)> {
+pub fn running() -> Vec<Running> {
     running_in("")
 }
 
-fn snapshot(filter: impl Fn(&Entry) -> bool) -> Vec<(String, String, u64, u64, u64)> {
+fn snapshot(filter: impl Fn(&Entry) -> bool) -> Vec<Running> {
     let registry = REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     registry
         .iter()
         .filter(|entry| filter(entry))
         .map(|entry| {
             let (done, total, _) = entry.state.progress();
-            (
-                entry.key.clone(),
-                entry.state.tool.clone(),
-                entry.state.started.elapsed().as_secs(),
+            Running {
+                id: entry.key.clone(),
+                tool: entry.state.tool.clone(),
+                seconds: entry.state.started.elapsed().as_secs(),
                 done,
                 total,
-            )
+                queue: crate::decompile_queue::position(&entry.state),
+            }
         })
         .collect()
 }
@@ -427,15 +472,17 @@ mod tests {
         assert_eq!(state.remaining(), Some(Duration::ZERO));
         assert!(!state.is_cancelled());
 
-        // `check` is still only about cancellation: a timeout lets the tool
-        // report its own message (and use its fallback) instead.
+        // `check` stops for both, and says which it was.
         with_request(&state, || {
             assert!(timed_out());
             assert_eq!(timeout_ms(), Some(20));
-            assert!(check().is_ok());
+            let late = check().unwrap_err();
+            assert!(late.contains("20 ms") && is_stop(&late), "{late}");
+            assert_ne!(late, CANCELLED);
             set_timeout_ms(0);
             assert_eq!(timeout_ms(), None);
             assert!(!timed_out());
+            assert!(check().is_ok());
         });
 
         state.cancel();

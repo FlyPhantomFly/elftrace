@@ -281,7 +281,7 @@ pub fn identify(ctx: &mut ElfContext, file: &SignatureFile, apply: bool) -> Iden
     // real candidates there.
     let known: std::collections::HashSet<u64> = candidates.iter().map(|(a, _)| *a).collect();
     let discovered = crate::discovery::discover(ctx, crate::discovery::MAX_SCANNED_BYTES);
-    if crate::request::cancelled() {
+    if crate::request::stopped() {
         return IdentifyReport::default();
     }
     candidates.extend(
@@ -301,7 +301,7 @@ pub fn identify(ctx: &mut ElfContext, file: &SignatureFile, apply: bool) -> Iden
     let total = candidates.len() as u64;
     for (index, (address, from)) in candidates.into_iter().enumerate() {
         if index.is_multiple_of(256) {
-            if crate::request::cancelled() {
+            if crate::request::stopped() {
                 // Nothing is renamed by a cancelled run; the MCP tool turns
                 // this into the "cancelled" error.
                 return IdentifyReport::default();
@@ -341,7 +341,7 @@ pub fn identify(ctx: &mut ElfContext, file: &SignatureFile, apply: bool) -> Iden
     }
     renames.retain(|(_, name)| uses[name] == 1);
     report.matches.retain(|m| uses[&m.to] == 1);
-    if crate::request::cancelled() {
+    if crate::request::stopped() {
         return IdentifyReport::default();
     }
     if apply {

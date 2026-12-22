@@ -162,7 +162,7 @@ fn content_digest<D: sha2::Digest>(sections: [&[u8]; 3]) -> Vec<u8> {
     for section in sections {
         for chunk in section.chunks(CHUNK) {
             // The caller drops the result of a cancelled request.
-            if crate::request::cancelled() {
+            if crate::request::stopped() {
                 return Vec::new();
             }
             let mut per_chunk = D::new();
@@ -933,9 +933,7 @@ fn verify_v1(bytes: &[u8], package: &Package) -> Result<Vec<u8>, String> {
         let Some(name) = section_value(section, "Name") else {
             continue;
         };
-        if crate::request::cancelled() {
-            return Err(crate::request::CANCELLED.to_string());
-        }
+        crate::request::check()?;
         let (algorithm, recorded) = section_digest(section, "-Digest")
             .ok_or_else(|| format!("'{name}' has no supported digest in MANIFEST.MF"))?;
         let entry = by_name

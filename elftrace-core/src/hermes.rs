@@ -579,7 +579,7 @@ impl HermesBundle {
                     note: None,
                 })
             }
-            Err(e) if e == crate::request::CANCELLED => return Err(e),
+            Err(e) if crate::request::is_stop(&e) => return Err(e),
             Err(e) if self.parsed.function_headers.get(id as usize).is_none() => return Err(e),
             Err(e) => e,
         };

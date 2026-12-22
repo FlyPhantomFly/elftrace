@@ -301,11 +301,11 @@ pub fn write(ctx: &ElfContext, options: &Options, out: &mut dyn Write) -> Result
     for target in selected {
         crate::request::progress(written as u64, selected.len() as u64, &target.name);
         let listing = listing(ctx, target.address, options.in_house);
-        crate::request::check()?;
-        if crate::request::timed_out() {
+        if crate::request::timed_out() && !crate::request::cancelled() {
             summary.stopped = Some("timeout");
             break;
         }
+        crate::request::check()?;
         let range = crate::decompiler::find_function_range(ctx, target.address);
         let row = match options.format {
             Format::C => {

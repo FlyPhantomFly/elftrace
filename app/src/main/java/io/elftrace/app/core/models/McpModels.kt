@@ -28,12 +28,15 @@ data class McpRunningCall(
     val tool: String = "",
     val seconds: Long = 0,
     val done: Long = 0,
-    val total: Long = 0
+    val total: Long = 0,
+    /** Calls ahead of it at the one Ghidra decompiler; null when it is not in that queue. */
+    val queue_position: Int? = null
 ) {
-    /** "decompile · 12s" or "hbc_string_xrefs · 4s · 41%". */
+    /** "decompile · 12s", "decompile · 3s · 2 ahead" or "hbc_string_xrefs · 4s · 41%". */
     fun label(): String {
         val percent = if (total > 0) " · ${(done * 100 / total).coerceIn(0, 100)}%" else ""
-        return "$tool · ${seconds}s$percent"
+        val waiting = queue_position?.takeIf { it > 0 }?.let { " · $it ahead" }.orEmpty()
+        return "$tool · ${seconds}s$percent$waiting"
     }
 }
 

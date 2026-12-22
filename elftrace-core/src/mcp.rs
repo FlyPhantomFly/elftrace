@@ -313,21 +313,19 @@ fn describe_closed<T>(slot: &Slot<T>, kind: &str, patches: impl Fn(&T) -> usize)
     }
 }
 
-/// Take a cached file for the current tool call, waiting up to [`BUSY_WAIT`].
+/// Take a cached file for the current tool call, waiting up to [`BUSY_WAIT`],
+/// or to the deadline of a call whose client chose one.
 fn lock_slot<T>(slot: Slot<T>, path: &str) -> Result<Locked<T>, String> {
     let started = Instant::now();
+    let limit = PATIENCE
+        .with(|patience| patience.get())
+        .unwrap_or(BUSY_WAIT);
     let mut guard = None;
-    while started.elapsed() < BUSY_WAIT {
+    while started.elapsed() < limit && !crate::request::timed_out() {
         crate::request::check()?;
-        if crate::request::timed_out() {
-            return Err(busy_message(&slot, path));
-        }
         let step = crate::request::remaining()
             .map(|left| left.min(Duration::from_millis(200)))
             .unwrap_or(Duration::from_millis(200));
-        if step.is_zero() {
-            return Err(busy_message(&slot, path));
-        }
         if let Some(locked) = slot.value.try_lock_arc_for(step) {
             guard = Some(locked);
             break;
@@ -342,7 +340,14 @@ fn lock_slot<T>(slot: Slot<T>, path: &str) -> Result<Locked<T>, String> {
                 busy: slot.busy,
             })
         }
-        None => Err(busy_message(&slot, path)),
+        None => {
+            let busy = busy_message(&slot, path);
+            // The deadline ended the wait: say so, and what it waited for.
+            match crate::request::check() {
+                Err(stopped) => Err(format!("{stopped}: {busy}")),
+                Ok(()) => Err(busy),
+            }
+        }
     }
 }
 
@@ -1028,11 +1033,20 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
     // The parsers are hardened but operate on hostile input; a panic must not
     // take the server down (same reasoning as the JNI bridge's guard).
     CURRENT_TOOL.with(|tool| *tool.borrow_mut() = name.to_string());
-    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        match workspace_host(host, name, &args)? {
+    PATIENCE.with(|patience| patience.set(None));
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
+        set_common_deadline(name, &args)?;
+        let text = match workspace_host(host, name, &args)? {
             Some(workspace) => call_tool(&workspace, name, &args),
             None => call_tool(host, name, &args),
+        }?;
+        // A scan that cannot return an error ends early instead; its partial
+        // result must not pass for the whole. A tool that changed something
+        // did change it, so it reports what it did.
+        if !WRITE_TOOLS.contains(&name) {
+            crate::request::check()?;
         }
+        Ok(text)
     }));
     CURRENT_TOOL.with(|tool| tool.borrow_mut().clear());
     Ok(match outcome {
@@ -1043,6 +1057,52 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
             true,
         ),
     })
+}
+
+/// Tools whose own `timeout_ms` says something else or has other bounds.
+const OWN_TIMEOUT: [&str; 4] = [
+    "decompile",
+    "export_code",
+    "emulate_function",
+    "triage_constant",
+];
+/// Tools that read no file, so there is nothing to wait for.
+const NO_TIMEOUT: [&str; 5] = [
+    "current_file",
+    "server_status",
+    "open_workspace",
+    "close_workspace",
+    "list_signatures",
+];
+/// Largest `timeout_ms` for the other tools.
+const MAX_TIMEOUT_MS: u64 = 3_600_000;
+
+std::thread_local! {
+    /// How long the current call may wait for a busy file, when its client
+    /// gave a `timeout_ms`.
+    static PATIENCE: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// The `timeout_ms` every tool takes: a budget for the whole call, the wait
+/// for a busy file included.
+fn set_common_deadline(tool: &str, args: &Value) -> Result<(), String> {
+    let ms = optional_u64(args, "timeout_ms", 0)?;
+    let given = args.get("timeout_ms").is_some_and(|value| !value.is_null());
+    // An emulation budget is about the emulated code, not about the queue.
+    if !given
+        || NO_TIMEOUT.contains(&tool)
+        || matches!(tool, "emulate_function" | "triage_constant")
+    {
+        return Ok(());
+    }
+    if !OWN_TIMEOUT.contains(&tool) {
+        if ms == 0 || ms > MAX_TIMEOUT_MS {
+            return Err(format!("timeout_ms must be between 1 and {MAX_TIMEOUT_MS}"));
+        }
+        crate::request::set_timeout_ms(ms);
+    }
+    PATIENCE.with(|patience| patience.set(Some(Duration::from_millis(ms))));
+    Ok(())
 }
 
 /// The session a call names with `workspace`, or `None` to stay in the
@@ -1444,7 +1504,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "server_status",
-            "description": "What the server is doing: the tool calls running now (JSON-RPC id, tool, seconds, progress), the files it holds parsed (and which call is using each), and where the Ghidra decompiler runs ('helper' process with its restart count and latest stderr tail, or in-process). A running call can be stopped with the MCP notifications/cancelled message.",
+            "description": "What the server is doing: the tool calls running now (JSON-RPC id, tool, seconds, progress), the files it holds parsed (and which call is using each), how many calls line up at the one Ghidra decompiler ('decompiler_queue', and 'queue_position' per call: 0 has the turn, null is not waiting), and where it runs ('helper' process with its restart count and latest stderr tail, or in-process). A running call can be stopped with the MCP notifications/cancelled message.",
             "inputSchema": object_schema(json!({}), &[])
         },
         {
@@ -1858,6 +1918,13 @@ fn with_annotations(list: Value) -> Value {
                     tool["inputSchema"]["properties"]["workspace"] =
                         string_prop("Optional handle from open_workspace");
                 }
+                if tool["name"]
+                    .as_str()
+                    .is_some_and(|name| !OWN_TIMEOUT.contains(&name) && !NO_TIMEOUT.contains(&name))
+                {
+                    tool["inputSchema"]["properties"]["timeout_ms"] =
+                        int_prop("Optional budget in ms, waiting for a busy file included");
+                }
                 let write = tool["name"]
                     .as_str()
                     .is_some_and(|name| WRITE_TOOLS.contains(&name));
@@ -2226,11 +2293,10 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
             "build": build_info(),
             "running": crate::request::running_in(host.session())
                 .into_iter()
-                .map(|(id, tool, secs, done, total)| json!({
-                    "id": id, "tool": tool, "seconds": secs, "done": done, "total": total,
-                }))
+                .map(|call| call.to_json())
                 .collect::<Vec<_>>(),
             "open_files": host.open_files(),
+            "decompiler_queue": crate::decompile_queue::len(),
             // `available` also picks the backend, so the answer is right
             // before the first decompile too.
             "decompiler": match (crate::ghidra::available(), crate::ghidra_helper::status()) {
@@ -3815,20 +3881,12 @@ fn tool_decompile(host: &Host, args: &Value) -> Result<String, String> {
             MAX_DECOMPILE_TIMEOUT_MS
         ));
     }
-    // The budget starts here and covers waiting for the file, loading the
-    // Ghidra image and decompiling the function.
+    // The budget covers waiting for the file, loading the Ghidra image and
+    // decompiling the function.
     crate::request::set_timeout_ms(timeout_ms);
-    let timeout_error = || format!("decompile timed out after {timeout_ms} ms");
-    let ctx_guard = match host.context(&path) {
-        Ok(guard) => guard,
-        Err(_) if crate::request::timed_out() => return Err(timeout_error()),
-        Err(error) => return Err(error),
-    };
+    let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
     crate::request::check()?;
-    if crate::request::timed_out() {
-        return Err(timeout_error());
-    }
     reject_undefined_import(ctx, address)?;
     let text = match style.as_str() {
         "structured" | "c" => crate::decompiler::decompile_to_c_structured(ctx, address),
@@ -3841,12 +3899,9 @@ fn tool_decompile(host: &Host, args: &Value) -> Result<String, String> {
             ))
         }
     };
-    // A cancel that arrived during the call killed the decompiler helper, and
-    // the in-house fallback then answered; the client asked for no answer.
+    // A cancel or the deadline killed the decompiler helper, and the in-house
+    // fallback then answered; that is not the answer asked for.
     crate::request::check()?;
-    if crate::request::timed_out() {
-        return Err(timeout_error());
-    }
     if let Some(message) = crate::decompiler::failure(&text) {
         return Err(message);
     }
@@ -4927,7 +4982,10 @@ fn tool_identify_functions(host: &Host, args: &Value) -> Result<String, String> 
         ));
     }
     let report = crate::signatures::identify(ctx, &file, apply);
-    crate::request::check()?;
+    // Nothing is renamed by a stopped run; one that got to rename is complete.
+    if report.renamed == 0 {
+        crate::request::check()?;
+    }
     let matches: Vec<Value> = report
         .matches
         .iter()
@@ -5162,9 +5220,7 @@ pub fn app_activity() -> Value {
     json!({
         "running": crate::request::running_all()
             .into_iter()
-            .map(|(id, tool, seconds, done, total)| json!({
-                "id": id, "tool": tool, "seconds": seconds, "done": done, "total": total,
-            }))
+            .map(|call| call.to_json())
             .collect::<Vec<_>>(),
         "open_files": app_sessions().all_open_files(),
     })

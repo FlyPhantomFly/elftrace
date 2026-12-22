@@ -371,7 +371,7 @@ fn expand_bundle(
     // members over the same bytes, and one that does is multiplying itself.
     let mut used: Vec<std::ops::Range<usize>> = Vec::new();
     for entry in outer {
-        if crate::request::cancelled() {
+        if crate::request::stopped() {
             break; // `open` reports it
         }
         if !entry.name.to_ascii_lowercase().ends_with(".apk") || opened.len() >= MAX_PARTS {

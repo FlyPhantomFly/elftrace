@@ -238,9 +238,7 @@ impl DiffOptions {
 /// Parse one image's functions, once per side.
 fn extract(ctx: &ElfContext) -> Result<(Vec<Function>, bool), String> {
     let discovery = discover(ctx, MAX_SCANNED_BYTES);
-    if crate::request::cancelled() {
-        return Err(crate::request::CANCELLED.to_string());
-    }
+    crate::request::check()?;
 
     let e_machine = match ctx.get_info() {
         Ok(info) => info.e_machine,

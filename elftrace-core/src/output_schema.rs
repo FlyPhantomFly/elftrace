@@ -157,7 +157,9 @@ const SHAPES: &[(&str, &str)] = &[
           build: {rustc: str?, target: str?, profile: str?, ndk: str?, cargo_ndk: str?, \
           hermes_decomp: str?}, \
           decompiler: {mode: str, helper?: str, restarts?: int, stderr_tail?: str, note?: str}, \
-          running: [{id: str, tool: str, seconds: int, done: int, total: int}], \
+          decompiler_queue: int, \
+          running: [{id: str, tool: str, seconds: int, done: int, total: int, \
+          queue_position: int?}], \
           open_files: [{path: str, kind: str, busy_with: str?, busy_seconds: int?}]}",
     ),
     (

@@ -35,12 +35,6 @@ Nothing at the moment.
 
 ### Medium
 
-22. **Queue status and per-call deadlines.** `decompile` takes a `timeout_ms`
-    that covers its wait; every other tool still waits a fixed 30 s on a busy
-    file. Give them the same argument, and show the queue position behind the
-    single Ghidra helper in `server_status` and the dialog's activity panel.
-    Touch `src/mcp.rs`,
-    `src/request.rs`, `src/ghidra_helper.rs`.
 26. **Richer emulator stubs and execution traces.** Packer and decryptor
     routines call common libc helpers and syscalls: add `malloc`/`free`/
     `realloc`, mutex/atomic stubs, `mmap`/`mprotect`/`madvise`/`ptrace`
@@ -143,6 +137,9 @@ Considered and left out, so they are not proposed again without a new reason:
     AXML, `resources.arsc`, DEX, Hermes); `.github/workflows/fuzz.yml` runs
     them nightly and keeps the corpus. Crashers become fixtures that
     `tests/hostile_input_tests.rs` replays.
+22. **Queue status and per-call deadlines.** `timeout_ms` on every tool that
+    reads a file, and an ordered queue for the decompiler
+    (`src/decompile_queue.rs`) shown in `server_status` and the activity panel.
 25. **Batch decompile and export.** `export_code` and the export sheet of the
     Code tab (`src/code_export.rs`, `viewmodel/CodeExporter.kt`).
 47. **Newer MCP revisions.** 2025-11-25, and 2026-07-28 without handshake or

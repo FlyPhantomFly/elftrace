@@ -296,7 +296,7 @@ impl Helper {
                     if let Some(message) = value.get("progress").and_then(Value::as_str) {
                         // A progress note, not the reply: surface it on the
                         // MCP request and keep waiting for the answer.
-                        crate::request::progress(0, 0, message);
+                        crate::request::note(message);
                         if stop(&started) {
                             self.reset(&mut slot);
                             return None;

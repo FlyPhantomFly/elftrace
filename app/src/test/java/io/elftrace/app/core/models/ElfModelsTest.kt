@@ -228,12 +228,14 @@ class McpActivityTest {
         val json = """{"activity":{"open_files":[{"busy_seconds":3,"busy_with":"decompile",
             "kind":"elf","path":"/storage/emulated/0/ELFTrace/libfoo.so"}],
             "running":[{"done":41,"id":"7","seconds":4,"tool":"hbc_string_xrefs","total":100},
-            {"done":0,"id":"8","seconds":12,"tool":"decompile","total":0}]},
+            {"done":0,"id":"8","seconds":12,"tool":"decompile","total":0,"queue_position":0},
+            {"done":0,"id":"9","seconds":3,"tool":"decompile","total":0,"queue_position":2}]},
             "auth":true,"running":true,"url":"http://127.0.0.1:8765/mcp"}"""
         val activity = McpActivity.fromStatus(json)
-        assertEquals(2, activity.running.size)
+        assertEquals(3, activity.running.size)
         assertEquals("hbc_string_xrefs · 4s · 41%", activity.running[0].label())
         assertEquals("decompile · 12s", activity.running[1].label())
+        assertEquals("decompile · 3s · 2 ahead", activity.running[2].label())
         assertEquals("libfoo.so", activity.open_files[0].name)
         assertEquals("decompile", activity.open_files[0].busy_with)
     }

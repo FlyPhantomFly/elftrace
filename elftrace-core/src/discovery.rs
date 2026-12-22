@@ -332,7 +332,7 @@ pub fn scan_vtables(
     let mut out = Vec::new();
     let mut at = 2 * width;
     while at + width <= data.len() {
-        if (at / width).is_multiple_of(1 << 16) && crate::request::cancelled() {
+        if (at / width).is_multiple_of(1 << 16) && crate::request::stopped() {
             break;
         }
         let slots = (0..)
@@ -389,7 +389,7 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
         183 => {
             let mut i = 0usize;
             while i + 4 <= data.len() {
-                if i.is_multiple_of(SCAN_CHECK_BYTES) && crate::request::cancelled() {
+                if i.is_multiple_of(SCAN_CHECK_BYTES) && crate::request::stopped() {
                     return;
                 }
                 let word = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
@@ -407,7 +407,7 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
             // Thumb-2 BL/BLX (16-bit halfwords) plus classic ARM BL/BLX.
             let mut i = 0usize;
             while i + 4 <= data.len() {
-                if i.is_multiple_of(SCAN_CHECK_BYTES) && crate::request::cancelled() {
+                if i.is_multiple_of(SCAN_CHECK_BYTES) && crate::request::stopped() {
                     return;
                 }
                 let hw1 = u16::from_le_bytes(data[i..i + 2].try_into().unwrap());
@@ -498,7 +498,7 @@ pub(crate) fn sweep_x86(e_machine: u32, base: u64, data: &[u8], visit: Instructi
     const CHUNK: usize = 1 << 16;
     let mut offset = 0usize;
     while offset < data.len() {
-        if crate::request::cancelled() {
+        if crate::request::stopped() {
             return;
         }
         let end = (offset + CHUNK).min(data.len());
@@ -761,7 +761,7 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
         crate::request::progress(report.scanned_bytes, total_budget, "scanning for calls");
         let slice_len = (*data).len().min(budget as usize);
         scan_region_for_calls(e_machine, *base, &data[..slice_len], &mut targets);
-        if crate::request::cancelled() {
+        if crate::request::stopped() {
             // A partial sweep: the caller's `request::check()` reports it.
             return report;
         }

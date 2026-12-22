@@ -4615,7 +4615,7 @@ pub fn emulate_function(
         // trace rows for the block that is about to execute.
         let canceled = Rc::clone(&state);
         emu.add_block_hook(*start, *end, move |uc, _addr, _size| {
-            if crate::request::cancelled() {
+            if crate::request::stopped() {
                 canceled.borrow_mut().canceled = true;
                 let _ = uc.emu_stop();
             }

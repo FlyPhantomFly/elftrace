@@ -350,11 +350,13 @@ fn execute_rhai_script(
     engine.set_max_string_size(64 * 1024);
     engine.set_max_array_size(4_096);
     engine.set_max_map_size(4_096);
-    // Stop a script whose MCP request was cancelled. The callback runs on the
-    // script's own thread, where the request is current.
+    // Stop a script whose MCP request was cancelled or timed out. The callback
+    // runs on the script's own thread, where the request is current.
     let request = crate::request::current();
     engine.on_progress(move |_ops| match &request {
-        Some(state) if state.is_cancelled() => Some(Dynamic::from(crate::request::CANCELLED)),
+        Some(state) if state.is_cancelled() || state.timed_out() => {
+            Some(Dynamic::from(crate::request::CANCELLED))
+        }
         _ => None,
     });
 
