@@ -44,7 +44,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/conditions_tests.rs` | in-house decompiler output for small compiled functions on x86-64, i686 and ARMv7 (conditions, register calls, function ends) |
 | `tests/roundtrip_tests.rs` | the C the in-house decompiler writes, compiled with the host `clang` and run against the original source (AArch64, x86-64, i386, ARM, Thumb); each build names the functions that may contain a stated gap; skipped without `clang` |
 | `tests/dex_tests.rs` | the `dex_*` tools on `sample.apk` / `sample.dex`, against `dexdump` output, damaged code, and the opened-package questions the app asks |
-| `tests/hostile_input_tests.rs` | a fixed set of mutations over ELF, ZIP, AXML, `resources.arsc`, DEX and Hermes files: errors, never panics |
+| `tests/hostile_input_tests.rs` | a fixed set of mutations over ELF, ZIP, AXML, `resources.arsc`, DEX and Hermes files: errors, never panics; replays every fuzzer crasher in `tests/fixtures/crashers/` |
 | `tests/symtab_discovery_tests.rs` | function discovery, virtual tables, unwind entries, `RegisterNatives` tables and string references |
 | `tests/diff_tests.rs` | build diffing: identical builds, changed/added/removed functions and paging (fixtures `diff_v1.so` / `diff_v2.so`) |
 | `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
@@ -75,6 +75,25 @@ also cover the cancel/elapsed UI in the decompile, emulate and Hermes screens.
 manifest or resources there change. `tests/fixtures_src/build-natives.sh`
 (NDK) builds the `natives_table*`, `cpp_classes*`, `conditions_*`,
 `roundtrip_*` and `emu_loader*` libraries from the sources beside it.
+
+## Fuzzing
+
+`elftrace-core/fuzz/` holds one `cargo-fuzz` target per parser: `elf`, `apk`,
+`manifest`, `resources`, `dex` and `hermes`. The code each one drives is in
+`fuzz/parsers.rs`, shared with `tests/hostile_input_tests.rs`. It needs nightly
+Rust and `cargo install cargo-fuzz`:
+
+```sh
+cd elftrace-core
+fuzz/seed.sh                                      # corpus from the fixtures
+cargo +nightly fuzz run dex -- -max_total_time=300
+```
+
+`.github/workflows/fuzz.yml` runs every target for 15 minutes each night and
+keeps the corpus between runs. A crash fails the job and is attached to it as
+an artifact. To fix one: copy the minimized input to
+`tests/fixtures/crashers/<target>/`, see `hostile_input_tests` fail, fix the
+parser, and commit both.
 
 ## Device
 

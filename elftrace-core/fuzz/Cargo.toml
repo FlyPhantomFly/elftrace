@@ -1,0 +1,60 @@
+[package]
+name = "elftrace-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+elftrace = { path = ".." }
+libfuzzer-sys = "0.4"
+
+# Its own workspace: `cargo test --all` in the engine never builds this.
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "elf"
+path = "fuzz_targets/elf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "apk"
+path = "fuzz_targets/apk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "resources"
+path = "fuzz_targets/resources.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dex"
+path = "fuzz_targets/dex.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hermes"
+path = "fuzz_targets/hermes.rs"
+test = false
+doc = false
+bench = false

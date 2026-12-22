@@ -41,12 +41,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-40. **Coverage-guided fuzzing.** `tests/hostile_input_tests.rs` runs a fixed
-    set of mutations over ELF, ZIP, AXML, `resources.arsc`, DEX and Hermes
-    fixtures on every test run. Still wanted: `cargo-fuzz` targets for the
-    same parsers, run nightly with a time budget, with minimized crashers
-    committed as tests. Touch `elftrace-core/fuzz/`,
-    `tests/hostile_input_tests.rs`, `.github/workflows/`.
 39. **Expand the emulator suite and publish evidence.** The CI `device-test`
     job runs the smoke battery (`tools/device_smoke.py`). Port the manual
     targeted checks (output schema + `structuredContent`, `server_status`,
@@ -176,6 +170,11 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+40. **Coverage-guided fuzzing.** `elftrace-core/fuzz/` has a `cargo-fuzz`
+    target for each parser of an untrusted file (ELF, ZIP and signing block,
+    AXML, `resources.arsc`, DEX, Hermes); `.github/workflows/fuzz.yml` runs
+    them nightly and keeps the corpus. Crashers become fixtures that
+    `tests/hostile_input_tests.rs` replays.
 44. **Kill a cancelled Hermes decompile.** hermes-decomp runs in a process of
     its own (`src/hermes_worker.rs`), kept while the bundle is open and killed
     by a cancel or a deadline. A crash in it costs one function, not the app.

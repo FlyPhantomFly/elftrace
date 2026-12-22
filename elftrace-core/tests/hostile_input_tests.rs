@@ -7,12 +7,17 @@
 //! returns an error (or a sane empty answer) rather than panicking.
 //!
 //! The package formats (ZIP, binary XML, `resources.arsc`, DEX) and Hermes
-//! bundles get the same walk over the committed fixtures.
+//! bundles get the same walk over the committed fixtures, through the drivers
+//! the fuzz targets use (`fuzz/parsers.rs`). Inputs the fuzzer crashed a parser
+//! with are kept in `tests/fixtures/crashers/<target>/` and replayed here.
 
 use elftrace::elf_parser::ElfContext;
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+
+#[path = "../fuzz/parsers.rs"]
+mod parsers;
 
 /// Deterministic xorshift64*: same mutation sequence on every run and host.
 struct Rng(u64);
@@ -232,78 +237,70 @@ fn package_member(name: &str) -> Vec<u8> {
 
 #[test]
 fn mutated_packages_never_panic() {
-    hammer("apk", &fixture("sample.apk"), 1500, |bytes| {
-        let Ok(package) = elftrace::apk::open("m.apk", bytes) else {
-            return false;
-        };
-        for entry in &package.entries {
-            let _ = elftrace::apk::extract(bytes, entry);
-        }
-        let _ = elftrace::apk::summarize("m.apk", bytes);
-        let _ = elftrace::apk::icon(&package, bytes);
-        let _ = elftrace::link::links(bytes);
-        let _ = elftrace::signing::signing(bytes, &package);
-        true
-    });
+    hammer("apk", &fixture("sample.apk"), 1500, parsers::apk);
+}
+
+#[test]
+fn mutated_libraries_survive_function_discovery() {
+    for name in ["natives_table.so", "arm32_sample.so", "x86_sample.so"] {
+        hammer(name, &fixture(name), 400, parsers::elf);
+    }
 }
 
 #[test]
 fn mutated_manifests_and_resource_tables_never_panic() {
-    hammer(
-        "manifest",
-        &package_member("AndroidManifest.xml"),
-        3000,
-        |bytes| elftrace::manifest::parse(bytes).is_ok(),
-    );
-    hammer(
-        "resources.arsc",
-        &package_member("resources.arsc"),
-        3000,
-        |bytes| {
-            let Ok(table) = elftrace::resources::parse(bytes) else {
-                return false;
-            };
-            let _ = table.type_counts();
-            let _ = table.get(0x7f01_0000);
-            true
-        },
-    );
+    let manifest = package_member("AndroidManifest.xml");
+    hammer("manifest", &manifest, 3000, parsers::manifest);
+    let table = package_member("resources.arsc");
+    hammer("resources.arsc", &table, 3000, parsers::resources);
 }
 
 #[test]
 fn mutated_dex_files_never_panic() {
-    hammer("dex", &fixture("sample.dex"), 3000, |bytes| {
-        let _ = elftrace::dex::integrity(bytes);
-        let _ = elftrace::dex::string_literals(bytes);
-        let _ = elftrace::dex::native_methods(bytes);
-        let Ok(dex) = elftrace::dex::Dex::parse(bytes) else {
-            return false;
-        };
-        for class in 0..dex.class_count().min(64) {
-            let Ok((_, methods)) = dex.outline(class) else {
-                continue;
-            };
-            for method in methods {
-                let _ = dex.disassemble(method.code_offset);
-            }
-        }
-        true
-    });
+    hammer("dex", &fixture("sample.dex"), 3000, parsers::dex);
 }
 
 #[test]
 fn mutated_hermes_bundles_never_panic() {
-    hammer("hbc", &fixture("hermes/jsx_cycle_v96.hbc"), 600, |bytes| {
-        let Ok(bundle) = elftrace::hermes::HermesBundle::open(bytes.to_vec(), "m.hbc") else {
-            return false;
-        };
-        let _ = bundle.summary();
-        let _ = bundle.functions(0, 20, "");
-        let _ = bundle.strings(0, 20, "");
-        for id in 0..4 {
-            let _ = bundle.disasm(id);
-            let _ = bundle.string_xrefs(id);
+    let bundle = fixture("hermes/jsx_cycle_v96.hbc");
+    hammer("hbc", &bundle, 600, parsers::hermes);
+}
+
+#[test]
+fn inputs_that_once_crashed_a_parser_no_longer_do() {
+    type Driver = fn(&[u8]) -> bool;
+    let targets: [(&str, Driver); 6] = [
+        ("elf", parsers::elf),
+        ("apk", parsers::apk),
+        ("manifest", parsers::manifest),
+        ("resources", parsers::resources),
+        ("dex", parsers::dex),
+        ("hermes", parsers::hermes),
+    ];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/crashers");
+    let mut replayed = 0;
+    for folder in fs::read_dir(&root).expect("crashers folder").flatten() {
+        if !folder.path().is_dir() {
+            continue; // README.md
         }
-        true
-    });
+        let name = folder.file_name().to_string_lossy().into_owned();
+        let (_, parse) = targets
+            .iter()
+            .find(|(target, _)| *target == name)
+            .unwrap_or_else(|| panic!("crashers/{name} is not a fuzz target"));
+        for input in fs::read_dir(folder.path()).unwrap().flatten() {
+            let bytes = fs::read(input.path()).unwrap();
+            let started = std::time::Instant::now();
+            let survived = catch_unwind(AssertUnwindSafe(|| parse(&bytes))).is_ok();
+            assert!(survived, "{} panicked", input.path().display());
+            assert!(
+                started.elapsed().as_secs() < 20,
+                "{} took {:?}",
+                input.path().display(),
+                started.elapsed()
+            );
+            replayed += 1;
+        }
+    }
+    eprintln!("{replayed} inputs replayed");
 }

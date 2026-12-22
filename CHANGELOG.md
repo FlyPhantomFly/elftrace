@@ -49,6 +49,17 @@
 - The workflow actions run on Node.js 24; the Node.js 20 versions are
   deprecated.
 
+### Robustness
+
+- A damaged ELF with an executable section across the end of the address space
+  no longer sends function discovery past it. Found by the new fuzz targets.
+
+### Build and tests
+
+- Six `cargo-fuzz` targets (ELF, APK, manifest, resource table, DEX, Hermes)
+  and a workflow that runs them nightly. Inputs that crash one become fixtures
+  replayed by the ordinary tests.
+
 ## 3.4.0
 
 ### APK and DEX analysis

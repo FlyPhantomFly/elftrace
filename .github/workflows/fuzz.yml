@@ -1,0 +1,93 @@
+name: Fuzz the parsers
+
+# Coverage-guided fuzzing of everything that reads an untrusted file. Each
+# target starts from the committed fixtures plus the corpus earlier runs found.
+# A crash fails the job and leaves the minimized input as an artifact; commit
+# it under elftrace-core/tests/fixtures/crashers/<target>/ with the fix, and
+# tests/hostile_input_tests.rs replays it on every build.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Time budget per target, in seconds"
+        default: "900"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ elf, apk, manifest, resources, dex, hermes ]
+    env:
+      SECONDS_PER_TARGET: ${{ inputs.seconds || '900' }}
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        working-directory: elftrace-core
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      - name: Install nightly Rust
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: elftrace-core/fuzz
+          shared-key: "elftrace-fuzz"
+          save-if: ${{ matrix.target == 'elf' }}
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Restore the corpus
+        uses: actions/cache/restore@v6
+        with:
+          path: elftrace-core/fuzz/corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Add the fixtures
+        run: fuzz/seed.sh
+
+      - name: Fuzz
+        run: |
+          cargo +nightly fuzz run "$TARGET" -- \
+            -max_total_time="$SECONDS_PER_TARGET" -timeout=30 -rss_limit_mb=4096 \
+            -max_len=1048576 -print_final_stats=1
+
+      - name: Minimize the crash
+        if: failure()
+        run: |
+          for input in fuzz/artifacts/"$TARGET"/*; do
+            [ -f "$input" ] || continue
+            timeout 600 cargo +nightly fuzz tmin "$TARGET" "$input" || true
+          done
+
+      - name: Upload the crash
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: elftrace-core/fuzz/artifacts
+          if-no-files-found: ignore
+
+      # A corpus only grows useful when it is kept small.
+      - name: Shrink the corpus
+        run: cargo +nightly fuzz cmin "$TARGET"
+
+      - name: Save the corpus
+        uses: actions/cache/save@v6
+        with:
+          path: elftrace-core/fuzz/corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}

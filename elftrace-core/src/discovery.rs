@@ -89,6 +89,13 @@ impl DiscoveryReport {
     }
 }
 
+/// Whether `len` bytes at `base` are a place in memory. A damaged header can
+/// put a section across the end of the address space; every scan below counts
+/// addresses up from `base`, a few bytes past the last one.
+fn addressable(base: u64, len: usize) -> bool {
+    base.checked_add(len as u64 + 16).is_some()
+}
+
 fn exec_regions<'a>(obj: &'a object::File<'a>) -> Vec<(u64, &'a [u8])> {
     use object::{Object, ObjectSection, ObjectSegment};
 
@@ -143,6 +150,7 @@ fn exec_regions<'a>(obj: &'a object::File<'a>) -> Vec<(u64, &'a [u8])> {
             }
         }
     }
+    regions.retain(|(base, data)| addressable(*base, data.len()));
     regions
 }
 
@@ -852,7 +860,7 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
     // PLT imports: every named stub in .plt range, sorted by address.
     if let Some(plt) = obj_file.section_by_name(".plt") {
         let plt_lo = plt.address();
-        let plt_hi = plt_lo + plt.size();
+        let plt_hi = plt_lo.saturating_add(plt.size());
         report.plt_imports = ctx
             .syms_map
             .iter()
@@ -870,7 +878,8 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
         .filter_map(|s| {
             let n = s.name().unwrap_or("");
             if matches!(n, ".rodata" | ".data.rel.ro" | ".data") {
-                s.data().ok().map(|d| (s.address(), d))
+                let data = s.data().ok()?;
+                addressable(s.address(), data.len()).then_some((s.address(), data))
             } else {
                 None
             }
@@ -926,6 +935,7 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
         .sections()
         .filter(|section| section.name() == Ok(".data.rel.ro"))
         .filter_map(|section| Some((section.address(), section.data().ok()?.to_vec())))
+        .filter(|(base, data)| addressable(*base, data.len()))
         .collect();
     crate::elf_parser::relocate(&obj_file, &mut relocated);
     let exec: Vec<(u64, u64)> = regions.iter().map(|(b, d)| (*b, d.len() as u64)).collect();
