@@ -45,6 +45,9 @@ newer).
 - **Recent files** — names, bookmarks and patches are kept per file and come
   back when it is opened again; pin a file, rename it, export or clear what was
   noted in it.
+- **Tablets and keyboards** — on a wide window the code stays beside the lists;
+  Ctrl shortcuts for search, go to address, copy and assemble (Meta+/ lists
+  them); pick several rows to copy, bookmark or NOP.
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.

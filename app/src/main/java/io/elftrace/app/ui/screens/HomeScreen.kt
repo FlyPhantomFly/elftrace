@@ -65,7 +65,6 @@ import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.ELFTraceViewModel
-import io.elftrace.app.viewmodel.Screen
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -73,6 +72,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.RowSelection
+import io.elftrace.app.ui.SelectionAction
+import io.elftrace.app.ui.SelectionBar
+import io.elftrace.app.ui.copyText
+import io.elftrace.app.viewmodel.KeyCommand
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 
 data class ApkSoEntry(val entryName: String, val size: Long, val apkPath: String? = null)
 
@@ -358,10 +367,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
     }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.OpenFile) { filePicker.launch(arrayOf("*/*")) }
     val windowLayout = rememberWindowLayout()
     // Landscape is wide and short: keep the file list at a readable measure
-    // instead of stretching every card to the edges, and let the rail carry
-    // navigation.
+    // instead of stretching every card to the edges.
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -584,7 +593,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 .fillMaxWidth()
                                                 .clickable {
                                                     showBookmarksDialog = false
-                                                    viewModel.navigateTo(Screen.Code)
+                                                    viewModel.showCode()
                                                     viewModel.selectFunction(bookmark.address, bookmark.name)
                                                 }
                                                 .padding(vertical = 7.dp),
@@ -786,6 +795,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             Spacer(Modifier.height(8.dp))
 
             var showSearch by remember { mutableStateOf(false) }
+            // Counts requests, so asking again focuses the open field again.
+            var searchFocus by remember { mutableIntStateOf(0) }
+            OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchFunctions) {
+                showSearch = true
+                searchFocus++
+            }
 
             // Filter chips with the search toggle at the right. The strip scrolls
             // sideways on a narrow phone so the last chip is never clipped by the
@@ -815,7 +830,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 }
                 IconButton(onClick = {
                     showSearch = !showSearch
-                    if (!showSearch) searchQuery = ""
+                    if (showSearch) searchFocus++ else searchQuery = ""
                 }, modifier = Modifier.size(36.dp)) {
                     Icon(
                         if (showSearch) Icons.Default.Close else Icons.Default.Search,
@@ -830,6 +845,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
             AnimatedVisibility(visible = showSearch) {
                 var searchFocused by remember { mutableStateOf(false) }
+                val requester = remember { FocusRequester() }
+                LaunchedEffect(searchFocus) { if (searchFocus > 0) requester.requestFocus() }
                 BasicTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -838,6 +855,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     cursorBrush = SolidColor(colors.primary),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(requester)
                         .onFocusChanged { searchFocused = it.isFocused },
                     decorationBox = { inner ->
                         Row(
@@ -887,6 +905,30 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 }.distinctBy { it.value }
             }
 
+            val picked = remember(viewModel.currentFileName.collectAsState().value) { RowSelection<Long>() }
+            val modifiers = LocalWindowInfo.current.keyboardModifiers
+            val clipboard = LocalClipboardManager.current
+            val copyPicked = {
+                val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
+                copyText(
+                    context, clipboard,
+                    rows.joinToString("\n") { "0x${"%08X".format(it.value)}  ${it.displayName}" },
+                    "Copied ${plural(rows.size, "function")}"
+                )
+                picked.clear()
+            }
+            OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
+            SelectionBar(picked, Modifier.padding(bottom = 4.dp)) {
+                SelectionAction("Bookmark") {
+                    val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
+                    viewModel.addBookmarks(rows.map { it.value to it.displayName }) { added ->
+                        Toast.makeText(context, "Added ${plural(added, "bookmark")}", Toast.LENGTH_SHORT).show()
+                    }
+                    picked.clear()
+                }
+                SelectionAction("Copy", copyPicked)
+            }
+
             // Symbol list.
             LazyColumn(
                 modifier = if (windowLayout.isShort) {
@@ -906,11 +948,16 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 ) { _, sym ->
                     FlatRow(
                         onClick = {
-                            viewModel.selectFunction(sym.value, sym.displayName)
-                            viewModel.codeSubTab.value = 0
-                            viewModel.navigateTo(Screen.Code)
+                            picked.click(sym.value, modifiers, order = { filteredSyms.map { it.value } }) {
+                                viewModel.selectFunction(sym.value, sym.displayName)
+                                viewModel.codeSubTab.value = 0
+                                viewModel.showCode()
+                            }
                         },
-                        onClickLabel = "Open ${sym.displayName}"
+                        onClickLabel = if (picked.active) "Select ${sym.displayName}" else "Open ${sym.displayName}",
+                        onLongClick = { picked.toggle(sym.value) },
+                        onLongClickLabel = "Select",
+                        selected = sym.value in picked
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1369,7 +1416,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                         showBinaryDialog = false
                                                         viewModel.selectFunction(target, seg.p_type)
                                                         viewModel.codeSubTab.value = if (isExec) 0 else 3
-                                                        viewModel.navigateTo(Screen.Code)
+                                                        viewModel.showCode()
                                                     }
                                                 } else null
                                             )
@@ -1389,7 +1436,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                         showBinaryDialog = false
                                                         viewModel.selectFunction(vaddr, sec.name.ifEmpty { "section" })
                                                         viewModel.codeSubTab.value = if (isExec) 0 else 3
-                                                        viewModel.navigateTo(Screen.Code)
+                                                        viewModel.showCode()
                                                     }
                                                 } else null
                                             )

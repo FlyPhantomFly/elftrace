@@ -161,6 +161,20 @@
 
 ### App
 
+- Tablets, unfolded phones and desktop windows: the navigation moves to the
+  side, and on a wide window the code stays next to the list of functions,
+  strings or plugins it is opened from. Choose Code to give it the whole
+  width. Folding, unfolding or attaching a keyboard no longer restarts the
+  screen.
+- External keyboard: Ctrl+F search, Ctrl+G go to an address, Ctrl+C copy,
+  Ctrl+E assemble over the selected instruction, Ctrl+D bookmark, Ctrl+O open,
+  Ctrl+1 to 4 for the screens and Alt+Left for the previous function. Meta+/
+  lists them.
+- Several rows at once: hold a function or string (Select in an instruction's
+  sheet), then tap more, or use Ctrl and Shift with a mouse. Copy them,
+  bookmark functions, or replace instructions with NOPs.
+- Opening a search puts the cursor in it. Copying a very long text says that it
+  is too long, where it went beyond what Android's clipboard can carry.
 - Names, bookmarks and patches are no longer lost. The app forgot everything
   about a file once five others had been opened, and also when Android had
   cleared its copy and the file was tapped in the recent list. Now they stay

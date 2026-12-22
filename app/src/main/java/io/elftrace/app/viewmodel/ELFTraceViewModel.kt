@@ -572,6 +572,43 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _currentScreen.value = screen
     }
 
+    /** Set by the shell while a wide window shows the code next to the lists. */
+    @Volatile
+    var codeBeside = false
+
+    /** After a jump: bring the code into view, which it already is beside a list. */
+    fun showCode() {
+        if (!codeBeside) navigateTo(Screen.Code)
+    }
+
+    val keyCommands = KeyCommands()
+
+    /** Carries out a keyboard shortcut; false where it has no meaning. */
+    fun onShortcut(shortcut: Shortcut): Boolean {
+        val open = when {
+            _bridge.value != null -> OpenKind.Elf
+            hermesSummary.value != null -> OpenKind.Bundle
+            else -> OpenKind.None
+        }
+        val route = routeShortcut(
+            shortcut, currentScreen.value, codeSubTab.value, analysisSubTab.value, open, codeBeside
+        ) ?: return false
+        if (shortcut == Shortcut.Bookmark) toggleBookmark(currentAddress.value, selectedSymbolName.value)
+        route.codeTab?.let { codeSubTab.value = it }
+        route.screen?.let(::navigateTo)
+        route.command?.let(keyCommands::send)
+        return true
+    }
+
+    /** One step back through the visited functions; false at the start. */
+    fun stepBack(): Boolean = when {
+        hermesNavHistory.value.isNotEmpty() -> {
+            navigateBackHermes()
+            true
+        }
+        else -> goBack()
+    }
+
     override fun onCleared() {
         // Release the native ElfContext deterministically instead of waiting
         // for the GC. This is queued on the native dispatcher so it cannot free
@@ -957,7 +994,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 if (alreadyOpen || openElf(target.absolutePath, row.library, null)) {
                     selectFunction(row.address, row.symbol.ifEmpty { row.methodName })
                     codeSubTab.value = 0
-                    navigateTo(Screen.Code)
+                    showCode()
                     _nativeLinkJump.value += 1
                 }
             } catch (e: Exception) {
@@ -1793,6 +1830,23 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Bookmarks several functions; [onAdded] gets how many were new. */
+    fun addBookmarks(rows: List<Pair<Long, String>>, onAdded: (Int) -> Unit) {
+        if (sessionKey.isEmpty()) return
+        viewModelScope.launch(nativeDispatcher) {
+            val known = _bookmarks.value.mapTo(HashSet()) { it.address }
+            val room = (MAX_BOOKMARKS - known.size).coerceAtLeast(0)
+            val fresh = rows.filter { it.first != 0L && it.first !in known }
+            val added = fresh.take(room)
+            added.forEach { (address, name) -> store.addBookmark(sessionKey, address, name) }
+            _bookmarks.value = store.bookmarks(sessionKey)
+            if (added.size < fresh.size) {
+                openError.value = "Bookmark limit reached ($MAX_BOOKMARKS) — remove one to add another"
+            }
+            launch(Dispatchers.Main) { onAdded(added.size) }
+        }
+    }
+
     fun removeBookmark(id: Long) {
         if (sessionKey.isEmpty()) return
         viewModelScope.launch(nativeDispatcher) {
@@ -1849,6 +1903,33 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _undoDepth.value = b.undoLen()
                 recordJournal(address, "quick", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
                 refreshAfterPatch(listOf(address until address + res.patched_bytes.size))
+            }
+        }
+    }
+
+    /**
+     * Replaces the instructions at [addresses] with NOPs. Each is a patch of
+     * its own, to be undone one by one. [onComplete] gets how many were
+     * replaced and the first error.
+     */
+    fun nopRows(addresses: List<Long>, onComplete: (Int, String?) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            val touched = mutableListOf<LongRange>()
+            var error: String? = null
+            for (address in addresses) {
+                val res = b.quickPatch(address, NOP_PATCH, false)
+                if (!res.success) {
+                    error = res.error ?: "Patch failed"
+                    break
+                }
+                recordJournal(address, "quick", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+                touched += address until address + res.patched_bytes.size
+            }
+            launch(Dispatchers.Main) { onComplete(touched.size, error) }
+            if (touched.isNotEmpty()) {
+                _undoDepth.value = b.undoLen()
+                refreshAfterPatch(touched)
             }
         }
     }
@@ -2403,3 +2484,6 @@ internal fun linkedLibraryName(sourceKey: String, library: String, abi: String):
     val id = digest.take(8).joinToString("") { "%02x".format(it) }
     return "link_${id}_${safeFilePart(library)}_${safeFilePart(abi)}.so"
 }
+
+/** `quickPatch` type of a NOP, as in `patchPresetsFor`. */
+private const val NOP_PATCH = 1

@@ -30,8 +30,18 @@ import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
-import io.elftrace.app.viewmodel.Screen
 import kotlinx.coroutines.delay
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.RowSelection
+import io.elftrace.app.ui.SelectionAction
+import io.elftrace.app.ui.SelectionBar
+import io.elftrace.app.ui.copyText
+import io.elftrace.app.viewmodel.KeyCommand
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 
 /**
  * The function list under the bundle bar in Files.
@@ -51,6 +61,29 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
+    val requester = remember { FocusRequester() }
+    var searchFocus by remember { mutableIntStateOf(0) }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchFunctions) {
+        showSearch = true
+        searchFocus++
+    }
+    LaunchedEffect(searchFocus) { if (searchFocus > 0) requester.requestFocus() }
+    val picked = remember(viewModel.currentFileName.collectAsState().value) { RowSelection<Int>() }
+    val modifiers = LocalWindowInfo.current.keyboardModifiers
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    // Only what is loaded can be copied: a filter may have replaced picked rows.
+    LaunchedEffect(functions) { picked.keep(functions.mapTo(HashSet()) { it.id }) }
+    val copyPicked = {
+        val rows = functions.filter { it.id in picked }
+        copyText(
+            context, clipboard,
+            rows.joinToString("\n") { "#${it.id}  ${it.name.ifBlank { "fn_${it.id}" }}" },
+            "Copied ${plural(rows.size, "function")}"
+        )
+        picked.clear()
+    }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
 
     LaunchedEffect(query) {
         if (query.isNotBlank()) {
@@ -84,7 +117,9 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
             Spacer(Modifier.weight(1f))
             IconButton(onClick = {
                 showSearch = !showSearch
-                if (!showSearch) {
+                if (showSearch) {
+                    searchFocus++
+                } else {
                     query = ""
                     focusManager.clearFocus()
                 }
@@ -114,6 +149,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .focusRequester(requester)
                     .onFocusChanged { focused = it.isFocused },
                 decorationBox = { inner ->
                     Row(
@@ -151,6 +187,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
         }
 
         Spacer(Modifier.height(4.dp))
+        SelectionBar(picked, Modifier.padding(bottom = 4.dp)) { SelectionAction("Copy", copyPicked) }
 
         LazyColumn(
             modifier = if (windowLayout.isShort) {
@@ -164,13 +201,17 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
             items(functions, key = { it.id }, contentType = { "function" }) { fn ->
                 FlatRow(
                     onClick = {
-                        viewModel.selectHermesFunction(fn.id)
-                        viewModel.codeSubTab.value = 0
-                        viewModel.navigateTo(Screen.Code)
+                        picked.click(fn.id, modifiers, order = { functions.map { it.id } }) {
+                            viewModel.selectHermesFunction(fn.id)
+                            viewModel.codeSubTab.value = 0
+                            viewModel.showCode()
+                        }
                     },
+                    onLongClick = { picked.toggle(fn.id) },
+                    onLongClickLabel = "Select",
                     onClickLabel = "Open ${fn.name.ifBlank { "function ${fn.id}" }}",
-                    selected = selected?.id == fn.id,
-                    selectionBar = false
+                    selected = if (picked.active) fn.id in picked else selected?.id == fn.id,
+                    selectionBar = picked.active
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

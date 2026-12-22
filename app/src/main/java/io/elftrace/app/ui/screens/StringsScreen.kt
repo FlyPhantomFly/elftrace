@@ -30,7 +30,17 @@ import io.elftrace.app.core.models.hexQueryOf
 import kotlinx.coroutines.delay
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
-import io.elftrace.app.viewmodel.Screen
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.RowSelection
+import io.elftrace.app.ui.SelectionAction
+import io.elftrace.app.ui.SelectionBar
+import io.elftrace.app.ui.copyText
+import io.elftrace.app.viewmodel.KeyCommand
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -48,6 +58,8 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     // file, where a leftover filter would hide strings you never searched for.
     val fileName by viewModel.currentFileName.collectAsState()
     var search by rememberSaveable(fileName) { mutableStateOf("") }
+    val requester = remember { FocusRequester() }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchStrings) { requester.requestFocus() }
     var selectedString by remember { mutableStateOf<StringItem?>(null) }
     var xrefsList by remember { mutableStateOf<List<XRefItem>>(emptyList()) }
     var refFilter by rememberSaveable(fileName) { mutableStateOf("all") }
@@ -108,7 +120,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                         fontFamily = FontFamily.Monospace
                     ),
                     cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusRequester(requester),
                     decorationBox = { inner ->
                         if (search.isEmpty()) {
                             Text(
@@ -147,6 +159,13 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     }
     }
 
+    val picked = remember(fileName) { RowSelection<Long>() }
+    val copyPicked = copyStrings(picked) {
+        stringsList.filter { it.vaddr in picked }.map { "0x${"%08X".format(it.vaddr)}  ${it.string}" }
+    }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
+    val modifiers = LocalWindowInfo.current.keyboardModifiers
+
     val list: @Composable (Modifier) -> Unit = { modifier ->
         LazyColumn(
             modifier = modifier.fillMaxSize(),
@@ -160,18 +179,23 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
             ) { _, item ->
                 FlatRow(
                     onClick = {
-                        val codeAddr = xrefFor[item.vaddr]
-                        if (codeAddr != null) {
-                            viewModel.jumpToStringReference(item.vaddr)
-                            viewModel.codeSubTab.value = 0
-                            viewModel.navigateTo(Screen.Code)
-                        } else {
-                            selectedString = item
-                            viewModel.loadXrefsFor(item.vaddr) { list ->
-                                xrefsList = list
+                        picked.click(item.vaddr, modifiers, order = { filtered.map { it.vaddr } }) {
+                            val codeAddr = xrefFor[item.vaddr]
+                            if (codeAddr != null) {
+                                viewModel.jumpToStringReference(item.vaddr)
+                                viewModel.codeSubTab.value = 0
+                                viewModel.showCode()
+                            } else {
+                                selectedString = item
+                                viewModel.loadXrefsFor(item.vaddr) { list ->
+                                    xrefsList = list
+                                }
                             }
                         }
                     },
+                    onLongClick = { picked.toggle(item.vaddr) },
+                    onLongClickLabel = "Select",
+                    selected = item.vaddr in picked,
                     onClickLabel = "Show cross-references for 0x${"%08X".format(item.vaddr)}"
                 ) {
                     Text(
@@ -201,6 +225,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     ) {
         filters(Modifier.fillMaxWidth())
         Spacer(Modifier.height(4.dp))
+        SelectionBar(picked, Modifier.padding(bottom = 4.dp)) { SelectionAction("Copy", copyPicked) }
         list(Modifier.fillMaxWidth())
     }
 
@@ -238,7 +263,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                                         onClick = {
                                             viewModel.selectFunction(ref.from_address, ref.caller_func ?: "caller")
                                             viewModel.codeSubTab.value = 0
-                                            viewModel.navigateTo(Screen.Code)
+                                            viewModel.showCode()
                                             selectedString = null
                                         },
                                         onClickLabel = "Open ${ref.caller_func ?: "caller"}"
@@ -284,6 +309,18 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
 }
 }
 
+/** Copies the picked strings that [lines] gives and ends the selection. */
+@Composable
+private fun copyStrings(picked: RowSelection<*>, lines: () -> List<String>): () -> Unit {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    return {
+        val rows = lines()
+        copyText(context, clipboard, rows.joinToString("\n"), "Copied ${plural(rows.size, "string")}")
+        picked.clear()
+    }
+}
+
 /** One-line summary of a page cut, e.g. "500 of 4812 strings". */
 internal fun stringCountLabel(shown: Int, total: Int): String = when {
     total > shown -> "$shown of $total strings"
@@ -309,6 +346,13 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
     // flashes "no strings" before the table arrives.
     var querySettled by remember(query) { mutableStateOf(false) }
     val showLoading = rows.isEmpty() && (loading || !querySettled)
+    val requester = remember { FocusRequester() }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchStrings) { requester.requestFocus() }
+    val picked = remember(fileName) { RowSelection<Int>() }
+    LaunchedEffect(rows) { picked.keep(rows.mapTo(HashSet()) { it.id }) }
+    val copyPicked = copyStrings(picked) { rows.filter { it.id in picked }.map { "#${it.id}  ${it.value}" } }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
+    val modifiers = LocalWindowInfo.current.keyboardModifiers
 
     // The filter runs over the whole table natively; the debounce keeps typing
     // smooth on a bundle with tens of thousands of strings.
@@ -324,8 +368,9 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
             .background(colors.bg)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        HermesCompactFilter(query = query, onQueryChange = { query = it })
+        HermesCompactFilter(query = query, onQueryChange = { query = it }, modifier = Modifier.focusRequester(requester))
         Spacer(Modifier.height(4.dp))
+        SelectionBar(picked, Modifier.padding(bottom = 4.dp)) { SelectionAction("Copy", copyPicked) }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (rows.isEmpty()) {
@@ -342,7 +387,14 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
                         contentType = { "hbc-string" }
                     ) { item ->
                         FlatRow(
-                            onClick = { viewModel.loadHermesStringXrefs(item) },
+                            onClick = {
+                                picked.click(item.id, modifiers, order = { rows.map { it.id } }) {
+                                    viewModel.loadHermesStringXrefs(item)
+                                }
+                            },
+                            onLongClick = { picked.toggle(item.id) },
+                            onLongClickLabel = "Select",
+                            selected = item.id in picked,
                             onClickLabel = "Show cross-references for string #${item.id}"
                         ) {
                             Text(

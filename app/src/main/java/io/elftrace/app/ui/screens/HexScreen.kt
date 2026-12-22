@@ -45,7 +45,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.copyText
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import io.elftrace.app.viewmodel.KeyCommand
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,23 +135,24 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     Icon(Icons.Default.NearMe, contentDescription = "Go to Address", tint = colors.primary, modifier = Modifier.size(18.dp))
                 }
 
+                val copyDump = {
+                    val fullDump = rows.joinToString("\n") { row ->
+                        val hexStr = row.bytes.joinToString(" ") { "%02X".format(it) }
+                        val asciiStr = row.bytes.map { b ->
+                            val c = (b.toInt() and 0xFF).toChar()
+                            if (c in ' '..'~') c else '.'
+                        }.joinToString("")
+                        "%08X  %-${HEX_COLUMN_WIDTH}s  %s".format(
+                            row.address,
+                            hexStr,
+                            asciiStr.padEnd(HEX_BYTES_PER_ROW)
+                        )
+                    }
+                    copyText(context, clipboardManager, fullDump, "Copied the hex dump")
+                }
+                OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = rows.isNotEmpty(), action = copyDump)
                 IconButton(
-                    onClick = {
-                        val fullDump = rows.joinToString("\n") { row ->
-                            val hexStr = row.bytes.joinToString(" ") { "%02X".format(it) }
-                            val asciiStr = row.bytes.map { b ->
-                                val c = (b.toInt() and 0xFF).toChar()
-                                if (c in ' '..'~') c else '.'
-                            }.joinToString("")
-                            "%08X  %-${HEX_COLUMN_WIDTH}s  %s".format(
-                                row.address,
-                                hexStr,
-                                asciiStr.padEnd(HEX_BYTES_PER_ROW)
-                            )
-                        }
-                        clipboardManager.setText(AnnotatedString(fullDump))
-                        Toast.makeText(context, "Copied Hex Dump to clipboard", Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = copyDump,
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(Icons.Default.ContentCopy, contentDescription = "Copy Hex", tint = colors.textPrimary, modifier = Modifier.size(18.dp))

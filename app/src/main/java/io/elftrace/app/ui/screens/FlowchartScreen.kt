@@ -35,7 +35,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +44,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.copyText
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import io.elftrace.app.viewmodel.KeyCommand
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -636,11 +638,10 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         modifier = Modifier.size(18.dp)
                     )
                 }
+                val copyChart = { copyText(context, clipboardManager, flowchartText, "Copied the flowchart") }
+                OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = flowchartText.isNotBlank(), action = copyChart)
                 IconButton(
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(flowchartText))
-                        Toast.makeText(context, "Copied Flowchart to clipboard", Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = copyChart,
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(

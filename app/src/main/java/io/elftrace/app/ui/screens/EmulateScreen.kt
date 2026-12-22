@@ -37,7 +37,6 @@ import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
-import io.elftrace.app.viewmodel.Screen
 
 /**
  * Analysis tab's Emulate pane: pick a function (or recover them in a stripped
@@ -287,7 +286,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     onOpenTrace = { addr, sym ->
                         viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")
                         viewModel.codeSubTab.value = 0
-                        viewModel.navigateTo(Screen.Code)
+                        viewModel.showCode()
                     }
                 )
             }

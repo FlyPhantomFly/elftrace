@@ -43,7 +43,6 @@ import io.elftrace.app.core.models.PluginPatch
 import io.elftrace.app.core.models.PluginRule
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
-import io.elftrace.app.viewmodel.Screen
 
 @Composable
 fun PluginsScreen(viewModel: ELFTraceViewModel) {
@@ -219,7 +218,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         } else {
                             viewModel.codeSubTab.value = 0
                         }
-                        viewModel.navigateTo(Screen.Code)
+                        viewModel.showCode()
                     },
                     onApplyPatch = { finding ->
                         val patch = finding.patch ?: return@PluginCard
@@ -781,6 +780,7 @@ private fun RhaiEditorDialog(
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier
+                .widthIn(max = WideDialogMax)
                 .fillMaxWidth()
                 .heightIn(max = dialogMaxHeight(LocalConfiguration.current.screenHeightDp.dp))
                 .padding(16.dp)

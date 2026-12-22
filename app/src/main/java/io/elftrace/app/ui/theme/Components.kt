@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -199,6 +200,9 @@ fun dialogMaxHeight(fraction: Float = 0.68f, max: Dp = 520.dp): Dp {
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     return dialogMaxHeight(screenHeight, fraction, max)
 }
+
+/** Width of a dialog that sets its own: the edges on a phone, a readable measure on a tablet. */
+val WideDialogMax = 560.dp
 
 /** Same cap measured against the space a dialog actually has (insets, keyboard). */
 fun dialogMaxHeight(windowHeight: Dp, fraction: Float = 0.68f, max: Dp = 520.dp): Dp =
@@ -415,12 +419,16 @@ fun DialogFooter(
  * own payload marker (Hermes functions) pass [selectionBar] off and keep only
  * the tint. [dense] is for a code listing, where context counts for more than a
  * roomy target.
+ *
+ * A row with a click has no long press of its own unless [onLongClick] is given.
  */
 @Composable
 fun FlatRow(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     selected: Boolean = false,
     selectionBar: Boolean = true,
     dense: Boolean = false,
@@ -434,9 +442,11 @@ fun FlatRow(
             .background(if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(
+                    Modifier.combinedClickable(
                         role = Role.Button,
                         onClickLabel = onClickLabel,
+                        onLongClick = onLongClick,
+                        onLongClickLabel = onLongClickLabel,
                         onClick = onClick
                     )
                 } else {

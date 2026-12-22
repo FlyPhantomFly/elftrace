@@ -48,11 +48,6 @@ Nothing at the moment.
 
 ### Low
 
-36. **Tablet, foldable and keyboard workflow.** Extend `WindowLayout.kt` into
-    list-detail panes on wide windows, support external-keyboard shortcuts
-    (search, back, go-to-address, copy/patch) and multi-select rows in lists;
-    keep the existing window-size tests passing. Touch `MainActivity.kt`,
-    `ui/WindowLayout.kt`, `ui/screens/*`.
 15. **Move text fields to `TextFieldState`.** The String-based
     `BasicTextField(value, onValueChange)` is still used in seven screens
     (`DecompileScreen`, `EmulateScreen`, `HermesCodeScreen`, `HermesFiles`,
@@ -78,6 +73,11 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+36. **Tablet, foldable and keyboard workflow.** `AppShell.kt` puts the
+    navigation in a rail from 600 dp and the code beside the lists from
+    840 dp; phones keep their layout in both orientations. Ctrl shortcuts are
+    routed in `viewmodel/KeyCommands.kt`, and rows are picked with
+    `ui/RowSelection.kt`.
 37. **Workspace and recent-file management.** The Recent Files sheet pins,
     renames, opens and removes files, clears or exports what was noted in one,
     and shows and frees the space their copies take

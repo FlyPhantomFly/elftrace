@@ -48,6 +48,11 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.copyText
+import io.elftrace.app.viewmodel.KeyCommand
 
 private fun cleanPseudoC(raw: String): String {
     if (raw.isBlank()) return raw
@@ -287,6 +292,18 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     }
     val displayedText = code.text
 
+    val requester = remember { FocusRequester() }
+    var searchFocus by remember { mutableIntStateOf(0) }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchCode) {
+        showSearch = true
+        searchFocus++
+    }
+    LaunchedEffect(searchFocus) { if (searchFocus > 0) requester.requestFocus() }
+    val copyCode = {
+        copyText(context, clipboardManager, displayedText, "Copied the code")
+    }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = displayedText.isNotBlank(), action = copyCode)
+
     val matchOffsets by produceState(emptyList<Int>(), displayedText, searchQuery) {
         value = withContext(Dispatchers.Default) { findMatches(displayedText, searchQuery) }
     }
@@ -388,7 +405,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                 IconButton(
                     onClick = {
                         showSearch = !showSearch
-                        if (!showSearch) searchQuery = ""
+                        if (showSearch) searchFocus++ else searchQuery = ""
                     },
                     modifier = Modifier.size(32.dp)
                 ) {
@@ -424,8 +441,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
 
                 IconButton(
                     onClick = {
-                        clipboardManager.setText(AnnotatedString(displayedText))
-                        Toast.makeText(context, "Copied C code to clipboard", Toast.LENGTH_SHORT).show()
+                        copyCode()
                     },
                     modifier = Modifier.size(32.dp)
                 ) {
@@ -482,7 +498,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                                 fontSize = 12.sp
                             ),
                             cursorBrush = SolidColor(colors.primary),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().focusRequester(requester)
                         )
                     }
                     if (searchQuery.isNotBlank()) {

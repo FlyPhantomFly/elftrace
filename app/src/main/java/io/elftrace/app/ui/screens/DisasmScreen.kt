@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CallSplit
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
@@ -55,6 +56,13 @@ import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.RowSelection
+import io.elftrace.app.ui.SelectionAction
+import io.elftrace.app.ui.SelectionBar
+import io.elftrace.app.ui.copyText
+import io.elftrace.app.viewmodel.KeyCommand
+import androidx.compose.ui.platform.LocalWindowInfo
 
 /**
  * One decoded instruction: address, bytes, mnemonic and operands are the
@@ -175,6 +183,31 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     var gotoAddressInput by remember { mutableStateOf("") }
 
     val clipboardManager = LocalClipboardManager.current
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.GoTo) {
+        gotoAddressInput = ""
+        showGotoDialog = true
+    }
+    val picked = remember(currentAddr) { RowSelection<Long>() }
+    val modifiers = LocalWindowInfo.current.keyboardModifiers
+    // Without picked rows, the whole listing.
+    val copyRows = {
+        val rows = if (picked.active) instructions.filter { it.address in picked } else instructions
+        copyText(
+            context, clipboardManager,
+            rows.joinToString("\n") { "0x${"%08X".format(it.address)}  ${it.mnemonic} ${it.op_str}".trim() },
+            "Copied ${plural(rows.size, "instruction")}"
+        )
+        picked.clear()
+    }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = instructions.isNotEmpty(), action = copyRows)
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.Patch) {
+        val row = instructions.singleOrNull { it.address in picked }
+        if (row != null) {
+            viewModel.instructionEditor.open(row.address, "${row.mnemonic} ${row.op_str}".trim())
+        } else {
+            Toast.makeText(context, "Select one instruction first", Toast.LENGTH_SHORT).show()
+        }
+    }
     var showFridaDialog by remember { mutableStateOf(false) }
     var fridaCode by remember { mutableStateOf("") }
 
@@ -293,6 +326,20 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
         Spacer(Modifier.height(6.dp))
 
+        SelectionBar(picked, Modifier.padding(bottom = 6.dp)) {
+            SelectionAction("NOP") {
+                viewModel.nopRows(picked.keys.sorted()) { count, error ->
+                    Toast.makeText(
+                        context,
+                        "Replaced ${plural(count, "instruction")}" + error?.let { ", then: $it" }.orEmpty(),
+                        if (error == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+                    ).show()
+                }
+                picked.clear()
+            }
+            SelectionAction("Copy", copyRows)
+        }
+
         // Disassembly list with native text selection.
         SelectionContainer(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -311,8 +358,12 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     ) { ins ->
                         InstructionRow(
                             ins = ins,
-                            isCurrent = selectedInsn?.address == ins.address,
-                            onClick = { selectedInsn = ins }
+                            isCurrent = selectedInsn?.address == ins.address || ins.address in picked,
+                            onClick = {
+                                picked.click(ins.address, modifiers, order = { instructions.map { it.address } }) {
+                                    selectedInsn = ins
+                                }
+                            }
                         )
                     }
                 }
@@ -357,6 +408,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     color = colors.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier
+                        .widthIn(max = WideDialogMax)
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 16.dp)
                         .heightIn(max = dialogMaxHeight(0.74f, 460.dp))
@@ -493,6 +545,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     )
 
                     val documentActions = listOf(
+                        SheetAction("Select", Icons.Default.Checklist, colors.textPrimary) {
+                            picked.toggle(ins.address)
+                            selectedInsn = null
+                        },
                         SheetAction(
                             label = if (undoDepth > 0) "Undo ($undoDepth)" else "Undo",
                             icon = Icons.AutoMirrored.Filled.Undo,
@@ -531,7 +587,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         )
                         SheetActionGrid(
                             actions = documentActions,
-                            columns = 2,
+                            columns = 3,
                             tileHeight = 38.dp,
                             inline = true
                         )

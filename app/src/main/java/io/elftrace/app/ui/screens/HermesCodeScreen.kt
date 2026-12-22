@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -78,7 +79,10 @@ import io.elftrace.app.core.models.HermesStringXref
 import io.elftrace.app.ui.components.CODE_FONT_SCALE_CAP
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.copyText
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import io.elftrace.app.viewmodel.KeyCommand
 import io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -118,6 +122,10 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     var patchingString by remember { mutableStateOf(false) }
 
     val dis = disasm
+    val clipboard = LocalClipboardManager.current
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = dis != null) {
+        dis?.let { copyText(context, clipboard, it.hasm, "Copied ${plural(it.rows.size, "instruction")}") }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (summary == null) {
@@ -729,6 +737,7 @@ internal fun HermesInstructionEditor(
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier
+                .widthIn(max = WideDialogMax)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 24.dp)
         ) {
@@ -888,7 +897,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                 shape = RoundedCornerShape(20.dp),
                 color = colors.surface,
                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.widthIn(max = WideDialogMax).fillMaxWidth()
             ) {
                 if (edit.string != null) {
                     HermesStringEditView(
@@ -1328,7 +1337,7 @@ internal fun callsSummary(calls: HermesFunctionCalls): String =
  * keyboard. The native side filters, so this only carries the query.
  */
 @Composable
-internal fun HermesCompactFilter(query: String, onQueryChange: (String) -> Unit) {
+internal fun HermesCompactFilter(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalELFTraceColors.current
     var focused by remember { mutableStateOf(false) }
 
@@ -1343,7 +1352,7 @@ internal fun HermesCompactFilter(query: String, onQueryChange: (String) -> Unit)
         ),
         cursorBrush = SolidColor(colors.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
             .onFocusChanged { focused = it.isFocused }
