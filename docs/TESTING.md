@@ -106,9 +106,14 @@ ANDROID_SERIAL=<serial> tools/ci_device_smoke.sh app/build/outputs/apk/release/a
 ```
 
 The script installs the APK and starts the service from a root shell. It
-copies the app's own libraries into `<home>/ci-smoke`, the scratch folder the
-tests read from, and runs `tools/device_smoke.py`. It removes the folder and
-the port forward on exit, including after a failure, and fails fast if the
+copies the app's own libraries and three fixtures into `<home>/ci-smoke`, the
+scratch folder the tests read from, and a plugin into `<home>/plugins`. Then
+`tools/device_smoke.py` checks the server (14 checks with `--cancel`) and
+`tools/device_ui.py` drives the app: an APK opened from another app, the
+package screen, and the Plugins tab. `UI_DISPLAY=none` skips the screens, and
+`UI_DISPLAY=<id>` runs them on a second display (`scrcpy --new-display`) while
+the phone's own stays untouched. The script removes its files and the port
+forward on exit, including after a failure, and fails fast if the
 server never answers. The CI job `device-test` runs the same script, with
 `--cancel`, on an emulator. A tag is published by the `release` job only
 after it passes, and only when the APK was signed by `tools/sign_release.sh`
@@ -130,7 +135,7 @@ installed ELFTrace.
 
 Record what you change on the phone and put it back: rotation settings, port
 forwards, files in `/storage/emulated/0/ELFTrace`. The smoke script writes
-`device_smoke.json` and `logcat.txt` in the current directory; keep them out
+`device_smoke.json`, `device_ui.json` and `logcat.txt` in the current directory; keep them out
 of the repository. Never save screenshots or logcat that show account names,
 or the MCP token.
 

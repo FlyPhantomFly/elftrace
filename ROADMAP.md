@@ -32,22 +32,12 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   sessions are evicted when a new one initializes.
 - **Host tests.** CI installs `gcc-aarch64-linux-gnu`. Without it (as on the
   development machine), `tools/host_test.sh` provides NDK-clang shims.
-- **Plugins tab.** Loading `<home>/plugins` in the app's Plugins tab is checked
-  by compiling, not yet by a UI flow.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
   and compressed request bodies are refused (`415`) rather than decoded.
 
 ## Open, highest priority first
 
 ### High
-
-39. **Expand the emulator suite and publish evidence.** The CI `device-test`
-    job runs the smoke battery (`tools/device_smoke.py`). Port the manual
-    targeted checks (output schema + `structuredContent`, `server_status`,
-    HASM fallback, user plugins, cancel/progress, one Compose UI flow) to it;
-    keep the emulator APK and captured JSON/logcat as release artifacts and
-    cache the AVD image to stay inside the timeout. Touch
-    `.github/workflows/build.yml`, `tools/device_smoke.py`.
 
 45. **Deadlines that hold everywhere.** Check the budget and the cancel flag in
     the in-house decompiler's passes and while waiting for the Ghidra helper
@@ -170,6 +160,11 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+39. **Expand the emulator suite and publish evidence.** The device job checks
+    replies against their published schemas, `server_status`, the DEX and
+    Hermes tools, home-folder plugins, path confinement and progress over SSE,
+    then drives the package screen and the Plugins tab (`tools/device_ui.py`).
+    The emulator image is cached, and a release carries the JSON results.
 40. **Coverage-guided fuzzing.** `elftrace-core/fuzz/` has a `cargo-fuzz`
     target for each parser of an untrusted file (ELF, ZIP and signing block,
     AXML, `resources.arsc`, DEX, Hermes); `.github/workflows/fuzz.yml` runs

@@ -59,6 +59,9 @@
 - Six `cargo-fuzz` targets (ELF, APK, manifest, resource table, DEX, Hermes)
   and a workflow that runs them nightly. Inputs that crash one become fixtures
   replayed by the ordinary tests.
+- The device job checks 14 server behaviours instead of 7 and drives the app's
+  screens: an APK opened from another app, the class browser and the Plugins
+  tab. A release carries the results as JSON.
 
 ## 3.4.0
 

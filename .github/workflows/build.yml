@@ -337,23 +337,50 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run smoke test on the emulator
+      # The booted emulator, as a snapshot: creating and booting one takes
+      # longer than the checks. Change the key when the image changes.
+      - name: Cache the emulator
+        id: avd-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-30-google_apis-x86_64-v1
+
+      - name: Create the emulator snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
           target: google_apis
           arch: x86_64
+          force-avd-creation: false
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: echo "snapshot created"
+
+      # Server checks (tools/device_smoke.py), then the screens
+      # (tools/device_ui.py).
+      - name: Run the device checks on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: bash tools/ci_device_smoke.sh "$(ls apk/*.apk | head -1)" --cancel
 
-      - name: Upload smoke test results
+      - name: Upload device results
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: device-smoke
           path: |
             device_smoke.json
+            device_ui.json
             logcat.txt
           if-no-files-found: ignore
 
@@ -382,6 +409,12 @@ jobs:
           name: ELFTrace-Release
           path: apk
 
+      - name: Download the device results
+        uses: actions/download-artifact@v8
+        with:
+          name: device-smoke
+          path: device
+
       - name: Prepare release metadata
         id: meta
         run: |
@@ -391,6 +424,8 @@ jobs:
           mv apk/app-release.apk "apk/ELFTrace_${VERSION}.apk"
           # Checksums of the APK and the native code it carries, attached as a
           # file and repeated in the release body.
+          cp device/device_smoke.json "apk/device_smoke_${VERSION}.json"
+          cp device/device_ui.json "apk/device_ui_${VERSION}.json"
           mkdir -p native
           unzip -q -j -o "apk/ELFTrace_${VERSION}.apk" 'lib/arm64-v8a/*.so' -d native
           (
@@ -430,6 +465,8 @@ jobs:
           files: |
             apk/ELFTrace_${{ steps.meta.outputs.version }}.apk
             apk/SHA256SUMS
+            apk/device_smoke_${{ steps.meta.outputs.version }}.json
+            apk/device_ui_${{ steps.meta.outputs.version }}.json
           body_path: release-body.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
