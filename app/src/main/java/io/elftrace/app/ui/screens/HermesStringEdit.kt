@@ -70,9 +70,8 @@ internal fun HermesStringEditView(
         Spacer(Modifier.height(8.dp))
         HermesCompactValueField(
             label = "New value",
-            value = state.text,
-            isError = state.refusal != null,
-            onValueChange = onText
+            state = rememberReportingFieldState(state.text, key = state.string?.id, onChange = onText),
+            isError = state.refusal != null
         )
         state.refusal?.let {
             Spacer(Modifier.height(6.dp))

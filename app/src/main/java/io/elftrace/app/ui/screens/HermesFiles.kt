@@ -1,11 +1,8 @@
 package io.elftrace.app.ui.screens
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -15,12 +12,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +36,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import io.elftrace.app.ui.theme.FilterField
 
 /**
  * The function list under the bundle bar in Files.
@@ -59,8 +56,8 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
     val windowLayout = rememberWindowLayout()
     val focusManager = LocalFocusManager.current
     var showSearch by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var focused by remember { mutableStateOf(false) }
+    val search = remember { TextFieldState() }
+    val query = search.text.toString()
     val requester = remember { FocusRequester() }
     var searchFocus by remember { mutableIntStateOf(0) }
     OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchFunctions) {
@@ -120,7 +117,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                 if (showSearch) {
                     searchFocus++
                 } else {
-                    query = ""
+                    search.clearText()
                     focusManager.clearFocus()
                 }
             }, modifier = Modifier.size(36.dp)) {
@@ -135,55 +132,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
 
         if (showSearch) {
             Spacer(Modifier.height(4.dp))
-            BasicTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(
-                    fontSize = 14.sp,
-                    color = colors.textPrimary
-                ),
-                cursorBrush = SolidColor(colors.primary),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    imeAction = ImeAction.Search
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(requester)
-                    .onFocusChanged { focused = it.isFocused },
-                decorationBox = { inner ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .border(
-                                1.dp,
-                                if (focused) colors.primary else colors.border,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .padding(horizontal = 12.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Box(Modifier.weight(1f)) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    "Search Function or Id",
-                                    fontSize = 13.sp,
-                                    color = colors.textSecondary
-                                )
-                            }
-                            inner()
-                        }
-                    }
-                }
-            )
+            FilterField(search, "Search Function or Id", Modifier.focusRequester(requester))
         }
 
         Spacer(Modifier.height(4.dp))

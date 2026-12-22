@@ -46,15 +46,6 @@ Nothing at the moment.
     Dependabot for Cargo, Gradle and Actions, are in place; see Done.) Touch
     `.github/workflows/build.yml`, `tools/`.
 
-### Low
-
-15. **Move text fields to `TextFieldState`.** The String-based
-    `BasicTextField(value, onValueChange)` is still used in seven screens
-    (`DecompileScreen`, `EmulateScreen`, `HermesCodeScreen`, `HermesFiles`,
-    `HomeScreen`, `PluginsScreen`, `StringsScreen`). It builds without
-    warnings on Compose 2026.11.01, but the state-holder overload removes the
-    state-sync boilerplate; migrate while it is still a small change.
-
 ## Not planned
 
 Considered and left out, so they are not proposed again without a new reason:
@@ -73,6 +64,10 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+15. **Text fields on `TextFieldState`.** Every `BasicTextField` uses it. The
+    eight search and filter fields are one, `FilterField` in
+    `ui/theme/Components.kt`; `rememberReportingFieldState` is for text that a
+    state holder has to know.
 36. **Tablet, foldable and keyboard workflow.** `AppShell.kt` puts the
     navigation in a rail from 600 dp and the code beside the lists from
     840 dp; phones keep their layout in both orientations. Ctrl shortcuts are

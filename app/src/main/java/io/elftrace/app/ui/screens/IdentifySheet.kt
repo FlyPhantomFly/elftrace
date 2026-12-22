@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -23,6 +22,7 @@ import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.FunctionIdentifier
 import io.elftrace.app.viewmodel.IdentifyPhase
 import io.elftrace.app.viewmodel.IdentifyState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 
 /** The library function sheet of the Home tab, in its window. */
 @Composable
@@ -109,7 +109,8 @@ internal fun IdentifySheet(
 @Composable
 private fun Found(state: IdentifyState, onToggle: (String) -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalELFTraceColors.current
-    var query by rememberSaveable { mutableStateOf("") }
+    val field = rememberTextFieldState()
+    val query = field.text.toString()
     val rows = remember(state.chosen, query) {
         val text = query.trim()
         if (text.isEmpty()) state.chosen else state.chosen.filter { it.shown.contains(text, ignoreCase = true) }
@@ -131,7 +132,7 @@ private fun Found(state: IdentifyState, onToggle: (String) -> Unit, modifier: Mo
             }
         }
         Spacer(Modifier.height(4.dp))
-        FilterField(query, { query = it }, "Filter names")
+        FilterField(field, "Filter names")
         Spacer(Modifier.height(6.dp))
         LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
             if (rows.isEmpty()) {

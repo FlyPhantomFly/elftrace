@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -34,13 +33,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +78,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 
 data class ApkSoEntry(val entryName: String, val size: Long, val apkPath: String? = null)
 
@@ -137,7 +135,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             viewModel.clearHermesError()
         }
     }
-    var searchQuery by remember { mutableStateOf("") }
+    val search = remember { TextFieldState() }
+    val searchQuery = search.text.toString()
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showNativeLinks by remember { mutableStateOf(false) }
     var showBuildDiff by remember { mutableStateOf(false) }
@@ -830,7 +829,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 }
                 IconButton(onClick = {
                     showSearch = !showSearch
-                    if (showSearch) searchFocus++ else searchQuery = ""
+                    if (showSearch) searchFocus++ else search.clearText()
                 }, modifier = Modifier.size(36.dp)) {
                     Icon(
                         if (showSearch) Icons.Default.Close else Icons.Default.Search,
@@ -844,48 +843,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             Spacer(Modifier.height(4.dp))
 
             AnimatedVisibility(visible = showSearch) {
-                var searchFocused by remember { mutableStateOf(false) }
                 val requester = remember { FocusRequester() }
                 LaunchedEffect(searchFocus) { if (searchFocus > 0) requester.requestFocus() }
-                BasicTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = colors.textPrimary),
-                    cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(requester)
-                        .onFocusChanged { searchFocused = it.isFocused },
-                    decorationBox = { inner ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .border(
-                                    1.dp,
-                                    if (searchFocused) colors.primary else colors.border,
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .padding(horizontal = 12.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Box(Modifier.weight(1f)) {
-                                if (searchQuery.isEmpty()) {
-                                    Text("Search Symbol or Address", fontSize = 13.sp, color = colors.textSecondary)
-                                }
-                                inner()
-                            }
-                        }
-                    }
-                )
+                FilterField(search, "Search Symbol or Address", Modifier.focusRequester(requester))
             }
 
             Spacer(Modifier.height(4.dp))
@@ -1927,7 +1887,8 @@ internal fun NativeLinksSheet(
     onDismiss: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
-    var query by remember { mutableStateOf("") }
+    val filter = remember { TextFieldState() }
+    val query = filter.text.toString()
     val rows = remember(report, query) {
         val needle = query.trim()
         report?.links.orEmpty().filter { row ->
@@ -1975,11 +1936,7 @@ internal fun NativeLinksSheet(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(10.dp))
-                FilterField(
-                    query = query,
-                    onQueryChange = { query = it },
-                    placeholder = "Filter class, method or library"
-                )
+                FilterField(filter, "Filter class, method or library")
                 Spacer(Modifier.height(8.dp))
                 when {
                     loading -> Column(

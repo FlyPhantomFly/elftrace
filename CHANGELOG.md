@@ -161,6 +161,10 @@
 
 ### App
 
+- One search and filter field everywhere: all of them have a clear button, no
+  autocorrection and the same height, and Search on the keyboard goes to the
+  next match in the decompiled code. The cursor of the script editor is visible
+  in the dark theme.
 - Tablets, unfolded phones and desktop windows: the navigation moves to the
   side, and on a wide window the code stays next to the list of functions,
   strings or plugins it is opened from. Choose Code to give it the whole

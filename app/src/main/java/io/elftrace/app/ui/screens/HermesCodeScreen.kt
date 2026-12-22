@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -55,7 +54,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +84,8 @@ import io.elftrace.app.viewmodel.KeyCommand
 import io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 
 /**
  * Hermes bytecode in the Code tab: the selected function's HASM, with a patch
@@ -718,10 +718,12 @@ internal fun HermesInstructionEditor(
 ) {
     val colors = LocalELFTraceColors.current
     val original = remember(disassembly.hasm, row.offset) { hasmLineAt(disassembly.hasm, row.offset) }
-    var line by remember(row.offset) {
-        mutableStateOf(original?.trim() ?: "${row.mnemonic} ${row.operands}".trim())
-    }
     var error by remember(row.offset) { mutableStateOf<String?>(null) }
+    val field = rememberReportingFieldState(
+        original?.trim() ?: "${row.mnemonic} ${row.operands}".trim(),
+        key = row.offset
+    ) { error = null }
+    val line = field.text.toString()
     val address = "0x%08X".format(disassembly.baseOffset + row.offset)
 
     Dialog(
@@ -758,12 +760,8 @@ internal fun HermesInstructionEditor(
                 )
                 Spacer(Modifier.height(10.dp))
                 HermesInstructionField(
-                    value = line,
-                    isError = error != null,
-                    onChange = {
-                        line = it
-                        error = null
-                    }
+                    state = field,
+                    isError = error != null
                 )
                 val errorText = error
                 if (errorText != null) {
@@ -800,15 +798,14 @@ internal fun HermesInstructionEditor(
 /** One HASM instruction line: monospace, single line, no suggestions. */
 @Composable
 internal fun HermesInstructionField(
-    value: String,
-    isError: Boolean,
-    onChange: (String) -> Unit
+    state: TextFieldState,
+    isError: Boolean
 ) {
     val colors = LocalELFTraceColors.current
     BasicTextField(
-        value = value,
-        onValueChange = onChange,
-        singleLine = true,
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
         textStyle = TextStyle(
             color = colors.textPrimary,
             fontFamily = FontFamily.Monospace,
@@ -848,7 +845,8 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
     val busy by viewModel.hermesBusy.collectAsState()
     val rows by viewModel.hermesStrings.collectAsState()
     val total by viewModel.hermesStringTotal.collectAsState()
-    var query by remember { mutableStateOf("") }
+    val field = remember { TextFieldState() }
+    val query = field.text.toString()
     val editor = viewModel.stringEditor
     val edit by editor.state.collectAsState()
     val close = {
@@ -939,10 +937,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                     )
                     Spacer(Modifier.height(10.dp))
 
-                    HermesCompactFilter(
-                        query = query,
-                        onQueryChange = { query = it }
-                    )
+                    FilterField(field, "Filter strings")
                     Spacer(Modifier.height(8.dp))
 
                     Box(
@@ -1332,88 +1327,6 @@ internal fun callsSummary(calls: HermesFunctionCalls): String =
         plural(calls.closures.size, "closure")
 
 /**
- * One-line search field with the Files search bar's shape: 40 dp tall, no
- * floating label, so the string list keeps more rows visible above the
- * keyboard. The native side filters, so this only carries the query.
- */
-@Composable
-internal fun HermesCompactFilter(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    val colors = LocalELFTraceColors.current
-    var focused by remember { mutableStateOf(false) }
-
-    BasicTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        singleLine = true,
-        textStyle = TextStyle(
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.5.sp,
-            color = colors.textPrimary
-        ),
-        cursorBrush = SolidColor(colors.primary),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        modifier = modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .semantics { contentDescription = "Filter strings" },
-        decorationBox = { inner ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.card)
-                    .border(
-                        1.dp,
-                        if (focused) colors.primary else colors.border,
-                        RoundedCornerShape(10.dp)
-                    )
-                    .padding(start = 10.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = null,
-                    tint = if (focused) colors.primary else colors.textSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Filter strings",
-                            color = colors.textSecondary,
-                            fontSize = 12.5.sp,
-                            maxLines = 1
-                        )
-                    }
-                    inner()
-                }
-                if (query.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onQueryChange("") },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Clear filter",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
-    )
-}
-
-/**
  * The patch value editor, shaped like the filter above it: one 44 dp line with
  * the string's label inline, so the string list keeps its rows above the
  * keyboard instead of losing them to a tall outlined field.
@@ -1421,9 +1334,8 @@ internal fun HermesCompactFilter(query: String, onQueryChange: (String) -> Unit,
 @Composable
 internal fun HermesCompactValueField(
     label: String,
-    value: String,
-    isError: Boolean,
-    onValueChange: (String) -> Unit
+    state: TextFieldState,
+    isError: Boolean
 ) {
     val colors = LocalELFTraceColors.current
     var focused by remember { mutableStateOf(false) }
@@ -1434,9 +1346,8 @@ internal fun HermesCompactValueField(
     }
 
     BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = TextStyle(
             fontFamily = FontFamily.Monospace,
             fontSize = 12.5.sp,
@@ -1448,7 +1359,7 @@ internal fun HermesCompactValueField(
             .height(44.dp)
             .onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = label },
-        decorationBox = { inner ->
+        decorator = { inner ->
             Row(
                 modifier = Modifier
                     .fillMaxSize()

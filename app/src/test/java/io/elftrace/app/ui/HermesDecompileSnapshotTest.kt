@@ -58,7 +58,7 @@ import io.elftrace.app.core.models.PackageHermesSummary
 import io.elftrace.app.ui.screens.CODE_CHUNK_LINES
 import io.elftrace.app.ui.screens.HASM_MAX_BYTES
 import io.elftrace.app.ui.screens.HASM_MAX_LINES
-import io.elftrace.app.ui.screens.HermesCompactFilter
+import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.screens.HermesCompactValueField
 import io.elftrace.app.ui.screens.HermesInstructionEditor
 import io.elftrace.app.ui.screens.HermesPatchEditor
@@ -110,6 +110,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import androidx.compose.foundation.text.input.TextFieldState
 
 /**
  * Renders the Hermes decompile row on the JVM and taps it open, so the JS
@@ -311,7 +312,7 @@ class HermesDecompileSnapshotTest {
             ELFTraceTheme {
                 Surface(color = DarkThemeColors.bg) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        HermesCompactFilter(query = "str_", onQueryChange = {})
+                        FilterField(remember { TextFieldState("str_") }, "Filter strings")
                     }
                 }
             }
@@ -370,9 +371,8 @@ class HermesDecompileSnapshotTest {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         HermesCompactValueField(
                             label = "New value · #12",
-                            value = "hello",
-                            isError = false,
-                            onValueChange = {}
+                            state = remember { TextFieldState("hello") },
+                            isError = false
                         )
                     }
                 }

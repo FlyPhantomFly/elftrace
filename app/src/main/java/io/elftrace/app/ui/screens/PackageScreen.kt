@@ -73,7 +73,6 @@ import io.elftrace.app.core.models.PackageLibrary
 import io.elftrace.app.core.models.PackageSigning
 import io.elftrace.app.core.models.PackageSummary
 import io.elftrace.app.ui.theme.ChoiceChip
-import io.elftrace.app.ui.theme.DialogCloseButton
 import io.elftrace.app.ui.theme.DialogFooter
 import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogSecondaryButton
@@ -95,6 +94,8 @@ import io.elftrace.app.viewmodel.PackageTab
 import io.elftrace.app.viewmodel.PackageUiState
 import io.elftrace.app.viewmodel.PagedRows
 import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.compose.foundation.text.input.TextFieldState
+import io.elftrace.app.ui.theme.rememberReportingFieldState
 
 /** Everything the package screen can ask for. */
 internal class PackageActions(
@@ -470,7 +471,7 @@ private fun ClassesPane(state: PackageUiState, actions: PackageActions) {
     PagedPane(
         rows = state.classes,
         question = state.classFilter,
-        filter = { FilterField(state.classFilter, actions.filterClasses, "Filter by class or package") },
+        filter = { FilterField(rememberReportingFieldState(state.classFilter, onChange = actions.filterClasses), "Filter by class or package") },
         noun = "class" to "classes",
         loadingText = "Unpacking the bytecode",
         filtered = state.classFilter.isNotBlank(),
@@ -773,7 +774,7 @@ private fun StringsPane(state: PackageUiState, actions: PackageActions) {
     PagedPane(
         rows = state.strings,
         question = state.stringFilter,
-        filter = { FilterField(state.stringFilter, actions.filterStrings, "Filter strings") },
+        filter = { FilterField(rememberReportingFieldState(state.stringFilter, onChange = actions.filterStrings), "Filter strings") },
         noun = "string" to "strings",
         loadingText = "Unpacking the bytecode",
         filtered = state.stringFilter.isNotEmpty(),
@@ -822,7 +823,10 @@ internal fun oneLine(text: String): String = buildString(minOf(text.length, 600)
 private fun UsesPane(state: PackageUiState, actions: PackageActions) {
     val query = state.usesQuery
     var kind by rememberSaveable(query) { mutableStateOf(query?.target?.kind ?: DexTarget.Kind.Method) }
-    var text by rememberSaveable(query) { mutableStateOf(query?.target?.text.orEmpty()) }
+    val field = rememberSaveable(query, saver = TextFieldState.Saver) {
+        TextFieldState(query?.target?.text.orEmpty())
+    }
+    val text = field.text.toString()
     val ask = { if (text.isNotBlank()) actions.findUses(DexTarget(kind, text), false) }
     PagedPane(
         rows = state.uses,
@@ -842,8 +846,7 @@ private fun UsesPane(state: PackageUiState, actions: PackageActions) {
                 }
             }
             FilterField(
-                query = text,
-                onQueryChange = { text = it },
+                state = field,
                 placeholder = when (kind) {
                     DexTarget.Kind.Method -> "Cipher->getInstance"
                     DexTarget.Kind.Field -> "Build->MODEL"

@@ -7,17 +7,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.input.TextFieldState
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -57,7 +52,8 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     // Keyed on the open binary: the query survives a tab switch but not a new
     // file, where a leftover filter would hide strings you never searched for.
     val fileName by viewModel.currentFileName.collectAsState()
-    var search by rememberSaveable(fileName) { mutableStateOf("") }
+    val field = rememberSaveable(fileName, saver = TextFieldState.Saver) { TextFieldState() }
+    val search = field.text.toString()
     val requester = remember { FocusRequester() }
     OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchStrings) { requester.requestFocus() }
     var selectedString by remember { mutableStateOf<StringItem?>(null) }
@@ -88,62 +84,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     // list, so the list keeps the height below it.
     val filters: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier = modifier) {
-        // Same control as the Emulate picker: one 40dp surface with the glyph
-        // inside the field, so both Analysis panes open the same way.
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = colors.card,
-            border = BorderStroke(
-                1.dp,
-                if (search.isNotEmpty()) colors.primary.copy(alpha = 0.5f) else colors.border
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp).height(40.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                BasicTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = colors.textPrimary,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier.weight(1f).focusRequester(requester),
-                    decorationBox = { inner ->
-                        if (search.isEmpty()) {
-                            Text(
-                                "Filter string or address",
-                                color = colors.textSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
-                        inner()
-                    }
-                )
-                if (search.isNotEmpty()) {
-                    IconButton(onClick = { search = "" }, modifier = Modifier.size(24.dp)) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Clear filter",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-        }
+        FilterField(field, "Filter string or address", Modifier.focusRequester(requester))
 
         Spacer(Modifier.height(6.dp))
 
@@ -340,7 +281,8 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
     val xrefTarget by viewModel.hermesXrefString.collectAsState()
     val loading by viewModel.hermesStringsLoading.collectAsState()
     val fileName by viewModel.currentFileName.collectAsState()
-    var query by rememberSaveable(fileName) { mutableStateOf("") }
+    val field = rememberSaveable(fileName, saver = TextFieldState.Saver) { TextFieldState() }
+    val query = field.text.toString()
     // The debounce below leaves a short window where no request is in flight yet
     // and the list is still empty; treat that as loading too, so the pane never
     // flashes "no strings" before the table arrives.
@@ -368,7 +310,7 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
             .background(colors.bg)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        HermesCompactFilter(query = query, onQueryChange = { query = it }, modifier = Modifier.focusRequester(requester))
+        FilterField(field, "Filter strings", Modifier.focusRequester(requester))
         Spacer(Modifier.height(4.dp))
         SelectionBar(picked, Modifier.padding(bottom = 4.dp)) { SelectionAction("Copy", copyPicked) }
 

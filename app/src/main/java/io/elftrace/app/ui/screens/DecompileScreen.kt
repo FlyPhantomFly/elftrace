@@ -1,7 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
@@ -10,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -25,7 +22,6 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +49,8 @@ import androidx.compose.ui.focus.focusRequester
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.viewmodel.KeyCommand
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 
 private fun cleanPseudoC(raw: String): String {
     if (raw.isBlank()) return raw
@@ -264,7 +262,8 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
         }
     }
     var showSearch by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    val search = remember { TextFieldState() }
+    val searchQuery = search.text.toString()
     var currentMatchIdx by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val hermesBusy by viewModel.hermesBusy.collectAsState()
@@ -405,7 +404,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                 IconButton(
                     onClick = {
                         showSearch = !showSearch
-                        if (showSearch) searchFocus++ else searchQuery = ""
+                        if (showSearch) searchFocus++ else search.clearText()
                     },
                     modifier = Modifier.size(32.dp)
                 ) {
@@ -457,75 +456,36 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
 
         if (showSearch) {
             Spacer(Modifier.height(4.dp))
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.border),
-                modifier = Modifier.fillMaxWidth()
+            FilterField(
+                search,
+                "Search code",
+                Modifier.focusRequester(requester),
+                onSubmit = { if (matchCount > 1) currentMatchIdx = (currentMatchIdx + 1) % matchCount }
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(16.dp)
+                if (searchQuery.isNotBlank()) {
+                    Text(
+                        text = if (matchCount > 0) "${currentMatchIdx.coerceIn(0, matchCount - 1) + 1}/$matchCount" else "0",
+                        color = colors.primary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = "Search code",
-                                color = colors.textSecondary,
-                                fontSize = 12.sp
-                            )
+                    if (matchCount > 1) {
+                        IconButton(
+                            onClick = {
+                                currentMatchIdx = if (currentMatchIdx > 0) currentMatchIdx - 1 else matchCount - 1
+                            },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                         }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = LocalTextStyle.current.copy(
-                                color = colors.textPrimary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp
-                            ),
-                            cursorBrush = SolidColor(colors.primary),
-                            modifier = Modifier.fillMaxWidth().focusRequester(requester)
-                        )
-                    }
-                    if (searchQuery.isNotBlank()) {
-                        Text(
-                            text = if (matchCount > 0) "${currentMatchIdx.coerceIn(0, matchCount - 1) + 1}/$matchCount" else "0",
-                            color = colors.primary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        if (matchCount > 1) {
-                            IconButton(
-                                onClick = {
-                                    currentMatchIdx = if (currentMatchIdx > 0) currentMatchIdx - 1 else matchCount - 1
-                                },
-                                modifier = Modifier.size(26.dp)
-                            ) {
-                                Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
-                            }
-                            IconButton(
-                                onClick = {
-                                    currentMatchIdx = (currentMatchIdx + 1) % matchCount
-                                },
-                                modifier = Modifier.size(26.dp)
-                            ) {
-                                Icon(Icons.Default.ChevronRight, contentDescription = "Next Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
-                            }
+                        IconButton(
+                            onClick = {
+                                currentMatchIdx = (currentMatchIdx + 1) % matchCount
+                            },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Next Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }

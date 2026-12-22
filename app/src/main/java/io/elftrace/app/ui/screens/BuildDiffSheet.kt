@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
@@ -15,7 +14,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -30,6 +28,7 @@ import io.elftrace.app.core.models.DiffFunction
 import io.elftrace.app.core.models.DiffFunctionRef
 import io.elftrace.app.core.models.DiffStringTable
 import io.elftrace.app.ui.theme.*
+import androidx.compose.foundation.text.input.TextFieldState
 
 /**
  * The build-diff sheet: summary counts and the changed/added/removed functions
@@ -87,7 +86,8 @@ internal fun BuildDiffSheet(
     fileKind: String = ".so"
 ) {
     val colors = LocalELFTraceColors.current
-    var query by remember { mutableStateOf("") }
+    val field = remember { TextFieldState() }
+    val query = field.text.toString()
     var statusFilter by remember { mutableStateOf("all") }
     var selected by remember { mutableStateOf<DiffFunction?>(null) }
 
@@ -232,38 +232,7 @@ internal fun BuildDiffSheet(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            BasicTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(
-                    fontSize = 13.sp,
-                    color = colors.textPrimary
-                ),
-                cursorBrush = SolidColor(colors.primary),
-                modifier = Modifier.fillMaxWidth()
-            ) { inner ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp)
-                        .background(colors.card, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp)
-                ) {
-                    Text(
-                        text = when {
-                            query.isNotEmpty() -> ""
-                            statusFilter == "strings" -> "Filter strings"
-                            else -> "Filter functions"
-                        },
-                        color = colors.textSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 1
-                    )
-                    inner()
-                }
-            }
+            FilterField(field, if (statusFilter == "strings") "Filter strings" else "Filter functions")
             Spacer(Modifier.height(8.dp))
         }
 

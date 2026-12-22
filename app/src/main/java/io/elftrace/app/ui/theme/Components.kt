@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -68,6 +67,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
+import androidx.compose.ui.semantics.contentDescription
 
 /**
  * Small label that names a group of controls or a block of metadata.
@@ -660,51 +670,46 @@ fun OverflowMenu(
 }
 
 /**
- * The one-line search field over a list. With [onSubmit] the keyboard offers
- * Search and the list waits for it; without, the list follows the typing.
+ * The one-line search and filter field of every list: 40 dp, no floating
+ * label, a cross to clear it. [trailing] goes between the text and the cross,
+ * for a match counter. It never corrects: names and constants are not prose.
  */
 @Composable
 fun FilterField(
-    query: String,
-    onQueryChange: (String) -> Unit,
+    state: TextFieldState,
     placeholder: String,
     modifier: Modifier = Modifier,
-    onSubmit: (() -> Unit)? = null
+    onSubmit: (() -> Unit)? = null,
+    trailing: @Composable RowScope.() -> Unit = {}
 ) {
     val colors = LocalELFTraceColors.current
     val keyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        singleLine = true,
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = TextStyle(
             color = colors.textPrimary,
             fontSize = 12.sp,
             fontFamily = FontFamily.Monospace
         ),
         cursorBrush = SolidColor(colors.primary),
-        // Names and constants, not prose: no autocorrection.
-        keyboardOptions = KeyboardOptions(
-            autoCorrectEnabled = false,
-            imeAction = if (onSubmit != null) ImeAction.Search else ImeAction.Done
-        ),
-        keyboardActions = KeyboardActions(
-            onSearch = {
-                keyboard?.hide()
-                onSubmit?.invoke()
-            },
-            onDone = { keyboard?.hide() }
-        ),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        onKeyboardAction = {
+            keyboard?.hide()
+            onSubmit?.invoke()
+        },
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 40.dp)
-            .onFocusChanged { focused = it.isFocused },
-        decorationBox = { inner ->
+            .onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = placeholder },
+        decorator = { inner ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 40.dp)
+                    .background(colors.card, RoundedCornerShape(8.dp))
                     .border(
                         1.dp,
                         if (focused) colors.primary else colors.border,
@@ -721,23 +726,25 @@ fun FilterField(
                 )
                 Spacer(Modifier.width(6.dp))
                 Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
+                    if (state.text.isEmpty()) {
                         Text(
                             text = placeholder,
                             color = colors.textSecondary,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clearAndSetSemantics {}
                         )
                     }
                     inner()
                 }
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(40.dp)) {
+                trailing()
+                if (state.text.isNotEmpty()) {
+                    IconButton(onClick = { state.clearText() }, modifier = Modifier.size(40.dp)) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = "Clear",
+                            contentDescription = "Clear filter",
                             tint = colors.textSecondary,
                             modifier = Modifier.size(15.dp)
                         )
@@ -748,4 +755,19 @@ fun FilterField(
             }
         }
     )
+}
+
+/**
+ * The state of a field whose text a state holder wants to know. The field owns
+ * the text from [initial] on and [onChange] only reports it: writing it back
+ * could overwrite what was typed since. A new [key] starts over.
+ */
+@Composable
+fun rememberReportingFieldState(initial: String, key: Any? = Unit, onChange: (String) -> Unit): TextFieldState {
+    val state = rememberSaveable(key, saver = TextFieldState.Saver) { TextFieldState(initial) }
+    val report by rememberUpdatedState(onChange)
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.drop(1).collect { report(it) }
+    }
+    return state
 }

@@ -43,6 +43,9 @@ import io.elftrace.app.core.models.PluginPatch
 import io.elftrace.app.core.models.PluginRule
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.graphics.SolidColor
 
 @Composable
 fun PluginsScreen(viewModel: ELFTraceViewModel) {
@@ -767,7 +770,7 @@ private fun RhaiEditorDialog(
 ) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
-    var script by rememberSaveable { mutableStateOf(RHAI_TEMPLATES[0].script) }
+    val script = rememberTextFieldState(RHAI_TEMPLATES[0].script, initialSelection = TextRange.Zero)
     var template by rememberSaveable { mutableStateOf(RHAI_TEMPLATES[0].title) }
     var autoRun by rememberSaveable { mutableStateOf(true) }
 
@@ -811,7 +814,10 @@ private fun RhaiEditorDialog(
                             selected = template == t.title,
                             onClick = {
                                 template = t.title
-                                script = t.script
+                                script.edit {
+                                    replace(0, length, t.script)
+                                    placeCursorBeforeCharAt(0)
+                                }
                             }
                         )
                     }
@@ -833,8 +839,9 @@ private fun RhaiEditorDialog(
                         .fillMaxWidth()
                 ) {
                     BasicTextField(
-                        value = script,
-                        onValueChange = { script = it },
+                        state = script,
+                        cursorBrush = SolidColor(colors.primary),
+                        scrollState = rememberScrollState(),
                         textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
@@ -843,7 +850,6 @@ private fun RhaiEditorDialog(
                         ),
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
                             .padding(10.dp)
                     )
                 }
@@ -855,7 +861,7 @@ private fun RhaiEditorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${script.length} chars",
+                        text = "${script.text.length} chars",
                         color = colors.textSecondary,
                         fontSize = 11.sp,
                         modifier = Modifier.weight(1f)
@@ -865,7 +871,7 @@ private fun RhaiEditorDialog(
                     DialogPrimaryButton(
                         label = "Save & Run",
                         onClick = {
-                            val manifest = viewModel.importPluginJson(script.trim()).getOrNull()
+                            val manifest = viewModel.importPluginJson(script.text.trim().toString()).getOrNull()
                             if (manifest == null) {
                                 Toast.makeText(context, "Empty script — nothing to save", Toast.LENGTH_SHORT).show()
                             } else {
