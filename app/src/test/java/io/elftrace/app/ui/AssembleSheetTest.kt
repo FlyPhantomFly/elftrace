@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -94,7 +95,8 @@ class AssembleSheetTest {
         compose.onNodeWithText("31 C0 FF C0 90").assertIsDisplayed()
         compose.onNodeWithText("Patch").assertIsEnabled().performClick()
         compose.onNodeWithText("xor eax, eax; inc eax").performTextReplacement("nop")
-        assertEquals(listOf("patch", "nop"), pressed)
+        compose.onNodeWithContentDescription("Clear").performClick()
+        assertEquals(listOf("patch", "nop", ""), pressed)
     }
 
     @Test

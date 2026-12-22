@@ -199,6 +199,7 @@ internal fun libraryTitle(library: String): String = when (library.removeSuffix(
     "openssl" -> "OpenSSL"
     "boringssl" -> "BoringSSL"
     "flutter" -> "Flutter"
+    "compiler-rt" -> "Compiler"
     else -> library
 }
 

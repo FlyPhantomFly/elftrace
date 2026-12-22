@@ -8,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -89,6 +91,13 @@ internal fun AssembleSheet(
                 onValueChange = onEdit,
                 label = { Text("Instructions or hex bytes") },
                 isError = failed,
+                trailingIcon = {
+                    if (state.text.isNotEmpty()) {
+                        IconButton(onClick = { onEdit("") }) {
+                            Icon(Icons.Default.Clear, "Clear", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
                 maxLines = 4,
                 textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp),
                 keyboardOptions = KeyboardOptions(

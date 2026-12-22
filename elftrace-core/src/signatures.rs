@@ -714,6 +714,28 @@ pub fn identify(ctx: &mut ElfContext, file: &SignatureFile, apply: bool) -> Iden
 /// A name that callers have for a function, how many do, and the library.
 type Vote = (Arc<str>, u32, Arc<str>);
 
+/// What to name as the origin of a match. The compiler links helpers such as
+/// `__aarch64_ldadd8_relax` into every library, so finding one says nothing
+/// about the library whose build it was learned from.
+fn credit(name: &str, library: &Arc<str>) -> Arc<str> {
+    let helper = name.starts_with("__aarch64_")
+        || name.starts_with("__init_cpu_features")
+        || matches!(
+            name,
+            "init_have_lse_atomics"
+                | "__divti3"
+                | "__modti3"
+                | "__udivti3"
+                | "__umodti3"
+                | "__udivmodti4"
+        );
+    if helper {
+        "compiler-rt".into()
+    } else {
+        library.clone()
+    }
+}
+
 /// Names for the functions of `ctx` from whole-body signatures.
 fn match_bodies(
     ctx: &ElfContext,
@@ -790,7 +812,10 @@ fn match_bodies(
             Some(votes) => votes.iter().any(|(vote, _, _)| same_function(vote, name)),
         };
         if agreed {
-            found.insert(*address, (name.clone(), "body", signature.library.clone()));
+            found.insert(
+                *address,
+                (name.clone(), "body", credit(name, &signature.library)),
+            );
         }
     }
     for (address, votes) in called {
@@ -804,7 +829,7 @@ fn match_bodies(
             continue;
         };
         if votes.iter().all(|(vote, _, _)| same_function(vote, name)) {
-            found.insert(address, (name.clone(), "calls", library.clone()));
+            found.insert(address, (name.clone(), "calls", credit(name, library)));
         }
     }
     found
@@ -1034,4 +1059,18 @@ pub fn encode(file: &SignatureFile, path: &str) -> Result<Vec<u8>, String> {
     std::io::Write::write_all(&mut out, json.as_bytes())
         .and_then(|()| out.finish())
         .map_err(|e| format!("cannot compress signatures: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compiler_helpers_do_not_count_for_a_library() {
+        let openssl: Arc<str> = "openssl-arm64".into();
+        assert_eq!(&*credit("__aarch64_cas8_acq_rel", &openssl), "compiler-rt");
+        assert_eq!(&*credit("__init_cpu_features", &openssl), "compiler-rt");
+        assert_eq!(credit("X509_verify_cert", &openssl), openssl);
+        assert_eq!(credit("__bn_mul4x_mont", &openssl), openssl);
+    }
 }

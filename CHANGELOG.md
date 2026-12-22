@@ -108,7 +108,8 @@
 - New in the app: Library Functions in the menu of an open library lists what
   is known, by library, and names it when you say so. The names are kept.
 - `identify_functions` uses every library when none is given, and says for each
-  match how it was found and in which library. `build_signatures` can add
+  match how it was found and in which library. Helpers the compiler adds to
+  every library are credited to `compiler-rt`. `build_signatures` can add
   further releases to a file (`append`) and compresses one named `.sigz`.
 - Function discovery finds up to 100,000 functions instead of 40,000, which
   `libflutter.so` exceeds.
