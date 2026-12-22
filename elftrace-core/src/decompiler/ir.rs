@@ -192,4 +192,6 @@ pub struct IrFunction {
     pub ret_reg: String,
     pub base_stack_offset: u64,
     pub inferred_params: Vec<ParamInfo>,
+    /// The switches, by the start address of the block that dispatches.
+    pub jump_tables: std::collections::HashMap<u64, super::structuring::jumptable::JumpTable>,
 }

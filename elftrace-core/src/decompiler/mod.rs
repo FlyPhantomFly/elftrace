@@ -346,6 +346,26 @@ pub fn generate_disassembly_text(ctx: &ElfContext, address: u64) -> String {
     out
 }
 
+/// The switches of a function, by the address of their jump. Without a jump
+/// that needs a table there is nothing to look for.
+pub(crate) fn function_switches(
+    ctx: &ElfContext,
+    range: &FunctionRange,
+    insns: &[CodeInsItem],
+) -> std::collections::BTreeMap<u64, structuring::jumptable::JumpTable> {
+    let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(0);
+    let arch = ArchKind::from_e_machine(e_machine);
+    let candidate = |i: &CodeInsItem| {
+        let to_pc = arch == ArchKind::Arm32 && analysis::writes_pc(&i.mnemonic, &i.op_str);
+        !is_return(&i.mnemonic, &i.op_str)
+            && (to_pc || (is_jump(&i.mnemonic) && jump_target(&i.op_str).is_none()))
+    };
+    if !insns.iter().any(candidate) {
+        return Default::default();
+    }
+    DecompilerPipeline::new(arch).jump_tables(ctx, range.start, range.size, range.thumb)
+}
+
 pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
     let fn_range = find_function_range(ctx, address);
     let offset = match ctx.vaddr_to_offset(fn_range.start) {
@@ -375,14 +395,27 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
     let code_slice = &ctx.raw[offset..];
     let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
 
-    let insns = match disassemble(
+    // The switches first: their tables may lie in the code, their cases are
+    // blocks, and the jump gets its real outgoing edges.
+    let insns = disassemble(
         code_slice,
         fn_range.start,
         fn_range.size,
         e_machine,
         fn_range.thumb,
-    ) {
-        Ok(c) => c.data,
+    );
+    let switch_edges = match &insns {
+        Ok(c) => function_switches(ctx, &fn_range, &c.data),
+        Err(_) => Default::default(),
+    };
+    let insns = if switch_edges.is_empty() {
+        insns.map(|c| c.data)
+    } else {
+        let (start, size) = (fn_range.start, fn_range.size);
+        analysis::decode_around_tables(ctx, start, size, fn_range.thumb, &switch_edges)
+    };
+    let insns = match insns {
+        Ok(insns) => insns,
         Err(e) => {
             return format!(
                 "{}\n",
@@ -414,33 +447,10 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
         }
     }
 
-    // Recover jump tables before partitioning so case bodies become block
-    // starts and a `br xN` block gets its real outgoing edges, not just a
-    // fall-through line.
-    let mut switch_edges: HashMap<u64, structuring::jumptable::JumpTable> = HashMap::new();
-    if e_machine == 183 && !fn_range.thumb {
-        for ins in &insns {
-            if ins.mnemonic != "br" || ins.op_str.trim().is_empty() {
-                continue;
-            }
-            let block_start = block_starts
-                .iter()
-                .copied()
-                .filter(|a| *a <= ins.address)
-                .max()
-                .unwrap_or(fn_range.start);
-            if let Some(jt) = structuring::jumptable::recover(
-                ctx,
-                block_start,
-                ins.address + 4,
-                fn_range.start,
-                fn_range.start.saturating_add(fn_range.size),
-            ) {
-                for target in jt.targets() {
-                    block_starts.insert(target);
-                }
-                switch_edges.insert(ins.address, jt);
-            }
+    for (i, ins) in insns.iter().enumerate() {
+        if let Some(table) = switch_edges.get(&ins.address) {
+            block_starts.extend(table.targets());
+            block_starts.extend(insns.get(i + 1).map(|next| next.address));
         }
     }
 

@@ -648,6 +648,7 @@ fn chained_join_ladder_gotos(n_arms: usize, name: &str, chain_len: usize) {
     });
 
     let func = IrFunction {
+        jump_tables: Default::default(),
         name: name.to_string(),
         start_address: 0,
         size: epilogue + 4,
@@ -659,7 +660,7 @@ fn chained_join_ladder_gotos(n_arms: usize, name: &str, chain_len: usize) {
     };
     let ctx = ElfContext::stub();
     let graph = CfGraph::from_blocks(func.blocks.clone());
-    let nodes: Vec<StructuredNode> = structure(&ctx, &func, &graph);
+    let nodes: Vec<StructuredNode> = structure(&func, &graph);
     let codegen = CodeGenerator::new(&ctx, ArchKind::AArch64);
     let rendered = emit_structured_c(&func, &nodes, &codegen, &[]);
     eprintln!("--- rendered (chain_len={chain_len}) ---\n{rendered}");
@@ -811,6 +812,7 @@ fn a_long_shared_exit_becomes_a_function() {
     }
 
     let func = IrFunction {
+        jump_tables: Default::default(),
         name: "f".to_string(),
         start_address: 0,
         size: 0x80,
@@ -827,7 +829,7 @@ fn a_long_shared_exit_becomes_a_function() {
     };
     let ctx = ElfContext::stub();
     let graph = CfGraph::from_blocks(func.blocks.clone());
-    let (nodes, helpers) = extract_tail_helpers(structure(&ctx, &func, &graph), &func);
+    let (nodes, helpers) = extract_tail_helpers(structure(&func, &graph), &func);
     let codegen = CodeGenerator::new(&ctx, ArchKind::AArch64);
     let code = emit_structured_c(&func, &nodes, &codegen, &helpers);
     assert!(code.contains("static int64_t tail_"), "{code}");

@@ -11,7 +11,7 @@ use elftrace::decompiler::decompile_to_c_structured_in_house;
 use elftrace::decompiler::generate_flowchart_text;
 use elftrace::decompiler::ir::IrStmt;
 use elftrace::decompiler::structuring::cfgraph::CfGraph;
-use elftrace::decompiler::structuring::jumptable::{recover, JumpTable, MAX_CASES};
+use elftrace::decompiler::structuring::jumptable::{JumpTable, MAX_CASES};
 use elftrace::disasm::disassemble;
 use elftrace::elf_parser::ElfContext;
 use elftrace::xref::path_to_offset;
@@ -174,14 +174,11 @@ fn dispatch_block(ctx: &ElfContext, addr: u64, size: u64) -> (u64, u64, JumpTabl
         .iter()
         .find(|b| matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })))
         .expect("function must end a block in an indirect branch");
-    let jt = recover(
-        ctx,
-        block.start_address,
-        block.end_address,
-        addr,
-        addr + size,
-    )
-    .expect("jump table must be recovered");
+    let jt = func
+        .jump_tables
+        .get(&block.start_address)
+        .cloned()
+        .expect("jump table must be recovered");
     (block.start_address, block.end_address, jt)
 }
 
@@ -307,14 +304,7 @@ fn table_outside_the_function_is_rejected() {
         .find(|b| matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })))
         .unwrap();
     assert!(
-        recover(
-            &ctx,
-            block.start_address,
-            block.end_address,
-            addr,
-            addr + size
-        )
-        .is_none(),
+        !func.jump_tables.contains_key(&block.start_address),
         "out-of-function pointers must not become a switch"
     );
 }
@@ -355,14 +345,7 @@ jump_huge:
         .find(|b| matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })))
         .unwrap();
     assert!(
-        recover(
-            &ctx,
-            block.start_address,
-            block.end_address,
-            addr,
-            addr + size
-        )
-        .is_none(),
+        !func.jump_tables.contains_key(&block.start_address),
         "more than MAX_CASES entries must be rejected"
     );
 }

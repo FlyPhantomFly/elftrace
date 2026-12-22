@@ -543,15 +543,47 @@ fn backend_decompile(be: &Backend, address: u64, name: &CStr) -> Option<String> 
     be.decompile(address, &name.to_string_lossy())
 }
 
+const REFUSED_SWITCH: &str = "Could not recover jumptable at ";
+
+/// The addresses of the indirect jumps the listing says it could not follow.
+fn refused_switches(text: &str) -> Vec<u64> {
+    text.split(REFUSED_SWITCH)
+        .skip(1)
+        .filter_map(|rest| {
+            let digits = rest.trim_start_matches("0x");
+            let end = digits.find(|c: char| !c.is_ascii_hexdigit())?;
+            u64::from_str_radix(&digits[..end], 16).ok()
+        })
+        .collect()
+}
+
+/// The backend keeps a function's warnings, so the listing made with the tables
+/// still has those of the one made without. `refused` are the switches the
+/// first one gave up on.
+fn without_old_warnings(text: &str, refused: &[u64]) -> String {
+    // A switch that was handed over but is still a call keeps its warning.
+    let solved = text.matches("Switch is manually overridden").count() >= refused.len();
+    let is_old = |line: &str| {
+        let line = line.trim();
+        solved
+            && line.starts_with("/* WARNING:")
+            && line.ends_with("*/")
+            && (line.contains(REFUSED_SWITCH) || line.contains("Treating indirect jump as call"))
+    };
+    text.split_inclusive('\n')
+        .filter(|line| !is_old(line))
+        .collect()
+}
+
 /// Hands Ghidra the switch tables this crate's own CFG pass recovered for the
-/// function at `address`, so the backend emits a `switch` instead of an
-/// indirect call. Returns whether any table was found.
+/// function at `address` and the jumps in `refused`, so the backend emits a
+/// `switch` instead of an indirect call. Returns whether any table was found.
 ///
 /// Ghidra derives a table's bounds from the guard on the switch variable; when
 /// that fails it reports `Could not recover jumptable ... Too many branches`,
 /// prints the dispatch as a call through the table, and then reads the table
 /// bytes as code while tracing flow.
-fn push_jump_tables(ctx: &ElfContext, address: u64, be: &Backend) -> bool {
+fn push_jump_tables(ctx: &ElfContext, address: u64, be: &Backend, refused: &[u64]) -> bool {
     if !be.has_jumptable() {
         return false;
     }
@@ -572,13 +604,13 @@ fn push_jump_tables(ctx: &ElfContext, address: u64, be: &Backend) -> bool {
     ) else {
         return false;
     };
-    let tables = crate::decompiler::structuring::regions::recover_jump_tables(ctx, &func);
+    let tables = &func.jump_tables;
     let mut installed = false;
     for b in &func.blocks {
         let Some(jt) = tables.get(&b.start_address) else {
             continue;
         };
-        if jt.cases.is_empty() {
+        if jt.cases.is_empty() || !refused.contains(&jt.branch) {
             continue;
         }
         // Only the case targets: an out-of-range default is not a table entry,
@@ -643,19 +675,22 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     if let (true, Some((ret, kinds))) = (be.has_signature(), known_signature(name)) {
         be.set_signature(name, ret, kinds);
     }
-    // A switch table our CFG pass recovered goes in before flow: Ghidra cannot
-    // bound these images' tables from the guard alone, and would otherwise
-    // print the dispatch as an indirect call and read the table as code.
-    push_jump_tables(ctx, address, be);
+    // Ghidra goes first: the switches it recovers itself have the case values
+    // of the source and no bounds check left over, which a table handed to it
+    // does not give. The adapter keeps the tables of the function before.
+    if be.has_jumptable() {
+        be.set_jumptable(0, 0, &[]);
+    }
     let mut text = backend_decompile(be, address, &c_name)?;
     // A refusal to recover a switch table makes the listing read as an indirect
     // call and sends flow through the table bytes. This crate's CFG pass
     // recovers those tables, so pass what it found to the decompiler and take
     // its second answer.
-    if text.contains("Could not recover jumptable") && push_jump_tables(ctx, address, be) {
+    let refused = refused_switches(&text);
+    if !refused.is_empty() && push_jump_tables(ctx, address, be, &refused) {
         if let Some(again) = backend_decompile(be, address, &c_name) {
-            if !again.trim_start().starts_with("/* error") {
-                text = again;
+            if again.contains("Switch is manually overridden") {
+                text = without_old_warnings(&again, &refused);
             }
         }
     }
@@ -2308,6 +2343,22 @@ fn string_end(line: &str, open: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_switches_that_were_solved_lose_their_warning() {
+        let refused = "x();\n  /* WARNING: Could not recover jumptable at 0x0000055e. Too many \
+                       branches */\n  /* WARNING: Treating indirect jump as call */\n";
+        assert_eq!(refused_switches(refused), [0x55e]);
+        assert!(refused_switches("switch(a) {}").is_empty());
+        let solved = format!("{refused}  /* WARNING: Switch is manually overridden */\nswitch\n");
+        let text = without_old_warnings(&solved, &[0x55e]);
+        assert_eq!(
+            text,
+            "x();\n  /* WARNING: Switch is manually overridden */\nswitch\n"
+        );
+        // One of two is still a call: nobody can say which warning is old.
+        assert_eq!(without_old_warnings(&solved, &[0x55e, 0x600]), solved);
+    }
 
     #[test]
     fn arm_branches_below_or_equal_are_not_calls() {

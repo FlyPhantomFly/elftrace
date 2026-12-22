@@ -210,10 +210,7 @@ pub fn emit_structured_c(
     let mut stack_ptrs = Vec::new();
     for reg in assigned_regs.keys() {
         let r_lower = reg.to_lowercase();
-        if matches!(
-            r_lower.as_str(),
-            "x29" | "sp" | "rbp" | "rsp" | "ebp" | "esp"
-        ) {
+        if codegen::is_frame_register(&r_lower) {
             has_stack_mem = true;
             stack_ptrs.push(reg.clone());
         }
@@ -224,7 +221,7 @@ pub fn emit_structured_c(
     }
 
     if has_stack_mem {
-        out.push_str("    uint8_t __stack_mem[512] = {0};\n");
+        out.push_str(&codegen::declare_stack_memory(func));
         for ptr in stack_ptrs {
             out.push_str(&crate::decompiler::codegen::declare_frame_register(
                 func, &ptr,
@@ -472,25 +469,10 @@ fn emit_node_list(
                 cases,
                 default,
             } => {
-                let sel_str = codegen.format_expr(
-                    selector,
-                    param_map,
-                    func.base_stack_offset,
-                    func.inferred_params.len(),
-                );
-                out.push_str(&format!("{}switch ({}) {{\n", ind_str, sel_str));
-                for (val, tgt) in cases {
-                    out.push_str(&format!(
-                        "{}    case {}: goto loc_{:08x};\n",
-                        ind_str, val, tgt
-                    ));
-                }
-                if let Some(d) = default {
-                    out.push_str(&format!("{}    default: goto loc_{:08x};\n", ind_str, d));
-                } else {
-                    out.push_str(&format!("{}    default: break;\n", ind_str));
-                }
-                out.push_str(&format!("{}}}\n", ind_str));
+                let sel_str = codegen.selector(selector, func, param_map);
+                out.push_str(&crate::decompiler::codegen::switch(
+                    &sel_str, cases, *default, &ind_str,
+                ));
             }
         }
     }

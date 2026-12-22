@@ -241,7 +241,23 @@ fn test_decompiler_arm32_thumb_lifting() {
         ),
         "{stmts:?}"
     );
-    for (mnemonic, operands) in [("popne", "{r4, pc}"), ("blne", "0x2000"), ("bxeq", "lr")] {
+    for (mnemonic, operands) in [("popne", "{r4, pc}"), ("bxeq", "lr")] {
+        let stmts = lifter.lift(&ctx, 0x1006, mnemonic, operands, &[0; 4]);
+        assert!(
+            matches!(
+                stmts.as_slice(),
+                [
+                    IrStmt::Branch {
+                        cond: Some(_),
+                        target: 0x100a
+                    },
+                    IrStmt::Return(None)
+                ]
+            ),
+            "{mnemonic}: {stmts:?}"
+        );
+    }
+    for (mnemonic, operands) in [("blne", "0x2000"), ("bleq", "0x2000")] {
         let stmts = lifter.lift(&ctx, 0x1006, mnemonic, operands, &[0; 4]);
         assert!(
             stmts.iter().all(|s| !matches!(s, IrStmt::Return { .. })),

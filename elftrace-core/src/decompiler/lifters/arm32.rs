@@ -3,6 +3,7 @@
 use crate::decompiler::arch::ArchKind;
 use crate::decompiler::ir::{BinaryOp, IrExpr, IrStmt, IrType, UnaryOp};
 use crate::decompiler::lifters::{flags, InstructionLifter};
+use crate::decompiler::structuring::regions::negate_condition;
 use crate::elf_parser::ElfContext;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -59,12 +60,28 @@ impl InstructionLifter for Arm32Lifter {
     fn lift(
         &mut self,
         ctx: &ElfContext,
-        _address: u64,
+        address: u64,
         mnemonic: &str,
         op_str: &str,
-        _insn_bytes: &[u8],
+        insn_bytes: &[u8],
     ) -> Vec<IrStmt> {
         let mnem = mnemonic.trim();
+        if let Some(cc) = conditional_return(mnem, op_str) {
+            let cond = self.condition(cc);
+            if !flags::is_unknown(&cond) {
+                return vec![
+                    IrStmt::Branch {
+                        cond: Some(negate_condition(cond)),
+                        target: address + insn_bytes.len() as u64,
+                    },
+                    IrStmt::Return(None),
+                ];
+            }
+        }
+        if let Some(target) = table_branch(address, mnem, op_str) {
+            self.prologue_done = true;
+            return vec![IrStmt::IndirectBranch { target }];
+        }
         let access = mnem.starts_with("ldr") || mnem.starts_with("str");
         let update = if access {
             flags::base_update(op_str)
@@ -113,6 +130,47 @@ impl InstructionLifter for Arm32Lifter {
         }
         stmts
     }
+}
+
+/// The condition of a return that only sometimes happens, such as `bxhi lr` or
+/// `popeq {r4, pc}`.
+pub(crate) fn conditional_return<'a>(mnemonic: &'a str, operands: &str) -> Option<&'a str> {
+    let mnemonic = mnemonic.trim().trim_end_matches(".w");
+    let cc = if operands.trim() == "lr" {
+        mnemonic.strip_prefix("bx")
+    } else if operands.contains("pc}") {
+        mnemonic.strip_prefix("pop")
+    } else {
+        None
+    }?;
+    flags::arm_cc(cc).is_some().then_some(cc)
+}
+
+/// Where `tbb [pc, r0]` and `tbh [pc, r0, lsl #1]` jump: twice the entry
+/// behind the instruction, or behind the table's register when it is not `pc`.
+fn table_branch(address: u64, mnemonic: &str, operands: &str) -> Option<IrExpr> {
+    let (ty, shift) = match mnemonic {
+        "tbb" => (IrType::Int8, 0),
+        "tbh" => (IrType::Int16, 1),
+        _ => return None,
+    };
+    let inner = operands.trim().strip_prefix('[')?.strip_suffix(']')?;
+    let mut parts = inner.split(',').map(str::trim);
+    let (base, index) = (parts.next()?, parts.next()?);
+    let word = IrType::Int32;
+    let binary = |op, l, r| IrExpr::Binary(op, Box::new(l), Box::new(r), word);
+    let pc = IrExpr::Const(address + 4);
+    let table = if base == "pc" {
+        pc.clone()
+    } else {
+        IrExpr::reg(base, word)
+    };
+    let index = IrExpr::reg(index, word);
+    let index = binary(BinaryOp::Shl, index, IrExpr::Const(shift));
+    let ptr = Box::new(binary(BinaryOp::Add, table, index));
+    let entry = IrExpr::Load { ptr, ty };
+    let distance = binary(BinaryOp::Shl, entry, IrExpr::Const(1));
+    Some(binary(BinaryOp::Add, pc, distance))
 }
 
 impl Arm32Lifter {
@@ -244,7 +302,8 @@ impl Arm32Lifter {
             }
             if mnem == "pop"
                 && !ops.contains("pc")
-                && (ops.contains("r7")
+                && (ops.contains("fp")
+                    || ops.contains("r7")
                     || ops.contains("r4")
                     || ops.contains("r5")
                     || ops.contains("r6")
@@ -267,6 +326,9 @@ impl Arm32Lifter {
             "bx" if ops == "lr" => {
                 vec![IrStmt::Return(None)]
             }
+            "bx" if cond_code.is_none() => vec![IrStmt::IndirectBranch {
+                target: IrExpr::reg(ops, IrType::Int32),
+            }],
             "pop" if ops.contains("pc") => vec![IrStmt::Return(None)],
             "blx" if ops.starts_with('r') => {
                 let mut args = Vec::new();

@@ -35,15 +35,6 @@ Nothing at the moment.
 
 ### Medium
 
-24. **Structured decompilation for ARM32 and x86.** Jump-table recovery is
-    AArch64-only (`recover` returns `None` for other machines; elsewhere an
-    indirect jump is written as `__asm__`, see `rt_switch` in
-    `tests/roundtrip_tests.rs`) and most
-    structuring tests pin AArch64 output. Add ARM32 Thumb and x86 switch-table
-    patterns, widen the structuring test matrix, and compare results against
-    the Ghidra helper on the x86/ARM32 fixtures. Touch
-    `src/decompiler/structuring/{jumptable,regions,emit}.rs`,
-    `src/decompiler/lifters/*`, `tests/structuring_tests.rs`.
 27. **Assembler support for ARM32/Thumb and x86.** `assemble` and
     `assemble_instruction_for` encode AArch64 mnemonics only (other
     architectures get a clear error and accept raw hex); add
@@ -120,6 +111,12 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+24. **Structured decompilation for ARM32 and x86.** Switches are found by
+    following values instead of matching instructions
+    (`structuring/jumptable.rs`), so A32, Thumb, x86-64, i386 and Clang's packed
+    arm64 tables work, with one table inside another. `tests/switch_tests.rs`
+    and the round-trip tests cover them. Ghidra gets a table only for a switch
+    it gives up on: handing it all of them made its output worse.
 39. **Expand the emulator suite and publish evidence.** The device job checks
     replies against their published schemas, `server_status`, the DEX and
     Hermes tools, home-folder plugins, path confinement and progress over SSE,
@@ -258,8 +255,8 @@ fixed mutation tests of 40.
 9. **More Ghidra architectures.** Sleigh specs for ARM32 and x86/x86-64 ship
    in `assets/sleigh` and the backend maps each machine to its language
    (`ARM:LE:32:v7`, `x86:LE:64:default`, `x86:LE:32:default`) with ARM32
-   Thumb mode ranges and x86 PLT stub names. The in-house structuring pass is
-   still AArch64-focused; see idea 24.
+   Thumb mode ranges and x86 PLT stub names. Idea 24 did
+   the same for the in-house structuring pass.
 
 ### 3.1.0
 

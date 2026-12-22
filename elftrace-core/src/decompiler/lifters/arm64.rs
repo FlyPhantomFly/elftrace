@@ -704,7 +704,9 @@ impl Arm64Lifter {
                 let parts: Vec<&str> = flags::arm_operands(ops);
                 if parts.len() == 2 {
                     let reg = parts[0].to_lowercase();
-                    if let Some(page) = parse_target_addr(parts[1]) {
+                    // The first page of a small library is printed as `0`.
+                    let page = parse_imm_num(parts[1]).ok();
+                    if let Some(page) = page.or_else(|| parse_target_addr(parts[1])) {
                         self.adrp_pages.insert(reg, page);
                     }
                 }

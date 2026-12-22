@@ -46,8 +46,8 @@ pub enum StructuredNode {
     },
 }
 
-pub fn structure(ctx: &ElfContext, func: &IrFunction, graph: &CfGraph) -> Vec<StructuredNode> {
-    let mut jump_tables = regions::recover_jump_tables(ctx, func);
+pub fn structure(func: &IrFunction, graph: &CfGraph) -> Vec<StructuredNode> {
+    let mut jump_tables = func.jump_tables.clone();
     let blocks = place::split(graph.blocks.clone(), &mut jump_tables);
     let mut graph = CfGraph::from_blocks(blocks);
     for (addr, jt) in &jump_tables {
@@ -83,7 +83,7 @@ pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
     };
 
     let graph = CfGraph::from_blocks(ir_func.blocks.clone());
-    let nodes = structure(ctx, &ir_func, &graph);
+    let nodes = structure(&ir_func, &graph);
     let codegen = CodeGenerator::new(ctx, pipeline.arch);
     // Last structuring pass: shared exit tails the inliner kept (cyclic
     // epilogue chains) become static helper functions; their goto sites

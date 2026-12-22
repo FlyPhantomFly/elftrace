@@ -76,6 +76,7 @@ fn jni_vtable_loads_are_named() {
 
 fn synthetic(name: &str, params: usize, ret_type: IrType) -> IrFunction {
     IrFunction {
+        jump_tables: Default::default(),
         name: name.to_string(),
         start_address: 0x1000,
         size: 4,

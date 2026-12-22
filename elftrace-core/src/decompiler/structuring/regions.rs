@@ -21,7 +21,7 @@ pub(crate) fn structure_with_tables(
     // If any indirect branch is unresolved, keep the exact conservative
     // fallback.
     let all_indirect_resolved =
-        !graph.has_indirect_branch || indirect_all_resolved(func, jump_tables);
+        !graph.has_indirect_branch || indirect_all_resolved(func, graph, jump_tables);
 
     if !loop_info.is_reducible || !all_indirect_resolved {
         return fallback_to_gotos(func, graph);
@@ -30,41 +30,28 @@ pub(crate) fn structure_with_tables(
     super::place::place(graph, loop_info, jump_tables)
 }
 
-/// Recover jump tables for blocks whose last statement is an `IndirectBranch`.
-pub(crate) fn recover_jump_tables(
-    ctx: &crate::elf_parser::ElfContext,
-    func: &IrFunction,
-) -> std::collections::HashMap<u64, super::jumptable::JumpTable> {
-    let func_end = func.start_address.saturating_add(func.size.max(1));
-    let mut out = std::collections::HashMap::new();
-    for b in &func.blocks {
-        if crate::request::stopped() {
-            break;
-        }
-        if matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })) {
-            if let Some(jt) = super::jumptable::recover(
-                ctx,
-                b.start_address,
-                b.end_address,
-                func.start_address,
-                func_end,
-            ) {
-                out.insert(b.start_address, jt);
-            }
-        }
-    }
-    out
-}
-
 /// True when every block ending in an indirect branch is either
 /// (a) a recovered jump table, or (b) a tail-call / return-like branch through
 /// the ABI intra-procedure scratch registers (x16/x17 = ip0/ip1 on AArch64),
 /// which are terminators, not switches. Treating (b) as "unresolved" would
 /// force goto-soup onto every function that ends with a PLT/tail `br x16`.
+/// Any other branch is a tail call too when all of the function's code is
+/// reached without it.
 fn indirect_all_resolved(
     func: &IrFunction,
+    graph: &CfGraph,
     tables: &std::collections::HashMap<u64, super::jumptable::JumpTable>,
 ) -> bool {
+    let mut reached = vec![false; graph.blocks.len()];
+    let mut queue = vec![graph.entry];
+    while let Some(node) = queue.pop() {
+        if node < reached.len() && !std::mem::replace(&mut reached[node], true) {
+            queue.extend(&graph.succ[node]);
+        }
+    }
+    if std::iter::zip(&graph.blocks, &reached).all(|(b, reached)| *reached || b.stmts.is_empty()) {
+        return true;
+    }
     func.blocks.iter().all(|b| {
         if let Some(IrStmt::IndirectBranch { target }) = b.stmts.last() {
             if tables.contains_key(&b.start_address) {

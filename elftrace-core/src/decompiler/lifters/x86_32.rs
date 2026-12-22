@@ -14,8 +14,8 @@ pub struct X86_32Lifter {
     /// it is the frame pointer.
     depth: i64,
     frame: Option<i64>,
-    /// `depth` at the targets of the branches seen so far.
-    depths: HashMap<u64, i64>,
+    /// `depth` and `frame` at the targets of the branches seen so far.
+    depths: HashMap<u64, (i64, Option<i64>)>,
     /// Values pushed in this block and not popped: `push_0`, `push_1`, ...
     pushed: usize,
     /// `depth` and `frame` in the body, for the code after a `ret`.
@@ -67,8 +67,9 @@ impl InstructionLifter for X86_32Lifter {
         insn_bytes: &[u8],
     ) -> Vec<IrStmt> {
         let mnem = mnemonic.trim();
-        if let Some(depth) = self.depths.get(&address) {
+        if let Some((depth, frame)) = self.depths.get(&address) {
             self.depth = *depth;
+            self.frame = *frame;
         }
         let next = address + insn_bytes.len() as u64;
         if mnem == "call" && parse_x86_target(op_str) == Some(next) {
@@ -82,6 +83,7 @@ impl InstructionLifter for X86_32Lifter {
             }];
         }
         let ops = self.rebase_stack(op_str.trim());
+        let ops = flags::plain_immediate(&ops).unwrap_or(ops);
         let stmts = match (mnem, ops.strip_suffix(", esp")) {
             ("mov", Some(reg)) if reg != "ebp" => {
                 let address = self.rebase_stack("[esp]");
@@ -100,7 +102,7 @@ impl InstructionLifter for X86_32Lifter {
                     self.assigned.insert(r);
                 }
                 IrStmt::Branch { target, .. } => {
-                    self.depths.insert(*target, self.depth);
+                    self.depths.insert(*target, (self.depth, self.frame));
                 }
                 _ => {}
             }
@@ -179,7 +181,9 @@ impl X86_32Lifter {
             _ => {}
         }
         // After a return the code belongs to a path that still has the frame.
-        if mnem == "ret" {
+        let framed = self.body > 0 || self.body_frame.is_some();
+        let tail_jump = mnem == "jmp" && self.depth <= 0 && self.frame.is_none() && framed;
+        if mnem == "ret" || tail_jump {
             self.depth = self.body;
             self.frame = self.body_frame;
         } else if matches!(mnem, "call" | "cmp" | "test") || mnem.starts_with('j') {
@@ -243,7 +247,9 @@ impl X86_32Lifter {
                 if let Some(target) = parse_x86_target(ops) {
                     vec![IrStmt::Branch { cond: None, target }]
                 } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
+                    vec![IrStmt::IndirectBranch {
+                        target: parse_x86_operand(ops),
+                    }]
                 }
             }
             "call" => {

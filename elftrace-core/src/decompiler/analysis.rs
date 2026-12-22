@@ -2,14 +2,20 @@
 
 use super::arch::ArchKind;
 use super::ir::{BinaryOp, IrBlock, IrExpr, IrFunction, IrStmt, IrType, ParamInfo};
-use super::lifters::arm32::Arm32Lifter;
+use super::lifters::arm32::{conditional_return, Arm32Lifter};
 use super::lifters::arm64::Arm64Lifter;
 use super::lifters::x86_32::X86_32Lifter;
 use super::lifters::x86_64::X86_64Lifter;
 use super::lifters::{flags, InstructionLifter};
+use super::structuring::jumptable::{self, Code, JumpTable};
+use super::structuring::regions::negate_condition;
 use crate::disasm::{disassemble, is_jump, is_return, jump_target};
 use crate::elf_parser::ElfContext;
-use std::collections::{HashMap, HashSet};
+use crate::model::CodeInsItem;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Lifting stops after this many rounds of finding switches behind switches.
+const MAX_PASSES: usize = 32;
 
 pub struct DecompilerPipeline {
     pub arch: ArchKind,
@@ -17,7 +23,7 @@ pub struct DecompilerPipeline {
 
 /// An A32 instruction that computes `pc`, such as the `add pc, r0, r1` of a
 /// jump table.
-fn writes_pc(mnemonic: &str, operands: &str) -> bool {
+pub(crate) fn writes_pc(mnemonic: &str, operands: &str) -> bool {
     operands.split(',').next().map(str::trim) == Some("pc")
         && !["cmp", "cmn", "tst", "teq", "str", "push"]
             .iter()
@@ -25,16 +31,200 @@ fn writes_pc(mnemonic: &str, operands: &str) -> bool {
 }
 
 /// A value written to `pc` is where the code goes on.
-fn jump_through_pc(stmts: &mut Vec<IrStmt>) {
+fn jump_through_pc(stmts: &mut Vec<IrStmt>, next: Option<u64>) {
     let written = stmts.iter().position(|stmt| {
         matches!(stmt, IrStmt::Assign { dst: IrExpr::Reg(r, _), .. } if r.eq_ignore_ascii_case("pc"))
     });
     if let Some(at) = written {
         if let IrStmt::Assign { src, .. } = stmts.swap_remove(at) {
             stmts.truncate(at);
-            stmts.push(IrStmt::IndirectBranch { target: src });
+            let is_pc = |e: &IrExpr| matches!(e, IrExpr::Reg(r, _) if r.eq_ignore_ascii_case("pc"));
+            match (src, next) {
+                // `ldrls pc, [pc, r3, lsl #2]` goes on behind it otherwise.
+                (
+                    IrExpr::Ternary {
+                        cond,
+                        true_val,
+                        false_val,
+                        ..
+                    },
+                    Some(next),
+                ) if is_pc(&false_val) => {
+                    stmts.push(IrStmt::Branch {
+                        cond: Some(negate_condition(*cond)),
+                        target: next,
+                    });
+                    stmts.push(IrStmt::IndirectBranch { target: *true_val });
+                }
+                (target, _) => stmts.push(IrStmt::IndirectBranch { target }),
+            }
         }
     }
+}
+
+/// ARM keeps large constants behind the code (`ldr r1, [pc, #8]`) and the
+/// distance to its data too (`ldr r0, [pc, #8]; add r0, pc, r0`). `known` has the
+/// registers that hold such a constant in this block.
+fn read_literals(
+    stmts: &mut [IrStmt],
+    ctx: &ElfContext,
+    function: &std::ops::Range<u64>,
+    known: &mut HashMap<String, u64>,
+) {
+    let literal = |address: u64| {
+        let end = address.checked_add(4)?;
+        if address < function.start || end > function.end {
+            return None;
+        }
+        let at = ctx.vaddr_to_offset(address)? as usize;
+        let bytes = ctx.raw.get(at..at.checked_add(4)?)?;
+        Some(u64::from(u32::from_le_bytes(bytes.try_into().ok()?)))
+    };
+    for stmt in stmts {
+        match stmt {
+            IrStmt::Assign {
+                dst: IrExpr::Reg(name, _),
+                src,
+            } => {
+                let value = match &*src {
+                    IrExpr::Load {
+                        ptr,
+                        ty: IrType::Int32,
+                    } => match &**ptr {
+                        IrExpr::Const(address) => literal(*address),
+                        _ => None,
+                    },
+                    IrExpr::Binary(BinaryOp::Add, l, r, _) => match (&**l, &**r) {
+                        (IrExpr::Const(c), IrExpr::Reg(from, _))
+                        | (IrExpr::Reg(from, _), IrExpr::Const(c)) => known
+                            .get(from)
+                            .filter(|_| function.contains(c))
+                            .map(|held| c.wrapping_add(*held) & 0xffff_ffff),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match value {
+                    Some(value) => {
+                        *src = IrExpr::Const(value);
+                        known.insert(name.clone(), value);
+                    }
+                    None => {
+                        known.remove(name);
+                    }
+                }
+            }
+            IrStmt::Store { .. } | IrStmt::Branch { .. } | IrStmt::Comment(_) => {}
+            _ => known.clear(),
+        }
+    }
+}
+
+/// What an A32 or Thumb instruction reads as `pc` is a constant.
+fn bind_pc(stmts: &mut [IrStmt], ins: &CodeInsItem, thumb: bool) {
+    let mnemonic = ins.mnemonic.trim();
+    let address = if !thumb {
+        ins.address + 8
+    } else if mnemonic.contains("ldr")
+        || mnemonic.starts_with("adr")
+        || (mnemonic.starts_with("add") && ins.op_str.contains('#'))
+    {
+        (ins.address + 4) & !3
+    } else {
+        ins.address + 4
+    };
+    fn bind(expr: &mut IrExpr, address: u64) {
+        match expr {
+            IrExpr::Reg(name, _) if name == "pc" => *expr = IrExpr::Const(address),
+            IrExpr::Unary(_, inner, _) => bind(inner, address),
+            IrExpr::Binary(op, l, r, _) => {
+                bind(l, address);
+                bind(r, address);
+                if let (BinaryOp::Add, IrExpr::Const(a), IrExpr::Const(b)) = (&*op, &**l, &**r) {
+                    *expr = IrExpr::Const(a.wrapping_add(*b) & 0xffff_ffff);
+                }
+            }
+            IrExpr::Load { ptr, .. } => bind(ptr, address),
+            IrExpr::Ternary {
+                cond,
+                true_val,
+                false_val,
+                ..
+            } => {
+                bind(cond, address);
+                bind(true_val, address);
+                bind(false_val, address);
+            }
+            _ => {}
+        }
+    }
+    if !ins.op_str.contains("pc") {
+        return;
+    }
+    for stmt in stmts {
+        match stmt {
+            IrStmt::Assign { src, .. } => bind(src, address),
+            IrStmt::Store { ptr, val, .. } => {
+                bind(ptr, address);
+                bind(val, address);
+            }
+            IrStmt::IndirectBranch { target } => bind(target, address),
+            _ => {}
+        }
+    }
+}
+
+/// The function's instructions without the jump tables that lie between them.
+pub(crate) fn decode_around_tables(
+    ctx: &ElfContext,
+    address: u64,
+    size: u64,
+    thumb: bool,
+    tables: &BTreeMap<u64, JumpTable>,
+) -> Result<Vec<CodeInsItem>, String> {
+    let e_machine = ctx
+        .get_info()
+        .map(|i| i.e_machine)
+        .map_err(|e| format!("Failed to read ELF header: {}", e))?;
+    let align = match e_machine {
+        40 if thumb => 2,
+        40 | 183 => 4,
+        _ => 1,
+    };
+    let end = address.saturating_add(size);
+    let mut data: Vec<_> = tables
+        .values()
+        .filter_map(|t| t.inline_data.clone())
+        .collect();
+    if thumb {
+        // Data between the instructions, such as a table nobody has recovered
+        // yet, puts the decoder out of step. A case is where one starts.
+        data.extend(tables.values().flat_map(|t| t.targets()).map(|t| t..t));
+    }
+    data.sort_unstable_by_key(|d| (d.start, d.end));
+    data.push(end..end);
+    let mut out = Vec::new();
+    let mut from = address;
+    for gap in data {
+        if gap.start > from {
+            let offset = ctx
+                .vaddr_to_offset(from)
+                .map(|offset| offset as usize)
+                .filter(|offset| *offset < ctx.raw.len())
+                .ok_or("Offset out of file bounds")?;
+            let code = disassemble(
+                &ctx.raw[offset..],
+                from,
+                gap.start.min(end) - from,
+                e_machine,
+                thumb,
+            )
+            .map_err(|e| format!("Disassembly error: {}", e))?;
+            out.extend(code.data);
+        }
+        from = from.max(gap.end.next_multiple_of(align));
+    }
+    Ok(out)
 }
 
 /// False when a "register" is operand text the lifter could not read.
@@ -67,17 +257,8 @@ impl DecompilerPipeline {
         Self { arch }
     }
 
-    pub fn analyze_function(
-        &self,
-        ctx: &ElfContext,
-        name: String,
-        address: u64,
-        size: u64,
-        thumb: bool,
-    ) -> Result<IrFunction, String> {
-        // Architecture must have a lifter before any bytes are read: decoding an
-        // unsupported ELF as AArch64 would produce confident-looking wrong IR.
-        let mut lifter: Box<dyn InstructionLifter> = match self.arch {
+    fn lifter(&self) -> Result<Box<dyn InstructionLifter>, String> {
+        Ok(match self.arch {
             ArchKind::AArch64 => Box::new(Arm64Lifter::new()),
             ArchKind::Arm32 => Box::new(Arm32Lifter::new()),
             ArchKind::X86_64 => Box::new(X86_64Lifter::new()),
@@ -88,37 +269,102 @@ impl DecompilerPipeline {
             ArchKind::Unknown => {
                 return Err("Unknown architecture: cannot select a decompiler lifter".to_string())
             }
-        };
+        })
+    }
 
-        let offset = match ctx.vaddr_to_offset(address) {
-            Some(off) => off as usize,
-            None => {
-                return Err(format!(
-                    "Failed to resolve address 0x{:08x} to file offset",
-                    address
-                ))
+    /// The switches of a function, by the address of their indirect branch.
+    pub fn jump_tables(
+        &self,
+        ctx: &ElfContext,
+        address: u64,
+        size: u64,
+        thumb: bool,
+    ) -> BTreeMap<u64, JumpTable> {
+        match self.blocks_and_tables(ctx, address, size, thumb) {
+            Ok((.., tables)) => tables,
+            Err(_) => BTreeMap::new(),
+        }
+    }
+
+    /// Lift the function, find its switches, and lift it again with their cases
+    /// as blocks and without their tables, until nothing changes. Also returns
+    /// the first and the last instruction's address.
+    #[allow(clippy::type_complexity)]
+    fn blocks_and_tables(
+        &self,
+        ctx: &ElfContext,
+        address: u64,
+        size: u64,
+        thumb: bool,
+    ) -> Result<(Vec<IrBlock>, u64, u64, BTreeMap<u64, JumpTable>), String> {
+        let code = Code {
+            ctx,
+            arch: self.arch,
+            thumb,
+            range: address..address.saturating_add(size),
+        };
+        let mut tables: BTreeMap<u64, JumpTable> = BTreeMap::new();
+        let mut rejected: HashSet<u64> = HashSet::new();
+        for pass in 0.. {
+            let insns = decode_around_tables(ctx, address, size, thumb, &tables)?;
+            let (first, last) = match (insns.first(), insns.last()) {
+                (Some(first), Some(last)) => (first.address, last.address),
+                _ => return Err(format!("No instructions decoded at 0x{:08x}", address)),
+            };
+            if !tables.is_empty() {
+                // A case in the middle of an instruction is no case.
+                let starts: HashSet<u64> = insns.iter().map(|i| i.address).collect();
+                let bad = |t: &JumpTable| !t.targets().iter().all(|t| starts.contains(t));
+                let before = rejected.len();
+                rejected.extend(tables.values().filter(|t| bad(t)).map(|t| t.branch));
+                if rejected.len() > before {
+                    tables.retain(|branch, _| !rejected.contains(branch));
+                    continue;
+                }
             }
-        };
-
-        if offset >= ctx.raw.len() {
-            return Err("Offset out of file bounds".to_string());
+            let mut blocks = self.lift_blocks(ctx, address, size, thumb, &insns, &tables)?;
+            if pass >= MAX_PASSES {
+                return Ok((blocks, first, last, BTreeMap::new()));
+            }
+            let mut found = jumptable::recover_all(&code, &blocks, &tables);
+            found.retain(|branch, _| !rejected.contains(branch));
+            if found != tables {
+                // With no pass left, the last one lifts without any.
+                tables = if pass + 1 == MAX_PASSES {
+                    BTreeMap::new()
+                } else {
+                    found
+                };
+                continue;
+            }
+            for block in &mut blocks {
+                let Some(table) = tables.get(&block.end_address) else {
+                    continue;
+                };
+                if let Some((at, value)) = &table.copy {
+                    let dst = table.selector.clone();
+                    let src = value.clone();
+                    block.stmts.insert(*at, IrStmt::Assign { dst, src });
+                }
+            }
+            jumptable::drop_dispatch(self.arch, &mut blocks, &mut tables);
+            return Ok((blocks, first, last, tables));
         }
+        unreachable!("the passes are counted")
+    }
 
-        let code_slice = &ctx.raw[offset..];
-        let e_machine = ctx
-            .get_info()
-            .map(|i| i.e_machine)
-            .map_err(|e| format!("Failed to read ELF header: {}", e))?;
-
-        // Decode instructions.
-        let insns = disassemble(code_slice, address, size, e_machine, thumb)
-            .map_err(|e| format!("Disassembly error: {}", e))?
-            .data;
-
-        if insns.is_empty() {
-            return Err(format!("No instructions decoded at 0x{:08x}", address));
-        }
-
+    fn lift_blocks(
+        &self,
+        ctx: &ElfContext,
+        address: u64,
+        size: u64,
+        thumb: bool,
+        insns: &[CodeInsItem],
+        tables: &BTreeMap<u64, JumpTable>,
+    ) -> Result<Vec<IrBlock>, String> {
+        let mut lifter = self.lifter()?;
+        let function = address..address.saturating_add(size);
+        let mut literals: HashMap<String, u64> = HashMap::new();
         // Identify basic block leaders.
         let mut block_starts = HashSet::new();
         block_starts.insert(insns[0].address);
@@ -128,7 +374,9 @@ impl DecompilerPipeline {
             // A block also ends at a call: the lifter forgets what it knew.
             let is_branch = is_jump(mnem) || mnem.starts_with("bl");
             let is_ret = is_return(mnem, &ins.op_str)
-                || (self.arch == ArchKind::Arm32 && writes_pc(mnem, &ins.op_str));
+                || (self.arch == ArchKind::Arm32
+                    && (writes_pc(mnem, &ins.op_str)
+                        || conditional_return(mnem, &ins.op_str).is_some()));
 
             if is_branch {
                 if let Some(target) = jump_target(&ins.op_str) {
@@ -143,6 +391,8 @@ impl DecompilerPipeline {
                 block_starts.insert(insns[i + 1].address);
             }
         }
+
+        block_starts.extend(tables.values().flat_map(JumpTable::targets));
 
         // Lift instructions into shared IR statements partitioned by blocks.
         let mut blocks = Vec::new();
@@ -174,7 +424,12 @@ impl DecompilerPipeline {
 
             let mut lifted = lifter.lift(ctx, ins.address, &ins.mnemonic, &ins.op_str, &ins.bytes);
             if self.arch == ArchKind::Arm32 {
-                jump_through_pc(&mut lifted);
+                jump_through_pc(&mut lifted, insns.get(index + 1).map(|next| next.address));
+                bind_pc(&mut lifted, ins, thumb);
+                if current_stmts.is_empty() {
+                    literals.clear();
+                }
+                read_literals(&mut lifted, ctx, &function, &mut literals);
             }
             if !lifted.iter().all(names_registers) {
                 // An operand the lifter does not know: the instruction says more
@@ -196,13 +451,43 @@ impl DecompilerPipeline {
                 stmts: current_stmts,
             });
         }
+        Ok(blocks)
+    }
+
+    pub fn analyze_function(
+        &self,
+        ctx: &ElfContext,
+        name: String,
+        address: u64,
+        size: u64,
+        thumb: bool,
+    ) -> Result<IrFunction, String> {
+        // Architecture must have a lifter before any bytes are read: decoding an
+        // unsupported ELF as AArch64 would produce confident-looking wrong IR.
+        self.lifter()?;
+
+        let offset = match ctx.vaddr_to_offset(address) {
+            Some(off) => off as usize,
+            None => {
+                return Err(format!(
+                    "Failed to resolve address 0x{:08x} to file offset",
+                    address
+                ))
+            }
+        };
+
+        if offset >= ctx.raw.len() {
+            return Err("Offset out of file bounds".to_string());
+        }
+
+        let (mut blocks, first, last, jump_tables) =
+            self.blocks_and_tables(ctx, address, size, thumb)?;
 
         // The i386 lifter states stack offsets from `esp` on entry.
         let base_stack_offset = 4;
         if self.arch == ArchKind::Arm32 {
             drop_unused_frame_pointer(&mut blocks);
         }
-        let (first, last) = (insns[0].address, insns[insns.len() - 1].address);
         for block in &mut blocks {
             flags::drop_unread_copies(&mut block.stmts);
             if self.arch == ArchKind::X86_32 {
@@ -497,6 +782,10 @@ impl DecompilerPipeline {
         let (ret_type, ret_reg) = infer_return_info(self.arch, &assigned_regs);
 
         Ok(IrFunction {
+            jump_tables: jump_tables
+                .into_values()
+                .map(|table| (table.block_start, table))
+                .collect(),
             name,
             start_address: address,
             size,

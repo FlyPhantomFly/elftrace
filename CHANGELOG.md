@@ -45,6 +45,24 @@
   it there.
 - A failure while answering a call ends the run instead of the whole app.
 
+### Decompiler
+
+- A `switch` is recovered on ARM, Thumb, x86-64 and i386, and in the packed
+  form Clang uses on arm64. It was arm64 with full addresses only; elsewhere the
+  jump ended the C. Eight libraries of the NDK have 320 of them. A jump nothing
+  puts a limit on stays an indirect jump, with a note.
+- The flowchart and `path_to_offset` follow the cases on every
+  architecture, and a table that lies in the code is no longer shown as
+  instructions.
+- With Ghidra, a switch it could not solve gets the table from the in-house
+  search.
+- ARM: a constant kept behind the code is printed as the number or the string
+  instead of a read from an address, and conditional returns (`bxhi lr`) return.
+- i386: a local keeps its name after a tail jump in the middle of a function,
+  and `add edx, -0x69` subtracts instead of naming a register `-0x69`.
+- arm64: data in the first 4 KB of a small library has its full address.
+- The stack buffer of the C is as large as the frame, not always 512 bytes.
+
 ### Disassembler
 
 - arm64 syscall 65 is labelled `readv` and 57 `close`; 65 was called `close`.

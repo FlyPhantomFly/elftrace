@@ -1331,7 +1331,19 @@ pub fn path_to_offset(ctx: &ElfContext, target: u64) -> PathToOffset {
             return out;
         }
     };
-    let insns = code.data;
+    let mut insns = code.data;
+    let switches = crate::decompiler::function_switches(ctx, &range, &insns);
+    if !switches.is_empty() {
+        // Jump tables between the instructions are not code.
+        let around = crate::decompiler::analysis::decode_around_tables(
+            ctx,
+            func_start,
+            size,
+            range.thumb,
+            &switches,
+        );
+        insns = around.unwrap_or(insns);
+    }
     if insns.is_empty() {
         out.error = Some("the function has no decodable instructions".to_string());
         return out;
@@ -1347,7 +1359,11 @@ pub fn path_to_offset(ctx: &ElfContext, target: u64) -> PathToOffset {
     let mut leaders: BTreeSet<u64> = BTreeSet::new();
     leaders.insert(insns[0].address);
     for (i, ins) in insns.iter().enumerate() {
-        let kind = path_term(&ins.mnemonic, &ins.op_str);
+        let mut kind = path_term(&ins.mnemonic, &ins.op_str);
+        if let Some(table) = switches.get(&ins.address) {
+            kind = PathTerm::Indirect;
+            leaders.extend(table.targets());
+        }
         if kind != PathTerm::Other && kind != PathTerm::Call {
             if let Some(next) = insns.get(i + 1) {
                 leaders.insert(next.address);
@@ -1384,7 +1400,11 @@ pub fn path_to_offset(ctx: &ElfContext, target: u64) -> PathToOffset {
             .unwrap_or(func_end)
             .min(func_end);
         let last_ins = &insns[last];
-        let kind = path_term(&last_ins.mnemonic, &last_ins.op_str);
+        let table = switches.get(&last_ins.address);
+        let kind = match table {
+            Some(_) => PathTerm::Indirect,
+            None => path_term(&last_ins.mnemonic, &last_ins.op_str),
+        };
         let fallthrough = insns
             .get(last + 1)
             .map(|i| i.address)
@@ -1409,13 +1429,7 @@ pub fn path_to_offset(ctx: &ElfContext, target: u64) -> PathToOffset {
                 }
             }
             PathTerm::Indirect => {
-                if let Some(table) = crate::decompiler::structuring::jumptable::recover(
-                    ctx,
-                    block_start,
-                    block_end,
-                    func_start,
-                    func_end,
-                ) {
+                if let Some(table) = table {
                     for (n, (_, target)) in table.cases.iter().enumerate() {
                         if *target >= func_start && *target < func_end {
                             succs.push((*target, PathEdge::Case(n)));

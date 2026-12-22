@@ -71,7 +71,8 @@ impl InstructionLifter for X86_64Lifter {
         insn_bytes: &[u8],
     ) -> Vec<IrStmt> {
         let mnem = mnemonic.trim();
-        let ops = op_str.trim();
+        let plain = flags::plain_immediate(op_str);
+        let ops = plain.as_deref().unwrap_or(op_str).trim();
         let next_pc = address + insn_bytes.len() as u64;
 
         let is_branch_or_call = mnem.starts_with('b')
@@ -145,7 +146,9 @@ impl InstructionLifter for X86_64Lifter {
                 if let Some(target) = parse_x86_target(ops, next_pc) {
                     vec![IrStmt::Branch { cond: None, target }]
                 } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
+                    vec![IrStmt::IndirectBranch {
+                        target: parse_x86_operand(ops, next_pc, ctx),
+                    }]
                 }
             }
             "call" => {

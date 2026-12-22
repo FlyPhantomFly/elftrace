@@ -54,6 +54,14 @@ fn reachable_blocks(func: &IrFunction) -> std::collections::HashSet<usize> {
                     has_terminator = true;
                     break;
                 }
+                IrStmt::IndirectBranch { .. }
+                    if func.jump_tables.contains_key(&block.start_address) =>
+                {
+                    let targets = func.jump_tables[&block.start_address].targets();
+                    succs.extend(targets.iter().filter_map(|t| addr_to_idx.get(t)));
+                    has_terminator = true;
+                    break;
+                }
                 IrStmt::IndirectBranch { .. } => {
                     // Indirect branches (jump tables, computed gotos, vtable dispatch) have
                     // successors that are not statically enumerable from the IR alone — the
@@ -192,6 +200,14 @@ impl<'a> CodeGenerator<'a> {
         // JNI entry points have a fixed signature in `jni.h`; name their two
         // ABI arguments `vm` / `reserved` so the body reads that way too.
         let mut func = func.clone();
+        // Blocks that are not printed, such as constants behind the last return,
+        // need no declarations either.
+        let printed = reachable_blocks(&func);
+        for (at, block) in func.blocks.iter_mut().enumerate() {
+            if !printed.contains(&at) {
+                block.stmts.clear();
+            }
+        }
         if matches!(func.name.as_str(), "JNI_OnLoad" | "JNI_OnUnload") {
             for (i, p) in func.inferred_params.iter_mut().enumerate() {
                 if let Some(name) = ["vm_", "reserved_"].get(i) {
@@ -374,10 +390,7 @@ impl<'a> CodeGenerator<'a> {
         let mut stack_ptrs = Vec::new();
         for reg in assigned_regs.keys() {
             let r_lower = reg.to_lowercase();
-            if matches!(
-                r_lower.as_str(),
-                "x29" | "sp" | "rbp" | "rsp" | "ebp" | "esp"
-            ) {
+            if is_frame_register(&r_lower) {
                 has_stack_mem = true;
                 stack_ptrs.push(reg.clone());
             }
@@ -387,7 +400,7 @@ impl<'a> CodeGenerator<'a> {
         }
 
         if has_stack_mem {
-            out.push_str("    uint8_t __stack_mem[512] = {0};\n");
+            out.push_str(&declare_stack_memory(&func));
             for ptr in stack_ptrs {
                 out.push_str(&declare_frame_register(&func, &ptr));
             }
@@ -431,9 +444,10 @@ impl<'a> CodeGenerator<'a> {
 
         // Statements by basic block (only emit labels for blocks that are
         // actually branch targets).
-        let reachable = reachable_blocks(&func);
         let mut jump_targets = HashSet::new();
         for block in &func.blocks {
+            let table = func.jump_tables.get(&block.start_address);
+            jump_targets.extend(table.into_iter().flat_map(|t| t.targets()));
             for stmt in &block.stmts {
                 if let IrStmt::Branch { target, .. } = stmt {
                     jump_targets.insert(*target);
@@ -448,9 +462,7 @@ impl<'a> CodeGenerator<'a> {
         // stub not present as a reachable block).
         let mut emitted_label_addrs: HashSet<u64> = HashSet::new();
         for (b_idx, block) in func.blocks.iter().enumerate() {
-            if b_idx > 0
-                && reachable.contains(&b_idx)
-                && jump_targets.contains(&block.start_address)
+            if b_idx > 0 && printed.contains(&b_idx) && jump_targets.contains(&block.start_address)
             {
                 emitted_label_addrs.insert(block.start_address);
             }
@@ -460,7 +472,7 @@ impl<'a> CodeGenerator<'a> {
             if crate::request::stopped() {
                 break;
             }
-            if !reachable.contains(&b_idx) {
+            if !printed.contains(&b_idx) {
                 continue;
             }
             if b_idx > 0 && jump_targets.contains(&block.start_address) {
@@ -503,6 +515,19 @@ impl<'a> CodeGenerator<'a> {
                                 ))
                             ));
                         }
+                    }
+                    IrStmt::IndirectBranch { .. }
+                        if func.jump_tables.contains_key(&block.start_address) =>
+                    {
+                        let table = &func.jump_tables[&block.start_address];
+                        let selector = self.selector(&table.selector, &func, &param_reg_map);
+                        out.push_str(&switch(
+                            &selector,
+                            &table.cases,
+                            table.default_target,
+                            "    ",
+                        ));
+                        break;
                     }
                     IrStmt::IndirectBranch { target } => {
                         let target_text = self.format_expr(
@@ -1027,6 +1052,11 @@ impl<'a> CodeGenerator<'a> {
                     inner_str = format!("({})", inner_str);
                 }
                 format!("{}{}", op_str, inner_str)
+            }
+            IrExpr::Binary(BinaryOp::Add, lhs, rhs, ty) if small_negative(rhs, *ty).is_some() => {
+                let less = IrExpr::Const(small_negative(rhs, *ty).unwrap_or(0));
+                let expr = IrExpr::Binary(BinaryOp::Sub, lhs.clone(), Box::new(less), *ty);
+                self.format_expr(&expr, param_map, base_offset, param_count)
             }
             IrExpr::Binary(op, lhs, rhs, node_ty) => {
                 let is_unsigned = matches!(
@@ -1566,13 +1596,85 @@ pub(crate) fn writes_register(func: &IrFunction, reg: &str) -> bool {
     })
 }
 
+/// The size of a number that is a little below zero in this type: adding it is
+/// written as a subtraction.
+fn small_negative(expr: &IrExpr, ty: IrType) -> Option<u64> {
+    let IrExpr::Const(c) = expr else {
+        return None;
+    };
+    let less = match ty.size_bytes() {
+        4 if *c <= u64::from(u32::MAX) => u64::from((*c as u32).wrapping_neg()),
+        8 => c.wrapping_neg(),
+        _ => return None,
+    };
+    (1..0x10000).contains(&less).then_some(less)
+}
+
+pub(crate) fn is_frame_register(name: &str) -> bool {
+    matches!(name, "x29" | "sp" | "rbp" | "rsp" | "ebp" | "esp")
+}
+
+/// Bytes a function uses below and above its first stack pointer. Small frames
+/// get the same round number.
+fn stack_room(func: &IrFunction) -> (u64, u64) {
+    fn furthest(expr: &IrExpr, most: &mut [u64; 2]) {
+        match expr {
+            IrExpr::Binary(op @ (BinaryOp::Add | BinaryOp::Sub), l, r, _) => {
+                if let (IrExpr::Reg(name, _), IrExpr::Const(c)) = (&**l, &**r) {
+                    if is_frame_register(name) {
+                        // An offset may be a negative number that is added.
+                        let up = (*op == BinaryOp::Add) == (*c as i64 >= 0);
+                        let by = (*c as i64).unsigned_abs();
+                        let side = &mut most[usize::from(up)];
+                        *side = by.max(*side);
+                    }
+                }
+                furthest(l, most);
+                furthest(r, most);
+            }
+            IrExpr::Binary(_, l, r, _) => {
+                furthest(l, most);
+                furthest(r, most);
+            }
+            IrExpr::Unary(_, inner, _) | IrExpr::Load { ptr: inner, .. } => furthest(inner, most),
+            _ => {}
+        }
+    }
+    let mut most = [0, 0];
+    for stmt in func.blocks.iter().flat_map(|b| &b.stmts) {
+        match stmt {
+            IrStmt::Assign { dst, src } => {
+                furthest(dst, &mut most);
+                furthest(src, &mut most);
+            }
+            IrStmt::Store { ptr, val, .. } => {
+                furthest(ptr, &mut most);
+                furthest(val, &mut most);
+            }
+            _ => {}
+        }
+    }
+    // The frame is set up with one such step and read with another.
+    let room = |by: u64| match by {
+        0..=248 => 256,
+        by => (by.min(1 << 20) * 2 + 256).next_multiple_of(16),
+    };
+    (room(most[0]), room(most[1]))
+}
+
+pub(crate) fn declare_stack_memory(func: &IrFunction) -> String {
+    let (below, above) = stack_room(func);
+    format!("    uint8_t __stack_mem[{}] = {{0}};\n", below + above)
+}
+
 /// Declare a stack or frame pointer. Written ones are integers, as every other
 /// register is.
 pub(crate) fn declare_frame_register(func: &IrFunction, reg: &str) -> String {
+    let (below, _) = stack_room(func);
     if writes_register(func, reg) {
-        format!("    int64_t {reg} = (int64_t)(uintptr_t)(__stack_mem + 256);\n")
+        format!("    int64_t {reg} = (int64_t)(uintptr_t)(__stack_mem + {below});\n")
     } else {
-        format!("    uint8_t* {reg} = __stack_mem + 256;\n")
+        format!("    uint8_t* {reg} = __stack_mem + {below};\n")
     }
 }
 
@@ -1779,6 +1881,49 @@ pub(crate) fn assembly(text: &str) -> String {
 
 /// A branch to an address only known at run time: a call the function ends
 /// with, or a jump C cannot express, past which nothing runs.
+impl CodeGenerator<'_> {
+    /// The value a `switch` is about. A 64-bit parameter read as 32 bits is
+    /// written without a cast elsewhere, where the other side has one.
+    pub(crate) fn selector(
+        &self,
+        selector: &IrExpr,
+        func: &IrFunction,
+        param_map: &HashMap<String, String>,
+    ) -> String {
+        let count = func.inferred_params.len();
+        let text = self.format_expr(selector, param_map, func.base_stack_offset, count);
+        let wide = |p: &super::ir::ParamInfo| p.name == text && p.ty == IrType::Int64;
+        if matches!(selector, IrExpr::Reg(_, IrType::Int32))
+            && func.inferred_params.iter().any(wide)
+        {
+            return format!("(uint32_t){text}");
+        }
+        text
+    }
+}
+
+/// A `switch` that jumps to the cases.
+pub(crate) fn switch(
+    selector: &str,
+    cases: &[(i64, u64)],
+    default: Option<u64>,
+    indent: &str,
+) -> String {
+    let mut out = format!("{indent}switch ({selector}) {{\n");
+    for (value, target) in cases {
+        out.push_str(&format!(
+            "{indent}    case {value}: goto loc_{target:08x};\n"
+        ));
+    }
+    match default {
+        Some(target) => out.push_str(&format!("{indent}    default: goto loc_{target:08x};\n")),
+        // The bounds check in front of it leaves no other value.
+        None => out.push_str(&format!("{indent}    default: __builtin_unreachable();\n")),
+    }
+    out.push_str(&format!("{indent}}}\n"));
+    out
+}
+
 pub(crate) fn leave_through(
     func: &IrFunction,
     target: &IrExpr,

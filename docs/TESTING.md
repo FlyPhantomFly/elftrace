@@ -59,6 +59,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/emulator_system_tests.rs` | the simulated system on every architecture (`build-system.sh`): syscalls, mappings, threads, time, Java fields, hostile arguments, instruction trace and memory diff |
 | `tests/accuracy_tests.rs`, `tests/audit_tests.rs`, `tests/decompiler_readability_tests.rs` | lifter and code generation accuracy, malformed ELF input, and the readability of the emitted C |
 | `tests/structuring_tests.rs`, `tests/jumptable_tests.rs`, `tests/ladder_tests.rs` | loops, conditions and early exits, and `br xN` jump tables |
+| `tests/switch_tests.rs` | switches as Clang (`-O0`, `-O2`) and older GCC compile them for every architecture (`build-switches.sh`): every case found, tables in the code, the flowchart and paths, and what is refused |
 | `src/decompiler/structuring/place.rs` | a proof that the structured form takes the same steps as the control-flow graph, on random graphs and on every function of the fixtures |
 | `tests/propagation_tests.rs`, `tests/signature_tests.rs` | patch propagation to equivalent code, and building and matching function signatures |
 | `tests/hermes_tests.rs`, `tests/mapped_image_tests.rs`, `tests/plugin_manifest_check.rs` | the Hermes session, the copy-on-write ELF mapping, and that every bundled plugin runs without a script error |

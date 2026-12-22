@@ -16,7 +16,7 @@ use super::jumptable::JumpTable;
 use super::loops::LoopInfo;
 use super::regions::negate_condition;
 use super::StructuredNode;
-use crate::decompiler::ir::{IrBlock, IrExpr, IrStmt, IrType};
+use crate::decompiler::ir::{IrBlock, IrExpr, IrStmt};
 use std::collections::{HashMap, HashSet};
 
 /// Nesting past which a block is placed at the end and reached by `goto`: a
@@ -300,7 +300,7 @@ impl Placer<'_> {
                 };
                 keep(out, count - 1);
                 out.push(StructuredNode::Switch {
-                    selector: IrExpr::reg(&table.selector_reg, IrType::Int64),
+                    selector: table.selector.clone(),
                     cases: table.cases.clone(),
                     default: table.default_target,
                 });
@@ -721,7 +721,7 @@ fn labels(nodes: &[StructuredNode], out: &mut HashSet<u64>) {
 mod tests {
     use super::super::loops::detect_loops;
     use super::*;
-    use crate::decompiler::ir::{BinaryOp, UnaryOp};
+    use crate::decompiler::ir::{BinaryOp, IrType, UnaryOp};
 
     /// A condition without the `!` before it, and whether it holds as it stands.
     fn signed(cond: &IrExpr) -> (&IrExpr, bool) {
@@ -1116,6 +1116,11 @@ mod tests {
                 names.push(format!("accuracy_{arch}_{level}"));
             }
         }
+        for arch in ["aarch64", "arm", "thumb", "x86_64", "i686"] {
+            for level in ["O0", "O2"] {
+                names.push(format!("switches_{arch}_{level}"));
+            }
+        }
         let mut checked = 0;
         for name in names {
             let path = format!("{}/tests/fixtures/{name}.so", env!("CARGO_MANIFEST_DIR"));
@@ -1133,7 +1138,7 @@ mod tests {
                 ) else {
                     continue;
                 };
-                let mut tables = super::super::regions::recover_jump_tables(&ctx, &func);
+                let mut tables = func.jump_tables.clone();
                 let mut graph = CfGraph::from_blocks(split(func.blocks.clone(), &mut tables));
                 for (address, table) in &tables {
                     graph.connect_indirect_targets(*address, &table.targets());

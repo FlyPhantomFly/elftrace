@@ -1464,6 +1464,7 @@ fn test_batch_e_indirect_call_cast() {
     let codegen = CodeGenerator::new(&ctx, ArchKind::AArch64);
 
     let mut func = IrFunction {
+        jump_tables: Default::default(),
         name: "synthetic_indirect".to_string(),
         start_address: 0x1000,
         size: 4,
@@ -1523,6 +1524,7 @@ fn test_batch_e_cpp_demangle_fallback() {
         "template<T> f(T)",
     ] {
         let func = IrFunction {
+            jump_tables: Default::default(),
             name: "synthetic_cpp".to_string(),
             start_address: 0x1000,
             size: 4,
@@ -1699,6 +1701,7 @@ fn test_batch_g_sub_register_aliasing() {
     let codegen = CodeGenerator::new(&ctx, ArchKind::AArch64);
 
     let func = IrFunction {
+        jump_tables: Default::default(),
         name: "subreg_test".to_string(),
         start_address: 0x1000,
         size: 8,
@@ -1970,6 +1973,7 @@ fn callee_saved_register_written_twice_is_not_aliased_to_a_param() {
     let x1 = || IrExpr::reg("x1", IrType::Int64);
     let eq = || IrExpr::Binary(BinaryOp::Eq, Box::new(x1()), Box::new(x21()), IrType::Int32);
     let func = IrFunction {
+        jump_tables: Default::default(),
         name: "reused_callee_saved".to_string(),
         start_address: 0x1000,
         size: 0x40,

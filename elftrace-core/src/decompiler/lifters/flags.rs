@@ -543,9 +543,24 @@ pub fn arm_operands(ops: &str) -> Vec<&str> {
 }
 
 /// Apply the modifier of `x2, lsl #3` or `w2, sxtw #2` to the register. `None`
-/// when the modifier has no expression (`rrx`, a shift by a register).
+/// when the modifier has no expression (`rrx`).
 pub fn arm_modified(value: IrExpr, modifier: &str, ty: IrType) -> Option<IrExpr> {
     let modifier = modifier.trim();
+    // A32 also shifts by a register: `and r0, r0, r1, asr r2`.
+    if let Some((kind, by)) = modifier.split_once(' ') {
+        let op = match kind {
+            "lsl" => Some(BinaryOp::Shl),
+            "lsr" => Some(BinaryOp::ShrU),
+            "asr" => Some(BinaryOp::ShrS),
+            _ => None,
+        };
+        let by = by.trim();
+        let is_register = by.starts_with(|c: char| c.is_ascii_lowercase());
+        if let (Some(op), true) = (op, is_register) {
+            let by = Box::new(IrExpr::reg(by, ty));
+            return Some(IrExpr::Binary(op, Box::new(value), by, ty));
+        }
+    }
     let (kind, amount) = match modifier.split_once('#') {
         Some((kind, n)) => {
             let n = n.trim();
@@ -584,6 +599,34 @@ pub fn arm_modified(value: IrExpr, modifier: &str, ty: IrType) -> Option<IrExpr>
         "sxth" => shifted(BinaryOp::Shl, sign_extend(value, 16, ty)),
         "sxtb" => shifted(BinaryOp::Shl, sign_extend(value, 8, ty)),
         _ => return None,
+    })
+}
+
+/// x86 operands with a negative number at the end (`edx, -0x69`) written as the
+/// bits the instruction uses (`edx, 0xffffff97`).
+pub fn plain_immediate(ops: &str) -> Option<String> {
+    let (before, last) = match ops.rsplit_once(',') {
+        Some((before, last)) => (Some(before), last),
+        None => (None, ops),
+    };
+    let digits = last.trim().strip_prefix('-')?;
+    let number = match digits.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(hex, 16).ok()?,
+        None => digits.parse().ok()?,
+    };
+    let value = number.wrapping_neg();
+    let first = before.map(|b| b.split(',').next().unwrap_or(b));
+    let bits = first.map_or(32, |first| {
+        super::x86_64::infer_x86_operand_type(first).size_bytes() * 8
+    });
+    let value = if (1..64).contains(&bits) {
+        value & ((1 << bits) - 1)
+    } else {
+        value
+    };
+    Some(match before {
+        Some(before) => format!("{before}, {value:#x}"),
+        None => format!("{value:#x}"),
     })
 }
 
