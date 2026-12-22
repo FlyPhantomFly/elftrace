@@ -82,18 +82,17 @@ fn test_aarch64_branch_assembly_accuracy() {
 }
 
 #[test]
-fn test_mnemonics_are_aarch64_only_but_hex_bytes_work_everywhere() {
-    assert!(
-        elftrace::patcher::assemble_instruction_for(40, "nop", 0x1000).is_err(),
-        "an ARM32 image must not receive AArch64 nop bytes"
-    );
+fn test_mnemonics_follow_the_machine_and_hex_bytes_work_everywhere() {
+    use elftrace::patcher::assemble_text;
+    let nop = |machine, thumb| assemble_text(machine, thumb, "nop", 0x1000).unwrap();
+    assert_eq!(nop(183, false), [0x1F, 0x20, 0x03, 0xD5]);
+    assert_eq!(nop(40, false), [0x00, 0xF0, 0x20, 0xE3]);
+    assert_eq!(nop(40, true), [0x00, 0xBF]);
+    assert_eq!(nop(62, false), [0x90]);
+    assert!(assemble_text(8, false, "nop", 0x1000).is_err(), "MIPS");
     assert_eq!(
-        elftrace::patcher::assemble_instruction_for(40, "00 BF", 0x1000).unwrap(),
-        vec![0x00, 0xBF]
-    );
-    assert_eq!(
-        elftrace::patcher::assemble_instruction_for(183, "nop", 0x1000).unwrap(),
-        vec![0x1F, 0x20, 0x03, 0xD5]
+        assemble_text(8, false, "00 BF", 0x1000).unwrap(),
+        [0x00, 0xBF]
     );
 }
 

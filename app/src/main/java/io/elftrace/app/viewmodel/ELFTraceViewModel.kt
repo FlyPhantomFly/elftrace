@@ -563,6 +563,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         hermesBridge = null
         packageBrowser.reset()
         codeExporter.close()
+        instructionEditor.reset()
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         val store = this.store
         teardownScope.launch {
@@ -728,6 +729,18 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         },
         cacheDir = File(app.cacheDir, "code-export"),
         publish = { file, name -> BinaryExport.toDownloads(app, name, file) }
+    )
+
+    /** The Assemble dialog and the patch choices of the instruction sheet. */
+    val instructionEditor = InstructionEditor(
+        scope = viewModelScope,
+        engine = object : AssemblyEngine {
+            override fun preview(address: Long, text: String) =
+                _bridge.value?.previewPatch(address, text) ?: PatchPreview(error = "No library is open")
+
+            override fun ideas(address: Long) = _bridge.value?.patchIdeas(address).orEmpty()
+        },
+        io = nativeDispatcher
     )
 
     fun showCodeExport() {
@@ -1893,7 +1906,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             launch(Dispatchers.Main) { onComplete(res) }
             if (res.success) {
                 _undoDepth.value = b.undoLen()
-                recordJournal(address, "assemble", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+                recordJournal(res.address, "assemble", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
                 refreshAfterPatch(listOf(address until address + res.patched_bytes.size))
             }
         }

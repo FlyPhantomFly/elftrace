@@ -38,7 +38,9 @@ newer).
 - **Code export** — decompile one function, what it calls or a whole library
   into a C listing or a JSON project.
 - **Patching and saving** — patch instructions or data in memory, undo,
-  rename functions, assemble instructions, and save a patched ELF image.
+  rename functions, and save a patched ELF image. The assembler takes arm64,
+  ARM, Thumb, x86 and x86-64 and previews the change; a branch can be forced
+  or inverted and a call left out with one tap.
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.

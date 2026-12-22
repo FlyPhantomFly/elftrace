@@ -125,11 +125,14 @@ pub fn resolve_seed_patch(
             .ok_or_else(|| format!("Unsupported e_machine: {}", e_machine))
         }
         "asm" | "hex" => {
-            let mut bytes = Vec::new();
             for part in value.split(';').map(str::trim).filter(|p| !p.is_empty()) {
                 let mnemonic = part.split_whitespace().next().unwrap_or_default();
                 let mnemonic = mnemonic.to_ascii_lowercase();
-                let relative = crate::disasm::is_jump(&mnemonic) || mnemonic == "bl";
+                let call = matches!(mnemonic.as_str(), "bl" | "blx" | "call");
+                let page = mnemonic.starts_with("adr");
+                let target = part.rsplit([',', ' ']).next().unwrap_or_default();
+                let named = target.starts_with(|c: char| c == '#' || c.is_ascii_digit());
+                let relative = page || (named && (call || crate::disasm::is_jump(&mnemonic)));
                 // `bc` is also a hex byte: raw bytes are not a branch.
                 let raw = part
                     .split_whitespace()
@@ -139,16 +142,12 @@ pub fn resolve_seed_patch(
                         "'{part}' reaches a different target from every address; it cannot be spread"
                     ));
                 }
-                bytes.extend(crate::patcher::assemble_instruction_for(
-                    e_machine,
-                    part,
-                    address + bytes.len() as u64,
-                )?);
             }
-            if bytes.is_empty() {
+            if value.split(';').all(|p| p.trim().is_empty()) {
                 return Err("Empty patch value".to_string());
             }
-            Ok(bytes)
+            let address = address | u64::from(is_thumb);
+            Ok(crate::patcher::plan_patch(ctx, address, value)?.bytes)
         }
         _ => Err(format!("Unsupported patch mode: {}", mode)),
     }

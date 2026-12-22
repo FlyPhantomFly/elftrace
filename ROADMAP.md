@@ -35,12 +35,6 @@ Nothing at the moment.
 
 ### Medium
 
-27. **Assembler support for ARM32/Thumb and x86.** `assemble` and
-    `assemble_instruction_for` encode AArch64 mnemonics only (other
-    architectures get a clear error and accept raw hex); add
-    architecture-aware encoding (or an optional keystone backend) and grow
-    the app's patch presets beyond `nop`/`ret`. Touch `src/patcher.rs`,
-    `src/disasm.rs`, `app/.../DisasmScreen.kt`.
 29. **Hermes: newer bytecode tables and bundle tooling.** The supported table
     tops out at the bundled hermes-decomp version; track upstream HBC versions
     and add a fixture per table so a new React Native release fails a test
@@ -111,6 +105,13 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+27. **Assembler support for ARM32/Thumb and x86.** `src/assembler/` encodes
+    integer, load/store and branch instructions for arm64, ARM, Thumb, x86 and
+    x86-64 in the syntax the listing prints. `tests/assembler_tests.rs` checks
+    it against the NDK's assembler and against the listings of the fixtures.
+    Patches for one instruction (which way a branch goes, a call left out) come
+    from `patcher::patch_ideas`, and the app's Assemble dialog shows the result
+    before it is written. Floating point and vector instructions need hex bytes.
 24. **Structured decompilation for ARM32 and x86.** Switches are found by
     following values instead of matching instructions
     (`structuring/jumptable.rs`), so A32, Thumb, x86-64, i386 and Clang's packed

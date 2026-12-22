@@ -193,71 +193,242 @@ pub fn apply_quick_patch(
     }
 }
 
+/// True when the code at `address` is Thumb: the address carries the Thumb bit or
+/// lies in a Thumb function.
+pub fn is_thumb_at(ctx: &ElfContext, address: u64) -> bool {
+    ctx.get_info().is_ok_and(|info| info.e_machine == 40)
+        && (address & 1 != 0
+            || crate::decompiler::find_function_range(ctx, ctx.code_address(address)).thumb)
+}
+
+/// What a patch would do, before anything is written.
+#[derive(Debug, Clone, Serialize)]
+pub struct PatchPlan {
+    pub address: u64,
+    pub bytes: Vec<u8>,
+    /// The new code as the listing will show it.
+    pub text: Vec<String>,
+    /// The instructions it covers, now.
+    pub replaces: Vec<String>,
+    /// Bytes at the end that only fill up the last covered instruction.
+    pub padding: usize,
+}
+
+/// The instructions from `address` on that `length` bytes touch, and the bytes
+/// they have together. Empty when the place holds no code.
+fn covered(ctx: &ElfContext, address: u64, thumb: bool, length: usize) -> (Vec<String>, usize) {
+    let window = || {
+        let e_machine = ctx.get_info().ok()?.e_machine;
+        let offset = usize::try_from(ctx.vaddr_to_offset(address)?).ok()?;
+        let code = ctx.raw.get(offset..)?;
+        let code = &code[..code.len().min(length + 16)];
+        let size = code.len() as u64;
+        crate::disasm::disassemble(code, address, size, e_machine, thumb).ok()
+    };
+    let (mut texts, mut bytes) = (Vec::new(), 0);
+    for ins in window().map(|code| code.data).unwrap_or_default() {
+        if bytes >= length {
+            break;
+        }
+        texts.push(
+            format!("{} {}", ins.mnemonic, ins.op_str)
+                .trim()
+                .to_string(),
+        );
+        bytes += ins.bytes.len();
+    }
+    if bytes < length {
+        return (Vec::new(), 0);
+    }
+    (texts, bytes)
+}
+
+/// Assemble `text` for `address` and see what it replaces. Shorter code gets
+/// `nop` up to the end of the last instruction it touches, so nothing of that is
+/// left behind; raw bytes are taken as they are.
+pub fn plan_patch(ctx: &ElfContext, address: u64, text: &str) -> Result<PatchPlan, String> {
+    let e_machine = ctx.get_info().map_err(|e| e.to_string())?.e_machine;
+    let thumb = is_thumb_at(ctx, address);
+    let address = if ctx.is_executable_address(address) {
+        ctx.code_address(address)
+    } else {
+        address
+    };
+    let mut bytes = assemble_text(e_machine, thumb, text, address)?;
+    let offset = ctx
+        .vaddr_to_offset(address)
+        .and_then(|offset| usize::try_from(offset).ok())
+        .ok_or_else(|| format!("Address 0x{address:08x} not mapped in ELF"))?;
+    validate_patch_target(ctx, address, offset, &bytes)?;
+    let (replaces, length) = covered(ctx, address, thumb, bytes.len());
+    let mut padding = 0;
+    if !parts(text).any(|part| raw_bytes(part).is_some()) && length > bytes.len() {
+        let nop = quick_patch_bytes(e_machine, QuickPatchType::Nop, thumb).unwrap_or_default();
+        while !nop.is_empty() && bytes.len() + nop.len() <= length {
+            bytes.extend(&nop);
+            padding += nop.len();
+        }
+    }
+    if offset
+        .checked_add(bytes.len())
+        .is_none_or(|end| end > ctx.raw.len())
+    {
+        return Err("Patch exceeds file size".to_string());
+    }
+    let size = bytes.len() as u64;
+    let text = crate::disasm::disassemble(&bytes, address, size, e_machine, thumb)
+        .map(|code| code.data)
+        .unwrap_or_default()
+        .iter()
+        .map(|ins| {
+            format!("{} {}", ins.mnemonic, ins.op_str)
+                .trim()
+                .to_string()
+        })
+        .collect();
+    Ok(PatchPlan {
+        address,
+        bytes,
+        text,
+        replaces,
+        padding,
+    })
+}
+
 pub fn assemble_and_patch(ctx: &mut ElfContext, address: u64, text: &str) -> PatchResult {
-    let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
-    let patch_bytes = match assemble_instruction_for(e_machine, text, address) {
-        Ok(b) => b,
-        Err(e) => {
+    let plan = match plan_patch(ctx, address, text) {
+        Ok(plan) => plan,
+        Err(error) => {
             return PatchResult {
                 address,
                 original_bytes: vec![],
                 patched_bytes: vec![],
                 patch_type: "Assemble".to_string(),
                 success: false,
-                error: Some(e),
+                error: Some(error),
             }
         }
     };
-
-    let offset = match ctx.vaddr_to_offset(address) {
-        Some(off) => off as usize,
-        None => {
-            return PatchResult {
-                address,
-                original_bytes: vec![],
-                patched_bytes: patch_bytes,
-                patch_type: "Assemble".to_string(),
-                success: false,
-                error: Some(format!("Address 0x{:08x} not mapped in ELF", address)),
-            }
-        }
-    };
-
-    if let Err(msg) = validate_patch_target(ctx, address, offset, &patch_bytes) {
-        return PatchResult {
-            address,
-            original_bytes: vec![],
-            patched_bytes: patch_bytes,
-            patch_type: "Assemble".to_string(),
-            success: false,
-            error: Some(msg),
-        };
-    }
-
-    let patch_len = patch_bytes.len();
-    if offset + patch_len > ctx.raw.len() {
-        return PatchResult {
-            address,
-            original_bytes: vec![],
-            patched_bytes: patch_bytes,
-            patch_type: "Assemble".to_string(),
-            success: false,
-            error: Some("Patch exceeds file size".to_string()),
-        };
-    }
-
-    let original = ctx.raw[offset..offset + patch_len].to_vec();
-    ctx.push_undo(address, original.clone(), patch_bytes.to_vec());
-    ctx.raw[offset..offset + patch_len].copy_from_slice(&patch_bytes);
-
+    let original = ctx
+        .vaddr_to_offset(plan.address)
+        .and_then(|offset| {
+            ctx.raw
+                .get(offset as usize..offset as usize + plan.bytes.len())
+        })
+        .map(<[u8]>::to_vec)
+        .unwrap_or_default();
+    let written = ctx.patch_bytes(plan.address, &plan.bytes);
     PatchResult {
-        address,
+        address: plan.address,
         original_bytes: original,
-        patched_bytes: patch_bytes,
+        patched_bytes: plan.bytes,
         patch_type: format!("Assemble: {}", text.trim()),
-        success: true,
-        error: None,
+        success: written.is_ok(),
+        error: written.err(),
     }
+}
+
+/// A change that makes sense for one particular instruction.
+#[derive(Debug, Clone, Serialize)]
+pub struct PatchIdea {
+    pub kind: &'static str,
+    /// What to assemble in its place.
+    pub instruction: String,
+}
+
+/// `b.eq` for `b.ne`, `jle` for `jg`, `cbz` for `cbnz`.
+fn inverted(e_machine: u32, mnemonic: &str) -> Option<String> {
+    const ARM: [(&str, &str); 9] = [
+        ("eq", "ne"),
+        ("hs", "lo"),
+        ("cs", "cc"),
+        ("mi", "pl"),
+        ("vs", "vc"),
+        ("hi", "ls"),
+        ("ge", "lt"),
+        ("gt", "le"),
+        ("z", "nz"),
+    ];
+    const X86: [(&str, &str); 8] = [
+        ("o", "no"),
+        ("b", "ae"),
+        ("e", "ne"),
+        ("be", "a"),
+        ("s", "ns"),
+        ("p", "np"),
+        ("l", "ge"),
+        ("le", "g"),
+    ];
+    let other = |pairs: &[(&str, &'static str)], cond: &str| {
+        let pair = pairs.iter().find(|(a, b)| *a == cond || *b == cond)?;
+        Some(if pair.0 == cond {
+            pair.1.to_string()
+        } else {
+            pair.0.to_string()
+        })
+    };
+    match e_machine {
+        3 | 62 => Some(format!("j{}", other(&X86, mnemonic.strip_prefix('j')?)?)),
+        _ => {
+            let (name, wide) = match mnemonic.strip_suffix(".w") {
+                Some(name) => (name, ".w"),
+                None => (mnemonic, ""),
+            };
+            let prefix = ["b.", "cb", "tb", "b"]
+                .into_iter()
+                .find(|p| name.starts_with(p) && name.len() > p.len())?;
+            let cond = other(&ARM, &name[prefix.len()..])?;
+            Some(format!("{prefix}{cond}{wide}"))
+        }
+    }
+}
+
+/// The changes that suit the instruction at `address`: which way a conditional
+/// branch goes, and what a call that is left out returns. Each fits into the
+/// instruction.
+pub fn patch_ideas(ctx: &ElfContext, address: u64) -> Vec<PatchIdea> {
+    let Ok(info) = ctx.get_info() else {
+        return Vec::new();
+    };
+    let thumb = is_thumb_at(ctx, address);
+    let address = ctx.code_address(address);
+    let Some(length) = instruction_length(ctx, address, thumb) else {
+        return Vec::new();
+    };
+    let (now, _) = covered(ctx, address, thumb, length);
+    let [now] = now.as_slice() else {
+        return Vec::new();
+    };
+    let (mnemonic, operands) = now.split_once(' ').unwrap_or((now, ""));
+    let x86 = matches!(info.e_machine, 3 | 62);
+    let mut ideas = Vec::new();
+    if let Some(inverted) = inverted(info.e_machine, mnemonic) {
+        let target = operands.rsplit(',').next().unwrap_or("").trim();
+        let jump = if x86 { "jmp" } else { "b" };
+        ideas.push(("always", format!("{jump} {target}")));
+        ideas.push(("never", "nop".to_string()));
+        ideas.push(("invert", format!("{inverted} {operands}")));
+    } else if matches!(mnemonic, "bl" | "blx" | "blr" | "call") {
+        let (zero, one) = match info.e_machine {
+            183 => ("mov w0, #0", "mov w0, #1"),
+            40 if thumb => ("movs r0, #0", "movs r0, #1"),
+            40 => ("mov r0, #0", "mov r0, #1"),
+            // Three bytes instead of five, for a call through a register.
+            62 if length < 5 => ("xor eax, eax", "push 1; pop rax"),
+            3 if length < 5 => ("xor eax, eax", "push 1; pop eax"),
+            _ => ("xor eax, eax", "mov eax, 1"),
+        };
+        ideas.push(("skip", "nop".to_string()));
+        ideas.push(("skip_false", zero.to_string()));
+        ideas.push(("skip_true", one.to_string()));
+    }
+    ideas
+        .into_iter()
+        .map(|(kind, instruction)| PatchIdea { kind, instruction })
+        .filter(|idea| {
+            plan_patch(ctx, address, &idea.instruction).is_ok_and(|p| p.bytes.len() == length)
+        })
+        .collect()
 }
 
 /// Reject writes that would misalign ARM instructions or land outside an
@@ -300,184 +471,63 @@ fn validate_patch_target(
 
 /// Assemble an AArch64 mnemonic (or raw hex bytes) for an AArch64 image.
 pub fn assemble_instruction(text: &str, address: u64) -> Result<Vec<u8>, String> {
-    assemble_instruction_for(183, text, address)
+    assemble_text(183, false, text, address)
 }
 
-/// Assemble assembly text for the image architecture. Raw hex bytes work on
-/// every architecture; mnemonics are encoded only for AArch64, so an ARM32 or
-/// x86 image gets an error instead of four bytes of AArch64 that would patch
-/// the wrong instruction.
-pub fn assemble_instruction_for(
+fn parts(text: &str) -> impl Iterator<Item = &str> {
+    text.split([';', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+}
+
+/// Bytes written as hex: `C4 26 00 14`, `C4260014`.
+fn raw_bytes(text: &str) -> Option<Vec<u8>> {
+    // Whole bytes in every group: `b 100` is a branch.
+    let groups: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|group| !group.is_empty())
+        .map(|group| group.trim_start_matches("0x").trim_start_matches("0X"))
+        .collect();
+    let whole = |group: &&str| {
+        !group.is_empty()
+            && group.len().is_multiple_of(2)
+            && group.bytes().all(|c| c.is_ascii_hexdigit())
+    };
+    if groups.is_empty() || !groups.iter().all(whole) {
+        return None;
+    }
+    let digits = groups.concat();
+    (0..digits.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&digits[at..at + 2], 16).ok())
+        .collect()
+}
+
+/// Assemble instructions separated by `;`, or raw hex bytes, for one place in an
+/// image. Raw bytes work on every architecture.
+pub fn assemble_text(
     e_machine: u32,
+    thumb: bool,
     text: &str,
     address: u64,
 ) -> Result<Vec<u8>, String> {
-    let t = text.trim();
-
-    // Raw hex bytes: e.g. "C4 26 00 14" or "C4260014".
-    let clean_hex: String = t
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != ',')
-        .collect();
-    let clean_hex = clean_hex.trim_start_matches("0x").trim_start_matches("0X");
-    if clean_hex.len() >= 4
-        && clean_hex.len().is_multiple_of(2)
-        && clean_hex.chars().all(|c| c.is_ascii_hexdigit())
-    {
-        let mut bytes = Vec::new();
-        for i in (0..clean_hex.len()).step_by(2) {
-            if let Ok(b) = u8::from_str_radix(&clean_hex[i..i + 2], 16) {
-                bytes.push(b);
-            }
+    let mut out = Vec::new();
+    for part in parts(text) {
+        if let Some(bytes) = raw_bytes(part) {
+            out.extend(bytes);
+            continue;
         }
-        if !bytes.is_empty() {
-            return Ok(bytes);
-        }
+        let mode = crate::assembler::Mode::of(e_machine, thumb).ok_or_else(|| {
+            format!(
+                "assembling '{part}' is not supported for {}; pass raw hex bytes instead",
+                crate::elf_parser::arch_name(e_machine)
+            )
+        })?;
+        let at = address.wrapping_add(out.len() as u64);
+        out.extend(crate::assembler::assemble(mode, part, at)?);
     }
-
-    // Parse the mnemonic and operands.
-    let mut parts = t.splitn(2, char::is_whitespace);
-    let mnem = parts.next().unwrap_or("").to_lowercase();
-    let ops = parts.next().unwrap_or("").trim();
-    if e_machine != 183 {
-        return Err(format!(
-            "assembling '{mnem}' is only supported for AArch64 images; this image is {} — pass raw hex bytes instead",
-            crate::elf_parser::arch_name(e_machine)
-        ));
+    if out.is_empty() {
+        return Err("Enter an instruction or raw hex bytes".to_string());
     }
-
-    match mnem.as_str() {
-        "nop" => Ok(vec![0x1f, 0x20, 0x03, 0xd5]),
-        "ret" => Ok(vec![0xc0, 0x03, 0x5f, 0xd6]),
-
-        "b" | "bl" => {
-            let imm26 = branch_words(parse_imm(ops)?, address, 26)?;
-            let op_base = if mnem == "bl" {
-                0x9400_0000
-            } else {
-                0x1400_0000
-            };
-            let code = op_base | imm26;
-            Ok(code.to_le_bytes().to_vec())
-        }
-
-        "b.eq" | "b.ne" | "b.cs" | "b.cc" | "b.mi" | "b.pl" | "b.vs" | "b.vc" | "b.hi" | "b.ls"
-        | "b.ge" | "b.lt" | "b.gt" | "b.le" => {
-            let cond_code: u32 = match mnem.as_str() {
-                "b.eq" => 0,
-                "b.ne" => 1,
-                "b.cs" => 2,
-                "b.cc" => 3,
-                "b.mi" => 4,
-                "b.pl" => 5,
-                "b.vs" => 6,
-                "b.vc" => 7,
-                "b.hi" => 8,
-                "b.ls" => 9,
-                "b.ge" => 10,
-                "b.lt" => 11,
-                "b.gt" => 12,
-                "b.le" => 13,
-                _ => 0,
-            };
-            let imm19 = branch_words(parse_imm(ops)?, address, 19)? << 5;
-            let code = 0x5400_0000 | imm19 | cond_code;
-            Ok(code.to_le_bytes().to_vec())
-        }
-
-        "cbz" | "cbnz" => {
-            let op_parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-            if op_parts.len() != 2 {
-                return Err("Format: cbz <reg>, <target>".to_string());
-            }
-            let (reg_num, is_64) = parse_reg(op_parts[0])?;
-            let imm19 = branch_words(parse_imm(op_parts[1])?, address, 19)? << 5;
-            let op_base = match (is_64, mnem.as_str()) {
-                (true, "cbz") => 0xB400_0000,
-                (true, "cbnz") => 0xB500_0000,
-                (false, "cbz") => 0x3400_0000,
-                (false, "cbnz") => 0x3500_0000,
-                _ => 0x3400_0000,
-            };
-            let code = op_base | imm19 | reg_num;
-            Ok(code.to_le_bytes().to_vec())
-        }
-
-        "mov" | "movz" => {
-            let op_parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-            if op_parts.len() != 2 {
-                return Err("Format: mov <reg>, #<imm>".to_string());
-            }
-            let (reg_num, is_64) = parse_reg(op_parts[0])?;
-            let imm = parse_imm(op_parts[1])?;
-            if imm > 0xFFFF {
-                return Err(format!(
-                    "Immediate 0x{imm:x} does not fit in the 16 bits of one mov"
-                ));
-            }
-            let imm16 = (imm as u32) << 5;
-            let op_base = if is_64 { 0xD280_0000 } else { 0x5280_0000 };
-            let code = op_base | imm16 | reg_num;
-            Ok(code.to_le_bytes().to_vec())
-        }
-
-        _ => Err(format!(
-            "Instruction '{}' not directly assembleable. You can enter 4 raw hex bytes instead.",
-            mnem
-        )),
-    }
-}
-
-/// The distance from `address` to `target` in instructions, as the `bits`-wide
-/// field of an AArch64 branch.
-fn branch_words(target: u64, address: u64, bits: u32) -> Result<u32, String> {
-    let distance = target.wrapping_sub(address) as i64;
-    if distance % 4 != 0 {
-        return Err(format!(
-            "Branch target 0x{target:x} is not a multiple of 4 bytes away"
-        ));
-    }
-    let limit = 1i64 << (bits - 1);
-    if !(-limit..limit).contains(&(distance / 4)) {
-        return Err(format!(
-            "Branch target 0x{target:x} is out of range (+/- {} MB max for this branch)",
-            (limit * 4) >> 20
-        ));
-    }
-    Ok((distance / 4) as u32 & ((1 << bits) - 1))
-}
-
-fn parse_imm(s: &str) -> Result<u64, String> {
-    let t = s.trim().trim_start_matches('#');
-    if t.starts_with("0x") || t.starts_with("0X") {
-        u64::from_str_radix(&t[2..], 16).map_err(|_| format!("Invalid hex: {}", s))
-    } else {
-        t.parse::<u64>()
-            .map_err(|_| format!("Invalid number: {}", s))
-    }
-}
-
-fn parse_reg(s: &str) -> Result<(u32, bool), String> {
-    let t = s.trim().to_lowercase();
-    if let Some(num_str) = t.strip_prefix('x') {
-        let num: u32 = num_str
-            .parse()
-            .map_err(|_| format!("Invalid register: {}", s))?;
-        if num < 31 {
-            Ok((num, true))
-        } else {
-            Err("Register X must be 0-30".to_string())
-        }
-    } else if let Some(num_str) = t.strip_prefix('w') {
-        let num: u32 = num_str
-            .parse()
-            .map_err(|_| format!("Invalid register: {}", s))?;
-        if num < 31 {
-            Ok((num, false))
-        } else {
-            Err("Register W must be 0-30".to_string())
-        }
-    } else {
-        Err(format!("Expected register X0-X30 or W0-W30, got: {}", s))
-    }
+    Ok(out)
 }

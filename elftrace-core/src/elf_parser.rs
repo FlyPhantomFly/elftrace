@@ -1840,15 +1840,6 @@ impl ElfContext {
         self.revision = next_revision();
     }
 
-    /// Make every patch recorded after the first `kept` one entry, so one undo
-    /// takes back a patch that was written in several parts.
-    pub fn merge_undo(&mut self, kept: usize, address: u64, original: Vec<u8>, patched: Vec<u8>) {
-        if self.undo_stack.len() > kept + 1 {
-            self.undo_stack.truncate(kept);
-            self.push_undo(address, original, patched);
-        }
-    }
-
     /// Changes whenever the in-memory image changes (patch or undo).
     pub fn revision(&self) -> u64 {
         self.revision

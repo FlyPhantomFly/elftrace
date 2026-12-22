@@ -178,6 +178,21 @@ data class PatchResult(
     val error: String? = null
 )
 
+/** What an assembled patch would write. [text] and [replaces] are listing lines. */
+data class PatchPlan(
+    val address: Long = 0,
+    val bytes: List<Int> = emptyList(),
+    val text: List<String> = emptyList(),
+    val replaces: List<String> = emptyList(),
+    /** Bytes of `nop` at the end, up to the end of the last instruction covered. */
+    val padding: Int = 0
+)
+
+data class PatchPreview(val plan: PatchPlan? = null, val error: String? = null)
+
+/** A change that suits one instruction: [kind] is the engine's name for it. */
+data class PatchIdea(val kind: String = "", val instruction: String = "")
+
 data class PropagatedPatch(
     val address: Long = 0,
     val status: String = "",

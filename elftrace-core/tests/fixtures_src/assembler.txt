@@ -1,0 +1,440 @@
+# Instructions for tests/assembler_tests.rs; build-assembler.sh adds the bytes
+# the NDK's assembler makes of them.
+[aarch64]
+nop
+ret
+ret x3
+br x16
+blr x8
+svc #0
+brk #1
+bti c
+paciasp
+mov x0, x1
+mov w3, w4
+mov x29, sp
+mov sp, x9
+mov w0, #0
+mov x0, #0x10000
+mov x0, #-1
+mov w0, #-2
+mov x1, #0x5555555555555555
+mov w1, #0xff00ff
+mov x2, #0xffff000000000000
+movz x1, #0x12, lsl #32
+movk x1, #0x1234, lsl #16
+movn w1, #5
+add x0, x1, #0xfff
+add x0, x1, #1, lsl #12
+add x0, x0, #0x5000
+add w0, w1, #-4
+add x0, sp, #16
+add x0, x1, x2, lsl #3
+add x0, x1, w2, sxtw #2
+add x0, sp, x1
+adds w0, w1, w2
+sub sp, sp, #0x40
+subs x3, x4, #1
+cmp x0, #0
+cmp w0, #-1
+cmp w1, w2, asr #4
+cmn x1, #7
+neg w0, w1
+and w0, w0, #0xff
+and x0, x1, #0xfffffffffffffff0
+orr x0, x1, x2, ror #7
+orr w0, wzr, #0x80000001
+eor x3, x4, #0x7
+ands w0, w1, #1
+tst w0, #0x80
+tst x1, x2
+bic x0, x1, x2
+orn w0, w1, w2
+mvn x1, x3
+lsl x0, x1, #3
+lsl w0, w1, w2
+lsr w0, w1, #31
+asr x0, x1, #63
+ror w0, w1, #8
+ubfx x0, x1, #4, #12
+sbfx w0, w1, #1, #3
+ubfiz x0, x1, #5, #7
+sbfiz w0, w1, #5, #7
+bfi w0, w1, #8, #4
+bfxil x0, x1, #16, #8
+uxtb w0, w1
+sxtw x0, w1
+sxth x0, w1
+mul x0, x1, x2
+mneg w0, w1, w2
+madd w0, w1, w2, w3
+msub x0, x1, x2, x3
+smull x0, w1, w2
+umulh x0, x1, x2
+udiv w0, w1, w2
+sdiv x0, x1, x2
+clz w0, w1
+rev x0, x1
+rev w0, w1
+rbit x0, x1
+csel x0, x1, x2, eq
+csinc w0, w1, w2, lo
+csneg x0, x1, x2, gt
+cset w0, ne
+csetm x0, hs
+cinc w0, w1, eq
+cneg x0, x1, mi
+ldr x0, [x1]
+ldr w0, [x1, #4]
+ldr x0, [x1, #0x7ff8]
+ldr x0, [x1, #-8]
+ldr x0, [x1, #8]!
+ldr x0, [x1], #-16
+ldr x0, [x1, x2, lsl #3]
+ldr w0, [x1, w2, uxtw #2]
+ldr x0, [x1, w2, sxtw]
+ldrb w0, [x1, x2]
+ldrsb x0, [x1, #3]
+ldrsh w0, [x1, #6]
+ldrsw x0, [x1, #4]
+ldur x0, [x1, #1]
+str xzr, [sp, #8]
+strb w0, [x1, #0xfff]
+strh w0, [x1, #2]!
+stp x29, x30, [sp, #-16]!
+ldp x29, x30, [sp], #16
+stp w0, w1, [x2, #0xfc]
+ldp x0, x1, [x2, #-0x200]
+[arm]
+nop
+bx lr
+bxeq lr
+blx r3
+svc #0
+bkpt #0x1234
+mov r0, #0
+mov r0, #0xff000000
+mov r0, #-1
+mov r0, #0x1234
+mvn r0, #1
+movs r1, r2
+moveq r0, #1
+mov r0, r1, lsl #2
+lsl r0, r1, #2
+lsr r0, r1, #32
+asr r0, r1, r2
+mov r0, r1, rrx
+movw r0, #0xffff
+movt r0, #0x1234
+add r0, r1, #0x3fc
+add r0, r1, #-4
+add r0, r0, r1
+adds r0, r1, r2, lsl r3
+addne r0, r1, r2, ror #31
+sub sp, sp, #16
+rsb r0, r1, #0
+adc r0, r1, r2
+sbcs r0, r1, #1
+and r0, r1, #0xffffff00
+orr r0, r1, r2, asr #3
+eor r0, r1, r2
+bic r0, r1, #3
+cmp r0, #0
+cmp r0, #-1
+cmn r1, r2
+tst r0, #1
+teq r0, r1
+mul r0, r1, r2
+mla r0, r1, r2, r3
+mls r0, r1, r2, r3
+umull r0, r1, r2, r3
+smlals r0, r1, r2, r3
+udiv r0, r1, r2
+sdiv r0, r1, r2
+uxtb r0, r1
+sxth r0, r1
+clz r0, r1
+rev r0, r1
+ubfx r0, r1, #3, #5
+sbfx r0, r1, #0, #32
+bfi r0, r1, #4, #8
+bfc r0, #4, #8
+push {r4, lr}
+push {r4}
+pop {r4, r5, pc}
+pop {r0}
+popne {r4, pc}
+ldm r0, {r1, r2, r3}
+stmdb sp!, {r0, r1}
+ldr r0, [r1]
+ldr r0, [r1, #-4]
+ldr r0, [r1, #4]!
+ldr r0, [r1], #4
+ldr r0, [r1, r2]
+ldr r0, [r1, -r2, lsl #2]
+ldr r0, [pc, #8]
+ldrne r0, [r1, r2]!
+ldrb r0, [r1, #1]
+ldrh r0, [r1, #0xfe]
+ldrsb r0, [r1, r2]
+ldrsh r0, [r1], #2
+ldrd r0, r1, [r2, #8]
+str r0, [sp, #0xffc]
+strb r0, [r1], -r2
+strh r0, [r1, #-2]!
+strd r2, r3, [sp]
+[thumb]
+nop
+nop.w
+bx lr
+blx r3
+svc #0
+movs r0, #0
+mov r0, #0
+mov.w r0, #1
+mov r8, r0
+movs r1, r2
+mov r0, #0x1234
+mov r0, #-1
+mov r0, #0xab00ab
+mov r0, #0xab00ab00
+mov r0, #0x55555555
+mov r0, #0x7f800000
+movs r0, #0x100
+movt r3, #0x8765
+mvns r0, r1
+mvn r0, #3
+adds r0, r1, #1
+adds r0, #200
+adds r0, r1, r2
+add r0, r1
+add r8, r1
+add sp, #16
+sub sp, #0x1fc
+add r0, sp, #0x3fc
+add r0, r1, #4
+add r0, r1, #0x123
+add r0, r1, #0x12000
+sub r0, r1, #0xfff
+subs r0, r0, #8
+add r0, r1, r2, lsl #3
+subs r3, r4, r5
+rsbs r0, r1, #0
+rsb r0, r1, #7
+adcs r0, r1
+sbcs r0, r0, r1
+ands r0, r1
+and r0, r1, #0xff
+orrs r1, r2
+orr r0, r1, #1
+orn r0, r1, #3
+eors r0, r1
+eor r8, r9, r10
+bics r0, r1
+bic r0, r0, #7
+cmp r0, #0
+cmp r9, #0
+cmp r0, #-1
+cmp r8, r1
+cmp r0, r1
+cmn r0, r1
+tst r0, r1
+tst r0, #0x80
+teq r0, #1
+lsls r0, r1, #3
+lsl r0, r1, #3
+lsrs r0, r1, #32
+asrs r0, r1
+ror r0, r1, #5
+lsr r0, r1, r2
+muls r0, r1, r0
+mul r0, r1, r2
+mla r0, r1, r2, r3
+mls r0, r1, r2, r3
+smull r0, r1, r2, r3
+umlal r0, r1, r2, r3
+udiv r0, r1, r2
+sdiv r0, r1, r2
+uxtb r0, r1
+uxth r8, r1
+sxtb r0, r9
+sxth r0, r1
+rev r0, r1
+clz r0, r1
+ubfx r0, r1, #3, #5
+sbfx r0, r1, #0, #32
+bfi r0, r1, #4, #8
+bfc r0, #4, #8
+push {r4, lr}
+push {r4, r8, lr}
+push {r8}
+pop {r4, pc}
+pop {r4, r8, pc}
+ldm r0!, {r1, r2}
+stm r0!, {r1, r2}
+stmdb sp!, {r4, r5, r8}
+ldr r0, [r1]
+ldr r0, [r1, #124]
+ldr r0, [r1, #128]
+ldr r0, [sp, #4]
+ldr r0, [pc, #8]
+ldr r8, [r1, #4]
+ldr r0, [r1, #-4]
+ldr r0, [r1, #4]!
+ldr r0, [r1], #-4
+ldr r0, [r1, r2]
+ldr r0, [r1, r2, lsl #2]
+ldrb r0, [r1, #31]
+ldrb r0, [r1, #32]
+ldrh r0, [r1, #62]
+ldrsb r0, [r1, r2]
+ldrsh r0, [r1, #2]
+ldrd r0, r1, [r2, #8]
+strd r0, r1, [sp, #-8]!
+str r0, [sp, #0x3fc]
+strb r0, [r1, r2]
+strh.w r0, [r1, #2]
+[x86_64]
+nop
+ret
+ret 8
+leave
+int3
+int 0x80
+syscall
+hlt
+ud2
+cdq
+cqo
+cdqe
+endbr64
+mov eax, 1
+mov rax, 1
+mov rax, -1
+mov eax, -1
+movabs rax, 0x1122334455667788
+mov al, 5
+mov ah, 5
+mov sil, 5
+mov ax, 0x1234
+mov r8d, 7
+mov r9b, 7
+mov eax, ecx
+mov rax, r15
+mov r8, rax
+mov cl, dh
+mov eax, dword ptr [rdi]
+mov rax, qword ptr [rbp - 8]
+mov rax, qword ptr [rsp + 0x20]
+mov rax, qword ptr [r12]
+mov rax, qword ptr [r13]
+mov rax, qword ptr [rax + rcx*8 + 0x100]
+mov eax, dword ptr [rcx*4 + 0x10]
+mov rax, qword ptr [rip + 0x1234]
+mov rax, qword ptr fs:[0x28]
+mov byte ptr [rdi], 0
+mov dword ptr [rbp - 4], 0x12345678
+mov qword ptr [rsp], -1
+mov word ptr [rdi], 2
+mov byte ptr [rdi + r9], sil
+mov qword ptr [rdi], rax
+lea rax, [rdi + rdi*2]
+lea eax, [rdi - 1]
+lea r8, [rip - 0x10]
+xor eax, eax
+xor r8d, r8d
+add rax, 8
+add rax, 0x1000
+add ecx, 0x1000
+add byte ptr [rdi], 1
+sub rsp, 0x28
+sub rsp, 0x1000
+and eax, 0xff
+and al, 0xf
+or eax, dword ptr [rdi]
+adc rax, rdx
+sbb eax, eax
+cmp eax, 5
+cmp rax, -1
+cmp byte ptr [rdi], 0x7f
+cmp dword ptr [rbp - 4], 0
+cmp qword ptr [rdi], rsi
+cmp al, 0x80
+test eax, eax
+test al, 1
+test edi, 0x100
+test byte ptr [rdi], 4
+xchg qword ptr [rdi], rdx
+movzx eax, al
+movzx eax, sil
+movzx eax, word ptr [rdi]
+movsx rax, byte ptr [rdi]
+movsx ecx, dx
+movsxd rax, edi
+movsxd rax, dword ptr [rdi + rcx*4]
+push rbp
+push r12
+push 1
+push 0x1234
+push qword ptr [rdi]
+pop rbx
+pop r15
+inc eax
+dec qword ptr [rdi]
+neg rax
+not ecx
+mul rcx
+imul edx
+imul eax, edi
+imul rax, rdi, 100
+imul eax, edi, 1000
+div ecx
+idiv r8
+shl eax, 1
+shl rax, 3
+shr ecx, cl
+sar edx, 0x1f
+rol eax, 7
+sete al
+setne sil
+setl byte ptr [rdi]
+cmove eax, ecx
+cmovae r8, qword ptr [rdi]
+bt eax, 3
+bt rax, rcx
+call rax
+call qword ptr [rip + 0x10]
+call r11
+jmp rax
+jmp qword ptr [rax + 8]
+nop dword ptr [rax]
+nop word ptr [rax + rax]
+[i686]
+ret
+mov eax, 1
+mov eax, dword ptr [esp + 4]
+mov eax, dword ptr [ebp + 8]
+mov eax, dword ptr [0x1234]
+mov ecx, dword ptr [ebx + eax*4 - 0x10]
+mov eax, dword ptr gs:[0x14]
+lea ebx, [ebx + 0x1000]
+push ebp
+push 0
+push dword ptr [ebp - 4]
+pop ebx
+inc eax
+dec cx
+inc byte ptr [eax]
+add esp, 0x10
+sub esp, 0x100
+xor eax, eax
+and esp, 0xfffffff0
+cmp byte ptr [eax + 4], 0
+movzx eax, byte ptr [eax]
+imul eax, eax, 0x18
+call eax
+call dword ptr [ebx - 0x20]
+jmp dword ptr [ebx + 0x10]
+sete cl
+cdq
+leave

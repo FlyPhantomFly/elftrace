@@ -23,6 +23,24 @@
   takes it as `workspace`. Clients without a session used to share one set of
   patches and renames. `close_workspace` ends it.
 
+### Patching
+
+- `assemble`, `patch`, plugins and the app assemble ARM, Thumb, x86 and x86-64
+  as well as many more arm64 instructions, several at a time with `;` between
+  them. They read the syntax `disassemble` prints, and an error says what is
+  wrong. It was a handful of arm64 instructions. Floating point and vector
+  instructions still need hex bytes.
+- Code shorter than the instruction it replaces is filled up with `nop`.
+  Before, the rest of a longer x86 or Thumb instruction stayed and ran.
+- `patch` takes `instruction`, and new kinds for the instruction at hand:
+  `always`, `never` and `invert` for a conditional branch, `skip`, `skip_true`
+  and `skip_false` for a call. `assemble` also returns the new code as listed,
+  what it replaces and the padding.
+- In the app the instruction sheet offers the same choices, and Assemble shows
+  the old and new code, the bytes or the error while you type. A patch that is
+  refused is reported as such instead of as done, and Jump follows x86 branches
+  and calls.
+
 ### Emulator
 
 - Raw syscalls are answered instead of ending the run, on all four

@@ -1525,20 +1525,21 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "assemble",
-            "description": "Assemble one AArch64 instruction at an address and return its bytes without applying them. Use it to check syntax and encoding before calling patch. Mnemonics are encoded for AArch64 images only; on other architectures pass raw hex bytes to patch.",
+            "description": "Assemble one or more instructions for an address and return their bytes without applying them: 'bytes', 'text' (the new code as disassemble will show it), 'replaces' (the instructions it covers now) and 'padding' (bytes of nop at the end, so that nothing of a longer x86 or Thumb instruction is left). AArch64, ARM, Thumb, x86 and x86-64, in the syntax disassemble prints; ARM or Thumb follows the address. Moves, arithmetic, compares, loads, stores, branches, calls and returns are covered; floating point and vector instructions are not, use raw hex bytes for those.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
-                "address": address_prop("Virtual address the instruction would be placed at"),
-                "instruction": string_prop("Assembly text, e.g. 'mov w0, #0' or 'ret'")
+                "address": address_prop("Virtual address the code would be placed at"),
+                "instruction": string_prop("Assembly text, several instructions separated by ';', e.g. 'mov w0, #0; ret' or 'xor eax, eax'")
             }), &["path", "address", "instruction"])
         },
         {
             "name": "patch",
-            "description": "Write bytes into the loaded image and record an undo entry. Either 'kind' (nop, true, false, void) or 'bytes' (hex string). Nothing is written to disk until save. Rejects misaligned and non-executable targets.",
+            "description": "Change code in the loaded image and record an undo entry. Give exactly one of 'instruction' (assembled as by assemble, with nop padding), 'kind' or 'bytes' (written as they are). Kinds for any instruction: nop, true, false, void (the last three return from the function). Kinds for a conditional branch: always, never, invert. Kinds for a call: skip, skip_true, skip_false (leave it out and pretend it returned 1 or 0). Nothing is written to disk until save. Rejects misaligned targets and, except for 'bytes', non-executable ones.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address to patch"),
-                "kind": string_prop("Quick patch: nop, true, false or void"),
+                "kind": string_prop("nop, true, false, void, always, never, invert, skip, skip_true or skip_false"),
+                "instruction": string_prop("Assembly text, several instructions separated by ';'"),
                 "bytes": string_prop("Raw replacement bytes as hex, e.g. '1f2003d5'")
             }), &["path", "address"])
         },
@@ -2842,13 +2843,15 @@ fn tool_assemble(host: &Host, args: &Value) -> Result<String, String> {
     let instruction = string_arg(args, "instruction")?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
-    let bytes = crate::patcher::assemble_instruction_for(e_machine, &instruction, address)?;
-    let rendered: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let plan = crate::patcher::plan_patch(ctx, address, &instruction)?;
+    let rendered: Vec<String> = plan.bytes.iter().map(|b| format!("{b:02x}")).collect();
     Ok(json!({
-        "address": hex(address),
-        "length": bytes.len(),
+        "address": hex(plan.address),
+        "length": plan.bytes.len(),
         "bytes": rendered.join(" "),
+        "text": plan.text,
+        "replaces": plan.replaces,
+        "padding": plan.padding,
         "predictable": !ctx.raw.is_empty(),
     })
     .to_string())
@@ -2864,24 +2867,41 @@ fn tool_patch(host: &Host, args: &Value) -> Result<String, String> {
     let mut ctx_guard = host.context_mut(&path)?;
     let ctx = &mut *ctx_guard;
 
-    let result = match (kind, bytes) {
-        (Some(kind), None) => {
-            let patch_type = match kind.to_ascii_lowercase().as_str() {
+    let instruction = optional_string(args, "instruction");
+    let result = match (kind, bytes, instruction) {
+        (None, None, Some(text)) => crate::patcher::assemble_and_patch(ctx, address, &text),
+        (Some(kind), None, None) => {
+            let kind = kind.to_ascii_lowercase();
+            let patch_type = match kind.as_str() {
                 "nop" => QuickPatchType::Nop,
                 "true" => QuickPatchType::ReturnTrue,
                 "false" => QuickPatchType::ReturnFalse,
                 "void" => QuickPatchType::ReturnVoid,
+                "always" | "never" | "invert" | "skip" | "skip_true" | "skip_false" => {
+                    let ideas = crate::patcher::patch_ideas(ctx, address);
+                    let Some(idea) = ideas.iter().find(|idea| idea.kind == kind) else {
+                        let fit: Vec<&str> = ideas.iter().map(|idea| idea.kind).collect();
+                        return Err(format!(
+                            "'{kind}' does not suit the instruction at {}; {}",
+                            hex(address),
+                            if fit.is_empty() {
+                                "it is neither a conditional branch nor a call".to_string()
+                            } else {
+                                format!("possible here: {}", fit.join(", "))
+                            }
+                        ));
+                    };
+                    let mut result =
+                        crate::patcher::assemble_and_patch(ctx, address, &idea.instruction);
+                    result.patch_type = kind.clone();
+                    return patch_reply(ctx, result);
+                }
                 other => return Err(format!("unknown patch kind: {other}")),
             };
-            // Same rule as the JNI bridge: Thumb when the address carries the
-            // Thumb bit or lies in a Thumb function. Every ARM32 image used to
-            // count as Thumb, so ARM-mode functions got 2-byte Thumb encodings.
-            let is_thumb = ctx.get_info().map(|info| info.e_machine).unwrap_or(183) == 40
-                && ((address & 1) != 0
-                    || crate::decompiler::find_function_range(ctx, address & !1).thumb);
+            let is_thumb = crate::patcher::is_thumb_at(ctx, address);
             crate::patcher::apply_quick_patch(ctx, address, patch_type, is_thumb)
         }
-        (None, Some(bytes)) => {
+        (None, Some(bytes), None) => {
             let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
             // Bit 0 of a Thumb code address is the mode, not a byte offset.
             let address = if ctx.is_executable_address(address) {
@@ -2889,7 +2909,8 @@ fn tool_patch(host: &Host, args: &Value) -> Result<String, String> {
             } else {
                 address
             };
-            let patch = crate::patcher::assemble_instruction_for(e_machine, &bytes, address)?;
+            let thumb = crate::patcher::is_thumb_at(ctx, address);
+            let patch = crate::patcher::assemble_text(e_machine, thumb, &bytes, address)?;
             let offset = ctx
                 .vaddr_to_offset(address)
                 .ok_or_else(|| format!("{} is not mapped in any program segment", hex(address)))?;
@@ -2912,9 +2933,12 @@ fn tool_patch(host: &Host, args: &Value) -> Result<String, String> {
                 error: None,
             }
         }
-        _ => return Err("give exactly one of kind or bytes".to_string()),
+        _ => return Err("give exactly one of kind, instruction or bytes".to_string()),
     };
+    patch_reply(ctx, result)
+}
 
+fn patch_reply(ctx: &ElfContext, result: crate::patcher::PatchResult) -> Result<String, String> {
     if !result.success {
         return Err(result.error.unwrap_or_else(|| "patch failed".to_string()));
     }

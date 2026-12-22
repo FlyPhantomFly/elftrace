@@ -58,6 +58,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/emulator_tests.rs`, `tests/buffer_triage_tests.rs` | real Unicorn runs of the committed fixtures: loader, import stubs, reports, buffers in and out |
 | `tests/emulator_system_tests.rs` | the simulated system on every architecture (`build-system.sh`): syscalls, mappings, threads, time, Java fields, hostile arguments, instruction trace and memory diff |
 | `tests/accuracy_tests.rs`, `tests/audit_tests.rs`, `tests/decompiler_readability_tests.rs` | lifter and code generation accuracy, malformed ELF input, and the readability of the emitted C |
+| `tests/assembler_tests.rs` | the assembler against the NDK's (`tests/fixtures/assembler.txt`) and against the fixtures' listings, padding, and the patches offered for a branch or call |
 | `tests/structuring_tests.rs`, `tests/jumptable_tests.rs`, `tests/ladder_tests.rs` | loops, conditions and early exits, and `br xN` jump tables |
 | `tests/switch_tests.rs` | switches as Clang (`-O0`, `-O2`) and older GCC compile them for every architecture (`build-switches.sh`): every case found, tables in the code, the flowchart and paths, and what is refused |
 | `src/decompiler/structuring/place.rs` | a proof that the structured form takes the same steps as the control-flow graph, on random graphs and on every function of the fixtures |

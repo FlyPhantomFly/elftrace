@@ -167,6 +167,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         // In-Place Instruction Assembler
         @JvmStatic private external fun assemblePatch(handle: Long, address: Long, text: String): String
+        @JvmStatic private external fun previewPatch(handle: Long, address: Long, text: String): String?
+        @JvmStatic private external fun patchIdeas(handle: Long, address: Long): String?
 
         // JSON Signature & Patch Plugins
         @JvmStatic private external fun runPlugin(handle: Long, pluginJson: String): String
@@ -247,6 +249,15 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         internal fun hbcBytes(handle: Long): ByteArray = hbcBytes0(handle)
         internal fun hbcClose(handle: Long) = hbcClose0(handle)
     }
+
+    /** What [assemblePatch] would do; nothing is written. */
+    fun previewPatch(address: Long, text: String): PatchPreview =
+        gson.fromJson(previewPatch(handle, address, text), PatchPreview::class.java)
+            ?: PatchPreview(error = "The library is closed")
+
+    /** Changes that suit the instruction at [address]. */
+    fun patchIdeas(address: Long): List<PatchIdea> =
+        gson.fromJson(patchIdeas(handle, address), Array<PatchIdea>::class.java).orEmpty().toList()
 
     fun assemblePatch(address: Long, text: String): PatchResult {
         val json = assemblePatch(handle, address, text)

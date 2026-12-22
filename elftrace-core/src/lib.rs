@@ -9,6 +9,7 @@ pub fn plural(count: u64, singular: &str, plural: &str) -> String {
 }
 
 pub mod apk;
+pub mod assembler;
 pub mod axml;
 pub mod batch;
 pub mod code_export;

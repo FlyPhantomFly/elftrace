@@ -992,12 +992,9 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_quickPatch(
         |env| {
             let ctx = &mut *(handle as *mut ElfContext);
             // The Kotlin `thumb` flag is only a hint: both UI call sites default it
-            // to false, so auto-detect Thumb here (same rule as apply_plugin_patch)
-            // or an ARM32 Thumb binary gets A32 encodings in its Thumb code.
-            let is_thumb = ctx.get_info().map(|info| info.e_machine).unwrap_or(183) == 40
-                && (thumb == JNI_TRUE
-                    || (address & 1) != 0
-                    || crate::decompiler::find_function_range(ctx, address as u64).thumb);
+            // to false.
+            let is_thumb = ctx.get_info().is_ok_and(|info| info.e_machine == 40)
+                && (thumb == JNI_TRUE || crate::patcher::is_thumb_at(ctx, address as u64));
             let res = crate::patcher::apply_quick_patch(ctx, address as u64, ptype, is_thumb);
             let json = serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string());
             env.new_string(json).unwrap().as_raw() as jstring
@@ -1038,6 +1035,48 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_assemblePatch(
             env.new_string(json).unwrap().as_raw() as jstring
         },
     )
+}
+
+/// What `assemblePatch` would write and replace: `{plan}` or `{error}`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_previewPatch(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    address: jlong,
+    text_str: JString,
+) -> jstring {
+    let text: String = match env.get_string(&text_str) {
+        Ok(s) if handle != 0 => s.into(),
+        _ => return std::ptr::null_mut(),
+    };
+    guard_jstring(&mut env, "{\"error\":\"panic while assembling\"}", |env| {
+        let ctx = &*(handle as *const ElfContext);
+        let json = match crate::patcher::plan_patch(ctx, address as u64, &text) {
+            Ok(plan) => serde_json::json!({ "plan": plan }),
+            Err(error) => serde_json::json!({ "error": error }),
+        };
+        env.new_string(json.to_string()).unwrap().as_raw() as jstring
+    })
+}
+
+/// The changes that suit one instruction, as `[{kind, instruction}]`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_patchIdeas(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    address: jlong,
+) -> jstring {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    guard_jstring(&mut env, "[]", |env| {
+        let ctx = &*(handle as *const ElfContext);
+        let ideas = crate::patcher::patch_ideas(ctx, address as u64);
+        let json = serde_json::to_string(&ideas).unwrap_or_else(|_| "[]".to_string());
+        env.new_string(json).unwrap().as_raw() as jstring
+    })
 }
 
 #[no_mangle]

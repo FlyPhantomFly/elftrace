@@ -283,9 +283,14 @@ fn a_relative_branch_is_not_spread_and_every_part_of_a_patch_is() {
         env!("CARGO_MANIFEST_DIR")
     );
     let ctx = ElfContext::open(&path).unwrap();
-    assert!(resolve_seed_patch(&ctx, "asm", "b 0x1000", 0x1000, false).is_err());
+    let function = ctx
+        .syms_map
+        .values()
+        .find(|s| s.size >= 8 && ctx.is_executable_address(s.value));
+    let at = function.unwrap().value;
+    assert!(resolve_seed_patch(&ctx, "asm", "b 0x1000", at, false).is_err());
     assert_eq!(
-        resolve_seed_patch(&ctx, "asm", "nop; ret", 0x1000, false)
+        resolve_seed_patch(&ctx, "asm", "nop; ret", at, false)
             .unwrap()
             .len(),
         8

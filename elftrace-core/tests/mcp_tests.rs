@@ -1493,3 +1493,67 @@ fn the_documents_name_the_real_tool_count_and_existing_files() {
         }
     }
 }
+
+#[test]
+fn a_branch_and_a_call_are_patched_by_kind_or_by_instruction() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/switches_x86_64_O0.so"
+    );
+    let host = Host::new();
+    let ask = |tool: &str, args: Value| {
+        let (text, is_error) = call_tool(&host, tool, args);
+        assert!(!is_error, "{tool}: {text}");
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let library = elftrace::elf_parser::ElfContext::open(path).unwrap();
+    let mut symbols = library.syms_map.values();
+    let tail_frame = symbols.find(|s| s.sym == "tail_frame").unwrap().value;
+    let listing = ask(
+        "disassemble",
+        json!({"path": path, "address": tail_frame, "size": 400}),
+    );
+    let instructions = listing["instructions"].as_array().unwrap();
+    let call = instructions
+        .iter()
+        .find(|i| i["mnemonic"] == "call")
+        .expect("a call");
+    let address = call["address"].clone();
+
+    let plan = ask(
+        "assemble",
+        json!({"path": path, "address": address, "instruction": "xor eax, eax; inc eax"}),
+    );
+    assert_eq!(plan["bytes"], "31 c0 ff c0 90");
+    assert_eq!(plan["text"], json!(["xor eax, eax", "inc eax", "nop"]));
+    assert_eq!(plan["padding"], 1);
+    assert_eq!(plan["replaces"].as_array().unwrap().len(), 1);
+
+    let refused = |args: Value, part: &str| {
+        let (text, is_error) = call_tool(&host, "patch", args);
+        assert!(is_error && text.contains(part), "{text}");
+    };
+    refused(
+        json!({"path": path, "address": address, "kind": "invert"}),
+        "possible here: skip, skip_false, skip_true",
+    );
+    refused(
+        json!({"path": path, "address": address, "kind": "skip", "bytes": "90"}),
+        "exactly one",
+    );
+    let done = ask(
+        "patch",
+        json!({"path": path, "address": address, "kind": "skip_true"}),
+    );
+    assert_eq!(done["patched"], "b8 01 00 00 00");
+    assert_eq!(
+        (&done["kind"], &done["undo_entries"]),
+        (&json!("skip_true"), &json!(1))
+    );
+    let done = ask(
+        "patch",
+        json!({"path": path, "address": address, "instruction": "xor eax, eax"}),
+    );
+    assert_eq!(done["patched"], "31 c0 90 90 90");
+    ask("undo", json!({"path": path, "count": 2}));
+}

@@ -866,58 +866,15 @@ pub fn apply_plugin_patch(
                     };
                 }
             };
-            let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
-            let is_thumb = if e_machine == 40 {
-                (address & 1) != 0 || crate::decompiler::find_function_range(ctx, address).thumb
-            } else {
-                false
-            };
+            let is_thumb = crate::patcher::is_thumb_at(ctx, address);
             apply_quick_patch(ctx, ctx.code_address(address), ptype, is_thumb)
         }
         "asm" | "hex" => {
-            let parts: Vec<&str> = value
-                .split(';')
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if parts.is_empty() {
-                return PatchResult {
-                    address,
-                    original_bytes: vec![],
-                    patched_bytes: vec![],
-                    patch_type: "Plugin Patch".to_string(),
-                    success: false,
-                    error: Some("Empty patch value".to_string()),
-                };
+            let mut result = assemble_and_patch(ctx, address, value);
+            if result.success {
+                result.patch_type = format!("Plugin ({}): {}", mode, value.trim());
             }
-            let kept = ctx.undo_len();
-            // On ARM32 bit 0 of a code address only says "Thumb".
-            let address = ctx.code_address(address);
-            let mut cur_addr = address;
-            let mut all_orig = Vec::new();
-            let mut all_patched = Vec::new();
-            for part in parts {
-                let res = assemble_and_patch(ctx, cur_addr, part);
-                if !res.success {
-                    // All or nothing: half a patch would leave broken code.
-                    while ctx.undo_len() > kept {
-                        ctx.undo_last();
-                    }
-                    return res;
-                }
-                cur_addr += res.patched_bytes.len() as u64;
-                all_orig.extend(res.original_bytes);
-                all_patched.extend(res.patched_bytes);
-            }
-            ctx.merge_undo(kept, address, all_orig.clone(), all_patched.clone());
-            PatchResult {
-                address,
-                original_bytes: all_orig,
-                patched_bytes: all_patched,
-                patch_type: format!("Plugin ({}): {}", mode, value.trim()),
-                success: true,
-                error: None,
-            }
+            result
         }
         _ => PatchResult {
             address,

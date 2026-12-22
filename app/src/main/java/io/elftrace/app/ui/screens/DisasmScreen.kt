@@ -48,6 +48,7 @@ import io.elftrace.app.core.models.CallHierarchy
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.Instruction
 import io.elftrace.app.core.models.PatchPropagationReport
+import io.elftrace.app.core.models.PatchResult
 import io.elftrace.app.core.models.TraceValueReport
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.components.ClampedCodeFontScale
@@ -180,9 +181,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameInput by remember { mutableStateOf("") }
 
-    var showAssembleDialog by remember { mutableStateOf(false) }
-    var assembleInput by remember { mutableStateOf("") }
-    var currentEditInsnAddr by remember { mutableStateOf(0L) }
+    val editor by viewModel.instructionEditor.state.collectAsState()
 
     // Patch propagation review state (ExactClone = 1, Callers = 2).
     var showPropagateDialog by remember { mutableStateOf(false) }
@@ -343,6 +342,11 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             val ins = selectedInsn!!
             val instructionLine = "0x${"%08X".format(ins.address)}  ${ins.mnemonic} ${ins.op_str}".trim()
             val branchTarget = parseBranchTarget(ins.mnemonic, ins.op_str)
+            LaunchedEffect(ins) { viewModel.instructionEditor.select(ins.address) }
+            val patched = { res: PatchResult, label: String ->
+                if (res.success) toast("Patched: $label") else toast("${res.error}", Toast.LENGTH_LONG)
+                selectedInsn = null
+            }
 
             Dialog(
                 onDismissRequest = { selectedInsn = null },
@@ -424,12 +428,19 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         presets = patchPresetsFor(isReturnInstruction(ins.mnemonic, ins.op_str)),
                         modifier = Modifier.padding(horizontal = 16.dp),
                         onPatch = { type, label ->
-                            viewModel.applyQuickPatch(ins.address, type) { _ ->
-                                toast("Patched $label")
-                                selectedInsn = null
-                            }
+                            viewModel.applyQuickPatch(ins.address, type) { res -> patched(res, label) }
                         }
                     )
+                    if (editor.ideasFor == ins.address && editor.ideas.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        PatchIdeasBar(
+                            ideas = editor.ideas,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            onPatch = { idea, label ->
+                                viewModel.assemblePatch(ins.address, idea.instruction) { res -> patched(res, label) }
+                            }
+                        )
+                    }
 
                     val navigateActions = buildList {
                         if (branchTarget != null) {
@@ -454,9 +465,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     }
                     val editActions = listOf(
                         SheetAction("Assemble", Icons.Default.Build) {
-                            assembleInput = "${ins.mnemonic} ${ins.op_str}".trim()
-                            currentEditInsnAddr = ins.address
-                            showAssembleDialog = true
+                            viewModel.instructionEditor.open(ins.address, "${ins.mnemonic} ${ins.op_str}".trim())
                             selectedInsn = null
                         },
                         SheetAction("Rename", Icons.Default.Edit) {
@@ -1149,66 +1158,25 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        if (showAssembleDialog) {
-            AlertDialog(onDismissRequest = { showAssembleDialog = false }) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("Assemble / Edit Instruction", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Address: 0x${"%08X".format(currentEditInsnAddr)}",
-                            color = colors.address,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = assembleInput,
-                            onValueChange = { assembleInput = it },
-                            label = { Text("Assembly or 4-byte Hex") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = colors.primary,
-                                unfocusedBorderColor = colors.border,
-                                focusedTextColor = colors.textPrimary,
-                                unfocusedTextColor = colors.textPrimary
-                            )
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Examples: b #0x37d58, bl #0x1234, nop, ret, or hex C4 26 00 14",
-                            color = colors.textSecondary,
-                            fontSize = 10.sp
-                        )
-                        DialogFooter {
-                            DialogSecondaryButton(label = "Cancel", onClick = { showAssembleDialog = false })
-                            Spacer(Modifier.width(8.dp))
-                            DialogPrimaryButton(
-                                label = "Patch",
-                                onClick = {
-                                    viewModel.assemblePatch(currentEditInsnAddr, assembleInput) { res ->
-                                        if (res.success) {
-                                            toast("Patched: ${res.patch_type}")
-                                        } else {
-                                            toast("Error: ${res.error}", Toast.LENGTH_LONG)
-                                        }
-                                    }
-                                    showAssembleDialog = false
-                                }
-                            )
-                        }
+        AssembleDialog(
+            state = editor,
+            onEdit = viewModel.instructionEditor::edit,
+            onApply = {
+                viewModel.instructionEditor.applying()
+                viewModel.assemblePatch(editor.address, editor.text) { res ->
+                    if (res.success) {
+                        viewModel.instructionEditor.hide()
+                        toast("Patched ${res.patched_bytes.size} bytes")
+                    } else {
+                        viewModel.instructionEditor.refused(res.error ?: "The patch failed")
                     }
                 }
-            }
-        }
+            },
+            onHide = viewModel.instructionEditor::hide
+        )
     }
 }
+
 private fun generateFridaHook(moduleName: String, funcName: String, address: Long): String {
     val cleanMod = if (moduleName.endsWith(".so")) moduleName else "$moduleName.so"
     val cleanName = funcName.ifEmpty { "sub_${"%08X".format(address)}" }
@@ -1260,7 +1228,6 @@ internal fun isReturnInstruction(mnemonic: String, operands: String): Boolean {
 internal fun patchPresetsFor(isReturn: Boolean): List<Pair<Int, String>> =
     listOf(1 to "NOP", 3 to "False", 2 to "True", 4 to "Void")
 
-/** One item in the instruction sheet's action grid. */
 /** One item in the instruction dialog's action grid. */
 internal class SheetAction(
     val label: String,
@@ -1343,7 +1310,9 @@ internal fun InstructionPatchBar(
 }
 
 private fun parseBranchTarget(mnemonic: String, opStr: String): Long? {
-    if (mnemonic.startsWith('b') || mnemonic.startsWith("cb") || mnemonic.startsWith("tb")) {
+    val branch = mnemonic.startsWith('b') || mnemonic.startsWith("cb") || mnemonic.startsWith("tb") ||
+        mnemonic.startsWith('j') || mnemonic == "call"
+    if (branch) {
         for (part in opStr.split(',')) {
             val trimmed = part.trim().trimStart('#')
             if (trimmed.startsWith("0x") || trimmed.startsWith("0X")) {
