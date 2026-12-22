@@ -11,10 +11,8 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ## Known limits
 
-- **Hermes cancel.** A cancelled `hbc_decompile` frees the client and the
-  bundle, but hermes-decomp cannot be stopped mid-function: its `hbc-worker`
-  thread keeps one core busy until the function is done (minutes for a large
-  function such as #2604 in a 50,334-function test bundle). See idea 44.
+- **In-process Hermes.** An embedder without the helper or `elftrace-mcp` runs
+  hermes-decomp on a thread, which a cancel abandons but cannot stop.
 - **In-process Ghidra.** Without the helper file (desktop builds,
   `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel or its
   timeout only after it returns, and a crash in it still takes the process
@@ -43,11 +41,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-44. **Kill a cancelled Hermes decompile.** Run hermes-decomp in the helper
-    process (like Ghidra) so a cancel ends it instead of leaving it to finish
-    in a background thread (see Known limits). An emulator run already stops
-    at its next basic block. Touch `src/hermes.rs`, `src/ghidra_helper.rs`,
-    `src/bin/elftrace_decomp.rs`.
 40. **Coverage-guided fuzzing.** `tests/hostile_input_tests.rs` runs a fixed
     set of mutations over ELF, ZIP, AXML, `resources.arsc`, DEX and Hermes
     fixtures on every test run. Still wanted: `cargo-fuzz` targets for the
@@ -183,6 +176,9 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+44. **Kill a cancelled Hermes decompile.** hermes-decomp runs in a process of
+    its own (`src/hermes_worker.rs`), kept while the bundle is open and killed
+    by a cancel or a deadline. A crash in it costs one function, not the app.
 30. **APK and DEX analysis in the app.** The package screen shows the signature
     verdict and key history, fingerprints, splits, anomalies, DEX files and
     libraries, and browses classes, methods, bytecode, strings and uses; a

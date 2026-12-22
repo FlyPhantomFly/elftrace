@@ -57,6 +57,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/structuring_tests.rs`, `tests/jumptable_tests.rs`, `tests/ladder_tests.rs` | loops, conditions and early exits, and `br xN` jump tables |
 | `tests/propagation_tests.rs`, `tests/signature_tests.rs` | patch propagation to equivalent code, and building and matching function signatures |
 | `tests/hermes_tests.rs`, `tests/mapped_image_tests.rs`, `tests/plugin_manifest_check.rs` | the Hermes session, the copy-on-write ELF mapping, and that every bundled plugin runs without a script error |
+| `tests/hermes_worker_tests.rs` | the process hermes-decomp runs in: same answers as in-process, one worker per open bundle, killed by a cancel or a deadline, a crash costs one function, and the helper running it from the engine library |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
 | `src/request.rs` | the cancellation tokens the app passes to JNI and how `with_token` runs a call under them |
 

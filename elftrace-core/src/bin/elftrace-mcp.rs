@@ -15,6 +15,10 @@ fn main() {
             print_help();
             return;
         }
+        if arg == elftrace::hermes_worker::WORKER_ARG {
+            // This process again, started by the engine to run hermes-decomp.
+            std::process::exit(elftrace::hermes_worker::serve());
+        }
         if arg == "--version" || arg == "-V" {
             println!("elftrace-mcp {}", env!("CARGO_PKG_VERSION"));
             if let Some(build) = mcp::build_info().as_object() {

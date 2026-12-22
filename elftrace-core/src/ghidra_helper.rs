@@ -398,7 +398,7 @@ impl Helper {
 /// Android loads the library straight from the APK the path is inside the
 /// archive (`base.apk!/lib/...`), no helper file exists there, and `locate`
 /// falls back to the in-process decompiler.
-fn own_library_dir() -> Option<PathBuf> {
+pub(crate) fn own_library_dir() -> Option<PathBuf> {
     let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
     let here = own_library_dir as *const ();
     if unsafe { libc::dladdr(here as *const libc::c_void, &mut info) } == 0

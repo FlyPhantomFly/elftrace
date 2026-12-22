@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Hermes
+
+- Cancelling a Hermes decompile now stops it. hermes-decomp cannot be
+  interrupted inside a function, so it ran on in a background thread and kept a
+  core busy, for minutes on a large function. It runs in a process of its own
+  now, which a cancel, a deadline or closing the bundle ends. A stack overflow
+  in it falls back to the HASM listing instead of taking the app down.
+
 ### App
 
 - A package screen. An opened APK or installed app stays on Files as a bar of

@@ -14,6 +14,9 @@
 //! library exports `ghidra_set_progress`, from inside the decompiler).
 //!
 //! Usage: `elftrace-decomp /path/to/libnative_rt.so`
+//!
+//! `elftrace-decomp --hermes /path/to/libelftrace.so` runs the Hermes worker
+//! inside the engine library instead (hermes_worker.rs has its protocol).
 
 use serde_json::{json, Value};
 use std::ffi::{c_char, c_int, CStr, CString};
@@ -217,7 +220,33 @@ fn handle(lib: &Lib, req: &Value) -> Value {
     }
 }
 
+/// Load the engine and hand this process to its Hermes worker.
+fn run_hermes_worker(engine: &str) -> Result<c_int, String> {
+    let path = CString::new(engine).map_err(|e| e.to_string())?;
+    unsafe {
+        let handle = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+        if handle.is_null() {
+            return Err("cannot load the engine".to_string());
+        }
+        let entry = sym(handle, c"elftrace_hermes_worker");
+        if entry.is_null() {
+            return Err("the engine has no Hermes worker".to_string());
+        }
+        let entry = std::mem::transmute::<*mut libc::c_void, extern "C" fn() -> c_int>(entry);
+        Ok(entry())
+    }
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, engine] = args.as_slice() {
+        if flag == "--hermes" {
+            std::process::exit(run_hermes_worker(engine).unwrap_or_else(|error| {
+                eprintln!("elftrace-decomp: {error}");
+                3
+            }));
+        }
+    }
     let Some(lib_path) = std::env::args().nth(1) else {
         eprintln!("usage: elftrace-decomp /path/to/libnative_rt.so");
         std::process::exit(2);

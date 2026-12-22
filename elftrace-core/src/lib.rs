@@ -25,6 +25,7 @@ pub mod fingerprints;
 pub mod ghidra;
 pub mod ghidra_helper;
 pub mod hermes;
+pub mod hermes_worker;
 pub mod il2cpp;
 pub mod jni_bridge;
 pub mod jni_resolver;

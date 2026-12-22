@@ -24,6 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Once;
 
 use crate::elf_parser::RawImage;
+use crate::hermes_worker::{Failure, Image};
 
 use hbc_decomp::{
     assemble_function_hasm, disassemble_function, patch_string_by_id, BytecodeFile, BytecodeFormat,
@@ -293,6 +294,8 @@ pub struct HermesBundle {
     /// The file this bundle was mapped from, when opened via
     /// [`HermesBundle::open_path`]. A session copy maps it again from here.
     source_path: Option<String>,
+    /// Names these bytes to the decompiler process, which keeps them open.
+    image: std::sync::Arc<Image>,
 }
 
 impl HermesBundle {
@@ -335,6 +338,7 @@ impl HermesBundle {
             closure_edges: OnceCell::new(),
             decompiler: OnceCell::new(),
             source_path: self.source_path.clone(),
+            image: std::sync::Arc::clone(&self.image),
         })
     }
 
@@ -376,6 +380,7 @@ impl HermesBundle {
             closure_edges: OnceCell::new(),
             decompiler: OnceCell::new(),
             source_path,
+            image: std::sync::Arc::new(Image::new()),
         })
     }
 
@@ -479,6 +484,20 @@ impl HermesBundle {
 
     /// Decompiled JavaScript for one function.
     pub fn decompile(&self, id: u32) -> Result<String, String> {
+        if self.parsed.function_headers.get(id as usize).is_none() {
+            return Err(format!("no function {id} in this bundle"));
+        }
+        // In a process of its own, which a cancel can end; see hermes_worker.
+        match crate::hermes_worker::decompile(&self.image, &self.bytes, id) {
+            Ok(code) => Ok(code),
+            Err(Failure::Failed(error)) => Err(error),
+            Err(Failure::Unavailable) => self.decompile_here(id),
+        }
+    }
+
+    /// Decompile in this process. A cancel frees the caller, but the thread
+    /// that runs hermes-decomp goes on until the function is done.
+    pub(crate) fn decompile_here(&self, id: u32) -> Result<String, String> {
         if self.parsed.function_headers.get(id as usize).is_none() {
             return Err(format!("no function {id} in this bundle"));
         }
@@ -860,6 +879,7 @@ impl HermesBundle {
                 self.string_xrefs = OnceCell::new();
                 self.closure_edges = OnceCell::new();
                 self.decompiler = OnceCell::new();
+                self.image = std::sync::Arc::new(Image::new());
                 // The patched image is an in-memory copy, no longer the file.
                 self.source_path = None;
                 Ok(PatchReport {
