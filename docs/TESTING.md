@@ -45,6 +45,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/roundtrip_tests.rs` | the C the in-house decompiler writes, compiled with the host `clang` and run against the original source (AArch64, x86-64, i386, ARM, Thumb); each build names the functions that may contain a stated gap; skipped without `clang` |
 | `tests/dex_tests.rs` | the `dex_*` tools on `sample.apk` / `sample.dex`, against `dexdump` output, damaged code, and the opened-package questions the app asks |
 | `tests/hostile_input_tests.rs` | a fixed set of mutations over ELF, ZIP, AXML, `resources.arsc`, DEX and Hermes files: errors, never panics; replays every fuzzer crasher in `tests/fixtures/crashers/` |
+| `tests/deadline_tests.rs` | a deeply nested function is decompiled quickly and compactly, and a cancel or a deadline stops the in-house engine and every wait |
 | `tests/symtab_discovery_tests.rs` | function discovery, virtual tables, unwind entries, `RegisterNatives` tables and string references |
 | `tests/diff_tests.rs` | build diffing: identical builds, changed/added/removed functions and paging (fixtures `diff_v1.so` / `diff_v2.so`) |
 | `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |

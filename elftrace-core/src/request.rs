@@ -202,6 +202,37 @@ pub fn timed_out() -> bool {
     current().is_some_and(|state| state.timed_out())
 }
 
+/// True once the work of the current request has no use: it was cancelled or
+/// ran past its deadline. For code that cannot return an error; whoever called
+/// it asks again and drops what came back.
+pub fn stopped() -> bool {
+    CURRENT.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .is_some_and(|state| state.is_cancelled() || state.timed_out())
+    })
+}
+
+/// Lock a mutex for the current request. `None` once the request [`stopped`],
+/// also while someone else holds it: a caller with one second to spare must not wait
+/// minutes for another client's decompile. Without a request it just waits.
+pub fn lock_unless_stopped<T>(
+    mutex: &parking_lot::Mutex<T>,
+) -> Option<parking_lot::MutexGuard<'_, T>> {
+    loop {
+        let step = remaining()
+            .unwrap_or(Duration::MAX)
+            .min(Duration::from_millis(50));
+        if let Some(guard) = mutex.try_lock_for(step) {
+            return (!stopped()).then_some(guard);
+        }
+        if stopped() {
+            return None;
+        }
+    }
+}
+
 /// Time left before the current request's deadline (`None` = no deadline).
 pub fn remaining() -> Option<Duration> {
     current().and_then(|state| state.remaining())

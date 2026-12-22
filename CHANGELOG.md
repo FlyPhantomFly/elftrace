@@ -60,6 +60,16 @@
   as one over a verity tree alone. It says nothing about the content, and the
   app shows it as "Signature not checked" instead of as a wrong signature.
 
+### Deadlines
+
+- `decompile` keeps its `timeout_ms`, and a cancel, in two more places: while
+  it waits for another file's decompile, which could take minutes, and inside
+  the in-house engine.
+- The in-house engine handles deeply nested functions about 100 times faster (a
+  function with 190 nested `if`s: 36 ms instead of 4.9 s) and stops indenting
+  at 40 levels, so the text no longer grows with the square of the nesting. It
+  also writes the same declarations in the same order every time.
+
 ### Robustness
 
 - A split bundle can no longer multiply a small file into gigabytes of memory:

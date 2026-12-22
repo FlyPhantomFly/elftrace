@@ -103,7 +103,10 @@ impl DecompilerPipeline {
         let mut current_start = insns[0].address;
         let mut current_end = insns[0].address;
 
-        for ins in &insns {
+        for (index, ins) in insns.iter().enumerate() {
+            if index % 64 == 0 && crate::request::stopped() {
+                return Err(super::STOPPED.to_string());
+            }
             // A block with no statements (only a compare, or padding in front of
             // a loop) stays: a branch may lead to it, and what was known before
             // it does not hold on that path.

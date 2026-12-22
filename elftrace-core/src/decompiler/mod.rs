@@ -168,10 +168,7 @@ pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
     if let Some(text) = crate::ghidra::decompile(ctx, address, &range.name) {
         return text;
     }
-    if crate::request::timed_out() {
-        return "/* Decompilation error: timed out */\n".to_string();
-    }
-    decompile_linear_in_house(ctx, address)
+    decompile_to_c_in_house(ctx, address)
 }
 
 /// The in-house engine on its own, with the native backend skipped.
@@ -182,7 +179,23 @@ pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
 /// and the cast/comment assertions are contracts on this engine's listing, which
 /// is written to compile, not on Ghidra's pseudocode.
 pub fn decompile_to_c_in_house(ctx: &ElfContext, address: u64) -> String {
-    decompile_linear_in_house(ctx, address)
+    unless_stopped(|| decompile_linear_in_house(ctx, address))
+}
+
+/// What stands in for a listing nobody waits for any more.
+pub(crate) const STOPPED: &str = "timed out or cancelled";
+
+/// Run one pass of the in-house engine under the current request. Its loops
+/// stop at a cancel or the deadline and leave a partial text, which must never
+/// pass for a listing.
+fn unless_stopped(decompile: impl FnOnce() -> String) -> String {
+    if !crate::request::stopped() {
+        let text = decompile();
+        if !crate::request::stopped() {
+            return text;
+        }
+    }
+    format!("/* Decompilation error: {STOPPED} */\n")
 }
 
 fn decompile_linear_in_house(ctx: &ElfContext, address: u64) -> String {
@@ -227,16 +240,13 @@ pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
     if let Some(text) = crate::ghidra::decompile(ctx, address, &fn_range.name) {
         return text;
     }
-    if crate::request::timed_out() {
-        return "/* Decompilation error: timed out */\n".to_string();
-    }
     decompile_to_c_structured_in_house(ctx, address)
 }
 
 /// The in-house structurer alone, with the native backend skipped — the same
 /// contract `decompile_to_c_in_house` carries for the linear listing.
 pub fn decompile_to_c_structured_in_house(ctx: &ElfContext, address: u64) -> String {
-    self::structuring::decompile_to_c_structured(ctx, address)
+    unless_stopped(|| self::structuring::decompile_to_c_structured(ctx, address))
 }
 
 pub fn generate_disassembly_text(ctx: &ElfContext, address: u64) -> String {

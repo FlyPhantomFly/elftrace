@@ -88,7 +88,7 @@ pub struct Status {
 pub struct Helper {
     exe: PathBuf,
     lib: PathBuf,
-    proc: Mutex<Option<Proc>>,
+    proc: parking_lot::Mutex<Option<Proc>>,
     caps: Mutex<Option<Caps>>,
     generation: AtomicU64,
     shared: Arc<Mutex<Shared>>,
@@ -161,7 +161,7 @@ impl Helper {
         Some(Self {
             exe,
             lib,
-            proc: Mutex::new(None),
+            proc: parking_lot::Mutex::new(None),
             caps: Mutex::new(None),
             generation: AtomicU64::new(0),
             shared,
@@ -263,7 +263,7 @@ impl Helper {
         if crate::request::cancelled() || crate::request::timed_out() {
             return None;
         }
-        let mut slot = self.proc.lock().unwrap_or_else(|p| p.into_inner());
+        let mut slot = crate::request::lock_unless_stopped(&self.proc)?;
         if slot.is_none() {
             // A fresh child holds no image: the cache key must change even if
             // the previous child ended without a call noticing.

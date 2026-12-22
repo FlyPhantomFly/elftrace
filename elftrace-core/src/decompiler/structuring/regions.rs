@@ -51,6 +51,9 @@ pub(crate) fn recover_jump_tables(
     let func_end = func.start_address.saturating_add(func.size.max(1));
     let mut out = std::collections::HashMap::new();
     for b in &func.blocks {
+        if crate::request::stopped() {
+            break;
+        }
         if matches!(b.stmts.last(), Some(IrStmt::IndirectBranch { .. })) {
             if let Some(jt) = super::jumptable::recover(
                 ctx,
@@ -162,6 +165,9 @@ fn structure_sequence_d(
     let n = graph.blocks.len();
 
     while i < end && i < n {
+        if crate::request::stopped() {
+            break;
+        }
         if Some(i) == stop_idx || visited[i] {
             break;
         }
@@ -1062,7 +1068,7 @@ pub fn inline_shared_joins_with_ret(
     let mut memo: std::collections::HashMap<u64, Option<Vec<StructuredNode>>> =
         std::collections::HashMap::new();
     for (&addr, &n) in &refs {
-        if n >= 2 {
+        if n >= 2 && !crate::request::stopped() {
             if let Some(&idx) = regions.get(&addr) {
                 let mut budget = MAX_JOIN_STMTS;
                 memo.insert(
@@ -1220,6 +1226,9 @@ fn collapse_early_exit_ladder(nodes: Vec<StructuredNode>) -> Vec<StructuredNode>
     let mut out: Vec<StructuredNode> = Vec::with_capacity(nodes.len());
     let mut i = 0usize;
     while i < nodes.len() {
+        if crate::request::stopped() {
+            break;
+        }
         // Match: If { cond, then: [Goto(next)], otherwise: [] }
         let matched = match &nodes[i] {
             StructuredNode::If {

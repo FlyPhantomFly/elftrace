@@ -17,11 +17,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel or its
   timeout only after it returns, and a crash in it still takes the process
   down.
-- **In-house decompiler deadline.** `timeout_ms` and a cancel stop Ghidra, but
-  the in-house engine that answers when Ghidra cannot runs to its end first; a
-  very deeply nested function can take far longer than the budget. A
-  `decompile` that waits for another file's decompile also notices its own
-  timeout only when that one is done.
 - **Fixture-gated tests.** 28 Rust tests, most of `structuring_tests` among
   them, return early and count as passed when `test_fixtures/accuracy/` is
   missing, which is the case in CI. See idea 46.
@@ -39,10 +34,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-45. **Deadlines that hold everywhere.** Check the budget and the cancel flag in
-    the in-house decompiler's passes and while waiting for the Ghidra helper
-    (see Known limits). Touch `src/decompiler/`, `src/ghidra.rs`,
-    `src/ghidra_helper.rs`, `src/request.rs`.
 46. **Tests that skip must say so.** Replace the missing accuracy fixtures with
     small committed ones built from `tests/fixtures_src/`, and make CI fail
     when a test skips itself. Touch `tests/{structuring,accuracy,audit,ladder}_tests.rs`,
@@ -170,6 +161,10 @@ Considered and left out, so they are not proposed again without a new reason:
     AXML, `resources.arsc`, DEX, Hermes); `.github/workflows/fuzz.yml` runs
     them nightly and keeps the corpus. Crashers become fixtures that
     `tests/hostile_input_tests.rs` replays.
+45. **Deadlines that hold everywhere.** The in-house decompiler's passes stop at
+    a cancel or the deadline, a wait for the one Ghidra helper ends with the
+    caller's own budget (`request::lock_unless_stopped`), and deep nesting is
+    structured in linear memory with a dominator tree.
 44. **Kill a cancelled Hermes decompile.** hermes-decomp runs in a process of
     its own (`src/hermes_worker.rs`), kept while the bundle is open and killed
     by a cancel or a deadline. A crash in it costs one function, not the app.

@@ -4,7 +4,7 @@ use super::arch::ArchKind;
 use super::ir::{BinaryOp, IrExpr, IrFunction, IrStmt, IrType, UnaryOp};
 use crate::elf_parser::ElfContext;
 use std::cell::{Cell, OnceCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Compute reachable block indices via BFS from block 0, following:
 ///   - IrStmt::Branch { cond: Some, target }   → BOTH target and fallthrough
@@ -356,7 +356,7 @@ impl<'a> CodeGenerator<'a> {
 
         // Local variable declarations grouped by type (all referenced registers
         // except parameters).
-        let mut assigned_regs: HashMap<String, IrType> = HashMap::new();
+        let mut assigned_regs: BTreeMap<String, IrType> = BTreeMap::new();
         for block in &func.blocks {
             for stmt in &block.stmts {
                 collect_stmt_regs(stmt, &mut assigned_regs, &param_reg_map);
@@ -394,7 +394,7 @@ impl<'a> CodeGenerator<'a> {
                 by_type.entry(ty).or_default().push(reg);
             }
             let mut types: Vec<_> = by_type.keys().copied().collect();
-            types.sort_by_key(|t| std::cmp::Reverse(t.size_bytes()));
+            types.sort_by_key(|t| (std::cmp::Reverse(t.size_bytes()), t.to_c_type()));
 
             for ty in types {
                 let mut regs = by_type.remove(&ty).unwrap();
@@ -451,6 +451,9 @@ impl<'a> CodeGenerator<'a> {
         }
 
         for (b_idx, block) in func.blocks.iter().enumerate() {
+            if crate::request::stopped() {
+                break;
+            }
             if !reachable.contains(&b_idx) {
                 continue;
             }
@@ -1579,7 +1582,7 @@ fn child_needs_paren(child: &IrExpr, parent_op: BinaryOp, is_right: bool) -> boo
 
 fn collect_stmt_regs(
     stmt: &IrStmt,
-    assigned_regs: &mut HashMap<String, IrType>,
+    assigned_regs: &mut BTreeMap<String, IrType>,
     param_reg_map: &HashMap<String, String>,
 ) {
     match stmt {
@@ -1634,7 +1637,7 @@ fn collect_stmt_regs(
 
 fn collect_expr_regs(
     expr: &IrExpr,
-    assigned_regs: &mut HashMap<String, IrType>,
+    assigned_regs: &mut BTreeMap<String, IrType>,
     param_reg_map: &HashMap<String, String>,
 ) {
     match expr {

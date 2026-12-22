@@ -204,6 +204,45 @@ fn helper_deadline_kills_a_hung_call_but_not_an_idle_child() {
     let _ = std::fs::remove_file(lib);
 }
 
+/// One process serves every file: a caller with a short budget must not wait
+/// for somebody else's hung decompile, nor stop it.
+#[test]
+fn a_caller_waiting_for_the_helper_keeps_its_own_deadline_and_cancel() {
+    let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(lib) = fake_library() else {
+        eprintln!("no host C compiler; skipped");
+        return;
+    };
+    let helper = helper(&lib);
+    helper.decompile(0x1000, "warm").expect("warm listing");
+    let restarts = ghidra_helper::status().expect("status").restarts;
+    let first = elftrace::request::RequestState::new("decompile");
+    std::thread::scope(|scope| {
+        let hung = scope
+            .spawn(|| elftrace::request::with_request(&first, || helper.decompile(0xbeef, "hang")));
+        std::thread::sleep(Duration::from_millis(200));
+        let late = elftrace::request::RequestState::new("decompile");
+        late.set_timeout_ms(200);
+        let cancelled = elftrace::request::RequestState::new("decompile");
+        cancelled.cancel();
+        for state in [late, cancelled] {
+            let started = Instant::now();
+            let reply =
+                elftrace::request::with_request(&state, || helper.decompile(0x1000, "next"));
+            assert!(reply.is_none());
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "{:?}",
+                started.elapsed()
+            );
+        }
+        assert_eq!(ghidra_helper::status().expect("status").restarts, restarts);
+        first.cancel();
+        assert!(hung.join().unwrap().is_none());
+    });
+    let _ = std::fs::remove_file(lib);
+}
+
 #[test]
 fn missing_library_means_no_helper() {
     let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());

@@ -3,7 +3,7 @@
 use super::StructuredNode;
 use crate::decompiler::codegen::{self, is_valid_c_ident, CodeGenerator};
 use crate::decompiler::ir::{IrBlock, IrExpr, IrFunction, IrStmt, IrType};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub fn emit_structured_c(
     func: &IrFunction,
@@ -199,7 +199,7 @@ pub fn emit_structured_c(
     out.push_str(&format!("{} {}({}) {{\n", ret_c, func.name, params_str));
 
     // Declare local variables
-    let mut assigned_regs: HashMap<String, IrType> = HashMap::new();
+    let mut assigned_regs: BTreeMap<String, IrType> = BTreeMap::new();
     collect_local_regs(nodes, &mut assigned_regs, &param_reg_map);
     // Registers passed as helper-call arguments must be declared in the
     // caller even if the rewrite moved their only assignment into a helper.
@@ -237,7 +237,7 @@ pub fn emit_structured_c(
             by_type.entry(*ty).or_default().push(reg.clone());
         }
         let mut types: Vec<_> = by_type.keys().copied().collect();
-        types.sort_by_key(|t| std::cmp::Reverse(t.size_bytes()));
+        types.sort_by_key(|t| (std::cmp::Reverse(t.size_bytes()), t.to_c_type()));
 
         for ty in types {
             let mut regs = by_type.remove(&ty).unwrap();
@@ -304,6 +304,12 @@ pub fn emit_structured_c(
     out
 }
 
+/// Four spaces a level, up to a depth nobody reads side by side any more:
+/// without a limit the text grows with the square of the nesting.
+fn indentation(level: usize) -> String {
+    "    ".repeat(level.min(40))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_node_list(
     nodes: &[StructuredNode],
@@ -315,8 +321,11 @@ fn emit_node_list(
     jump_targets: &HashSet<u64>,
     emitted_labels: &mut HashSet<u64>,
 ) {
-    let ind_str = "    ".repeat(indent);
+    let ind_str = indentation(indent);
     for n in nodes {
+        if crate::request::stopped() {
+            return;
+        }
         match n {
             StructuredNode::Block(b) => {
                 emit_block_stmts(
@@ -503,7 +512,7 @@ fn emit_block_stmts(
     if jump_targets.contains(&b.start_address) && emitted_labels.insert(b.start_address) {
         out.push_str(&format!("\nloc_{:08x}:\n", b.start_address));
     }
-    let ind_str = "    ".repeat(indent);
+    let ind_str = indentation(indent);
     for stmt in &b.stmts {
         match stmt {
             IrStmt::Assign { dst, src } => {
@@ -839,7 +848,7 @@ fn has_explicit_return(nodes: &[StructuredNode]) -> bool {
 
 fn collect_local_regs(
     nodes: &[StructuredNode],
-    assigned_regs: &mut HashMap<String, IrType>,
+    assigned_regs: &mut BTreeMap<String, IrType>,
     param_map: &HashMap<String, String>,
 ) {
     for n in nodes {
@@ -872,7 +881,7 @@ fn collect_local_regs(
 
 fn collect_stmt_regs(
     stmt: &IrStmt,
-    assigned_regs: &mut HashMap<String, IrType>,
+    assigned_regs: &mut BTreeMap<String, IrType>,
     param_map: &HashMap<String, String>,
 ) {
     match stmt {
@@ -910,7 +919,7 @@ fn collect_stmt_regs(
 
 fn collect_expr_regs(
     expr: &IrExpr,
-    assigned_regs: &mut HashMap<String, IrType>,
+    assigned_regs: &mut BTreeMap<String, IrType>,
     param_map: &HashMap<String, String>,
 ) {
     match expr {
@@ -1122,7 +1131,7 @@ fn collect_extern_calls(nodes: &[StructuredNode], out: &mut Vec<String>) {
 /// the assignments that produced them may have moved into the helper body.
 fn collect_tail_call_arg_regs(
     nodes: &[StructuredNode],
-    assigned_regs: &mut HashMap<String, IrType>,
+    assigned_regs: &mut BTreeMap<String, IrType>,
 ) {
     fn expr_args(e: &IrExpr, out: &mut Vec<String>) {
         match e {
@@ -1155,7 +1164,7 @@ fn collect_tail_call_arg_regs(
             _ => {}
         }
     }
-    fn walk(n: &StructuredNode, assigned_regs: &mut HashMap<String, IrType>) {
+    fn walk(n: &StructuredNode, assigned_regs: &mut BTreeMap<String, IrType>) {
         match n {
             StructuredNode::Block(b) => {
                 for s in &b.stmts {

@@ -45,3 +45,7 @@ done
     -o "$here/../fixtures/emu_loader.so" "$here/emu_loader.c"
 "$bin/armv7a-linux-androideabi24-clang" -shared -fPIC -O1 -nostdlib -mthumb \
     -o "$here/../fixtures/emu_loader_arm32.so" "$here/emu_loader.c"
+# deep_nesting.so: a function that is slow to structure when an algorithm is.
+"$bin/aarch64-linux-android24-clang" -shared -fPIC -O1 -nostdlib -fbracket-depth=600 \
+    -Wl,--unresolved-symbols=ignore-all \
+    -o "$here/../fixtures/deep_nesting.so" "$here/deep_nesting.c"

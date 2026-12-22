@@ -166,10 +166,11 @@ fn test_structuring_dominators_loop() {
 
     let g = CfGraph::from_blocks(blocks);
     let dom = dominators(&g);
-    assert!(dom[1].contains(&0));
-    assert!(dom[1].contains(&1));
-    assert!(dom[2].contains(&1));
-    assert!(dom[3].contains(&1));
+    assert!(dom.dominates(0, 1));
+    assert!(dom.dominates(1, 1));
+    assert!(dom.dominates(1, 2));
+    assert!(dom.dominates(1, 3));
+    assert!(!dom.dominates(2, 4));
 
     let loops = detect_loops(&g);
     assert_eq!(loops.loops.len(), 1);

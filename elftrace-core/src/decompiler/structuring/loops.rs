@@ -39,9 +39,9 @@ pub fn detect_loops(g: &CfGraph) -> LoopInfo {
     let dom = dominators(g);
     let mut back_edges = Vec::new();
 
-    for (u, dom_set) in dom.iter().enumerate().take(n) {
+    for u in 0..n {
         for &v in &g.succ[u] {
-            if v < n && dom_set.contains(&v) {
+            if v < n && dom.dominates(v, u) {
                 // v dominates u, so u -> v is a back edge and v is the header
                 back_edges.push((u, v));
             }
@@ -51,8 +51,8 @@ pub fn detect_loops(g: &CfGraph) -> LoopInfo {
     let all_back_edges = back_edges.clone();
 
     // Group back-edges by header
-    let mut header_to_backedges: std::collections::HashMap<usize, Vec<usize>> =
-        std::collections::HashMap::new();
+    let mut header_to_backedges: std::collections::BTreeMap<usize, Vec<usize>> =
+        std::collections::BTreeMap::new();
     for (from, to) in back_edges {
         header_to_backedges.entry(to).or_default().push(from);
     }
@@ -61,6 +61,9 @@ pub fn detect_loops(g: &CfGraph) -> LoopInfo {
     let mut is_reducible = true;
 
     for (&header, from_nodes) in &header_to_backedges {
+        if crate::request::stopped() {
+            break;
+        }
         let mut loop_nodes = HashSet::new();
         loop_nodes.insert(header);
 
@@ -137,28 +140,34 @@ pub fn detect_loops(g: &CfGraph) -> LoopInfo {
     }
 }
 
+/// Depth-first search with its own stack: a long function is a long chain of
+/// blocks, and the call stack of an Android thread is short.
 fn has_cycle(succ: &[Vec<usize>], n: usize) -> bool {
-    let mut visited = vec![0u8; n];
-    for i in 0..n {
-        if visited[i] == 0 && dfs_cycle(i, succ, &mut visited) {
-            return true;
+    const OPEN: u8 = 1;
+    const DONE: u8 = 2;
+    let mut state = vec![0u8; n];
+    for start in 0..n {
+        if state[start] != 0 {
+            continue;
+        }
+        state[start] = OPEN;
+        let mut stack = vec![(start, 0)];
+        while let Some((node, next)) = stack.last_mut() {
+            let Some(&to) = succ[*node].get(*next) else {
+                state[*node] = DONE;
+                stack.pop();
+                continue;
+            };
+            *next += 1;
+            match state.get(to) {
+                Some(&OPEN) => return true,
+                Some(0) => {
+                    state[to] = OPEN;
+                    stack.push((to, 0));
+                }
+                _ => {}
+            }
         }
     }
-    false
-}
-
-fn dfs_cycle(u: usize, succ: &[Vec<usize>], visited: &mut [u8]) -> bool {
-    visited[u] = 1;
-    for &v in &succ[u] {
-        if v < visited.len() {
-            if visited[v] == 1 {
-                return true;
-            }
-            if visited[v] == 0 && dfs_cycle(v, succ, visited) {
-                return true;
-            }
-        }
-    }
-    visited[u] = 2;
     false
 }
