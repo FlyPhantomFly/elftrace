@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -98,6 +99,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val nativeLinkOpening by viewModel.nativeLinkOpening.collectAsState()
     val nativeLinkJump by viewModel.nativeLinkJump.collectAsState()
     val incomingFile by viewModel.incomingFile.collectAsState()
+    val packageState by viewModel.packageBrowser.state.collectAsState()
 
     LaunchedEffect(openError) {
         openError?.let {
@@ -239,7 +241,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         selectedApkUri = selectedUri
                         showApkPicker = true
                     } else {
-                        Toast.makeText(context, "No native libraries or Hermes bundles found in this package", Toast.LENGTH_SHORT).show()
+                        // Nothing to pick, but the bytecode is worth reading.
+                        apkSoList = emptyList()
+                        viewModel.packageBrowser.open()
                     }
                 }
             }
@@ -940,21 +944,61 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    // One column, at a readable measure. When the window is short — a rotated
-    // phone — the column scrolls and the symbol list is capped, so the file
-    // card can never be clipped by the bottom bar again.
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .then(
-                if (windowLayout.isShort) Modifier.verticalScroll(rememberScrollState())
-                else Modifier
-            )
-    ) {
-        headerCard()
-        filePane()
-        symbolsPane()
+    if (packageState.open) {
+        BackHandler { viewModel.packageBrowser.back() }
+        val browser = viewModel.packageBrowser
+        PackageScreen(
+            state = packageState,
+            opening = nativeLinkOpening,
+            actions = remember(viewModel) {
+                PackageActions(
+                    back = { browser.back() },
+                    selectTab = browser::selectTab,
+                    openClass = browser::openClass,
+                    openMethod = browser::openMethod,
+                    openNative = { descriptor, method ->
+                        viewModel.openNativeMethod(descriptor, method.name, method.signature)
+                    },
+                    openLibrary = { viewModel.openPackageEntry(it.apkPath, it.name) },
+                    showNativeLinks = { showNativeLinks = true },
+                    filterClasses = browser::setClassFilter,
+                    filterStrings = browser::setStringFilter,
+                    findUses = browser::findUses,
+                    loadMore = browser::loadMore,
+                    retry = browser::retry
+                )
+            }
+        )
+    } else {
+        // One column, at a readable measure. When the window is short — a rotated
+        // phone — the column scrolls and the symbol list is capped, so the file
+        // card can never be clipped by the bottom bar again.
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .then(
+                    if (windowLayout.isShort) Modifier.verticalScroll(rememberScrollState())
+                    else Modifier
+                )
+        ) {
+            headerCard()
+            if (apkSource != null) {
+                Spacer(Modifier.height(8.dp))
+                PackageBar(
+                    state = packageState,
+                    onOpen = { viewModel.packageBrowser.open() },
+                    actions = listOfNotNull(
+                        if (apkSoList.isEmpty()) null
+                        else OverflowAction("Libraries") { showApkPicker = true },
+                        OverflowAction("Native Links") { showNativeLinks = true },
+                        OverflowAction("Close Package") { viewModel.setApkSource(null) }
+                    )
+                )
+            }
+            filePane()
+            symbolsPane()
+        }
     }
 
     // Shown while an APK is scanned or a .so extracted.
@@ -1064,8 +1108,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             if (apkSource != null) {
                                 Spacer(Modifier.width(8.dp))
                                 DialogPrimaryButton(
-                                    label = "Native Links",
-                                    onClick = { showNativeLinks = true }
+                                    label = "Open Package",
+                                    onClick = {
+                                        showApkPicker = false
+                                        viewModel.packageBrowser.open()
+                                    }
                                 )
                             }
                         }
@@ -1140,7 +1187,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                         showInstalledPicker = false
                                                         showApkPicker = true
                                                     } else {
-                                                        Toast.makeText(context, "No native libraries or Hermes bundles in ${app.label}", Toast.LENGTH_SHORT).show()
+                                                        apkSoList = emptyList()
+                                                        showInstalledPicker = false
+                                                        viewModel.packageBrowser.open()
                                                     }
                                                 }
                                             }
@@ -1863,7 +1912,11 @@ internal fun NativeLinksSheet(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(10.dp))
-                NativeLinksFilter(query = query, onQueryChange = { query = it })
+                FilterField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = "Filter class, method or library"
+                )
                 Spacer(Modifier.height(8.dp))
                 when {
                     loading -> Column(
@@ -2045,57 +2098,4 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
             fontWeight = FontWeight.SemiBold
         )
     }
-}
-
-@Composable
-private fun NativeLinksFilter(query: String, onQueryChange: (String) -> Unit) {
-    val colors = LocalELFTraceColors.current
-    var focused by remember { mutableStateOf(false) }
-    BasicTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        singleLine = true,
-        textStyle = TextStyle(
-            color = colors.textPrimary,
-            fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace
-        ),
-        cursorBrush = SolidColor(colors.primary),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .onFocusChanged { focused = it.isFocused },
-        decorationBox = { inner ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .border(
-                        1.dp,
-                        if (focused) colors.primary else colors.border,
-                        RoundedCornerShape(8.dp)
-                    )
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Filter class, method or library",
-                            color = colors.textSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
-                        )
-                    }
-                    inner()
-                }
-            }
-        }
-    )
 }

@@ -1535,18 +1535,74 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkResources0(
 
 /// Cross-layer link for the Package screen: declared `native` methods against
 /// the `Java_*` exports and `RegisterNatives` tables of the shipped libraries.
+/// One path per line, for the splits of an installed app.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkNativeLinks0(
     mut env: JNIEnv,
     _class: JClass,
-    path: JString,
+    paths: JString,
 ) -> jstring {
     guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
-        let result = path_arg(env, &path)
-            .and_then(|path| read_bytes(&path))
-            .and_then(|bytes| crate::link::apk_native_links(&bytes));
+        let result = path_arg(env, &paths).and_then(|paths| {
+            let files = paths
+                .lines()
+                .map(|path| Ok((path, read_bytes(path)?)))
+                .collect::<Result<Vec<_>, String>>()?;
+            let files: Vec<(&str, &[u8])> = files
+                .iter()
+                .map(|(path, bytes)| (*path, &bytes[..]))
+                .collect();
+            crate::link::apk_native_links(&files)
+        });
         jstring_or_null(env, package_json(result))
     })
+}
+
+/// Unpack the DEX files of a package (one path per line: an installed app's
+/// splits are separate files) for `dexQuery0`: `{"session": n}` or an error.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexOpen0(
+    mut env: JNIEnv,
+    _class: JClass,
+    paths: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &paths).and_then(|paths| {
+            let paths: Vec<&str> = paths.lines().collect();
+            crate::request::with_token(token.max(0) as u64, || crate::dex_query::open(&paths))
+        });
+        let result = result.map(|session| serde_json::json!({ "session": session }));
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// One question about a package `dexOpen0` opened; see `dex_query::Query`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexQuery0(
+    mut env: JNIEnv,
+    _class: JClass,
+    session: jlong,
+    query: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &query).and_then(|query| {
+            crate::request::with_token(token.max(0) as u64, || {
+                crate::dex_query::answer(session as u64, &query)
+            })
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexClose0(
+    _env: JNIEnv,
+    _class: JClass,
+    session: jlong,
+) -> jboolean {
+    crate::dex_query::close(session as u64).into()
 }
 
 /// Declared components with who can reach them, for the Package screen.

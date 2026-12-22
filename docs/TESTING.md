@@ -26,6 +26,10 @@ cd elftrace-core && cargo fmt --check
   `target/fixtures_accuracy`.
 - Tests run with one thread: the home folder, the plugins and signatures
   folders, and the decompiler backend are process-global.
+- A test whose fixture or tool is missing prints `SKIP`, returns, and counts as
+  passed. 28 tests do this without `test_fixtures/accuracy/`, which is not in
+  the repository (most of `structuring_tests` and `ladder_tests`, parts of
+  `accuracy_tests` and `audit_tests`). Run with `-- --nocapture` to see them.
 - `clippy` on Rust newer than CI's 1.93.1 reports newer lints in old code.
   Only fix lints in code you change.
 
@@ -39,19 +43,30 @@ cd elftrace-core && cargo fmt --check
 | `tests/home_folder_tests.rs` | MCP path confinement (including symlinks through folders that do not exist yet and `~` paths), side inputs and outputs, and that write tools never overwrite the input |
 | `tests/conditions_tests.rs` | in-house decompiler output for small compiled functions on x86-64, i686 and ARMv7 (conditions, register calls, function ends) |
 | `tests/roundtrip_tests.rs` | the C the in-house decompiler writes, compiled with the host `clang` and run against the original source (AArch64, x86-64, i386, ARM, Thumb); each build names the functions that may contain a stated gap; skipped without `clang` |
-| `tests/dex_tests.rs` | the `dex_*` tools on `sample.apk` / `sample.dex`, against `dexdump` output, and damaged code |
+| `tests/dex_tests.rs` | the `dex_*` tools on `sample.apk` / `sample.dex`, against `dexdump` output, damaged code, and the opened-package questions the app asks |
 | `tests/hostile_input_tests.rs` | a fixed set of mutations over ELF, ZIP, AXML, `resources.arsc`, DEX and Hermes files: errors, never panics |
 | `tests/symtab_discovery_tests.rs` | function discovery, virtual tables, unwind entries, `RegisterNatives` tables and string references |
 | `tests/diff_tests.rs` | build diffing: identical builds, changed/added/removed functions and paging (fixtures `diff_v1.so` / `diff_v2.so`) |
 | `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
+| `tests/apk_tests.rs`, `tests/batch_tests.rs` | the ZIP and split-bundle reader, extraction limits, ABI choice, and folder triage |
+| `tests/axml_tests.rs`, `tests/resources_tests.rs` | binary XML, manifest facts and `resources.arsc` lookups, including hostile counts |
+| `tests/link_tests.rs`, `tests/cross_tests.rs` | DEX `native` methods joined to library exports and `RegisterNatives`, and strings shared across layers |
+| `tests/emulator_tests.rs`, `tests/buffer_triage_tests.rs` | real Unicorn runs of the committed fixtures: loader, import stubs, reports, buffers in and out |
+| `tests/accuracy_tests.rs`, `tests/audit_tests.rs`, `tests/decompiler_readability_tests.rs` | lifter and code generation accuracy, malformed ELF input, and the readability of the emitted C |
+| `tests/structuring_tests.rs`, `tests/jumptable_tests.rs`, `tests/ladder_tests.rs` | loops, conditions and early exits, and `br xN` jump tables |
+| `tests/propagation_tests.rs`, `tests/signature_tests.rs` | patch propagation to equivalent code, and building and matching function signatures |
+| `tests/hermes_tests.rs`, `tests/mapped_image_tests.rs`, `tests/plugin_manifest_check.rs` | the Hermes session, the copy-on-write ELF mapping, and that every bundled plugin runs without a script error |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
 | `src/request.rs` | the cancellation tokens the app passes to JNI and how `with_token` runs a call under them |
 
 `./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
 `app/src/test/`; `core/IncomingFileTest.kt` pins the Open with / Share intent
 filters, `FileProvider` paths and input classification, and
-`ui/BuildDiffSheetTest.kt` renders the build-diff sheet; the Compose tests
+`ui/BuildDiffSheetTest.kt` renders the build-diff sheet; `ui/PackageScreenTest.kt`
+renders every place of the package screen (both themes, 200% text, landscape)
+to `app/build/reports/screenshots/` and `viewmodel/PackageBrowserTest.kt`
+drives its state against a recording engine; the Compose tests
 also cover the cancel/elapsed UI in the decompile, emulate and Hermes screens.
 
 `tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`

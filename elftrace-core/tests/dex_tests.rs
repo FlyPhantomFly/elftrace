@@ -240,3 +240,68 @@ fn damaged_code_ends_with_an_error_instead_of_a_panic() {
         }
     }
 }
+
+/// The app keeps a package's DEX files unpacked between questions.
+#[test]
+fn an_opened_package_answers_like_the_tools() {
+    use elftrace::dex_query::{answer, close, open};
+    let ask = |session, query: Value| answer(session, &query.to_string());
+    let without_path = |mut value: Value| {
+        value.as_object_mut().unwrap().remove("path");
+        value
+    };
+    let apk = fixture("sample.apk");
+    let session = open(&[&apk]).unwrap();
+
+    let listed = ask(
+        session,
+        json!({"op": "classes", "filter": "windowlayout", "offset": 0, "limit": 10}),
+    );
+    let tool = call(
+        "dex_classes",
+        json!({"path": apk, "filter": "windowlayout", "limit": 10}),
+    );
+    assert_eq!(listed.unwrap(), without_path(tool.unwrap()));
+
+    let class = ask(session, json!({"op": "class", "class": LAYOUT})).unwrap();
+    let method = &class["classes"][0]["method_list"][0];
+    let code = json!({"op": "code", "class": LAYOUT, "method": method["name"],
+        "signature": method["signature"], "offset": 0, "limit": 5});
+    let code = ask(session, code).unwrap();
+    assert!(code["returned"].as_u64().unwrap() > 0, "{code}");
+
+    let uses = json!({"op": "uses", "kind": "type", "target": LAYOUT, "exact": true,
+        "offset": 0, "limit": 5});
+    assert!(ask(session, uses).unwrap()["references"].is_array());
+    let strings = json!({"op": "strings", "filter": "", "offset": 0, "limit": 1});
+    assert_eq!(ask(session, strings).unwrap()["returned"], json!(1));
+
+    assert!(ask(session, json!({"op": "nothing"}))
+        .unwrap_err()
+        .contains("bad query"));
+    assert!(close(session) && !close(session));
+    let gone = ask(session, json!({"op": "class", "class": LAYOUT}));
+    assert!(gone.unwrap_err().contains("no longer open"));
+}
+
+#[test]
+fn the_splits_of_an_installed_app_are_browsed_together() {
+    use elftrace::dex_query::{answer, close, open};
+    let (apk, dex) = (fixture("sample.apk"), fixture("sample.dex"));
+    // A split without code is skipped as long as another one has some.
+    let session = open(&["/nonexistent/split_config.apk", &apk, &dex]).unwrap();
+    let query = json!({"op": "classes", "filter": "", "offset": 0, "limit": 1000}).to_string();
+    let found = answer(session, &query).unwrap();
+    let names: std::collections::BTreeSet<&str> = found["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["dex"].as_str())
+        .collect();
+    assert_eq!(
+        names.into_iter().collect::<Vec<_>>(),
+        ["sample.apk!/classes.dex", "sample.dex!/sample.dex"]
+    );
+    close(session);
+    assert!(open(&["/nonexistent/a.apk"]).is_err());
+}

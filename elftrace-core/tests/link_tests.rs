@@ -105,7 +105,7 @@ fn a_non_zip_buffer_is_an_error_not_a_panic() {
 
 #[test]
 fn apk_native_links_returns_the_flat_shape_the_app_reads() {
-    let value = link::apk_native_links(&sample_apk()).expect("flat links");
+    let value = link::apk_native_links(&[("sample.apk", &sample_apk())]).expect("flat links");
     assert_eq!(value["dex_files"], 1);
     assert_eq!(value["declared"], 0);
     assert_eq!(value["abis"][0], "arm64-v8a");
@@ -164,4 +164,28 @@ fn native_link_rows_keep_one_row_per_address_and_name_missing_methods() {
     assert_eq!(rows[1]["kind"], "unresolved");
     assert_eq!(rows[1]["address"], 0);
     assert_eq!(rows[1]["library"], "");
+}
+
+/// An installed app: the DEX in the base APK, the libraries in a config split.
+#[test]
+fn a_method_in_the_base_links_to_a_library_in_a_split() {
+    let base = zip_of(&[("classes.dex", fixture("native_methods.dex"))]);
+    let split = zip_of(&[("lib/arm64-v8a/libjni_sample.so", fixture("jni_sample.so"))]);
+    let alone = link::links(&base).unwrap();
+    assert_eq!((alone.declared, alone.resolved), (2, 0));
+
+    let both = link::links_across(&[("base.apk", &base), ("split.apk", &split)]).unwrap();
+    assert_eq!((both.declared, both.resolved), (2, 1));
+    assert_eq!(both.abis, ["arm64-v8a"]);
+    let found = both.methods.iter().find(|m| m.name == "abort").unwrap();
+    assert_eq!(found.found[0].symbol, "Java_elftrace_probe_abort");
+    assert_eq!(found.found[0].library, "libjni_sample.so");
+    // One unreadable split costs a note, not the answer.
+    let damaged = link::links_across(&[("base.apk", &base), ("bad.apk", b"no zip")]).unwrap();
+    assert_eq!(damaged.declared, 2);
+    assert!(
+        damaged.errors[0].starts_with("bad.apk: "),
+        "{:?}",
+        damaged.errors
+    );
 }

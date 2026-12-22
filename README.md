@@ -28,8 +28,12 @@ newer).
   and extract entries, verify the signature, inspect the manifest, components,
   resources, icon and native library links, recognise packers and frameworks,
   and scan a folder.
-- **DEX bytecode** — over MCP: classes and members, strings, Dalvik
-  disassembly of a method, and who uses a string, method, field or type.
+- **DEX bytecode** — classes and members, strings, Dalvik disassembly of a
+  method, and who uses a string, method, field or type.
+- **Package screen** — an opened APK or installed app as a document of its
+  own: signature verdict and key history, packers and frameworks, archive
+  oddities, and the bytecode from class to method to instruction, with a jump
+  from a `native` method to the library function behind it.
 - **Patching and saving** — patch instructions or data in memory, undo,
   rename functions, assemble instructions, and save a patched ELF image.
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
@@ -85,7 +89,9 @@ More detail is in [docs/TESTING.md](docs/TESTING.md).
 
 3. Point the client at `http://127.0.0.1:8765/mcp`.
 
-By default the server binds to loopback. Turning on the token in Settings
+By default the server binds to loopback and asks for no token, so any app on
+the phone that has network access can use it while it runs. Turn the token on
+if you do not trust every installed app. Turning on the token in Settings
 opens it to the LAN and requires `Authorization: Bearer <token>`; the dialog
 shows the active mode. On the phone every path a tool reads or writes is
 confined to the ELFTrace home folder (`/storage/emulated/0/ELFTrace`), apart

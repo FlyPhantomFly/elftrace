@@ -148,11 +148,33 @@ fn read_library(name: &str, bytes: Vec<u8>) -> Result<LibJni, String> {
 
 /// Link every `native` method in an APK to the library code implementing it.
 pub fn links(bytes: &[u8]) -> Result<Links, String> {
-    let package = apk::open("<memory>", bytes)?;
+    links_across(&[("<memory>", bytes)])
+}
+
+/// [`links`] over the APKs of one app, as `(name, bytes)`: an installed app
+/// keeps its DEX files in the base and its libraries in a split.
+pub fn links_across(files: &[(&str, &[u8])]) -> Result<Links, String> {
     let mut report = Links::default();
+    let mut packages = Vec::new();
+    for &(name, bytes) in files {
+        match apk::open(name, bytes) {
+            Ok(package) => packages.push((bytes, package)),
+            Err(error) if files.len() == 1 => return Err(error),
+            Err(error) => report.errors.push(format!("{name}: {error}")),
+        }
+    }
+    if packages.is_empty() {
+        return Err("no APK could be read".to_string());
+    }
+    let entries = |kind: &'static str| {
+        packages.iter().flat_map(move |(bytes, package)| {
+            let of_kind = package.entries.iter().filter(move |e| e.kind == kind);
+            of_kind.map(move |entry| (*bytes, entry))
+        })
+    };
 
     let mut declared: Vec<NativeMethod> = Vec::new();
-    for entry in package.entries.iter().filter(|e| e.kind == "dex") {
+    for (bytes, entry) in entries("dex") {
         crate::request::check()?;
         report.dex_files += 1;
         match apk::extract(bytes, entry).map_err(|e| e.to_string()) {
@@ -168,28 +190,28 @@ pub fn links(bytes: &[u8]) -> Result<Links, String> {
     declared.dedup();
     report.declared = declared.len();
 
-    let abis: Vec<String> = package.abis.clone();
-    report.abis = package.abis.clone();
+    let mut abis: Vec<String> = Vec::new();
+    for abi in packages.iter().flat_map(|(_, package)| &package.abis) {
+        if !abis.contains(abi) {
+            abis.push(abi.clone());
+        }
+    }
+    report.abis = abis.clone();
+    let library_count: usize = packages.iter().map(|(_, package)| package.libraries).sum();
 
     // abi -> library name -> what it exposes
     let mut libraries: BTreeMap<String, Vec<(String, LibJni)>> = BTreeMap::new();
-    if package.libraries > MAX_LIBRARIES {
+    if library_count > MAX_LIBRARIES {
         report.errors.push(format!(
             "only the first {MAX_LIBRARIES} of {} native libraries were read; a method whose code is in another shows as missing",
-            package.libraries
+            library_count
         ));
     }
-    for (index, entry) in package
-        .entries
-        .iter()
-        .filter(|e| e.kind == "native")
-        .take(MAX_LIBRARIES)
-        .enumerate()
-    {
+    for (index, (bytes, entry)) in entries("native").take(MAX_LIBRARIES).enumerate() {
         crate::request::check()?;
         crate::request::progress(
             index as u64,
-            package.libraries.min(MAX_LIBRARIES) as u64,
+            library_count.min(MAX_LIBRARIES) as u64,
             "reading native libraries",
         );
         let abi = apk::abi_of(&entry.name).unwrap_or_default();
@@ -304,8 +326,8 @@ pub fn report_json(
 /// implementation, keyed by the names the Kotlin model reads. An unresolved
 /// method still gets a row (`kind` = `unresolved`) so the sheet can say it is
 /// declared but missing rather than silently dropping it.
-pub fn apk_native_links(bytes: &[u8]) -> Result<serde_json::Value, String> {
-    let report = links(bytes)?;
+pub fn apk_native_links(files: &[(&str, &[u8])]) -> Result<serde_json::Value, String> {
+    let report = links_across(files)?;
     Ok(serde_json::json!({
         "dex_files": report.dex_files,
         "declared": report.declared,

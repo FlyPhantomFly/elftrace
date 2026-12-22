@@ -6,6 +6,9 @@
 use crate::dex::{descriptor, Dex, Target};
 use crate::elf_parser::RawImage;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 /// Characters of one string constant shown; some hold whole files.
 const MAX_STRING: usize = 4000;
@@ -23,7 +26,10 @@ impl Page {
     }
 }
 
-/// The DEX images a path holds, as `(member name, bytes)`.
+/// DEX images as `(member name, bytes)`.
+type Images = [(String, Vec<u8>)];
+
+/// The DEX images a path holds.
 fn images(path: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     let raw = RawImage::open(path).map_err(|e| format!("cannot read '{path}': {e}"))?;
     if raw.starts_with(b"dex\n") {
@@ -43,6 +49,146 @@ fn images(path: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(out)
 }
 
+/// The packages the app is browsing, unpacked once: inflating every DEX again
+/// for each typed character or opened class takes seconds on a large app.
+static SESSIONS: LazyLock<Mutex<HashMap<u64, Arc<Images>>>> = LazyLock::new(Mutex::default);
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+
+fn sessions() -> MutexGuard<'static, HashMap<u64, Arc<Images>>> {
+    SESSIONS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Unpack the DEX files of one app and keep them until [`close`]. The splits
+/// of an installed app are separate files, and most hold no code; with more
+/// than one path a DEX is named `split.apk!/classes.dex`.
+pub fn open(paths: &[&str]) -> Result<u64, String> {
+    let mut found = Vec::new();
+    let mut problem = None;
+    for path in paths {
+        match images(path) {
+            Ok(part) if paths.len() == 1 => found = part,
+            Ok(part) => {
+                let file = path.rsplit('/').next().unwrap_or(path);
+                found.extend(
+                    part.into_iter()
+                        .map(|(name, bytes)| (format!("{file}!/{name}"), bytes)),
+                );
+            }
+            Err(error) => {
+                problem.get_or_insert(error);
+            }
+        }
+        crate::request::check()?;
+    }
+    if found.is_empty() {
+        return Err(problem.unwrap_or_else(|| "no package given".to_string()));
+    }
+    let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+    sessions().insert(id, found.into());
+    Ok(id)
+}
+
+/// Forget an opened package. A query still running keeps its images alive.
+pub fn close(session: u64) -> bool {
+    sessions().remove(&session).is_some()
+}
+
+/// One question about an opened package.
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum Query {
+    Classes {
+        filter: String,
+        offset: usize,
+        limit: usize,
+    },
+    Class {
+        class: String,
+    },
+    Strings {
+        filter: String,
+        offset: usize,
+        limit: usize,
+    },
+    Code {
+        class: String,
+        method: String,
+        signature: String,
+        offset: usize,
+        limit: usize,
+    },
+    Uses {
+        kind: String,
+        target: String,
+        exact: bool,
+        offset: usize,
+        limit: usize,
+    },
+}
+
+/// Answer a JSON [`Query`] about an opened package.
+pub fn answer(session: u64, query: &str) -> Result<Value, String> {
+    let images = sessions()
+        .get(&session)
+        .cloned()
+        .ok_or("the package is no longer open")?;
+    let query: Query = serde_json::from_str(query).map_err(|e| format!("bad query: {e}"))?;
+    let some = |text: &str| (!text.is_empty()).then(|| text.to_string());
+    match query {
+        Query::Classes {
+            filter,
+            offset,
+            limit,
+        } => classes_in(
+            &images,
+            some(&filter).as_deref(),
+            None,
+            Page { offset, limit },
+        ),
+        Query::Class { class } => classes_in(
+            &images,
+            None,
+            Some(&class),
+            Page {
+                offset: 0,
+                limit: 1,
+            },
+        ),
+        Query::Strings {
+            filter,
+            offset,
+            limit,
+        } => strings_in(&images, some(&filter).as_deref(), Page { offset, limit }),
+        Query::Code {
+            class,
+            method,
+            signature,
+            offset,
+            limit,
+        } => disasm_in(
+            &images,
+            &class,
+            &method,
+            some(&signature).as_deref(),
+            Page { offset, limit },
+        ),
+        Query::Uses {
+            kind,
+            target,
+            exact,
+            offset,
+            limit,
+        } => xrefs_in(&images, &kind, &target, exact, Page { offset, limit }),
+    }
+}
+
+/// The answer of a `*_in` function with the file it is about.
+fn with_path(path: &str, answer: Result<Value, String>) -> Result<Value, String> {
+    let mut answer = answer?;
+    answer["path"] = json!(path);
+    Ok(answer)
+}
+
 fn named<T>(name: &str, result: Result<T, String>) -> Result<T, String> {
     result.map_err(|error| format!("{name}: {error}"))
 }
@@ -54,16 +200,23 @@ pub fn classes(
     class: Option<&str>,
     page: Page,
 ) -> Result<Value, String> {
-    let images = images(path)?;
+    with_path(path, classes_in(&images(path)?, filter, class, page))
+}
+
+fn classes_in(
+    images: &Images,
+    filter: Option<&str>,
+    class: Option<&str>,
+    page: Page,
+) -> Result<Value, String> {
     if let Some(class) = class {
         let wanted = descriptor(class);
-        let (name, dex, index) = find_class(&images, &wanted)?;
+        let (name, dex, index) = find_class(images, &wanted)?;
         let (fields, methods) = named(name, dex.outline(index))?;
         let mut row = class_row(name, &dex, index)?;
         row["field_list"] = json!(fields);
         row["method_list"] = json!(methods);
         return Ok(json!({
-            "path": path,
             "dex_files": images.len(),
             "total": 1,
             "offset": 0,
@@ -76,7 +229,7 @@ pub fn classes(
     let needle = filter.map(|text| text.to_lowercase().replace('.', "/"));
     let mut total = 0;
     let mut rows = Vec::new();
-    for (name, bytes) in &images {
+    for (name, bytes) in images {
         let dex = named(name, Dex::parse(bytes))?;
         for index in 0..dex.class_count() {
             if index.is_multiple_of(1024) {
@@ -105,7 +258,6 @@ pub fn classes(
         }
     }
     Ok(json!({
-        "path": path,
         "dex_files": images.len(),
         "total": total,
         "offset": page.offset,
@@ -122,10 +274,7 @@ fn class_row(name: &str, dex: &Dex, index: usize) -> Result<Value, String> {
     Ok(row)
 }
 
-fn find_class<'a>(
-    images: &'a [(String, Vec<u8>)],
-    wanted: &str,
-) -> Result<(&'a str, Dex<'a>, usize), String> {
+fn find_class<'a>(images: &'a Images, wanted: &str) -> Result<(&'a str, Dex<'a>, usize), String> {
     for (name, bytes) in images {
         let dex = named(name, Dex::parse(bytes))?;
         for index in 0..dex.class_count() {
@@ -141,11 +290,14 @@ fn find_class<'a>(
 
 /// String constants, optionally only those containing `filter`.
 pub fn strings(path: &str, filter: Option<&str>, page: Page) -> Result<Value, String> {
-    let images = images(path)?;
+    with_path(path, strings_in(&images(path)?, filter, page))
+}
+
+fn strings_in(images: &Images, filter: Option<&str>, page: Page) -> Result<Value, String> {
     let needle = filter.map(str::to_lowercase);
     let mut total = 0;
     let mut rows = Vec::new();
-    for (name, bytes) in &images {
+    for (name, bytes) in images {
         let dex = named(name, Dex::parse(bytes))?;
         for index in 0..dex.string_count() {
             if index.is_multiple_of(4096) {
@@ -167,7 +319,6 @@ pub fn strings(path: &str, filter: Option<&str>, page: Page) -> Result<Value, St
         }
     }
     Ok(json!({
-        "path": path,
         "total": total,
         "offset": page.offset,
         "returned": rows.len(),
@@ -191,9 +342,21 @@ pub fn disasm(
     signature: Option<&str>,
     page: Page,
 ) -> Result<Value, String> {
-    let images = images(path)?;
+    with_path(
+        path,
+        disasm_in(&images(path)?, class, method, signature, page),
+    )
+}
+
+fn disasm_in(
+    images: &Images,
+    class: &str,
+    method: &str,
+    signature: Option<&str>,
+    page: Page,
+) -> Result<Value, String> {
     let wanted = descriptor(class);
-    let (name, dex, index) = find_class(&images, &wanted)?;
+    let (name, dex, index) = find_class(images, &wanted)?;
     let (_, methods) = named(name, dex.outline(index))?;
     let found: Vec<_> = methods
         .iter()
@@ -237,7 +400,6 @@ pub fn disasm(
         .take(page.limit)
         .collect();
     Ok(json!({
-        "path": path,
         "dex": name,
         "class": wanted,
         "name": row.name,
@@ -257,6 +419,16 @@ pub fn disasm(
 
 /// Every instruction that uses a string, type, field or method.
 pub fn xrefs(path: &str, kind: &str, text: &str, exact: bool, page: Page) -> Result<Value, String> {
+    with_path(path, xrefs_in(&images(path)?, kind, text, exact, page))
+}
+
+fn xrefs_in(
+    images: &Images,
+    kind: &str,
+    text: &str,
+    exact: bool,
+    page: Page,
+) -> Result<Value, String> {
     let target = match kind {
         "string" => Target::String,
         "type" => Target::Type,
@@ -288,11 +460,10 @@ pub fn xrefs(path: &str, kind: &str, text: &str, exact: bool, page: Page) -> Res
             item.contains(&wanted)
         }
     };
-    let images = images(path)?;
     let mut seen = 0;
     let mut rows: Vec<Value> = Vec::new();
     let mut truncated = false;
-    for (name, bytes) in &images {
+    for (name, bytes) in images {
         let dex = named(name, Dex::parse(bytes))?;
         dex.references(target, &matches, &mut |reference| {
             if rows.len() >= page.limit {
@@ -313,7 +484,6 @@ pub fn xrefs(path: &str, kind: &str, text: &str, exact: bool, page: Page) -> Res
         }
     }
     Ok(json!({
-        "path": path,
         "kind": kind,
         "target": wanted,
         "offset": page.offset,

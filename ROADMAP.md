@@ -19,6 +19,14 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel or its
   timeout only after it returns, and a crash in it still takes the process
   down.
+- **In-house decompiler deadline.** `timeout_ms` and a cancel stop Ghidra, but
+  the in-house engine that answers when Ghidra cannot runs to its end first; a
+  very deeply nested function can take far longer than the budget. A
+  `decompile` that waits for another file's decompile also notices its own
+  timeout only when that one is done.
+- **Fixture-gated tests.** 28 Rust tests, most of `structuring_tests` among
+  them, return early and count as passed when `test_fixtures/accuracy/` is
+  missing, which is the case in CI. See idea 46.
 - **Session cache.** Per client session, up to 8 parsed files stay cached;
   files with unsaved edits (or a running request) are kept beyond that, but
   past 16 entries the oldest is dropped even if edited. Up to 32 client
@@ -54,8 +62,23 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     cache the AVD image to stay inside the timeout. Touch
     `.github/workflows/build.yml`, `tools/device_smoke.py`.
 
+45. **Deadlines that hold everywhere.** Check the budget and the cancel flag in
+    the in-house decompiler's passes and while waiting for the Ghidra helper
+    (see Known limits). Touch `src/decompiler/`, `src/ghidra.rs`,
+    `src/ghidra_helper.rs`, `src/request.rs`.
+46. **Tests that skip must say so.** Replace the missing accuracy fixtures with
+    small committed ones built from `tests/fixtures_src/`, and make CI fail
+    when a test skips itself. Touch `tests/{structuring,accuracy,audit,ladder}_tests.rs`,
+    `.github/workflows/build.yml`.
+
 ### Medium
 
+47. **Newer MCP revisions.** The server speaks up to 2025-06-18. Revision
+    2026-07-28 drops the `initialize` handshake and sessions, puts the protocol
+    version in each request's `_meta`, and adds `server/discover`. Serve it
+    beside the current one, chosen by how the client opens, and map
+    `Mcp-Session-Id` state (patches, renames) to something explicit. Touch
+    `src/mcp.rs`, `tests/transport_session_tests.rs`.
 25. **Batch decompile, export and a function list project.** Decompile every
     named function in one helper session and export a text/JSON project (or
     the current function plus its callees), with cancellation and progress.
@@ -97,14 +120,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     string editing preview, and optional source-map emission. Touch
     `elftrace-core/Cargo.toml`, `src/hermes.rs`, `src/hermes.rs` tests,
     `app/.../HermesCodeScreen.kt`.
-30. **APK and DEX analysis in the app.** The engine and MCP server read split
-    bundles, verify signatures, resolve the manifest through `resources.arsc`
-    and browse DEX classes, code and references; the app shows none of it yet.
-    Add a package screen (signature verdict, fingerprints, splits, anomalies)
-    and a class browser that jumps from a native method to its library. In the
-    engine: the signer rotation lineage and styled/bag resources. Touch
-    `src/signing.rs`, `src/resources.rs`, `src/jni_bridge.rs`,
-    `app/.../HomeScreen.kt`.
 10. **More signature libraries.** libc++/libc++abi/libunwind signatures from
     three NDK releases ship since 3.1.0. Still wanted: OpenSSL/BoringSSL, the
     Flutter engine and Unity, which need reference builds with symbols, so
@@ -166,9 +181,17 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
+### Unreleased
+
+30. **APK and DEX analysis in the app.** The package screen shows the signature
+    verdict and key history, fingerprints, splits, anomalies, DEX files and
+    libraries, and browses classes, methods, bytecode, strings and uses; a
+    `native` method opens its function in the library. The engine reads the
+    signer lineage and styles, arrays, plurals and attribute definitions.
+
 ### 3.4.0
 
-Also most of 30 (the DEX tools, split bundles and signature checks) and the
+Also the engine half of 30 (the DEX tools, split bundles and signature checks) and the
 fixed mutation tests of 40.
 
 28. **Function similarity and build diff.** `diff_builds` compares two builds

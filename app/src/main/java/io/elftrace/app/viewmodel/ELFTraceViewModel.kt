@@ -9,6 +9,7 @@ import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.HermesBridge
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.McpServer
+import io.elftrace.app.core.NativePackageEngine
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
@@ -49,6 +50,19 @@ data class ApkSource(
 ) {
     val key: String get() = paths.joinToString("|") + "|" + (uri ?: "")
 }
+
+/** [ELFTraceViewModel.nativeLinkOpening] while the libraries are being scanned. */
+internal const val NATIVE_LOOKUP = "native-lookup"
+
+/** The implementation of one `native` method to open: arm64 before the rest. */
+internal fun nativeImplementation(
+    rows: List<NativeLinkRow>, className: String, name: String, signature: String
+): NativeLinkRow? = rows
+    .filter {
+        it.implemented && it.methodName == name && it.signature == signature &&
+            it.className.replace('.', '/') == className
+    }
+    .minByOrNull { listOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86").indexOf(it.abi).let { i -> if (i < 0) 9 else i } }
 
 class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -545,6 +559,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _bridge.value = null
         val hermes = hermesBridge
         hermesBridge = null
+        packageBrowser.reset()
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         val store = this.store
         teardownScope.launch {
@@ -691,6 +706,69 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _nativeLinks.value = null
         _nativeLinksError.value = null
         _nativeLinksLoading.value = false
+        packageBrowser.setSource(source)
+    }
+
+    /** The package screen: its overview, classes, strings and references. */
+    val packageBrowser = PackageBrowser(viewModelScope, NativePackageEngine, Dispatchers.IO, ::materializeApk)
+
+    /**
+     * Opens the code behind a Java `native` method in Disasm, scanning the
+     * package's libraries first when that has not happened yet.
+     */
+    fun openNativeMethod(descriptor: String, name: String, signature: String) {
+        val source = _apkSource.value ?: return
+        val className = descriptor.removePrefix("L").removeSuffix(";")
+        val asked = packageBrowser.state.value.place
+        viewModelScope.launch {
+            if (_nativeLinks.value == null) {
+                if (nativeLinksJob?.isActive != true) loadNativeLinks()
+                _nativeLinkOpening.value = NATIVE_LOOKUP
+                nativeLinksJob?.join()
+                _nativeLinkOpening.value = null
+            }
+            // The scan was for another package, or the user went elsewhere.
+            val now = packageBrowser.state.value
+            if (_apkSource.value?.key != source.key || !now.open || now.place != asked) return@launch
+            val report = _nativeLinks.value
+            if (report == null) {
+                openError.value = _nativeLinksError.value ?: "Could not read the native libraries"
+                return@launch
+            }
+            val row = nativeImplementation(report.links, className, name, signature)
+            if (row == null) {
+                openError.value = "No library in this package implements $name"
+            } else {
+                openNativeLink(row)
+            }
+        }
+    }
+
+    /** Opens a library or Hermes bundle listed on the package screen. */
+    fun openPackageEntry(apkPath: String, entryName: String) {
+        val source = _apkSource.value ?: return
+        val name = entryName.substringAfterLast('/')
+        viewModelScope.launch(nativeDispatcher) {
+            _nativeLinkOpening.value = entryName
+            try {
+                val abi = entryName.substringBeforeLast('/').substringAfterLast('/')
+                val target = linkedLibraryFile(source, name, abi)
+                if (!extractEntry(apkPath, entryName, target)) {
+                    openError.value = "$entryName is not in the package"
+                } else {
+                    if (name.endsWith(".hbc", true) || name.endsWith(".bundle", true)) {
+                        loadHermes(target.absolutePath, name)
+                    } else if (!openElf(target.absolutePath, name, null)) {
+                        return@launch
+                    }
+                    withContext(Dispatchers.Main) { packageBrowser.close() }
+                }
+            } catch (e: Exception) {
+                openError.value = "Could not open $name: ${e.message}"
+            } finally {
+                _nativeLinkOpening.value = null
+            }
+        }
     }
 
     /** Links the package's DEX `native` declarations to its `.so` code. */
@@ -710,19 +788,19 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     _nativeLinksError.value = "Could not read ${source.label}"
                     return@launch
                 }
-                val reports = paths.mapNotNull { JNIBridge.apkNativeLinks(it) }
-                if (reports.isEmpty()) {
+                val report = JNIBridge.apkNativeLinks(paths)
+                if (report == null) {
                     _nativeLinksError.value = "Could not read native links from ${source.label}"
                     return@launch
                 }
-                val failure = reports.firstNotNullOfOrNull { it.error }
-                if (failure != null && reports.all { it.links.isEmpty() }) {
-                    _nativeLinksError.value = "Could not read native links from ${source.label}: $failure"
+                if (report.error != null) {
+                    _nativeLinksError.value =
+                        "Could not read native links from ${source.label}: ${report.error}"
                     return@launch
                 }
                 // A scan whose package was replaced by a newer selection is dropped.
                 if (_apkSource.value?.key != key) return@launch
-                _nativeLinks.value = mergeNativeLinks(reports)
+                _nativeLinks.value = implementedFirst(report)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -744,13 +822,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(nativeDispatcher) {
             _nativeLinkOpening.value = row.key
             try {
-                val apkPath = materializeApk(source).firstOrNull()
-                if (apkPath == null) {
+                val apkPaths = materializeApk(source)
+                if (apkPaths.isEmpty()) {
                     openError.value = "The package is no longer readable"
                     return@launch
                 }
-                val target = File(appContext.cacheDir, "link_${safeFilePart(row.library)}_${safeFilePart(row.abi)}.so")
-                if (!extractLibrary(apkPath, row.abi, row.library, target)) {
+                val target = linkedLibraryFile(source, row.library, row.abi)
+                // An installed app keeps its libraries in a split of their own.
+                if (apkPaths.none { extractLibrary(it, row.abi, row.library, target) }) {
                     openError.value = "lib/${row.abi}/${row.library} is not in the package"
                     return@launch
                 }
@@ -769,7 +848,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** A real path for the package: installed paths as-is, a SAF URI copied once. */
+    /**
+     * A real path for the package: installed paths as-is, a SAF URI copied
+     * once. The package screen and the native link scan can ask together.
+     */
+    @Synchronized
     private fun materializeApk(source: ApkSource): List<String> {
         if (source.paths.isNotEmpty()) return source.paths
         val uri = source.uri ?: return emptyList()
@@ -825,26 +908,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         } ?: false
     }.getOrDefault(false)
 
-    /** Merges split-APK reports; counts derive from the rows, not the sums. */
-    private fun mergeNativeLinks(reports: List<NativeLinksReport>): NativeLinksReport {
-        val rows = reports.flatMap { it.links }
-            .distinctBy { "${it.className}\u0000${it.methodName}\u0000${it.signature}\u0000${it.library}\u0000${it.address}\u0000${it.kind}" }
-            .sortedWith(compareBy({ !it.implemented }, { it.className }, { it.methodName }))
-        val methods = rows.map { "${it.className}#${it.methodName}${it.signature}" }
-        val resolved = rows.filter { it.implemented }
-            .map { "${it.className}#${it.methodName}${it.signature}" }
-            .distinct()
-            .size
-        return NativeLinksReport(
-            dexFiles = reports.sumOf { it.dexFiles },
-            declared = methods.distinct().size,
-            resolved = resolved,
-            unresolved = methods.distinct().size - resolved,
-            abis = reports.flatMap { it.abis }.distinct().sorted(),
-            links = rows,
-            errors = reports.flatMap { it.errors }.distinct()
+    /** Linked methods before the missing ones, each group by class and name. */
+    private fun implementedFirst(report: NativeLinksReport): NativeLinksReport = report.copy(
+        links = report.links.sortedWith(
+            compareBy({ !it.implemented }, { it.className }, { it.methodName })
         )
-    }
+    )
 
     private fun extractLibrary(apkPath: String, abi: String, library: String, out: File): Boolean =
         try {
@@ -867,12 +936,31 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             false
         }
 
+    /** One member by its full name, `split.apk!/lib/…` for a split bundle. */
+    private fun extractEntry(apkPath: String, name: String, out: File): Boolean {
+        ZipFile(apkPath).use { zip ->
+            val split = zip.getEntry(name.substringBefore("!/")).takeIf { "!/" in name }
+            if (split != null) return extractFromSplit(zip, name.substringAfter("!/"), out, split.name)
+            val entry = zip.getEntry(name) ?: return false
+            val part = File(out.absolutePath + ".part")
+            try {
+                zip.getInputStream(entry).use { bytes -> FileOutputStream(part).use { bytes.copyTo(it) } }
+                return part.renameTo(out)
+            } finally {
+                part.delete()
+            }
+        }
+    }
+
     /** The library inside one of the APKs a bundle (.apks, .xapk, .apkm) holds. */
-    private fun extractFromSplit(bundle: ZipFile, name: String, out: File): Boolean {
+    private fun extractFromSplit(
+        bundle: ZipFile, name: String, out: File, only: String? = null
+    ): Boolean {
         val part = File(out.absolutePath + ".part")
         try {
             for (split in bundle.entries()) {
                 if (!split.name.endsWith(".apk", ignoreCase = true)) continue
+                if (only != null && split.name != only) continue
                 ZipInputStream(bundle.getInputStream(split)).use { zip ->
                     while (true) {
                         val entry = zip.nextEntry ?: break
@@ -888,7 +976,18 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    /** Where a library of this package is unpacked; older ones make room. */
+    private fun linkedLibraryFile(source: ApkSource, library: String, abi: String): File {
+        val out = File(appContext.cacheDir, linkedLibraryName(source.key, library, abi))
+        appContext.cacheDir.listFiles { file ->
+            file.name.startsWith("link_") && file != out && file.absolutePath != _bridge.value?.path &&
+                file.absolutePath != hermesPath
+        }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(3)
+            ?.forEach { it.delete() }
+        return out
+    }
 
     // Hermes bytecode (.hbc / index.android.bundle): a second document kind
     // with its own native handle and state, never coexisting with an ELF
@@ -2160,4 +2259,16 @@ internal fun apkCacheName(uri: String, label: String): String {
         .joinToString("") { byte -> "%02x".format(byte) }
         .take(24)
     return "apk_$digest.apk"
+}
+
+private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+/**
+ * The cache name of a library taken out of a package. It names the package
+ * too: many apps ship a `libflutter.so`, and "already open" compares paths.
+ */
+internal fun linkedLibraryName(sourceKey: String, library: String, abi: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(sourceKey.toByteArray())
+    val id = digest.take(8).joinToString("") { "%02x".format(it) }
+    return "link_${id}_${safeFilePart(library)}_${safeFilePart(abi)}.so"
 }

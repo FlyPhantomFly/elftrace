@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### App
+
+- A package screen. An opened APK or installed app stays on Files as a bar of
+  its own and opens a screen with four tabs: About (signature verdict with the
+  certificate and any earlier keys, packers and frameworks, manifest leads,
+  archive oddities, splits, DEX files, libraries), Classes, Strings and Uses.
+  A class leads to its methods and fields, a method to its Dalvik listing, and
+  an instruction to the method, class or string it names or to every other use
+  of it. Back walks the links one by one.
+- A `native` method in the class browser opens the function that implements it
+  in Disasm, arm64 first.
+- A package without native libraries opens on this screen; it used to end in a
+  message that nothing was found.
+- Native Links reads all APKs of an installed app together. The DEX files are
+  in the base and the libraries in a split, so every method of such an app was
+  listed as missing, and a tap looked for the library in the base only.
+- A native link no longer lands in another app's library of the same name. The
+  unpacked copy was named after the library alone, so with one app's
+  `libflutter.so` open, a tap in a second app stayed in the first one's code.
+  Old copies are now removed.
+
 ### APK
 
 - `apk_info` reports the signing key's rotation in `signing.lineage`: every

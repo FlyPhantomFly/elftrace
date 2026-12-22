@@ -82,6 +82,13 @@ for at most 200,000 instructions or 2 seconds, and a script may call it 16
 times. When the MCP client cancels the request (`notifications/cancelled`),
 the script stops with "cancelled by the client".
 
+`find_bytes`, `find_strings` and `get_xrefs` count as one operation each but
+search the whole file, so call them once and keep the result rather than
+calling them in a loop. A cancel takes effect between calls, not inside one.
+A byte pattern that cannot be parsed, or a rule `type` other than
+`byte_pattern`, `symbol` and `string`, gives no findings and no error: if a
+rule finds nothing, check its spelling first.
+
 ### Example: decode a string the library builds at run time
 
 ```rhai

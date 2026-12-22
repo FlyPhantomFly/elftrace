@@ -92,11 +92,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         // Native Links: the APK's DEX `native` declarations against its `.so`
         // exports and `RegisterNatives` tables, as flat rows.
-        @JvmStatic private external fun apkNativeLinks0(path: String): String
+        @JvmStatic private external fun apkNativeLinks0(paths: String): String
 
-        fun apkNativeLinks(path: String): NativeLinksReport? {
+        /** All APKs of one app together: its libraries can be in a split. */
+        fun apkNativeLinks(paths: List<String>): NativeLinksReport? {
             val json = try {
-                apkNativeLinks0(path)
+                apkNativeLinks0(paths.joinToString("\n"))
             } catch (_: Throwable) {
                 return null
             }
@@ -106,6 +107,18 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
                 null
             }
         }
+
+        // Package screen: the APK summary, and DEX files unpacked once per
+        // package and asked about by session. All return JSON.
+        @JvmStatic private external fun apkInfo0(path: String): String
+        @JvmStatic private external fun dexOpen0(paths: String, token: Long): String
+        @JvmStatic private external fun dexQuery0(session: Long, query: String, token: Long): String
+        @JvmStatic private external fun dexClose0(session: Long): Boolean
+
+        fun apkInfo(path: String): String = apkInfo0(path)
+        fun dexOpen(paths: List<String>, token: Long): String = dexOpen0(paths.joinToString("\n"), token)
+        fun dexQuery(session: Long, query: String, token: Long): String = dexQuery0(session, query, token)
+        fun dexClose(session: Long): Boolean = dexClose0(session)
 
         @JvmStatic private external fun init0(path: String): Long
         @JvmStatic private external fun finalize0(handle: Long)

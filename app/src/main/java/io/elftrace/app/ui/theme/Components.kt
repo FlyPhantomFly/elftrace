@@ -2,6 +2,7 @@ package io.elftrace.app.ui.theme
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -21,8 +22,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,13 +50,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -402,7 +413,8 @@ fun DialogFooter(
  * accent bar, so the eye lands on the row without a second outline competing
  * with the payload text that has to stay readable. Lists whose rows carry their
  * own payload marker (Hermes functions) pass [selectionBar] off and keep only
- * the tint.
+ * the tint. [dense] is for a code listing, where context counts for more than a
+ * roomy target.
  */
 @Composable
 fun FlatRow(
@@ -411,6 +423,7 @@ fun FlatRow(
     onClickLabel: String? = null,
     selected: Boolean = false,
     selectionBar: Boolean = true,
+    dense: Boolean = false,
     content: @Composable RowScope.() -> Unit
 ) {
     val colors = LocalELFTraceColors.current
@@ -430,8 +443,13 @@ fun FlatRow(
                     Modifier
                 }
             )
-            .heightIn(min = 44.dp)
-            .padding(start = 9.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            .heightIn(min = if (dense) 30.dp else 44.dp)
+            .padding(
+                start = 9.dp,
+                end = 12.dp,
+                top = if (dense) 5.dp else 8.dp,
+                bottom = if (dense) 5.dp else 8.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (selected && selectionBar) {
@@ -629,4 +647,95 @@ fun OverflowMenu(
             }
         }
     }
+}
+
+/**
+ * The one-line search field over a list. With [onSubmit] the keyboard offers
+ * Search and the list waits for it; without, the list follows the typing.
+ */
+@Composable
+fun FilterField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    onSubmit: (() -> Unit)? = null
+) {
+    val colors = LocalELFTraceColors.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            color = colors.textPrimary,
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace
+        ),
+        cursorBrush = SolidColor(colors.primary),
+        // Names and constants, not prose: no autocorrection.
+        keyboardOptions = KeyboardOptions(
+            autoCorrectEnabled = false,
+            imeAction = if (onSubmit != null) ImeAction.Search else ImeAction.Done
+        ),
+        keyboardActions = KeyboardActions(
+            onSearch = {
+                keyboard?.hide()
+                onSubmit?.invoke()
+            },
+            onDone = { keyboard?.hide() }
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp)
+            .onFocusChanged { focused = it.isFocused },
+        decorationBox = { inner ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 40.dp)
+                    .border(
+                        1.dp,
+                        if (focused) colors.primary else colors.border,
+                        RoundedCornerShape(8.dp)
+                    )
+                    .padding(start = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            color = colors.textSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    inner()
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Clear",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(10.dp))
+                }
+            }
+        }
+    )
 }
