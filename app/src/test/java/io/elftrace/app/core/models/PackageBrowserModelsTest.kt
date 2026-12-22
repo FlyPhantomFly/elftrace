@@ -56,6 +56,18 @@ class PackageBrowserModelsTest {
     }
 
     @Test
+    fun aSignatureThatCannotBeCheckedIsNotCalledWrong() {
+        fun PackageSummary.unchecked() =
+            copy(signing = signing.copy(verified = false, verdict = "unsupported"))
+        val base = part("base.apk")
+        val unchecked = part("s.apk").unchecked()
+        assertEquals("unsupported", mergePackageSummaries(listOf(base, unchecked)).signing.verdict)
+        val wrong = part("t.apk", verified = false)
+        for (parts in listOf(listOf(base.unchecked(), wrong), listOf(base, unchecked, wrong)))
+            assertEquals("unverified", mergePackageSummaries(parts).signing.verdict)
+    }
+
+    @Test
     fun theEnginesNamesAreRead() {
         val summary = Gson().fromJson(
             """{"package":"a.b","version_code":7,"min_sdk":24,"signing":{"signer_sha256":"cc",

@@ -33,7 +33,7 @@ pub struct Row {
     pub dex_files: usize,
     pub classes: u64,
     pub native_libraries: usize,
-    /// `verified`, `unverified`, `v1-unverified` or `unsigned`.
+    /// `verified`, `unverified`, `v1-unverified`, `unsupported` or `unsigned`.
     pub signing: String,
     pub schemes: Vec<String>,
     /// Products recognised by file names (packers, frameworks, ...).

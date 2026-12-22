@@ -192,6 +192,20 @@ class PackageScreenTest {
     }
 
     @Test
+    fun aSignatureThatCannotBeCheckedIsNotShownAsWrong() {
+        val unchecked = summary.copy(
+            signing = PackageSigning(
+                schemes = listOf("v2"), signerSha256 = signer, verdict = "unsupported",
+                verificationError = "v2: this build cannot check this kind of signature (algorithm 0x0421)"
+            )
+        )
+        show(at(root(PackageTab.Overview)).copy(overview = Loadable(unchecked)), dark = false)
+        compose.onNodeWithText("Signature not checked").assertIsDisplayed()
+        compose.onNodeWithText("0x0421", substring = true).assertIsDisplayed()
+        save("overview_unchecked_light")
+    }
+
+    @Test
     fun classesAreListedByNameWithTheirPackage() {
         var opened: String? = null
         val rows = listOf(

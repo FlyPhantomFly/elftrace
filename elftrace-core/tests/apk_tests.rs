@@ -414,11 +414,30 @@ fn signed_apk_with(
 ) -> Vec<u8> {
     use rsa::pkcs8::EncodePublicKey;
     use rsa::signature::{SignatureEncoding, Signer};
+    let spki = key.to_public_key().to_public_key_der().expect("SPKI DER");
+    let signing_key = rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(key.clone());
+    signed_apk_by(
+        zip,
+        (0x0103, spki.as_bytes(), cert),
+        scheme,
+        attributes,
+        &|signed_data| signing_key.sign(signed_data).to_vec(),
+    )
+}
 
+/// A signed package for any signer: its algorithm id, public key and
+/// certificate, and what makes the signature. The digest is a SHA-256 one.
+fn signed_apk_by(
+    zip: &[u8],
+    (algorithm, public_key, cert): (u32, &[u8], &[u8]),
+    scheme: u32,
+    attributes: &[(u32, Vec<u8>)],
+    sign: &dyn Fn(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
     let eocd = zip.len() - 22;
     let cd = u32::from_le_bytes(zip[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
 
-    let mut digest_record = 0x0103u32.to_le_bytes().to_vec();
+    let mut digest_record = algorithm.to_le_bytes().to_vec();
     digest_record.extend_from_slice(&length_prefixed(&apk_content_digest(zip)));
     let mut signed_data = length_prefixed(&length_prefixed(&digest_record));
     signed_data.extend_from_slice(&length_prefixed(&length_prefixed(cert)));
@@ -433,24 +452,16 @@ fn signed_apk_with(
         .collect();
     signed_data.extend_from_slice(&length_prefixed(&attributes));
 
-    let signing_key = rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(key.clone());
-    let signature = signing_key.sign(&signed_data).to_vec();
-    let mut signature_record = 0x0103u32.to_le_bytes().to_vec();
+    let signature = sign(&signed_data);
+    let mut signature_record = algorithm.to_le_bytes().to_vec();
     signature_record.extend_from_slice(&length_prefixed(&signature));
-
-    let public_key = key
-        .to_public_key()
-        .to_public_key_der()
-        .expect("SPKI DER")
-        .as_bytes()
-        .to_vec();
 
     let mut signer = length_prefixed(&signed_data);
     if scheme == V3 {
         signer.extend_from_slice(&sdk_range);
     }
     signer.extend_from_slice(&length_prefixed(&length_prefixed(&signature_record)));
-    signer.extend_from_slice(&length_prefixed(&public_key));
+    signer.extend_from_slice(&length_prefixed(public_key));
 
     let value = length_prefixed(&length_prefixed(&signer));
 
@@ -542,6 +553,96 @@ fn a_borrowed_certificate_does_not_verify() {
         let error = signing.verification_error.expect("says why");
         assert!(error.contains("not the key"), "{error}");
     }
+}
+
+/// A P-384 or P-521 key signs a SHA-256 digest that is shorter than the curve.
+#[test]
+fn verifies_keys_on_the_larger_curves() {
+    use p256::pkcs8::EncodePublicKey;
+    use sha2::Digest;
+    macro_rules! check {
+        ($curve:ident) => {{
+            use $curve::ecdsa::signature::hazmat::PrehashSigner;
+            let secret = $curve::SecretKey::random(&mut rand::thread_rng());
+            let spki = secret.public_key().to_public_key_der().unwrap();
+            let key = $curve::ecdsa::SigningKey::from_slice(&secret.to_bytes()).unwrap();
+            let size = secret.to_bytes().len();
+            let mut bytes = signed_apk_by(
+                &sample(),
+                (0x0201, spki.as_bytes(), &certificate(spki.as_bytes())),
+                V2,
+                &[],
+                &|data| {
+                    let mut digest = vec![0; size.saturating_sub(32)];
+                    digest.extend_from_slice(&sha2::Sha256::digest(data));
+                    let signature: $curve::ecdsa::Signature = key.sign_prehash(&digest).unwrap();
+                    signature.to_der().as_bytes().to_vec()
+                },
+            );
+            let signing = signing_of(&bytes);
+            assert_eq!(
+                signing.verdict, "verified",
+                "{:?}",
+                signing.verification_error
+            );
+            bytes[40] ^= 1;
+            assert_eq!(signing_of(&bytes).verdict, "unverified");
+        }};
+    }
+    check!(p256);
+    check!(p384);
+    check!(p521);
+}
+
+/// Not being able to check a signature is not the same as a wrong one.
+#[test]
+fn a_signature_this_build_cannot_check_is_not_called_wrong() {
+    use rsa::pkcs8::EncodePublicKey;
+    let key = test_key();
+    let spki = key.to_public_key().to_public_key_der().unwrap();
+    // RSA over a verity tree.
+    let bytes = signed_apk_by(
+        &sample(),
+        (0x0421, spki.as_bytes(), &cert_of(key)),
+        V2,
+        &[],
+        &|_| vec![0; 256],
+    );
+    let signing = signing_of(&bytes);
+    assert!(!signing.verified);
+    assert_eq!(signing.verdict, "unsupported");
+    let error = signing.verification_error.expect("says why");
+    assert!(error.contains("0x0421"), "{error}");
+
+    // In a bundle it stays that, unless another split is really wrong.
+    let pack = |second: &[u8]| {
+        let mut zip = ZipBuilder::new();
+        zip.add("base.apk", &bytes, false);
+        zip.add("split_config.en.apk", second, false);
+        signing_of(&zip.finish()).verdict
+    };
+    assert_eq!(pack(&bytes), "unsupported");
+    assert_eq!(pack(&sample()), "unverified");
+}
+
+/// Android refuses a package with bytes after the archive, and no signature
+/// covers them.
+#[test]
+fn bytes_after_the_archive_spoil_the_signature() {
+    let key = test_key();
+    let mut bytes = signed_apk(&sample(), key, &cert_of(key));
+    bytes.extend_from_slice(b"extra");
+    let package = apk::open("app.apk", &bytes).unwrap();
+    assert_eq!(package.entries.len(), 4, "the content is still readable");
+    assert!(
+        package.anomalies[0].contains("5 bytes follow"),
+        "{:?}",
+        package.anomalies
+    );
+    let signing = apk::signing(&bytes, &package);
+    assert_eq!(signing.verdict, "unverified");
+    let error = signing.verification_error.expect("says why");
+    assert!(error.contains("5 bytes follow"), "{error}");
 }
 
 #[test]
@@ -713,6 +814,49 @@ mod containers {
         assert_eq!(bad.signer_sha256, good.signer_sha256, "the base's signer");
         let error = bad.verification_error.expect("names the split");
         assert!(error.contains("split_config.en.apk"), "{error}");
+    }
+
+    /// Splits that share their bytes multiply a small file into gigabytes.
+    #[test]
+    fn overlapping_splits_are_opened_once() {
+        let inner = split("classes.dex", b"dex\n035\0");
+        let mut zip = ZipBuilder::new();
+        zip.add("base.apk", &inner, false);
+        zip.add("split_a.apk", &inner, false);
+        let mut bytes = zip.finish();
+        // Point the second record at the first member.
+        let second = bytes
+            .windows(4)
+            .rposition(|w| w == [0x50, 0x4b, 0x01, 0x02])
+            .unwrap();
+        bytes[second + 42..second + 46].copy_from_slice(&0u32.to_le_bytes());
+        let package = apk::open("app.apks", &bytes).unwrap();
+        assert_eq!(package.parts.len(), 1);
+        let text = package.anomalies.join("\n");
+        assert!(text.contains("overlaps another split"), "{text}");
+    }
+
+    /// 500,000 entries for all splits together, however well they compress.
+    #[test]
+    fn a_bundle_with_too_many_entries_stops_opening_splits() {
+        let mut inner = ZipBuilder::new();
+        for _ in 0..60_000 {
+            inner.add("a", b"", false);
+        }
+        let inner = inner.finish();
+        let mut zip = ZipBuilder::new();
+        for index in 0..10 {
+            zip.add(&format!("split{index}.apk"), &inner, true);
+        }
+        let bytes = zip.finish();
+        let package = apk::open("app.apks", &bytes).unwrap();
+        assert_eq!(package.parts.len(), 8);
+        assert_eq!(package.entries.len(), 480_002);
+        let text = package.anomalies.join("\n");
+        assert!(
+            text.contains("split8.apk") && text.contains("too many"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -49,8 +49,22 @@
 - The workflow actions run on Node.js 24; the Node.js 20 versions are
   deprecated.
 
+### APK signatures
+
+- A package with bytes after the archive is no longer called verified: Android
+  refuses it, and no signature covers them. `apk_info` also lists it under
+  `anomalies`.
+- P-384 and P-521 keys and RSA keys above 4096 bits are checked. They were
+  reported as `unverified`.
+- A new verdict, `unsupported`, for a signature this build cannot check, such
+  as one over a verity tree alone. It says nothing about the content, and the
+  app shows it as "Signature not checked" instead of as a wrong signature.
+
 ### Robustness
 
+- A split bundle can no longer multiply a small file into gigabytes of memory:
+  its splits may not overlap in the file and share a limit of 500,000 entries.
+  A split that is left out is the first item in `anomalies`.
 - A damaged ELF with an executable section across the end of the address space
   no longer sends function discovery past it. Found by the new fuzz targets.
 

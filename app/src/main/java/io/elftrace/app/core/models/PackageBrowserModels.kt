@@ -78,7 +78,8 @@ data class PackageSummary(
  * them: the base (the first path) answers for the identity and the signer, and
  * the rest add their code, libraries and problems under their own file name. A
  * split that is unsigned, or signed by someone else, spoils the verdict,
- * exactly as the engine judges a split bundle.
+ * exactly as the engine judges a split bundle. It stays `unsupported` while
+ * nothing is wrong except signatures the engine cannot check.
  */
 fun mergePackageSummaries(parts: List<PackageSummary>): PackageSummary {
     val base = parts.first()
@@ -100,7 +101,14 @@ fun mergePackageSummaries(parts: List<PackageSummary>): PackageSummary {
     } else {
         base.signing.copy(
             verified = false,
-            verdict = if (base.signing.verified) "unverified" else base.signing.verdict,
+            verdict = when {
+                parts.all {
+                    (it.signing.verified || it.signing.verdict == "unsupported") &&
+                        it.signing.signerSha256 == base.signing.signerSha256
+                } -> "unsupported"
+                base.signing.verified || base.signing.verdict == "unsupported" -> "unverified"
+                else -> base.signing.verdict
+            },
             verificationError = problem,
             lineage = emptyList()
         )

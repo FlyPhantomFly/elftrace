@@ -360,6 +360,7 @@ private fun OverviewPane(summary: PackageSummary, opening: String?, actions: Pac
 internal fun verdictTitle(signing: PackageSigning): String = when {
     signing.verified -> "Signature verified"
     signing.verdict == "unsigned" -> "Not signed"
+    signing.verdict == "unsupported" -> "Signature not checked"
     else -> "Signature does not verify"
 }
 
@@ -368,7 +369,8 @@ private fun SignatureCard(signing: PackageSigning) {
     val colors = LocalELFTraceColors.current
     val (icon, tint) = when {
         signing.verified -> Icons.Default.VerifiedUser to colors.address
-        signing.verdict == "unsigned" -> Icons.Default.GppMaybe to colors.annotation
+        signing.verdict == "unsigned" || signing.verdict == "unsupported" ->
+            Icons.Default.GppMaybe to colors.annotation
         else -> Icons.Default.GppBad to colors.fault
     }
     Surface(

@@ -8,9 +8,10 @@
 //! digest matches the file. The v1 signature is checked only when there is no
 //! signing block, as Android does.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-use crate::apk::{central_directory, extract, open, read_u32, Entry, Package};
+use crate::apk::{central_directory, end_problem, extract, open, read_u32, Entry, Package};
 
 /// The APK signing schemes present and the SHA-256 of the signer certificate.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -27,7 +28,9 @@ pub struct Signing {
     /// signature verifies with the key inside its certificate.
     pub verified: bool,
     /// `verified`, `unverified` (a signing block that does not check out),
-    /// `v1-unverified` (a JAR signature that does not) or `unsigned`.
+    /// `v1-unverified` (a JAR signature that does not), `unsupported` (signed
+    /// in a way this build cannot check, which says nothing about the content)
+    /// or `unsigned`.
     pub verdict: String,
     pub verification_error: Option<String>,
     pub error: Option<String>,
@@ -41,6 +44,10 @@ pub struct LineageSigner {
     /// `installed_data`, `shared_uid`, `permission`, `rollback`, `auth`.
     pub capabilities: Vec<&'static str>,
 }
+
+/// How an error starts when the check could not be made, as opposed to one that
+/// failed. Compared with the start only: later text can quote the package.
+const UNSUPPORTED: &str = "this build cannot check";
 
 const APK_SIG_MAGIC: &[u8; 16] = b"APK Sig Block 42";
 const SIG_V2: u32 = 0x7109_871a;
@@ -173,26 +180,122 @@ fn content_digest<D: sha2::Digest>(sections: [&[u8]; 3]) -> Vec<u8> {
     digest.finalize().to_vec()
 }
 
-fn apk_content_digest(
-    algorithm: u32,
-    bytes: &[u8],
+/// The signed parts of one file, with each hash of them computed once however
+/// many signatures name it.
+struct Content<'a> {
+    bytes: &'a [u8],
     block_start: usize,
     cd: usize,
-    eocd_at: usize,
-) -> Option<Vec<u8>> {
-    let comment =
-        u16::from_le_bytes(bytes.get(eocd_at + 20..eocd_at + 22)?.try_into().ok()?) as usize;
-    let eocd_end = (eocd_at + 22 + comment).min(bytes.len());
-    let mut tail = bytes.get(eocd_at..eocd_end)?.to_vec();
-    tail.get_mut(16..20)?
-        .copy_from_slice(&(block_start as u32).to_le_bytes());
-    let sections = [bytes.get(..block_start)?, bytes.get(cd..eocd_at)?, &tail];
-    Some(match algorithm {
-        0x0101 | 0x0103 | 0x0201 => content_digest::<sha2::Sha256>(sections),
-        0x0102 | 0x0104 | 0x0202 => content_digest::<sha2::Sha512>(sections),
-        // 0x0421/0x0423 sign a verity tree, which this build does not compute.
-        _ => return None,
-    })
+    eocd: usize,
+    sha256: OnceCell<Option<Vec<u8>>>,
+    sha512: OnceCell<Option<Vec<u8>>>,
+}
+
+impl<'a> Content<'a> {
+    fn new(bytes: &'a [u8], (block_start, cd, eocd): (usize, usize, usize)) -> Self {
+        Self {
+            bytes,
+            block_start,
+            cd,
+            eocd,
+            sha256: OnceCell::new(),
+            sha512: OnceCell::new(),
+        }
+    }
+
+    /// The content digest that goes with a signature algorithm.
+    fn digest(&self, algorithm: u32) -> Option<&[u8]> {
+        let sha256 = match algorithm {
+            0x0101 | 0x0103 | 0x0201 => true,
+            0x0102 | 0x0104 | 0x0202 => false,
+            // 0x0421/0x0423 sign a verity tree, which this build does not compute.
+            _ => return None,
+        };
+        let cell = if sha256 { &self.sha256 } else { &self.sha512 };
+        cell.get_or_init(|| {
+            // The signer saw the end record point at the signing block. Bytes
+            // after its comment never get here: `signing_of` refuses them.
+            let mut tail = self.bytes.get(self.eocd..)?.to_vec();
+            tail.get_mut(16..20)?
+                .copy_from_slice(&(self.block_start as u32).to_le_bytes());
+            let sections = [
+                self.bytes.get(..self.block_start)?,
+                self.bytes.get(self.cd..self.eocd)?,
+                &tail,
+            ];
+            Some(if sha256 {
+                content_digest::<sha2::Sha256>(sections)
+            } else {
+                content_digest::<sha2::Sha512>(sections)
+            })
+        })
+        .as_deref()
+    }
+}
+
+/// An RSA key of up to 16384 bits. The `rsa` crate's own decoder stops at 4096.
+fn rsa_key(spki: &[u8]) -> Option<rsa::RsaPublicKey> {
+    const RSA_ENCRYPTION: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+    let (0x30, _, body, _) = der_at(spki, 0)? else {
+        return None;
+    };
+    let (0x30, _, algorithm, after) = der_at(body, 0)? else {
+        return None;
+    };
+    let (0x06, _, oid, _) = der_at(algorithm, 0)? else {
+        return None;
+    };
+    let (0x03, _, bits, _) = der_at(body, after)? else {
+        return None;
+    };
+    if oid != RSA_ENCRYPTION {
+        return None;
+    }
+    let (0x30, _, numbers, _) = der_at(bits.strip_prefix(&[0])?, 0)? else {
+        return None;
+    };
+    let (0x02, _, modulus, next) = der_at(numbers, 0)? else {
+        return None;
+    };
+    let (0x02, _, exponent, _) = der_at(numbers, next)? else {
+        return None;
+    };
+    rsa::RsaPublicKey::new_with_max_size(
+        rsa::BigUint::from_bytes_be(modulus),
+        rsa::BigUint::from_bytes_be(exponent),
+        16384,
+    )
+    .ok()
+}
+
+/// Check an ECDSA signature over `digest` on whichever NIST curve the key is
+/// on. `None` when the key is not one of theirs.
+fn verify_ecdsa(spki: &[u8], digest: &[u8], signature: &[u8]) -> Option<bool> {
+    macro_rules! curve {
+        ($curve:ident, $bytes:literal) => {{
+            use $curve::ecdsa::signature::hazmat::PrehashVerifier;
+            if let Ok(key) = $curve::PublicKey::from_public_key_der(spki) {
+                let key = $curve::ecdsa::VerifyingKey::from_sec1_bytes(
+                    key.to_encoded_point(false).as_bytes(),
+                );
+                let signature = $curve::ecdsa::Signature::from_der(signature);
+                // A curve takes the leftmost bytes of a digest and rejects a
+                // short one, which is left-padded to the number it stands for.
+                let mut padded = vec![0u8; ($bytes as usize).saturating_sub(digest.len())];
+                padded.extend_from_slice(digest);
+                return Some(match (key, signature) {
+                    (Ok(key), Ok(signature)) => key.verify_prehash(&padded, &signature).is_ok(),
+                    _ => false,
+                });
+            }
+        }};
+    }
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    use p256::pkcs8::DecodePublicKey;
+    curve!(p256, 32);
+    curve!(p384, 48);
+    curve!(p521, 66);
+    None
 }
 
 fn verify_signature(
@@ -201,28 +304,23 @@ fn verify_signature(
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), String> {
+    use rsa::signature::Verifier;
     use sha2::Digest;
-    match algorithm {
+    let unsupported = |what: &str| format!("{UNSUPPORTED} {what} (algorithm 0x{algorithm:04x})");
+    let ok = match algorithm {
         0x0101..=0x0104 => {
-            use rsa::pkcs8::DecodePublicKey;
-            use rsa::signature::Verifier;
-            let key = rsa::RsaPublicKey::from_public_key_der(public_key)
-                .map_err(|error| error.to_string())?;
-            let ok = match algorithm {
-                0x0101 => rsa::pss::VerifyingKey::<sha2::Sha256>::new(key)
-                    .verify(
-                        message,
-                        &rsa::pss::Signature::try_from(signature)
-                            .map_err(|error| error.to_string())?,
-                    )
-                    .is_ok(),
-                0x0102 => rsa::pss::VerifyingKey::<sha2::Sha512>::new(key)
-                    .verify(
-                        message,
-                        &rsa::pss::Signature::try_from(signature)
-                            .map_err(|error| error.to_string())?,
-                    )
-                    .is_ok(),
+            let key = rsa_key(public_key).ok_or_else(|| unsupported("this RSA key"))?;
+            match algorithm {
+                0x0101 => rsa::pss::Signature::try_from(signature).is_ok_and(|signature| {
+                    rsa::pss::VerifyingKey::<sha2::Sha256>::new(key)
+                        .verify(message, &signature)
+                        .is_ok()
+                }),
+                0x0102 => rsa::pss::Signature::try_from(signature).is_ok_and(|signature| {
+                    rsa::pss::VerifyingKey::<sha2::Sha512>::new(key)
+                        .verify(message, &signature)
+                        .is_ok()
+                }),
                 0x0103 => key
                     .verify(
                         rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
@@ -237,41 +335,28 @@ fn verify_signature(
                         signature,
                     )
                     .is_ok(),
-            };
-            if ok {
-                Ok(())
-            } else {
-                Err("signature does not verify with the embedded key".to_string())
             }
         }
         0x0201 | 0x0202 => {
-            use p256::ecdsa::signature::hazmat::PrehashVerifier;
-            use p256::ecdsa::signature::Verifier;
-            use p256::pkcs8::DecodePublicKey;
-            let key = p256::ecdsa::VerifyingKey::from_public_key_der(public_key)
-                .map_err(|error| error.to_string())?;
-            let signature: p256::ecdsa::Signature =
-                p256::ecdsa::Signature::from_der(signature).map_err(|error| error.to_string())?;
-            let outcome = if algorithm == 0x0201 {
-                key.verify(message, &signature)
+            let digest = if algorithm == 0x0201 {
+                sha2::Sha256::digest(message).to_vec()
             } else {
-                let digest = sha2::Sha512::digest(message);
-                key.verify_prehash(&digest, &signature)
+                sha2::Sha512::digest(message).to_vec()
             };
-            outcome.map_err(|_| "signature does not verify with the embedded key".to_string())
+            verify_ecdsa(public_key, &digest, signature)
+                .ok_or_else(|| unsupported("this elliptic curve key"))?
         }
-        other => Err(format!("no verifier for algorithm 0x{other:04x}")),
+        _ => return Err(unsupported("this kind of signature")),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err("signature does not verify with the embedded key".to_string())
     }
 }
 
 /// Check one signer completely; the error says which step failed.
-fn verify_signer(
-    bytes: &[u8],
-    block_start: usize,
-    cd: usize,
-    eocd_at: usize,
-    signer: &Signer,
-) -> Result<(), String> {
+fn verify_signer(content: &Content, signer: &Signer) -> Result<(), String> {
     let certificate = first_certificate_of(signer.signed_data)
         .ok_or("signing block has no readable signer certificate")?;
     let certified = public_key_from_certificate(certificate)
@@ -282,14 +367,15 @@ fn verify_signer(
         return Err("the signing key is not the key in the signer certificate".to_string());
     }
     let signed_digests = digests(signer.signed_data).ok_or("signed data has no digest sequence")?;
-    let mut last_error = "no signature this build can verify".to_string();
+    let mut last_error = "the signer has no signature".to_string();
     let mut checked = 0;
     for record in records(signer.signatures).ok_or("signer block is truncated")? {
         let (Some(algorithm), Some((signature, _))) = (read_u32(record, 0), lp(record, 4)) else {
             return Err("signer block is truncated".to_string());
         };
         if !matches!(algorithm, 0x0101..=0x0104 | 0x0201 | 0x0202) {
-            last_error = format!("no verifier for algorithm 0x{algorithm:04x}");
+            last_error =
+                format!("{UNSUPPORTED} this kind of signature (algorithm 0x{algorithm:04x})");
             continue;
         }
         verify_signature(signer.public_key, algorithm, signer.signed_data, signature)?;
@@ -299,7 +385,8 @@ fn verify_signer(
         else {
             return Err("signed data has no digest for its algorithm".to_string());
         };
-        let computed = apk_content_digest(algorithm, bytes, block_start, cd, eocd_at)
+        let computed = content
+            .digest(algorithm)
             .ok_or_else(|| format!("no digest for algorithm 0x{algorithm:04x}"))?;
         if computed != *recorded {
             return Err("content digest does not match the signed digest".to_string());
@@ -390,8 +477,13 @@ pub fn lineage(proof: &[u8]) -> Result<(Vec<LineageSigner>, &[u8]), String> {
             }
             let key = public_key_from_certificate(parent)
                 .ok_or("a certificate in the key rotation proof has no readable public key")?;
-            verify_signature(key, algorithm, signed_data, signature)
-                .map_err(|error| format!("the key rotation proof is not valid: {error}"))?;
+            verify_signature(key, algorithm, signed_data, signature).map_err(|error| {
+                if error.starts_with(UNSUPPORTED) {
+                    error
+                } else {
+                    format!("the key rotation proof is not valid: {error}")
+                }
+            })?;
         }
         let sha256 = sha256_hex(certificate);
         if signers.iter().any(|known| known.sha256 == sha256) {
@@ -628,32 +720,23 @@ fn verify_with_hash(
     signature: &[u8],
 ) -> Result<(), String> {
     let digest = digest_with(hash, message).ok_or("unknown digest")?;
-    let mismatch = || "signature does not verify with the certificate key".to_string();
-    {
-        use rsa::pkcs8::DecodePublicKey;
-        if let Ok(key) = rsa::RsaPublicKey::from_public_key_der(public_key) {
-            let padding = match hash {
-                "SHA-512" => rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
-                "SHA-384" => rsa::Pkcs1v15Sign::new::<sha2::Sha384>(),
-                "SHA-256" => rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
-                _ => rsa::Pkcs1v15Sign::new::<sha1::Sha1>(),
-            };
-            return key
-                .verify(padding, &digest, signature)
-                .map_err(|_| mismatch());
-        }
+    let ok = if let Some(key) = rsa_key(public_key) {
+        let padding = match hash {
+            "SHA-512" => rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
+            "SHA-384" => rsa::Pkcs1v15Sign::new::<sha2::Sha384>(),
+            "SHA-256" => rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
+            _ => rsa::Pkcs1v15Sign::new::<sha1::Sha1>(),
+        };
+        key.verify(padding, &digest, signature).is_ok()
+    } else {
+        verify_ecdsa(public_key, &digest, signature)
+            .ok_or_else(|| format!("{UNSUPPORTED} this kind of certificate key"))?
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err("signature does not verify with the certificate key".to_string())
     }
-    use p256::ecdsa::signature::hazmat::PrehashVerifier;
-    use p256::pkcs8::DecodePublicKey;
-    let key = p256::ecdsa::VerifyingKey::from_public_key_der(public_key)
-        .map_err(|_| "the certificate key is neither RSA nor P-256".to_string())?;
-    let signature = p256::ecdsa::Signature::from_der(signature).map_err(|_| mismatch())?;
-    // The curve takes the leftmost 32 bytes of a digest and rejects one under
-    // 16, so a SHA-1 digest is left-padded to the same number it stands for.
-    let mut padded = vec![0u8; 32usize.saturating_sub(digest.len())];
-    padded.extend_from_slice(&digest);
-    key.verify_prehash(&padded, &signature)
-        .map_err(|_| mismatch())
 }
 
 fn message_digest_attribute(attributes: &[u8]) -> Option<&[u8]> {
@@ -727,7 +810,7 @@ fn verify_pkcs7<'a>(der: &'a [u8], message: &[u8]) -> Result<&'a [u8], String> {
         [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01] => "SHA-256",
         [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02] => "SHA-384",
         [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03] => "SHA-512",
-        _ => return Err("signer info uses a digest this build does not know".to_string()),
+        _ => return Err(format!("{UNSUPPORTED} this digest algorithm")),
     };
     let mut index = 3;
     let mut authenticated = None;
@@ -744,7 +827,7 @@ fn verify_pkcs7<'a>(der: &'a [u8], message: &[u8]) -> Result<&'a [u8], String> {
         return Err("signer info has no signature algorithm".to_string());
     };
     let hash = signature_hash(oid, digest_algorithm)
-        .ok_or("signature algorithm is not one this build verifies")?;
+        .ok_or_else(|| format!("{UNSUPPORTED} this signature algorithm"))?;
 
     let signed_bytes = match authenticated {
         Some(attributes) => {
@@ -885,16 +968,20 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
     }
     let mut result: Option<Signing> = None;
     let mut problem = None;
+    // Every part that is not verified only could not be checked.
+    let mut unchecked = true;
     for part in &package.parts {
         let data = part.bytes(bytes);
         let found = match open(&part.name, data) {
             Ok(inner) => signing_of(data, &inner),
             Err(error) => {
                 problem.get_or_insert(format!("{}: {error}", part.name));
+                unchecked = false;
                 continue;
             }
         };
         if !found.verified {
+            unchecked &= found.verdict == "unsupported";
             let reason = found
                 .verification_error
                 .clone()
@@ -904,6 +991,7 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
         match &result {
             None => result = Some(found),
             Some(base) if base.signer_sha256 != found.signer_sha256 => {
+                unchecked = false;
                 problem.get_or_insert(format!(
                     "{}: signed with a different certificate than the base",
                     part.name
@@ -914,7 +1002,9 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
     }
     let mut result = result.unwrap_or_default();
     if let Some(problem) = problem {
-        if result.verified || result.verdict.is_empty() {
+        if unchecked {
+            result.verdict = "unsupported".to_string();
+        } else if matches!(result.verdict.as_str(), "" | "verified" | "unsupported") {
             result.verdict = "unverified".to_string();
         }
         result.verified = false;
@@ -978,8 +1068,12 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
         signing.schemes.push("v1".to_string());
     }
 
-    if let (false, Some((block_start, cd, eocd_at))) = (blocks.is_empty(), place) {
-        let mut failure: Option<String> = None;
+    // Android and apksigner refuse such a file; no signature covers the excess.
+    let end = end_problem(bytes);
+    if let (false, Some(place)) = (blocks.is_empty(), place) {
+        let content = Content::new(bytes, place);
+        let mut failure = end;
+        let mut unsupported: Option<String> = None;
         for (id, value) in &blocks {
             let outcome = match signers(value, *id != SIG_V2) {
                 None => Err("signer block is truncated".to_string()),
@@ -1003,7 +1097,7 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
                         )
                     } else {
                         list.iter().try_for_each(|signer| {
-                            verify_signer(bytes, block_start, cd, eocd_at, signer)?;
+                            verify_signer(&content, signer)?;
                             if *id != SIG_V2 {
                                 let found = signer_lineage(signer)?;
                                 // v3.1 comes after v3 and holds the newer key.
@@ -1017,32 +1111,46 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
                 }
             };
             if let Err(error) = outcome {
-                failure.get_or_insert(format!("{}: {error}", label(*id)));
+                // A check that failed says more than one that was not made.
+                if error.starts_with(UNSUPPORTED) {
+                    unsupported.get_or_insert(format!("{}: {error}", label(*id)));
+                } else {
+                    failure.get_or_insert(format!("{}: {error}", label(*id)));
+                }
             }
         }
         if certificate.is_none() {
             signing.error = Some("signing block has no readable signer certificate".to_string());
         }
-        signing.verified = failure.is_none();
+        signing.verified = failure.is_none() && unsupported.is_none();
         if !signing.verified {
             signing.lineage.clear();
         }
-        signing.verdict = if signing.verified {
-            "verified"
-        } else {
-            "unverified"
+        signing.verdict = match (&failure, &unsupported) {
+            (Some(_), _) => "unverified",
+            (None, Some(_)) => "unsupported",
+            (None, None) => "verified",
         }
         .to_string();
-        signing.verification_error = failure;
+        signing.verification_error = failure.or(unsupported);
     } else if has_v1 {
-        match verify_v1(bytes, package) {
+        let outcome = match end {
+            Some(problem) => Err(problem),
+            None => verify_v1(bytes, package),
+        };
+        match outcome {
             Ok(der) => {
                 signing.verified = true;
                 signing.verdict = "verified".to_string();
                 certificate = Some(der);
             }
             Err(error) => {
-                signing.verdict = "v1-unverified".to_string();
+                signing.verdict = if error.starts_with(UNSUPPORTED) {
+                    "unsupported"
+                } else {
+                    "v1-unverified"
+                }
+                .to_string();
                 signing.verification_error = Some(error);
             }
         }

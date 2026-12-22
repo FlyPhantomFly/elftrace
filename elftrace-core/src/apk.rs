@@ -119,6 +119,22 @@ fn eocd(bytes: &[u8]) -> Option<usize> {
     fallback
 }
 
+/// What is wrong when the end record and its comment do not reach exactly to
+/// the end of the file. Android does not install such a file; other tools read
+/// it as if nothing were wrong.
+pub(crate) fn end_problem(bytes: &[u8]) -> Option<String> {
+    let end = eocd(bytes)?;
+    let expected = end + 22 + read_u16(bytes, end + 20)? as usize;
+    match bytes.len().cmp(&expected) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Less => Some("the archive's comment is cut short".to_string()),
+        std::cmp::Ordering::Greater => Some(format!(
+            "{} bytes follow the end of the archive",
+            bytes.len() - expected
+        )),
+    }
+}
+
 /// Read the end record, following it to the ZIP64 one when a field is
 /// saturated.
 pub(crate) fn central_directory(bytes: &[u8]) -> Option<Directory> {
@@ -203,20 +219,35 @@ fn note(anomalies: &mut Vec<String>, text: String) {
     }
 }
 
+/// Report a split that was left out. This goes first: smaller oddities may
+/// already have filled the list.
+fn note_unopened(anomalies: &mut Vec<String>, text: String) {
+    anomalies.insert(0, text);
+    anomalies.truncate(MAX_ANOMALIES);
+}
+
 /// Read one zip's central directory. A single broken entry ends the walk and
 /// is reported as an anomaly instead of failing the package.
-fn read_entries(bytes: &[u8]) -> Result<(Vec<Entry>, Vec<String>), String> {
+///
+/// `limit` is how many entries the caller has room for; more is an error.
+fn read_entries(bytes: &[u8], limit: usize) -> Result<(Vec<Entry>, Vec<String>), String> {
     let directory =
         central_directory(bytes).ok_or("not a zip archive (no end-of-central-directory record)")?;
     if directory.offset > bytes.len() {
         return Err("central directory points past the end of the file".to_string());
     }
     let mut anomalies = Vec::new();
+    if let Some(problem) = end_problem(bytes) {
+        note(&mut anomalies, format!("{problem}, which Android refuses"));
+    }
     let mut entries: Vec<Entry> = Vec::with_capacity(directory.count.min(8192));
     let mut seen: HashSet<String> = HashSet::new();
     let mut cursor = directory.offset;
     let mut read = 0;
     while read < directory.count && read_u32(bytes, cursor) == Some(0x0201_4B50) {
+        if read >= limit {
+            return Err("not opened: the bundle has too many entries in all".to_string());
+        }
         let (
             Some(flags),
             Some(method),
@@ -320,6 +351,9 @@ fn read_entries(bytes: &[u8]) -> Result<(Vec<Entry>, Vec<String>), String> {
 /// take once inflated.
 const MAX_PARTS: usize = 256;
 const MAX_INFLATED_PARTS: usize = 768 * 1024 * 1024;
+/// Entries all splits of a bundle may have together. A real app has tens of
+/// thousands; each costs memory that its few bytes in the file do not suggest.
+const MAX_BUNDLE_ENTRIES: usize = 500_000;
 
 /// Replace a split bundle's `.apk` members by their own entries, named
 /// `base.apk!/classes.dex`. A stored split is read in place; a deflated one is
@@ -332,14 +366,37 @@ fn expand_bundle(
     let mut kept = Vec::new();
     let mut opened: Vec<(bool, Part, Vec<Entry>)> = Vec::new();
     let mut inflated_total = 0usize;
+    let mut entry_total = 0usize;
+    // Where the splits opened so far sit in the file. No archiver writes two
+    // members over the same bytes, and one that does is multiplying itself.
+    let mut used: Vec<std::ops::Range<usize>> = Vec::new();
     for entry in outer {
+        if crate::request::cancelled() {
+            break; // `open` reports it
+        }
         if !entry.name.to_ascii_lowercase().ends_with(".apk") || opened.len() >= MAX_PARTS {
             kept.push(entry);
             continue;
         }
+        match data_range(bytes, &entry) {
+            Ok(place)
+                if used
+                    .iter()
+                    .any(|u| u.start < place.end && place.start < u.end) =>
+            {
+                note_unopened(
+                    anomalies,
+                    format!("'{}' was not opened: it overlaps another split", entry.name),
+                );
+                kept.push(entry);
+                continue;
+            }
+            Ok(place) => used.push(place),
+            Err(_) => {} // reported below
+        }
         let (range, inflated) = if entry.method == "deflate" {
             if entry.size.saturating_add(inflated_total as u64) > MAX_INFLATED_PARTS as u64 {
-                note(
+                note_unopened(
                     anomalies,
                     format!("'{}' was not opened: too large to inflate", entry.name),
                 );
@@ -352,7 +409,7 @@ fn expand_bundle(
                     (0..data.len(), Some(Arc::new(data)))
                 }
                 Err(error) => {
-                    note(anomalies, error);
+                    note_unopened(anomalies, error);
                     kept.push(entry);
                     continue;
                 }
@@ -361,7 +418,7 @@ fn expand_bundle(
             match data_range(bytes, &entry) {
                 Ok(range) => (range, None),
                 Err(error) => {
-                    note(anomalies, error);
+                    note_unopened(anomalies, error);
                     kept.push(entry);
                     continue;
                 }
@@ -373,14 +430,15 @@ fn expand_bundle(
             range,
         };
         let data = part.bytes(bytes);
-        let (mut inner, notes) = match read_entries(data) {
+        let (mut inner, notes) = match read_entries(data, MAX_BUNDLE_ENTRIES - entry_total) {
             Ok(found) => found,
             Err(error) => {
-                note(anomalies, format!("'{}': {error}", entry.name));
+                note_unopened(anomalies, format!("'{}': {error}", entry.name));
                 kept.push(entry);
                 continue;
             }
         };
+        entry_total += inner.len();
         for text in notes {
             note(anomalies, format!("{}: {text}", entry.name));
         }
@@ -424,11 +482,12 @@ fn expand_bundle(
 /// Parse a package: an APK, or a bundle of split APKs. Returns an error only
 /// for a buffer that is not a zip at all.
 pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
-    let (mut entries, mut anomalies) = read_entries(bytes)?;
+    let (mut entries, mut anomalies) = read_entries(bytes, usize::MAX)?;
     let mut parts = Vec::new();
     let is_apk = entries.iter().any(|e| e.name == "AndroidManifest.xml");
     if !is_apk {
         (entries, parts) = expand_bundle(bytes, entries, &mut anomalies);
+        crate::request::check()?;
     }
     let libraries = entries.iter().filter(|e| e.kind == "native").count();
     let dex_files = entries.iter().filter(|e| e.kind == "dex").count();
