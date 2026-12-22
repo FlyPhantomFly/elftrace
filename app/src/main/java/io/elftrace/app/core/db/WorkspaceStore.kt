@@ -1,8 +1,10 @@
 package io.elftrace.app.core.db
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -12,6 +14,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.withTransaction
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.File
 import java.security.MessageDigest
 
@@ -29,6 +33,27 @@ data class SessionRecord(
     val lastOpened: Long,
     val lastAddress: Long = 0L,
     val lastName: String = "",
+    /** The user wants to keep it: its copy is in [io.elftrace.app.core.InputShelf]'s own folder. */
+    @ColumnInfo(defaultValue = "0") val pinned: Boolean = false,
+    /** The user's own name for it, empty for none. */
+    @ColumnInfo(defaultValue = "") val label: String = "",
+    /** [KIND_ELF] or [KIND_HERMES]: which way it opens. */
+    @ColumnInfo(defaultValue = KIND_ELF) val kind: String = KIND_ELF,
+    /** Bytes, 0 when it was last opened by a version that did not note it. */
+    @ColumnInfo(defaultValue = "0") val size: Long = 0L,
+) {
+    val title: String get() = label.ifEmpty { displayName }
+}
+
+const val KIND_ELF = "elf"
+const val KIND_HERMES = "hermes"
+
+/** A remembered file and how much of the user's work hangs on it. */
+data class SessionNotes(
+    @Embedded val session: SessionRecord,
+    val renames: Int,
+    val bookmarks: Int,
+    val patches: Int,
 )
 
 @Entity(tableName = "renames", primaryKeys = ["fileKey", "address"])
@@ -66,10 +91,12 @@ data class JournalRecord(
 }
 
 /**
- * How many opened binaries the workspace remembers. One number for the whole
- * app: the screen shows this many chips, the database trims to it (the query
- * below spells it out, Room cannot take a constant), and `InputCache` keeps
- * this many files on disk so every chip can reopen.
+ * How many files stay in the workspace just for having been opened. One number
+ * for the whole app: the screen shows this many chips after the pinned ones,
+ * the database trims to it (the query below spells it out, Room cannot take a
+ * constant), and `InputCache` keeps this many copies on disk so every chip can
+ * reopen. A pinned file, or one with names, bookmarks or patches, stays until
+ * the user removes it.
  */
 const val RECENT_LIMIT = 5
 
@@ -79,7 +106,13 @@ interface WorkspaceDao {
     suspend fun upsertSession(session: SessionRecord)
 
     // RECENT_LIMIT, written out because Room needs the literal.
-    @Query("DELETE FROM sessions WHERE fileKey NOT IN (SELECT fileKey FROM sessions ORDER BY lastOpened DESC LIMIT 5)")
+    @Query(
+        "DELETE FROM sessions WHERE pinned = 0 " +
+            "AND fileKey NOT IN (SELECT fileKey FROM sessions ORDER BY lastOpened DESC LIMIT 5) " +
+            "AND fileKey NOT IN (SELECT fileKey FROM renames) " +
+            "AND fileKey NOT IN (SELECT fileKey FROM bookmarks) " +
+            "AND fileKey NOT IN (SELECT fileKey FROM journal)"
+    )
     suspend fun trimSessions()
 
     @Query("DELETE FROM renames WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
@@ -100,8 +133,23 @@ interface WorkspaceDao {
     @Query("UPDATE sessions SET lastAddress = :address, lastName = :name WHERE fileKey = :fileKey")
     suspend fun savePosition(fileKey: String, address: Long, name: String)
 
-    @Query("SELECT * FROM sessions ORDER BY lastOpened DESC LIMIT :limit")
-    suspend fun recentSessions(limit: Int = RECENT_LIMIT): List<SessionRecord>
+    @Query("SELECT * FROM sessions WHERE fileKey = :fileKey")
+    suspend fun session(fileKey: String): SessionRecord?
+
+    @Query(
+        "SELECT *, " +
+            "(SELECT COUNT(*) FROM renames r WHERE r.fileKey = s.fileKey) AS renames, " +
+            "(SELECT COUNT(*) FROM bookmarks b WHERE b.fileKey = s.fileKey) AS bookmarks, " +
+            "(SELECT COUNT(*) FROM journal j WHERE j.fileKey = s.fileKey) AS patches " +
+            "FROM sessions s ORDER BY pinned DESC, lastOpened DESC"
+    )
+    suspend fun files(): List<SessionNotes>
+
+    @Query("UPDATE sessions SET pinned = :pinned WHERE fileKey = :fileKey")
+    suspend fun setPinned(fileKey: String, pinned: Boolean)
+
+    @Query("UPDATE sessions SET label = :label WHERE fileKey = :fileKey")
+    suspend fun setLabel(fileKey: String, label: String)
 
     @Query("DELETE FROM sessions WHERE fileKey = :fileKey")
     suspend fun forgetSession(fileKey: String)
@@ -139,11 +187,21 @@ interface WorkspaceDao {
 
 @Database(
     entities = [SessionRecord::class, RenameRecord::class, BookmarkRecord::class, JournalRecord::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class WorkspaceDatabase : RoomDatabase() {
     abstract fun dao(): WorkspaceDao
+}
+
+/** 3.5: pinned files, the user's own names for files, Hermes bundles. */
+internal val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'elf'")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN size INTEGER NOT NULL DEFAULT 0")
+    }
 }
 
 /**
@@ -153,7 +211,7 @@ abstract class WorkspaceDatabase : RoomDatabase() {
  * Every method suspends; callers use the ViewModel's single native dispatcher
  * so database work never runs on the main thread.
  */
-class WorkspaceStore private constructor(private val db: WorkspaceDatabase) {
+class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
 
     companion object {
         fun create(context: Context): WorkspaceStore = WorkspaceStore(
@@ -161,7 +219,7 @@ class WorkspaceStore private constructor(private val db: WorkspaceDatabase) {
                 context.applicationContext,
                 WorkspaceDatabase::class.java,
                 "elftrace_workspace.db"
-            ).build()
+            ).addMigrations(MIGRATION_1_2).build()
         )
 
         /** SHA-256 of the file contents, hex encoded. */
@@ -179,17 +237,25 @@ class WorkspaceStore private constructor(private val db: WorkspaceDatabase) {
         }
     }
 
-    suspend fun touchSession(fileKey: String, path: String, displayName: String) = db.withTransaction {
-        val existing = db.dao().recentSessions(10).firstOrNull { it.fileKey == fileKey }
+    suspend fun touchSession(
+        fileKey: String,
+        path: String,
+        displayName: String,
+        kind: String = KIND_ELF,
+        size: Long = 0L
+    ) = db.withTransaction {
+        val existing = db.dao().session(fileKey)
         db.dao().upsertSession(
             (existing ?: SessionRecord(fileKey, path, displayName, 0L)).copy(
                 path = path,
                 displayName = displayName,
-                lastOpened = System.currentTimeMillis()
+                lastOpened = System.currentTimeMillis(),
+                kind = kind,
+                size = size
             )
         )
-        // Renames, bookmarks and the journal are keyed by fileKey, so a trimmed
-        // session would leave its rows behind with nothing pointing at them.
+        // A session with rows in these is not trimmed; this only clears rows
+        // whose session an earlier version dropped.
         db.dao().trimSessions()
         db.dao().trimRenames()
         db.dao().trimBookmarks()
@@ -199,7 +265,18 @@ class WorkspaceStore private constructor(private val db: WorkspaceDatabase) {
     suspend fun savePosition(fileKey: String, address: Long, name: String) =
         db.dao().savePosition(fileKey, address, name)
 
-    suspend fun recentSessions(limit: Int = 5): List<SessionRecord> = db.dao().recentSessions(limit)
+    suspend fun session(fileKey: String): SessionRecord? = db.dao().session(fileKey)
+
+    /** Every remembered file, the pinned ones first, then by when it was opened. */
+    suspend fun files(): List<SessionNotes> = db.dao().files()
+
+    suspend fun setPinned(fileKey: String, pinned: Boolean) = db.dao().setPinned(fileKey, pinned)
+
+    suspend fun setLabel(fileKey: String, label: String) = db.dao().setLabel(fileKey, label.trim())
+
+    suspend fun clearRenames(fileKey: String) = db.dao().forgetRenames(fileKey)
+
+    suspend fun clearBookmarks(fileKey: String) = db.dao().forgetBookmarks(fileKey)
 
     suspend fun forgetSession(fileKey: String) = db.withTransaction {
         db.dao().forgetSession(fileKey)

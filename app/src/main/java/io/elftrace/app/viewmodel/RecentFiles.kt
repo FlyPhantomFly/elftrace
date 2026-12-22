@@ -1,0 +1,209 @@
+package io.elftrace.app.viewmodel
+
+import com.google.gson.GsonBuilder
+import io.elftrace.app.core.InputShelf
+import io.elftrace.app.core.db.RECENT_LIMIT
+import io.elftrace.app.core.db.SessionNotes
+import io.elftrace.app.core.db.SessionRecord
+import io.elftrace.app.core.db.WorkspaceStore
+import java.io.File
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** A remembered file. Without a copy it opens only from where the user got it. */
+data class RecentFile(val notes: SessionNotes, val hasCopy: Boolean, val open: Boolean) {
+    val session: SessionRecord get() = notes.session
+    val hasNotes: Boolean get() = notes.renames + notes.bookmarks + notes.patches > 0
+}
+
+enum class NoteKind { NAMES, BOOKMARKS, PATCHES }
+
+/** What the sheet asks before it does it. */
+sealed interface RecentQuestion {
+    data class Rename(val file: RecentFile) : RecentQuestion
+    data class Clear(val file: RecentFile, val kind: NoteKind) : RecentQuestion
+    data class Remove(val file: RecentFile) : RecentQuestion
+    data object FreeSpace : RecentQuestion
+}
+
+data class RecentFilesState(
+    val visible: Boolean = false,
+    val files: List<RecentFile> = emptyList(),
+    val usage: InputShelf.Usage = InputShelf.Usage(0, 0),
+    val question: RecentQuestion? = null,
+    /** The outcome of the last action. */
+    val message: String? = null,
+    val failed: Boolean = false
+) {
+    /** For the row on the start screen: all pinned files and the last few others. */
+    val row: List<SessionRecord>
+        get() = files.filter { it.session.pinned }.map { it.session } +
+            files.filterNot { it.session.pinned }.map { it.session }.take(RECENT_LIMIT)
+}
+
+/** The files the workspace remembers, their copies, and what the user did in them. */
+class RecentFiles(
+    private val scope: CoroutineScope,
+    private val store: WorkspaceStore,
+    private val shelf: InputShelf,
+    private val io: CoroutineContext,
+    /** Key of the open file, empty for none. */
+    private val openKey: () -> String,
+    /** Paths that must not go away under the open document. */
+    private val inUse: () -> Set<String>,
+    /** Opens the open file again, after its notes changed. */
+    private val reopen: () -> Unit,
+    /** Writes an export where the user finds it, and says where. */
+    private val publish: (name: String, bytes: ByteArray) -> String
+) {
+    private val _state = MutableStateFlow(RecentFilesState())
+    val state: StateFlow<RecentFilesState> = _state.asStateFlow()
+
+    /** One change at a time: pinning copies a file, which a second tap would race. */
+    private val turn = Mutex()
+
+    fun show() {
+        _state.update { it.copy(visible = true, question = null, message = null) }
+        act { null }
+    }
+
+    fun hide() = _state.update { it.copy(visible = false, question = null, message = null) }
+
+    fun ask(question: RecentQuestion) = _state.update { it.copy(question = question, message = null) }
+
+    fun dismissQuestion() = _state.update { it.copy(question = null) }
+
+    /** Reads everything again. */
+    suspend fun refresh() {
+        val next = withContext(io) {
+            val files = store.files()
+            shelf.tidy(files.filter { it.session.pinned }.map { it.session.fileKey }.toSet(), inUse())
+            val open = openKey()
+            val rows = files.map {
+                val session = it.session
+                RecentFile(
+                    it,
+                    hasCopy = shelf.candidates(session.fileKey, session.path).isNotEmpty(),
+                    open = session.fileKey == open
+                )
+            }
+            rows to shelf.usage(inUse())
+        }
+        _state.update { it.copy(files = next.first, usage = next.second) }
+    }
+
+    /** The copy of [session] whose content is what the workspace knows. */
+    suspend fun locate(session: SessionRecord): File? = withContext(io) {
+        shelf.candidates(session.fileKey, session.path)
+            .firstOrNull { runCatching { WorkspaceStore.fileKey(it) }.getOrNull() == session.fileKey }
+            // The newest copies survive when the cache is pruned.
+            ?.also { it.setLastModified(System.currentTimeMillis()) }
+    }
+
+    fun togglePin(file: RecentFile) = act {
+        val session = file.session
+        if (!session.pinned) {
+            val copy = locate(session) ?: throw IllegalStateException(
+                "${session.title} has no copy to keep. Open the file again, then pin it."
+            )
+            shelf.pin(session.fileKey, copy)
+        }
+        store.setPinned(session.fileKey, !session.pinned)
+        null
+    }
+
+    fun rename(file: RecentFile, label: String) = act {
+        // The file's own name needs no label, and follows the file.
+        store.setLabel(file.session.fileKey, label.takeIf { it.trim() != file.session.displayName }.orEmpty())
+        null
+    }
+
+    fun clear(file: RecentFile, kind: NoteKind) = act {
+        val key = file.session.fileKey
+        when (kind) {
+            NoteKind.NAMES -> store.clearRenames(key)
+            NoteKind.BOOKMARKS -> store.clearBookmarks(key)
+            NoteKind.PATCHES -> store.clearJournal(key)
+        }
+        if (key == openKey()) reopen()
+        null
+    }
+
+    fun remove(file: RecentFile) = act {
+        val key = file.session.fileKey
+        if (key == openKey()) throw IllegalStateException("${file.session.title} is open")
+        store.forgetSession(key)
+        shelf.remove(key)
+        null
+    }
+
+    fun freeSpace() = act {
+        shelf.free(inUse())
+        null
+    }
+
+    fun export(file: RecentFile) = act {
+        "Saved to " + publish("${file.session.title}.notes.json", notesOf(file.session).toByteArray())
+    }
+
+    private suspend fun notesOf(session: SessionRecord): String {
+        val key = session.fileKey
+        return GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(
+            linkedMapOf(
+                "format" to "elftrace-notes",
+                "version" to 1,
+                "file" to session.displayName,
+                "sha256" to key,
+                "names" to store.renames(key).map {
+                    linkedMapOf("address" to hex(it.address), "name" to it.name)
+                },
+                "bookmarks" to store.bookmarks(key).map {
+                    linkedMapOf("address" to hex(it.address), "name" to it.name, "note" to it.note)
+                },
+                "patches" to store.journal(key).map {
+                    linkedMapOf(
+                        "address" to hex(it.address),
+                        "original" to hex(it.original),
+                        "patched" to hex(it.patched)
+                    )
+                }
+            )
+        )
+    }
+
+    private fun hex(address: Long) = "0x" + java.lang.Long.toHexString(address)
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+    /** Runs [work], shows what it returns or why it failed, and the new list. */
+    private fun act(work: suspend () -> String?) {
+        scope.launch {
+            turn.withLock {
+                val (message, failed) = try {
+                    withContext(io) { work() } to false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    (e.message ?: "It did not work") to true
+                }
+                _state.update { it.copy(question = null, message = message, failed = failed) }
+                try {
+                    refresh()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _state.update { it.copy(message = "Could not read the list: ${e.message}", failed = true) }
+                }
+            }
+        }
+    }
+}

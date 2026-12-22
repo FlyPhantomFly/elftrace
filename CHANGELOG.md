@@ -161,6 +161,15 @@
 
 ### App
 
+- Names, bookmarks and patches are no longer lost. The app forgot everything
+  about a file once five others had been opened, and also when Android had
+  cleared its copy and the file was tapped in the recent list. Now they stay
+  until they are cleared, and come back when the same file is opened again.
+- New: Recent Files (Manage on the start screen, or the menu of an open file)
+  lists every file the app remembers with what was noted in it. Pin a file to
+  keep its copy, give it a name of your own, export its names, bookmarks and
+  patches as JSON, clear or remove them, and free the space of copies. Hermes
+  bundles are listed too.
 - The launcher icon follows the themed icons setting of Android 13.
 - The emulation result lists the memory a run changed, as text where it reads
   as text. A change inside the library opens in Disasm.

@@ -54,6 +54,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.McpServer
+import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.models.NativeLinkRow
 import io.elftrace.app.core.models.NativeLinksReport
 import io.elftrace.app.core.models.addressHex
@@ -87,7 +88,21 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
     val elfInfo by viewModel.elfInfo.collectAsState()
     val currentFileName by viewModel.currentFileName.collectAsState()
-    val recentSessions by viewModel.recentSessions.collectAsState()
+    val recentFiles by viewModel.recentFiles.state.collectAsState()
+    val recentSessions = recentFiles.row
+    val openRecent: (SessionRecord) -> Unit = remember(viewModel, context) {
+        { session ->
+            viewModel.openRecent(session) { ok ->
+                if (!ok) {
+                    Toast.makeText(
+                        context,
+                        "The copy of that file is gone. Open the file again: what you noted in it is kept.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
     val bookmarks by viewModel.bookmarks.collectAsState()
     val openError by viewModel.openError.collectAsState()
     val hermesSummary by viewModel.hermesSummary.collectAsState()
@@ -490,13 +505,15 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         // Recents are a landing shortcut, not a section: they sit above the open
         // file only when nothing is open, and they carry no card, so the file bar
         // and the symbol list start at the top of the screen.
-        if (recentSessions.isNotEmpty() && elfInfo == null) {
+        if (recentSessions.isNotEmpty() && elfInfo == null && hermesSummary == null) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Eyebrow("RECENT")
-                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Eyebrow("RECENT", Modifier.weight(1f))
+                    DialogTextButton("Manage", onClick = viewModel.recentFiles::show)
+                }
                 // One scrollable line of chips instead of a full row per
                 // session: the section keeps a fixed height no matter how
-                // many recents are stored (capped by RECENT_LIMIT).
+                // many there are: the pinned files and the last few others.
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -508,20 +525,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .clickable {
-                                viewModel.openRecent(session) { ok ->
-                                    if (!ok) {
-                                        Toast.makeText(
-                                            context,
-                                            "That file is no longer cached — open it again",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                }
-                            }
+                                .clickable { openRecent(session) }
                         ) {
                             Text(
-                                text = session.displayName,
+                                text = session.title,
                                 fontSize = 11.sp,
                                 color = colors.textPrimary,
                                 maxLines = 1,
@@ -690,6 +697,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             }
                         },
                         OverflowAction("Library Functions") { viewModel.functionIdentifier.show() },
+                        OverflowAction("Recent Files", onClick = viewModel.recentFiles::show),
                         OverflowAction("Share") {
                             shareDocument(
                                 context,
@@ -756,6 +764,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 }
                             }
                         },
+                        OverflowAction("Recent Files", onClick = viewModel.recentFiles::show),
                         OverflowAction("Share") {
                             shareDocument(
                                 context,
@@ -1250,6 +1259,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
 
         IdentifyDialog(identify, viewModel.functionIdentifier)
+        RecentFilesDialog(recentFiles, viewModel.recentFiles, openRecent)
 
         // Dependencies, segments and sections, opened from the file card's single row.
         if (showBinaryDialog && elfInfo != null) {

@@ -17,13 +17,14 @@ import java.security.MessageDigest
  * Each open gets its own file, named by the SHA-256 of its bytes, so the RECENT
  * row can reopen any of the last few instead of only the one opened last. Older
  * copies are deleted on every new one, and the folder lives in the cache
- * directory, which Android may reclaim under storage pressure.
+ * directory, which Android may reclaim under storage pressure. [InputShelf]
+ * holds the copies of pinned files, which stay.
  */
 object InputCache {
     /** How many opened files stay on disk; the RECENT row shows this many. */
     const val KEPT = RECENT_LIMIT
 
-    private const val FOLDER = "inputs"
+    internal const val FOLDER = "inputs"
     private const val BUFFER = 64 * 1024
 
     /** The Hermes bytecode header magic (`0x1f1903c103bc1fc6`, little endian). */

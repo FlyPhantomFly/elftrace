@@ -10,11 +10,15 @@ import androidx.lifecycle.viewModelScope
 import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.CodeExportException
 import io.elftrace.app.core.HermesBridge
+import io.elftrace.app.core.InputCache
+import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.NativeCodeExportEngine
 import io.elftrace.app.core.NativePackageEngine
 import io.elftrace.app.core.db.BookmarkRecord
+import io.elftrace.app.core.db.KIND_ELF
+import io.elftrace.app.core.db.KIND_HERMES
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.models.*
@@ -97,8 +101,22 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Content-hash key of the open binary; empty until [loadElf] succeeds. */
     private var sessionKey: String = ""
 
-    private val _recentSessions = MutableStateFlow<List<SessionRecord>>(emptyList())
-    val recentSessions: StateFlow<List<SessionRecord>> = _recentSessions.asStateFlow()
+    /** The same for a bundle, which has no session of names and patches. */
+    private var hermesKey: String = ""
+
+    /** The files the app remembers and the sheet that manages them. */
+    val recentFiles = RecentFiles(
+        scope = viewModelScope,
+        store = store,
+        shelf = InputShelf(File(app.cacheDir, InputCache.FOLDER), File(app.filesDir, "pinned")),
+        io = Dispatchers.IO,
+        openKey = { sessionKey.ifEmpty { hermesKey } },
+        inUse = { (listOfNotNull(currentDocumentPath()) + _apkSource.value?.paths.orEmpty()).toSet() },
+        reopen = {
+            _bridge.value?.path?.let { loadElf(it, currentFileName.value, knownKey = sessionKey) }
+        },
+        publish = { name, bytes -> BinaryExport.toDownloads(app, name, bytes) }
+    )
 
     private val _bookmarks = MutableStateFlow<List<BookmarkRecord>>(emptyList())
     val bookmarks: StateFlow<List<BookmarkRecord>> = _bookmarks.asStateFlow()
@@ -140,7 +158,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch(nativeDispatcher) {
-            _recentSessions.value = store.recentSessions()
+            recentFiles.refresh()
         }
     }
 
@@ -665,12 +683,15 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _bookmarks.value = if (sessionKey.isNotEmpty()) store.bookmarks(sessionKey) else emptyList()
 
         val previous = if (sessionKey.isNotEmpty()) {
-            store.recentSessions(20).firstOrNull { it.fileKey == sessionKey }
+            store.session(sessionKey)
         } else {
             null
         }
-        if (sessionKey.isNotEmpty()) store.touchSession(sessionKey, path, currentFileName.value)
-        _recentSessions.value = store.recentSessions()
+        hermesKey = ""
+        if (sessionKey.isNotEmpty()) {
+            store.touchSession(sessionKey, path, currentFileName.value, KIND_ELF, File(path).length())
+        }
+        recentFiles.refresh()
 
         // The symbol table often starts with undefined imports (address 0, e.g.
         // strchr): start at the first symbol the library defines.
@@ -1280,7 +1301,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesError.value = null
     }
 
-    fun loadHermes(path: String, fileName: String = "") {
+    fun loadHermes(path: String, fileName: String = "", knownKey: String? = null) {
         viewModelScope.launch(nativeDispatcher) {
             val name = fileName.ifBlank { File(path).name }
             _hermesBusy.value = true
@@ -1345,6 +1366,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
             _hermesBusy.value = false
             page.items.firstOrNull()?.let { selectHermesFunction(it.id) }
+
+            hermesKey = knownKey ?: runCatching { WorkspaceStore.fileKey(File(path)) }.getOrDefault("")
+            if (hermesKey.isNotEmpty()) {
+                store.touchSession(hermesKey, path, name, KIND_HERMES, File(path).length())
+            }
+            recentFiles.refresh()
         }
     }
 
@@ -1579,6 +1606,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             hermesBridge = null
             try { b?.close() } catch (_: Throwable) {}
             try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
+            hermesKey = ""
+            recentFiles.refresh()
         }
     }
 
@@ -1774,26 +1803,20 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Re-open a file from the Recent list. The picker copies every binary to the
-     * same cache path, so a session whose content hash no longer matches is
-     * dropped instead of opening the wrong binary under the wrong name.
+     * Re-open a remembered file from its copy, checked by content. Without one
+     * the record stays: its names, bookmarks and patches belong to the content,
+     * so they come back when the user opens the file from where it is.
      */
     fun openRecent(session: SessionRecord, onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch(nativeDispatcher) {
-            val file = File(session.path)
-            val key = if (file.exists()) {
-                try { WorkspaceStore.fileKey(file) } catch (_: Exception) { null }
-            } else {
-                null
+            val file = recentFiles.locate(session)
+            when {
+                file == null -> recentFiles.refresh()
+                session.kind == KIND_HERMES ->
+                    loadHermes(file.path, session.displayName, knownKey = session.fileKey)
+                else -> loadElf(file.path, session.displayName, knownKey = session.fileKey)
             }
-            val ok = key != null && key == session.fileKey
-            if (ok) {
-                loadElf(session.path, session.displayName, knownKey = key)
-            } else {
-                store.forgetSession(session.fileKey)
-                _recentSessions.value = store.recentSessions()
-            }
-            launch(Dispatchers.Main) { onComplete(ok) }
+            launch(Dispatchers.Main) { onComplete(file != null) }
         }
     }
 

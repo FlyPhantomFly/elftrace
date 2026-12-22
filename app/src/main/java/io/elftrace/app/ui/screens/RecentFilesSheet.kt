@@ -1,0 +1,352 @@
+package io.elftrace.app.ui.screens
+
+import android.text.format.DateUtils
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import io.elftrace.app.core.db.SessionRecord
+import io.elftrace.app.ui.theme.*
+import io.elftrace.app.viewmodel.NoteKind
+import io.elftrace.app.viewmodel.RecentFile
+import io.elftrace.app.viewmodel.RecentFiles
+import io.elftrace.app.viewmodel.RecentFilesState
+import io.elftrace.app.viewmodel.RecentQuestion
+
+/** What the sheet can do; a test records it instead. */
+internal interface RecentFilesActions {
+    fun open(session: SessionRecord)
+    fun togglePin(file: RecentFile)
+    fun export(file: RecentFile)
+    fun ask(question: RecentQuestion)
+    fun rename(file: RecentFile, label: String)
+    fun confirm(question: RecentQuestion)
+    fun dismissQuestion()
+    fun hide()
+}
+
+/** The Recent Files sheet of the start screen, in its window. */
+@Composable
+internal fun RecentFilesDialog(state: RecentFilesState, recent: RecentFiles, onOpen: (SessionRecord) -> Unit) {
+    if (!state.visible) return
+    val actions = remember(recent, onOpen) {
+        object : RecentFilesActions {
+            override fun open(session: SessionRecord) {
+                recent.hide()
+                onOpen(session)
+            }
+            override fun togglePin(file: RecentFile) = recent.togglePin(file)
+            override fun export(file: RecentFile) = recent.export(file)
+            override fun ask(question: RecentQuestion) = recent.ask(question)
+            override fun rename(file: RecentFile, label: String) = recent.rename(file, label)
+            override fun confirm(question: RecentQuestion) = when (question) {
+                is RecentQuestion.Clear -> recent.clear(question.file, question.kind)
+                is RecentQuestion.Remove -> recent.remove(question.file)
+                RecentQuestion.FreeSpace -> recent.freeSpace()
+                is RecentQuestion.Rename -> Unit
+            }
+            override fun dismissQuestion() = recent.dismissQuestion()
+            override fun hide() = recent.hide()
+        }
+    }
+    // Back leaves a question first, then the sheet.
+    Dialog(onDismissRequest = { if (state.question != null) recent.dismissQuestion() else recent.hide() }) {
+        val colors = LocalELFTraceColors.current
+        BoxWithConstraints {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = dialogMaxHeight(maxHeight, fraction = 0.9f, max = 640.dp))
+            ) {
+                RecentFilesSheet(state, actions)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RecentFilesSheet(
+    state: RecentFilesState,
+    actions: RecentFilesActions,
+    now: Long = System.currentTimeMillis()
+) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+        when (val question = state.question) {
+            null -> FileList(state, actions, now)
+            is RecentQuestion.Rename -> RenameForm(question.file, actions)
+            else -> Confirmation(question, state, actions)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.FileList(state: RecentFilesState, actions: RecentFilesActions, now: Long) {
+    val colors = LocalELFTraceColors.current
+    Title("Recent files")
+    Text(
+        "Their copies take ${formatSize(state.usage.total)}. What you noted in a file stays until you clear it.",
+        color = colors.textSecondary,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    )
+    state.message?.let {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            it,
+            color = if (state.failed) colors.fault else colors.primary,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+        if (state.files.isEmpty()) {
+            item {
+                Text(
+                    "Files you open are listed here.",
+                    color = colors.textPrimary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
+        }
+        items(state.files, key = { it.session.fileKey }) { FileRow(it, actions, now) }
+    }
+    DialogFooter {
+        if (state.usage.freeable > 0) {
+            DialogSecondaryButton(
+                label = "Free ${formatSize(state.usage.freeable)}",
+                onClick = { actions.ask(RecentQuestion.FreeSpace) }
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        DialogPrimaryButton(label = "Close", onClick = actions::hide)
+    }
+}
+
+@Composable
+private fun FileRow(file: RecentFile, actions: RecentFilesActions, now: Long) {
+    val colors = LocalELFTraceColors.current
+    val session = file.session
+    val canOpen = file.hasCopy && !file.open
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(6.dp))
+                .then(
+                    if (canOpen) {
+                        Modifier.clickable(role = Role.Button, onClickLabel = "Open") { actions.open(session) }
+                    } else {
+                        Modifier
+                    }
+                )
+                .heightIn(min = 48.dp)
+                .padding(vertical = 7.dp)
+        ) {
+            Text(
+                session.title,
+                color = if (file.hasCopy) colors.textPrimary else colors.textSecondary,
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (session.label.isNotEmpty()) Line(session.displayName)
+            Line(
+                listOfNotNull(
+                    if (file.open) "Open now" else openedAt(session.lastOpened, now),
+                    session.size.takeIf { it > 0 }?.let(::formatSize)
+                ).joinToString("  ·  ")
+            )
+            notesLine(file)?.let { Line(it, colors.primary) }
+            if (!file.hasCopy) Line("No copy here. Open the file again to go on.", colors.fault)
+        }
+        IconToggleButton(
+            checked = session.pinned,
+            onCheckedChange = { actions.togglePin(file) },
+            enabled = file.hasCopy || session.pinned,
+            modifier = Modifier.semantics {
+                stateDescription = if (session.pinned) "Pinned" else "Not pinned"
+            }
+        ) {
+            Icon(
+                if (session.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                contentDescription = "Pin ${session.title}",
+                tint = when {
+                    session.pinned -> colors.primary
+                    file.hasCopy -> colors.textSecondary
+                    else -> colors.textSecondary.copy(alpha = 0.4f)
+                },
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        OverflowMenu(
+            contentDescription = "Actions for ${session.title}",
+            actions = listOfNotNull(
+                OverflowAction("Rename") { actions.ask(RecentQuestion.Rename(file)) },
+                OverflowAction("Export notes", enabled = file.hasNotes) { actions.export(file) },
+                clearAction(file, NoteKind.NAMES, file.notes.renames, actions),
+                clearAction(file, NoteKind.BOOKMARKS, file.notes.bookmarks, actions),
+                clearAction(file, NoteKind.PATCHES, file.notes.patches, actions),
+                OverflowAction("Remove", enabled = !file.open) { actions.ask(RecentQuestion.Remove(file)) }
+            )
+        )
+    }
+}
+
+private fun clearAction(file: RecentFile, kind: NoteKind, count: Int, actions: RecentFilesActions): OverflowAction? =
+    if (count == 0) {
+        null
+    } else {
+        OverflowAction("Clear ${counted(kind, count)}") { actions.ask(RecentQuestion.Clear(file, kind)) }
+    }
+
+@Composable
+private fun Line(text: String, color: androidx.compose.ui.graphics.Color = LocalELFTraceColors.current.textSecondary) {
+    Text(text, color = color, fontSize = 11.sp, lineHeight = 15.sp)
+}
+
+@Composable
+private fun Title(text: String) {
+    Text(text, color = LocalELFTraceColors.current.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun RenameForm(file: RecentFile, actions: RecentFilesActions) {
+    val colors = LocalELFTraceColors.current
+    var name by rememberSaveable(file.session.fileKey) { mutableStateOf(file.session.title) }
+    Title("Rename")
+    Text(
+        "Only the name shown in ELFTrace changes. Leave it empty for ${file.session.displayName}.",
+        color = colors.textSecondary, fontSize = 12.sp, lineHeight = 16.sp
+    )
+    Spacer(Modifier.height(10.dp))
+    OutlinedTextField(
+        value = name,
+        onValueChange = { name = it },
+        singleLine = true,
+        label = { Text("Name") },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { actions.rename(file, name) }),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = colors.primary,
+            unfocusedBorderColor = colors.border,
+            focusedTextColor = colors.textPrimary,
+            unfocusedTextColor = colors.textPrimary
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
+    DialogFooter {
+        DialogSecondaryButton(label = "Cancel", onClick = actions::dismissQuestion)
+        Spacer(Modifier.width(8.dp))
+        DialogPrimaryButton(label = "Rename", onClick = { actions.rename(file, name) })
+    }
+}
+
+@Composable
+private fun ColumnScope.Confirmation(question: RecentQuestion, state: RecentFilesState, actions: RecentFilesActions) {
+    val (title, text, button) = wording(question, state)
+    Title(title)
+    Text(
+        text,
+        color = LocalELFTraceColors.current.textPrimary,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+    )
+    DialogFooter {
+        DialogSecondaryButton(label = "Cancel", onClick = actions::dismissQuestion)
+        Spacer(Modifier.width(8.dp))
+        DialogPrimaryButton(label = button, onClick = { actions.confirm(question) })
+    }
+}
+
+private fun wording(question: RecentQuestion, state: RecentFilesState): Triple<String, String, String> =
+    when (question) {
+        is RecentQuestion.Clear -> {
+            val notes = question.file.notes
+            val title = question.file.session.title
+            when (question.kind) {
+                NoteKind.NAMES -> Triple(
+                    "Clear ${counted(question.kind, notes.renames)}?",
+                    "The functions of $title get their original names back, those from Library Functions " +
+                        "included. This cannot be undone.",
+                    "Clear"
+                )
+                NoteKind.BOOKMARKS -> Triple(
+                    "Clear ${counted(question.kind, notes.bookmarks)}?",
+                    "The bookmarks in $title are deleted. This cannot be undone.",
+                    "Clear"
+                )
+                NoteKind.PATCHES -> Triple(
+                    "Clear ${counted(question.kind, notes.patches)}?",
+                    "$title goes back to its original bytes. Files you saved are not changed. " +
+                        "This cannot be undone.",
+                    "Clear"
+                )
+            }
+        }
+        is RecentQuestion.Remove -> Triple(
+            "Remove ${question.file.session.title}?",
+            (notesLine(question.file, " and ")?.let { "This also deletes its $it, for good. " } ?: "") +
+                "The file you opened it from is not touched.",
+            "Remove"
+        )
+        else -> Triple(
+            "Free ${formatSize(state.usage.freeable)}?",
+            "The copies of files that are neither pinned nor open are deleted. The list and your names, " +
+                "bookmarks and patches stay: open a file again from where it is to go on.",
+            "Free space"
+        )
+    }
+
+private fun counted(kind: NoteKind, count: Int): String = when (kind) {
+    NoteKind.NAMES -> plural(count, "name")
+    NoteKind.BOOKMARKS -> plural(count, "bookmark")
+    NoteKind.PATCHES -> plural(count, "patch", "patches")
+}
+
+/** `12 names  ·  1 patch`, or null without any. */
+private fun notesLine(file: RecentFile, separator: String = "  ·  "): String? = listOf(
+    NoteKind.NAMES to file.notes.renames,
+    NoteKind.BOOKMARKS to file.notes.bookmarks,
+    NoteKind.PATCHES to file.notes.patches
+).filter { it.second > 0 }.joinToString(separator) { counted(it.first, it.second) }.ifEmpty { null }
+
+private fun openedAt(time: Long, now: Long): String =
+    if (now - time < DateUtils.MINUTE_IN_MILLIS) {
+        "Just now"
+    } else {
+        DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS).toString()
+    }

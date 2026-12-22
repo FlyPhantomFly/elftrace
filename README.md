@@ -42,6 +42,9 @@ newer).
   rename functions, and save a patched ELF image. The assembler takes arm64,
   ARM, Thumb, x86 and x86-64 and previews the change; a branch can be forced
   or inverted and a call left out with one tap.
+- **Recent files** — names, bookmarks and patches are kept per file and come
+  back when it is opened again; pin a file, rename it, export or clear what was
+  noted in it.
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.

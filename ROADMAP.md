@@ -48,11 +48,6 @@ Nothing at the moment.
 
 ### Low
 
-37. **Workspace and recent-file management.** `InputCache` keeps five files
-    and `WorkspaceStore` trims rows silently; add a screen to pin/rename/open
-    recent files, clear/export renames, bookmarks and the patch journal, and
-    report cache size. Touch `core/db/WorkspaceStore.kt`,
-    `core/InputCache.kt`, `ui/screens/HomeScreen.kt`.
 36. **Tablet, foldable and keyboard workflow.** Extend `WindowLayout.kt` into
     list-detail panes on wide windows, support external-keyboard shortcuts
     (search, back, go-to-address, copy/patch) and multi-select rows in lists;
@@ -83,6 +78,11 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+37. **Workspace and recent-file management.** The Recent Files sheet pins,
+    renames, opens and removes files, clears or exports what was noted in one,
+    and shows and frees the space their copies take
+    (`viewmodel/RecentFiles.kt`, `core/InputShelf.kt`). Files with names,
+    bookmarks or patches are no longer dropped after five others.
 23. **Richer tool contracts.** Titles, fixed values and examples in
     `tools/list` (`src/mcp/contracts.rs`), an error for an argument a tool does
     not have, and `elftrace-mcp --schemas`, which prints the tools with closed
