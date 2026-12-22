@@ -27,3 +27,9 @@ elftrace-core/target/
 *.jks
 *.keystore
 keystore.pass
+
+# Scratch reports and evaluation notes (never committed)
+reports/
+
+# Python bytecode from tools/*.py
+__pycache__/

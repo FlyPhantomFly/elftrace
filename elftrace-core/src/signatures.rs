@@ -178,7 +178,7 @@ fn mask_x86(bytes: &[u8]) -> Vec<u8> {
 /// Fingerprint of the function body at `address`, or `None` when the image
 /// has no bytes there (BSS-only symbol, address outside the file).
 pub fn fingerprint(ctx: &ElfContext, arch: &str, address: u64, len: usize) -> Option<Signature> {
-    let offset = ctx.vaddr_to_offset(address & !1)? as usize;
+    let offset = ctx.vaddr_to_offset(ctx.code_address(address))? as usize;
     let raw = &ctx.raw[..];
     let end = offset.checked_add(len.min(DEFAULT_PREFIX))?;
     if end > raw.len() {
@@ -220,7 +220,7 @@ pub fn build(ctx: &ElfContext, limit: usize) -> Result<SignatureFile, String> {
         if name.is_empty() || name.starts_with('$') {
             continue;
         }
-        let address = sym.address() & !1;
+        let address = ctx.code_address(sym.address());
         if seen.insert(address, ()).is_some() {
             continue;
         }

@@ -114,16 +114,41 @@ pub fn resolve_seed_patch(
                 "ret_void" | "return_void" | "void" => QuickPatchType::ReturnVoid,
                 _ => return Err(format!("Unknown quick patch type: {}", value)),
             };
-            crate::patcher::quick_patch_bytes(e_machine, ptype, is_thumb)
-                .ok_or_else(|| format!("Unsupported e_machine: {}", e_machine))
+            match ptype {
+                QuickPatchType::Nop => crate::patcher::nop_bytes_at(
+                    ctx,
+                    if is_thumb { address & !1 } else { address },
+                    is_thumb,
+                ),
+                other => crate::patcher::quick_patch_bytes(e_machine, other, is_thumb),
+            }
+            .ok_or_else(|| format!("Unsupported e_machine: {}", e_machine))
         }
         "asm" | "hex" => {
-            let first = value
-                .split(';')
-                .map(|s| s.trim())
-                .find(|s| !s.is_empty())
-                .ok_or_else(|| "Empty patch value".to_string())?;
-            crate::patcher::assemble_instruction_for(e_machine, first, address)
+            let mut bytes = Vec::new();
+            for part in value.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+                let mnemonic = part.split_whitespace().next().unwrap_or_default();
+                let mnemonic = mnemonic.to_ascii_lowercase();
+                let relative = crate::disasm::is_jump(&mnemonic) || mnemonic == "bl";
+                // `bc` is also a hex byte: raw bytes are not a branch.
+                let raw = part
+                    .split_whitespace()
+                    .all(|byte| byte.len() <= 2 && u8::from_str_radix(byte, 16).is_ok());
+                if relative && !raw {
+                    return Err(format!(
+                        "'{part}' reaches a different target from every address; it cannot be spread"
+                    ));
+                }
+                bytes.extend(crate::patcher::assemble_instruction_for(
+                    e_machine,
+                    part,
+                    address + bytes.len() as u64,
+                )?);
+            }
+            if bytes.is_empty() {
+                return Err("Empty patch value".to_string());
+            }
+            Ok(bytes)
         }
         _ => Err(format!("Unsupported patch mode: {}", mode)),
     }
@@ -359,7 +384,7 @@ pub fn propagate_exact(
     } else {
         (seed_addr.saturating_sub(64), seed_addr.saturating_add(64))
     };
-    let tpl_start_off = match ctx.vaddr_to_offset(tpl_start_vaddr & !1) {
+    let tpl_start_off = match ctx.vaddr_to_offset(ctx.code_address(tpl_start_vaddr)) {
         Some(o) => o as usize,
         None => {
             return PatchPropagationReport::error(
@@ -370,7 +395,7 @@ pub fn propagate_exact(
             )
         }
     };
-    let tpl_end_off = match ctx.vaddr_to_offset(tpl_end_vaddr & !1) {
+    let tpl_end_off = match ctx.vaddr_to_offset(ctx.code_address(tpl_end_vaddr)) {
         Some(o) => o as usize,
         None => ctx.raw.len(),
     };
@@ -498,7 +523,13 @@ pub fn propagate_callers(
         );
     }
 
-    let refs = crate::xref::find_callers_to(ctx, seed_addr & !1);
+    let refs = crate::xref::find_callers_to(ctx, ctx.code_address(seed_addr));
+    let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
+    let is_nop = |thumb: bool| {
+        crate::patcher::quick_patch_bytes(e_machine, QuickPatchType::Nop, thumb)
+            .is_some_and(|nop| seed_patch.chunks(nop.len()).all(|part| part == nop))
+    };
+    let nop = is_nop(false) || (e_machine == 40 && is_nop(true));
     let mut entries: Vec<PropagatedPatch> = Vec::new();
     let mut applied = 0usize;
     let mut skipped = 0usize;
@@ -510,16 +541,34 @@ pub fn propagate_callers(
             break;
         }
         let addr = r.from_address;
+        // The seed was made for one instruction; at this caller it has to cover
+        // exactly the instruction that calls.
+        let thumb = e_machine == 40 && crate::decompiler::find_function_range(ctx, addr).thumb;
+        let length = crate::patcher::instruction_length(ctx, addr, thumb).unwrap_or(0);
+        let mut patch = seed_patch.to_vec();
+        if nop {
+            patch = crate::patcher::nop_bytes_at(ctx, addr, thumb).unwrap_or(patch);
+        } else if matches!(e_machine, 3 | 62) {
+            if patch.len() > length {
+                skipped += 1;
+                entries.push(PropagatedPatch {
+                    address: addr,
+                    status: "skipped".into(),
+                    reason: Some(format!(
+                        "the patch is {} bytes, the instruction here {length}",
+                        patch.len()
+                    )),
+                    original_bytes: vec![],
+                    patched_bytes: vec![],
+                });
+                continue;
+            }
+            patch.resize(length, 0x90);
+        }
         if opts.dry_run {
-            entries.push(candidate_entry(ctx, addr, seed_patch, &mut skipped));
+            entries.push(candidate_entry(ctx, addr, &patch, &mut skipped));
         } else {
-            entries.push(make_entry(
-                ctx,
-                addr,
-                seed_patch,
-                &mut applied,
-                &mut skipped,
-            ));
+            entries.push(make_entry(ctx, addr, &patch, &mut applied, &mut skipped));
         }
     }
 

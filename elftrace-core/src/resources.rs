@@ -17,9 +17,13 @@ const FLAG_SPARSE: u8 = 0x01;
 const FLAG_OFFSET16: u8 = 0x02;
 
 const ENTRY_FLAG_COMPLEX: u16 = 0x0001;
+/// Android 14's 8-byte entry: the key is the first field and the value's type
+/// sits in the high byte of the flags.
+const ENTRY_FLAG_COMPACT: u16 = 0x0008;
 
 const TYPE_NULL: u8 = 0x00;
 const TYPE_REFERENCE: u8 = 0x01;
+const TYPE_DYNAMIC_REFERENCE: u8 = 0x07;
 const TYPE_STRING: u8 = 0x03;
 const TYPE_FLOAT: u8 = 0x04;
 const TYPE_INT_DEC: u8 = 0x10;
@@ -181,8 +185,9 @@ impl Table {
     }
 }
 
-/// Parse a `resources.arsc` buffer. A damaged chunk before the requested data
-/// is an error; a damaged chunk after it is ignored.
+/// Parse a `resources.arsc` buffer. Only a broken table header is an error:
+/// damage inside a pool, a package or an entry costs that part alone, because
+/// a table with one bad string still resolves on a device.
 pub fn parse(bytes: &[u8]) -> Result<Table, String> {
     if u16_at(bytes, 0) != Some(RES_TABLE) {
         return Err("not a resource table (no RES_TABLE header)".to_string());
@@ -205,10 +210,14 @@ pub fn parse(bytes: &[u8]) -> Result<Table, String> {
         let chunk_end = at + chunk_size;
         match kind {
             RES_STRING_POOL => {
-                table.strings =
-                    string_pool(bytes, at, chunk_end).ok_or("the string pool is malformed")?;
+                if let Some(strings) = string_pool(bytes, at, chunk_end) {
+                    table.strings = strings;
+                }
             }
-            RES_TABLE_PACKAGE => package(bytes, at, chunk_end, &mut table)?,
+            // A damaged package is skipped; the others still answer.
+            RES_TABLE_PACKAGE => {
+                let _ = package(bytes, at, chunk_end, &mut table);
+            }
             _ => {}
         }
         at = chunk_end;
@@ -392,10 +401,13 @@ fn type_chunk(
     }
 }
 
-/// The key-pool index an entry carries in the fourth field of its 8-byte
-/// record: that index is the entry's name.
+/// The key-pool index an entry carries: that index is the entry's name.
 fn entry_key(bytes: &[u8], entries_base: usize, offset: usize) -> Option<u32> {
     let entry_at = entries_base.checked_add(offset)?;
+    let flags = u16_at(bytes, entry_at.checked_add(2)?)?;
+    if flags & ENTRY_FLAG_COMPACT != 0 {
+        return u16_at(bytes, entry_at).map(u32::from);
+    }
     u32_at(bytes, entry_at + 4)
 }
 
@@ -409,23 +421,29 @@ fn entry_value(
     table: &Table,
 ) -> Option<Value> {
     let entry_at = entries_base.checked_add(offset)?;
-    if entry_at + 8 > end {
+    if entry_at.checked_add(8)? > end {
         return None;
     }
     let entry_size = u16_at(bytes, entry_at)? as usize;
     let entry_flags = u16_at(bytes, entry_at + 2)?;
-    if entry_flags & ENTRY_FLAG_COMPLEX != 0 || entry_size < 8 {
-        return None;
-    }
-    let value_at = entry_at + entry_size;
-    let kind = *bytes.get(value_at + 3)?;
-    let data = u32_at(bytes, value_at + 4)?;
+    let (kind, data) = if entry_flags & ENTRY_FLAG_COMPACT != 0 {
+        ((entry_flags >> 8) as u8, u32_at(bytes, entry_at + 4)?)
+    } else {
+        if entry_flags & ENTRY_FLAG_COMPLEX != 0 || entry_size < 8 {
+            return None;
+        }
+        let value_at = entry_at + entry_size;
+        if value_at + 8 > end {
+            return None;
+        }
+        (*bytes.get(value_at + 3)?, u32_at(bytes, value_at + 4)?)
+    };
     Some(match kind {
         TYPE_STRING => match table.strings.get(data as usize) {
             Some(text) => Value::Str(text.clone()),
             None => Value::Unknown { kind, data },
         },
-        TYPE_REFERENCE => Value::Ref(data),
+        TYPE_REFERENCE | TYPE_DYNAMIC_REFERENCE => Value::Ref(data),
         TYPE_INT_DEC | TYPE_INT_HEX => Value::Int(data as i32 as i64),
         TYPE_INT_BOOLEAN => Value::Bool(data != 0),
         TYPE_FLOAT => Value::Float(f32::from_bits(data)),
@@ -434,7 +452,9 @@ fn entry_value(
 }
 
 /// Decode a `ResStringPool`. Both encodings Android writes are handled: UTF-16
-/// (the default) and UTF-8 (flagged), including their two-byte lengths.
+/// (the default) and UTF-8 (flagged), including their two-byte lengths. A
+/// string that cannot be read becomes an empty one so the indices of the rest
+/// stay right.
 fn string_pool(bytes: &[u8], at: usize, end: usize) -> Option<Vec<String>> {
     if u16_at(bytes, at)? != RES_STRING_POOL {
         return None;
@@ -447,25 +467,29 @@ fn string_pool(bytes: &[u8], at: usize, end: usize) -> Option<Vec<String>> {
     if header < 28 || at + header > end {
         return None;
     }
+    // An empty pool may leave `strings_start` at zero.
+    if count == 0 {
+        return Some(Vec::new());
+    }
     let data = at.checked_add(strings_start)?;
     let offsets_end = at.checked_add(header)?.checked_add(count.checked_mul(4)?)?;
     if data > end || offsets_end > data {
         return None;
     }
-    let mut out = Vec::with_capacity(count);
-    for index in 0..count {
+    let read = |index: usize| -> Option<String> {
         let offset = u32_at(bytes, at + header + index * 4)? as usize;
         let start = data.checked_add(offset)?;
-        if start > end {
-            return None;
-        }
-        out.push(if utf8 {
-            utf8_string(bytes, start, end)?
+        if utf8 {
+            utf8_string(bytes, start, end)
         } else {
-            utf16_string(bytes, start, end)?
-        });
-    }
-    Some(out)
+            utf16_string(bytes, start, end)
+        }
+    };
+    Some(
+        (0..count)
+            .map(|index| read(index).unwrap_or_default())
+            .collect(),
+    )
 }
 
 fn utf8_string(bytes: &[u8], at: usize, end: usize) -> Option<String> {
@@ -475,9 +499,7 @@ fn utf8_string(bytes: &[u8], at: usize, end: usize) -> Option<String> {
     if stop > end {
         return None;
     }
-    std::str::from_utf8(bytes.get(after_len..stop)?)
-        .ok()
-        .map(str::to_string)
+    Some(String::from_utf8_lossy(bytes.get(after_len..stop)?).into_owned())
 }
 
 fn length8(bytes: &[u8], at: usize, end: usize) -> Option<(usize, usize)> {

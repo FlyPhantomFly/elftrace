@@ -1,6 +1,120 @@
 # Changelog
 
-## Unreleased
+## 3.4.0
+
+### APK and DEX analysis
+
+- **DEX tools.** Four new tools read the bytecode of an APK, a split bundle or
+  a bare `.dex`: `dex_classes` (class list, or one class with its fields and
+  methods), `dex_strings`, `dex_disasm` (one method as Dalvik instructions with
+  names resolved and its exception handlers) and `dex_xrefs` (who uses a
+  string, method, field or type). They page, can be cancelled and report
+  progress. The server now has 58 tools. Pinned in `tests/dex_tests.rs`,
+  including a listing compared with `dexdump`.
+- **Signatures are verified, not just listed.** v2, v3 and v3.1 signers are
+  checked against the file: certificate key, signature and content digest. A
+  JAR signature is checked when there is no signing block (`v1-unverified`
+  means it does not check out), and a package
+  whose signing block was stripped does not pass as signed.
+- **Split bundles.** `.apks`, `.xapk` and `.apkm` files open as one package,
+  base first, and their members are named `<split>.apk!/<member>`. A bundle
+  counts as verified only when every split has the same signer.
+- **Fingerprints and ZIP anomalies.** `apk_info` and `apk_batch` name packers,
+  protections and frameworks recognised by shipped file names (a lead, with
+  the file as evidence). `apk_list` and `apk_info` report ZIP tricks used
+  against analysis tools: duplicate names, unknown compression methods, names
+  that leave the archive. ZIP64 archives are read.
+- **Manifests are read as Android reads them.** Attributes are found by
+  resource id, so a package that blanks or swaps the names no longer hides
+  `exported` or `debuggable`; references resolve through `resources.arsc`; a
+  wrong document type is accepted; provider read/write permissions are
+  reported per direction. Android 14's compact resource entries are read, and
+  one damaged string or package no longer loses the whole table.
+
+### Fixes from the whole-code audit
+
+- **Emulator.** 32-bit libraries now load by their own header layout, symbol
+  relocations add their addend, and stack arguments no longer overwrite the
+  string argument. `printf` output with non-ASCII text could panic, and 64-bit
+  values printed wrong on 32-bit. A setup call uses its own Thumb mode and
+  reports when it did not finish.
+- **Main decompiler on 32-bit libraries.** Symbol relocations were never
+  applied, and an import pointer cleared the word after it. On ARM the call
+  walk stopped at the first literal load, took `ble`/`blt`/`bls` for calls, and
+  gave the last Thumb function only four bytes. Symbol relocations on 64-bit
+  libraries used the symbol after the one they name.
+- **Function list.** Untyped data symbols such as `_DYNAMIC` are no longer
+  counted as functions.
+- **x86 conditions after `test` were inverted** in the in-house decompiler:
+  `x == 0` came out as `x != 0`. Pinned with compiled C in
+  `tests/conditions_tests.rs`.
+- **In-house decompiler results are checked by running them.** The C written
+  for 78 small functions (AArch64, x86-64) and 36 (i386, ARM, Thumb), each
+  built at `-O1` and `-O2`, is compiled and compared with the original source
+  (`tests/roundtrip_tests.rs`). All now agree except one x86-64 jump table,
+  which the output marks as not modelled. Before, 17 of the first 47 were
+  wrong on x86-64. Fixed: a compare whose register or memory was overwritten
+  before the branch; signed operations on 8-, 16- and 32-bit values; partial
+  register writes on x86; shifted, extended and register-indexed operands;
+  base updates (`[x0], #8`, `[x0, #8]!`); `movk`, `ccmp`, bit-field, `sbb` and
+  64-bit `div`; dropped branches and calls; i386 arguments
+  read from the wrong slot in a function with a stack frame; `push`/`pop`
+  pairs, pushed call arguments, `ldrd`/`ldm` and 32-bit ARM extensions.
+  Tail calls name the function they reach. An instruction or a condition that
+  is not modelled is written as `__asm__` or `flags_cond`, never left out.
+- **ARM32 decompilation.** A conditional store, call or return (`strne`,
+  `blne`, `popne`) was written as if it always ran; `blx rN` lost its target;
+  `pop {.., pc}` now ends a function; `bic` and `bfi` no longer count as
+  branches, and a literal load no longer counts as a return.
+- **`nop` patches cover the whole instruction.** One `nop` replaced the first
+  byte of a 5-byte x86 `call`, or half of a 4-byte Thumb `bl`, and left the
+  rest as code. Quick patches, plugin patches and "patch every caller" now
+  size the patch at each address; a longer patch than the caller's instruction
+  is skipped on x86.
+- **Patching.** A plugin patch in several parts is written completely or not at
+  all, and one undo takes it back. Patch propagation used only the first of
+  several `;`-separated instructions; it now uses all and refuses a relative
+  branch, which would reach a different target from every address. The
+  assembler refuses branch targets and `mov` immediates that do not fit
+  instead of encoding something else.
+- **C++ classes and unwind data.** Virtual tables are found through the real
+  Itanium layout and the relocations, with demangled names, on 32- and 64-bit
+  files. `.eh_frame` honours the encodings its entries declare; the function
+  count now equals `readelf`'s on six test libraries. Functions called from
+  Thumb code are recorded as Thumb.
+- **String references in stripped AArch64 libraries.** `adrp` + `add`/`ldr`
+  pairs were decoded wrongly and mostly missed (23 found in a library that has
+  about 3,000).
+- **x86 code scans** continue after bytes that do not decode instead of
+  stopping there, so callers behind a jump table are found.
+- **`RegisterNatives` tables** that depend on relocations are read, on AArch64
+  and ARM32.
+- **Hermes string references** include every string an instruction names, not
+  only the first.
+- **A file replaced on disk is parsed again** on the next call, unless its
+  session holds unsaved edits. Writes go through a temporary file and a
+  rename, so saving over an open file cannot crash the server or leave half a
+  file.
+- **Cancel works over stdio and in the app.** The stdio server reads
+  `notifications/cancelled` while a call runs. The app's Cancel button had no
+  effect once a call had started, because its token was dropped at the start.
+- **`find_pattern` has no 16 MiB cap** and finds overlapping matches.
+- **App.** Opening a second file no longer shows the first one's string
+  references, undo count, bookmarks or build diff; a file that fails to open
+  leaves the current one in place; closing a bundle clears the MCP current
+  file. The build-diff and native-links sheets crashed on two rows with the
+  same name. Native Links opens libraries inside a bundle's splits. Trimming
+  the cache no longer deletes a copy that is still being written.
+- **IL2CPP script names** in the `Class$$Method` form and constructors parse.
+- **Release checks.** `check_native_alignment.py` crashed on 32-bit
+  libraries; `check_unit_test_results.py` now also rejects reports older than
+  the app's own sources.
+
+### Tests
+
+- Deterministic mutation tests cover ZIP, manifests, resource tables, DEX and
+  Hermes files beside ELF (`tests/hostile_input_tests.rs`), and a test checks
+  the tool count and the links in the documents.
 
 ### MCP server
 

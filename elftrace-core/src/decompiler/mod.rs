@@ -10,7 +10,7 @@ pub mod structuring;
 use self::analysis::DecompilerPipeline;
 use self::arch::ArchKind;
 use self::codegen::CodeGenerator;
-use crate::disasm::{disassemble, disassemble_with_resolver};
+use crate::disasm::{disassemble, disassemble_with_resolver, is_jump, is_return, jump_target};
 use crate::elf_parser::ElfContext;
 use crate::model::CodeInsItem;
 use std::collections::{HashMap, HashSet};
@@ -77,7 +77,7 @@ pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
             continue;
         }
         let start = sym.value;
-        if address >= start && address < start + sym.size {
+        if address >= start && address - start < sym.size {
             return FunctionRange {
                 name: sym.sym.clone(),
                 start,
@@ -130,20 +130,21 @@ fn scan_function_extent(ctx: &ElfContext, address: u64, thumb: bool, fallback: u
     let limit = (cap as usize).min(slice.len());
     match disassemble(slice, address, limit as u64, e_machine, thumb) {
         Ok(code) => {
+            // An early return is not the end while a branch leads past it.
+            let mut reach = address;
             for ins in code.data {
                 let op = ins.mnemonic.as_str();
-                let ops = ins.op_str.as_str();
-                let is_ret = op == "ret"
-                    || op == "leave"
-                    || (op == "bx" && ops == "lr")
-                    || (op == "pop" && ops.contains("pc"))
-                    || (op == "ldr" && ops.contains("pc"))
-                    || (op == "jmp" && !ops.starts_with('r'));
-                if is_ret {
-                    let end = ins.address + ins.bytes.len() as u64;
-                    if end > address {
-                        return (end - address).max(4).min(cap.max(4));
+                let jump = is_jump(op);
+                if let Some(target) = jump.then(|| jump_target(&ins.op_str)).flatten() {
+                    if target > address && target - address < cap {
+                        reach = reach.max(target);
                     }
+                }
+                let leaves = is_return(op, &ins.op_str)
+                    || matches!(op, "b" | "b.w" | "br" | "bx" | "jmp" | "ud2" | "udf");
+                let end = ins.address + ins.bytes.len() as u64;
+                if leaves && end > reach {
+                    return (end - address).max(4).min(cap.max(4));
                 }
             }
             fallback.min(cap)
@@ -278,13 +279,8 @@ pub fn generate_disassembly_text(ctx: &ElfContext, address: u64) -> String {
 
     let mut targets = HashSet::new();
     for ins in &insns {
-        let op = &ins.mnemonic;
-        if op.starts_with('b')
-            || op.starts_with('j')
-            || op.starts_with("cb")
-            || op.starts_with("tb")
-        {
-            if let Some(target) = parse_target_addr(&ins.op_str) {
+        if is_jump(&ins.mnemonic) {
+            if let Some(target) = jump_target(&ins.op_str) {
                 targets.insert(target);
             }
         }
@@ -295,7 +291,7 @@ pub fn generate_disassembly_text(ctx: &ElfContext, address: u64) -> String {
     out.push_str(&format!(
         "; Address:  0x{:08x} - 0x{:08x} ({})\n\n",
         fn_range.start,
-        fn_range.start + fn_range.size,
+        fn_range.start.saturating_add(fn_range.size),
         crate::plural(fn_range.size, "byte", "bytes")
     ));
     out.push_str(&format!("{}:\n", fn_range.name));
@@ -381,15 +377,10 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
     block_starts.insert(insns[0].address);
 
     for (i, ins) in insns.iter().enumerate() {
-        let op = &ins.mnemonic;
-        let is_branch = op.starts_with('b')
-            || op.starts_with('j')
-            || op.starts_with("cb")
-            || op.starts_with("tb");
-        let is_ret = op == "ret" || op == "leave" || (op == "bx" && ins.op_str == "lr");
+        let is_ret = is_return(&ins.mnemonic, &ins.op_str);
 
-        if is_branch {
-            if let Some(target) = parse_target_addr(&ins.op_str) {
+        if is_jump(&ins.mnemonic) && !is_ret {
+            if let Some(target) = jump_target(&ins.op_str) {
                 block_starts.insert(target);
             }
             if i + 1 < insns.len() {
@@ -464,7 +455,7 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
             crate::plural(blocks.len() as u64, "block", "blocks"),
             fn_range.size,
             fn_range.start,
-            fn_range.start + fn_range.size
+            fn_range.start.saturating_add(fn_range.size)
         ))
     ));
 
@@ -492,25 +483,9 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
         let op = &last_ins.mnemonic;
         let next_idx = idx + 1;
 
-        let is_ret = op == "ret" || op == "leave" || (op == "bx" && last_ins.op_str == "lr");
-        let is_uncond_jump = op == "b" || op == "jmp" || (op == "bx" && last_ins.op_str != "lr");
-        let is_cond_branch = !is_uncond_jump
-            && !is_ret
-            && (
-                op.starts_with("b.")
-                    || op.starts_with("beq")
-                    || op.starts_with("bne")
-                    || op.starts_with("blt")
-                    || op.starts_with("ble")
-                    || op.starts_with("bgt")
-                    || op.starts_with("bge")
-                    || op.starts_with("bhi")
-                    || op.starts_with("bls")
-                    || op.starts_with("cb")
-                    || op.starts_with("tb")
-                    || op.starts_with('j')
-                // x86/x64: je, jne, jl, jle, jg, jge, ja, jb, jz, jnz
-            );
+        let is_ret = is_return(op, &last_ins.op_str);
+        let is_uncond_jump = !is_ret && matches!(op.as_str(), "b" | "b.w" | "br" | "bx" | "jmp");
+        let is_cond_branch = !is_ret && !is_uncond_jump && is_jump(op);
 
         if is_ret {
             out.push_str("       ▼ [EXIT / RETURN]\n");
@@ -540,7 +515,7 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
             }
             out.push('\n');
         } else if is_uncond_jump {
-            if let Some(target) = parse_target_addr(&last_ins.op_str) {
+            if let Some(target) = jump_target(&last_ins.op_str) {
                 let target_label = block_map
                     .get(&target)
                     .map(|i| format!("Block {} (0x{:08x})", i, target))
@@ -553,7 +528,7 @@ pub fn generate_flowchart_text(ctx: &ElfContext, address: u64) -> String {
                 out.push_str("       │ (jump)\n       ▼\n\n");
             }
         } else if is_cond_branch {
-            if let Some(target) = parse_target_addr(&last_ins.op_str) {
+            if let Some(target) = jump_target(&last_ins.op_str) {
                 let target_label = block_map
                     .get(&target)
                     .map(|i| format!("Block {} (0x{:08x})", i, target))
@@ -659,22 +634,6 @@ fn parse_immediate(op: &str) -> Option<u64> {
         return u64::from_str_radix(hex, 16).ok();
     }
     text.parse::<u64>().ok()
-}
-
-fn parse_target_addr(op_str: &str) -> Option<u64> {
-    for part in op_str.split(',') {
-        let trimmed = part.trim().trim_start_matches('#');
-        if trimmed.starts_with("0x") || trimmed.starts_with("0X") {
-            if let Ok(addr) = u64::from_str_radix(&trimmed[2..], 16) {
-                return Some(addr);
-            }
-        } else if let Ok(addr) = u64::from_str_radix(trimmed, 16) {
-            if addr > 0x1000 {
-                return Some(addr);
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]

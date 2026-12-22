@@ -606,7 +606,7 @@ fn execute_rhai_script(
         let mut m = Map::new();
         if range.size > 0
             && (addr as u64) >= range.start
-            && (addr as u64) < range.start + range.size
+            && (addr as u64) < range.start.saturating_add(range.size)
         {
             m.insert("name".into(), Dynamic::from(range.name));
             m.insert("start".into(), Dynamic::from(range.start as i64));
@@ -870,7 +870,7 @@ pub fn apply_plugin_patch(
             } else {
                 false
             };
-            apply_quick_patch(ctx, address & !1, ptype, is_thumb)
+            apply_quick_patch(ctx, ctx.code_address(address), ptype, is_thumb)
         }
         "asm" | "hex" => {
             let parts: Vec<&str> = value
@@ -888,18 +888,26 @@ pub fn apply_plugin_patch(
                     error: Some("Empty patch value".to_string()),
                 };
             }
+            let kept = ctx.undo_len();
+            // On ARM32 bit 0 of a code address only says "Thumb".
+            let address = ctx.code_address(address);
             let mut cur_addr = address;
             let mut all_orig = Vec::new();
             let mut all_patched = Vec::new();
             for part in parts {
                 let res = assemble_and_patch(ctx, cur_addr, part);
                 if !res.success {
+                    // All or nothing: half a patch would leave broken code.
+                    while ctx.undo_len() > kept {
+                        ctx.undo_last();
+                    }
                     return res;
                 }
                 cur_addr += res.patched_bytes.len() as u64;
                 all_orig.extend(res.original_bytes);
                 all_patched.extend(res.patched_bytes);
             }
+            ctx.merge_undo(kept, address, all_orig.clone(), all_patched.clone());
             PatchResult {
                 address,
                 original_bytes: all_orig,
@@ -990,7 +998,7 @@ fn parse_ida_pattern(pattern: &str) -> Result<Vec<Option<u8>>, String> {
 }
 
 fn scan_jni_native_methods(ctx: &ElfContext) -> Array {
-    use object::{Object, ObjectSection, ObjectSegment, RelocationTarget};
+    use object::{Object, ObjectSection, ObjectSegment};
     let mut out = Array::new();
     let Ok(obj) = object::File::parse(&*ctx.raw) else {
         return out;
@@ -1028,38 +1036,6 @@ fn scan_jni_native_methods(ctx: &ElfContext) -> Array {
         exec_ranges.iter().any(|&(s, e)| clean >= s && clean < e)
     };
 
-    // Build relocation map: slot_vaddr -> target_vaddr (for PIE R_*_RELATIVE)
-    let mut reloc_map: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
-    for sec in obj.sections() {
-        for (offset, reloc) in sec.relocations() {
-            if let RelocationTarget::Absolute = reloc.target() {
-                if reloc.addend() > 0 {
-                    reloc_map.insert(offset, reloc.addend() as u64);
-                }
-            }
-        }
-    }
-    if let Some(dyn_relocs) = obj.dynamic_relocations() {
-        for (offset, reloc) in dyn_relocs {
-            if reloc.addend() > 0 {
-                reloc_map.insert(offset, reloc.addend() as u64);
-            }
-        }
-    }
-
-    let read_ptr = |slot_vaddr: u64, raw_slice: &[u8]| -> u64 {
-        if let Some(&target) = reloc_map.get(&slot_vaddr) {
-            return target;
-        }
-        if is_64 && raw_slice.len() >= 8 {
-            u64::from_le_bytes(raw_slice[0..8].try_into().unwrap())
-        } else if !is_64 && raw_slice.len() >= 4 {
-            u32::from_le_bytes(raw_slice[0..4].try_into().unwrap()) as u64
-        } else {
-            0
-        }
-    };
-
     let is_valid_jni_sig = |s: &str| -> bool {
         if !s.starts_with('(') || s.len() < 3 || s.len() > 256 {
             return false;
@@ -1082,13 +1058,13 @@ fn scan_jni_native_methods(ctx: &ElfContext) -> Array {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
     };
 
-    let mut data_regions: Vec<(u64, &[u8])> = Vec::new();
+    let mut data_regions: Vec<(u64, Vec<u8>)> = Vec::new();
     for sec in obj.sections() {
         let name = sec.name().unwrap_or("");
         if name == ".data" || name == ".data.rel.ro" || name == ".rodata" {
             if let Ok(data) = sec.data() {
                 if data.len() > 16 {
-                    data_regions.push((sec.address(), data));
+                    data_regions.push((sec.address(), data.to_vec()));
                 }
             }
         }
@@ -1097,25 +1073,26 @@ fn scan_jni_native_methods(ctx: &ElfContext) -> Array {
         for seg in obj.segments() {
             if let Ok(data) = seg.data() {
                 if data.len() > 16 {
-                    data_regions.push((seg.address(), data));
+                    data_regions.push((seg.address(), data.to_vec()));
                 }
             }
         }
     }
 
-    for (base_vaddr, data) in data_regions {
+    crate::elf_parser::relocate(&obj, &mut data_regions);
+    let read_ptr = |data: &[u8], at: usize| -> u64 {
+        let mut value = [0u8; 8];
+        value[..ptr_size].copy_from_slice(&data[at..at + ptr_size]);
+        u64::from_le_bytes(value)
+    };
+
+    for (_, data) in data_regions {
         let triplet_size = ptr_size * 3;
         let mut off = 0usize;
         while off + triplet_size <= data.len() && out.len() < MAX_MATCHES_PER_RULE {
-            let p_name = read_ptr(base_vaddr + off as u64, &data[off..off + ptr_size]);
-            let p_sig = read_ptr(
-                base_vaddr + (off + ptr_size) as u64,
-                &data[off + ptr_size..off + ptr_size * 2],
-            );
-            let p_fn = read_ptr(
-                base_vaddr + (off + ptr_size * 2) as u64,
-                &data[off + ptr_size * 2..off + triplet_size],
-            );
+            let p_name = read_ptr(&data, off);
+            let p_sig = read_ptr(&data, off + ptr_size);
+            let p_fn = read_ptr(&data, off + ptr_size * 2);
 
             if p_name != 0 && p_sig != 0 && is_exec(p_fn) {
                 if let (Some(m_name), Some(m_sig)) = (

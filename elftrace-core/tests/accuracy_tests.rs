@@ -1297,7 +1297,7 @@ fn test_self_compile_gate() {
 /// Does NOT panic — callers decide whether to fail based on KNOWN_FAILURES.
 fn try_compile(c_code: &str) -> Result<(), String> {
     let tu = format!(
-        "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n{}\n",
+        "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n#include <pthread.h>\n{}\n",
         c_code
     );
     let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(

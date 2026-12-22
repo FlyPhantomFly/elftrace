@@ -129,6 +129,7 @@ struct Function {
     named: bool,
     body_hash: u64,
     blocks: Vec<Block>,
+    block_hashes: BTreeSet<u64>,
     strings: BTreeSet<String>,
     calls: BTreeSet<String>,
 }
@@ -210,7 +211,8 @@ impl DiffOptions {
             match args.get(key) {
                 None | Some(Value::Null) => Ok(None),
                 Some(value) => {
-                    let n = value.as_u64().ok_or_else(|| {
+                    let text = value.as_str().and_then(|text| text.trim().parse().ok());
+                    let n = value.as_u64().or(text).ok_or_else(|| {
                         format!("'{key}' must be a non-negative integer, not {value}")
                     })?;
                     usize::try_from(n)
@@ -331,12 +333,23 @@ fn extract(ctx: &ElfContext) -> Result<(Vec<Function>, bool), String> {
     };
 
     let mut functions = Vec::new();
-    let string_refs = discovery.string_refs.clone();
+    let mut truncated = discovery.truncated;
+    // `(code address, string address)`, to look up one function's range.
+    let mut string_refs: Vec<(u64, u64)> = discovery
+        .string_refs
+        .iter()
+        .map(|(string, code)| (*code, *string))
+        .collect();
+    string_refs.sort_unstable();
     let total = starts.len();
     for (index, (start, info)) in starts.into_iter().enumerate() {
         if index.is_multiple_of(256) {
             crate::request::check()?;
             crate::request::progress(index as u64, total as u64, "extracting functions");
+        }
+        if functions.len() == MAX_FUNCTIONS {
+            truncated = true;
+            break;
         }
         // A symbol's own size is the truth; an FDE size is next best; the
         // decompiler's bounded scan is the fallback. Never read into the next
@@ -390,17 +403,18 @@ fn extract(ctx: &ElfContext) -> Result<(Vec<Function>, bool), String> {
                 instructions.push(insn_of(item, arch, info.thumb, e_machine, &named_targets));
             }
         }
-        let blocks = split_blocks(&instructions, start, size, arch);
+        let blocks = split_blocks(&instructions, start, size, arch, info.thumb);
         let body_hash = fnv1a(
             &instructions
                 .iter()
                 .flat_map(|insn| masked_bytes(arch, info.thumb, &insn.bytes))
                 .collect::<Vec<u8>>(),
         );
-        for (string_addr, code_addr) in &string_refs {
-            if *code_addr < start || *code_addr >= start.saturating_add(size) {
-                continue;
-            }
+        let first = string_refs.partition_point(|(code, _)| *code < start);
+        for (_, string_addr) in string_refs[first..]
+            .iter()
+            .take_while(|(code, _)| *code < start.saturating_add(size))
+        {
             if let Some(text) = ctx.get_string_at_vaddr(*string_addr) {
                 strings.insert(text);
             }
@@ -412,18 +426,16 @@ fn extract(ctx: &ElfContext) -> Result<(Vec<Function>, bool), String> {
             thumb: info.thumb,
             named: is_named(&info.name),
             body_hash,
+            block_hashes: blocks.iter().map(|block| block.hash).collect(),
             blocks,
             strings,
             // Filled after every function exists, so an unnamed call target can
             // use the target's own body fingerprint instead of its address.
             calls: BTreeSet::new(),
         });
-        if functions.len() >= MAX_FUNCTIONS {
-            return Ok((functions, true));
-        }
     }
     resolve_calls(ctx, e_machine, arch, &mut functions)?;
-    Ok((functions, discovery.truncated))
+    Ok((functions, truncated))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -474,7 +486,7 @@ fn classify(
         }
     }
     let is_call = match (e_machine, mnemonic) {
-        (40, "bl" | "blx") => true,
+        (40, _) if crate::disasm::is_arm_call(mnemonic) => true,
         (62 | 3, "call" | "callq") => true,
         _ => mnemonic == "blr",
     };
@@ -483,7 +495,8 @@ fn classify(
     }
     let is_jump = match (e_machine, arch, thumb) {
         (40, _, _) => {
-            mnemonic.starts_with('b') && !mnemonic.starts_with("bl")
+            matches!(mnemonic, "ble" | "blt" | "bls" | "blo")
+                || mnemonic.starts_with('b') && !mnemonic.starts_with("bl")
                 || mnemonic.starts_with("cbz")
                 || mnemonic.starts_with("cbnz")
                 || mnemonic.starts_with("tbz")
@@ -560,7 +573,7 @@ fn direct_string_ref(ctx: &ElfContext, mnemonic: &str, op_str: &str) -> Option<S
 /// Split a function's instruction list on its control-flow boundaries.
 /// Call targets are not boundaries: a call is a normal instruction inside the
 /// block, but the callee is collected separately as call evidence.
-fn split_blocks(insns: &[DiffInsn], start: u64, size: u64, arch: &str) -> Vec<Block> {
+fn split_blocks(insns: &[DiffInsn], start: u64, size: u64, arch: &str, thumb: bool) -> Vec<Block> {
     if insns.is_empty() {
         return Vec::new();
     }
@@ -587,7 +600,7 @@ fn split_blocks(insns: &[DiffInsn], start: u64, size: u64, arch: &str) -> Vec<Bl
         }
         let bytes = current
             .iter()
-            .flat_map(|insn| masked_bytes(arch, false, &insn.bytes))
+            .flat_map(|insn| masked_bytes(arch, thumb, &insn.bytes))
             .collect::<Vec<u8>>();
         let instructions = current.iter().map(|insn| (*insn).clone()).collect();
         out.push(Block {
@@ -718,64 +731,64 @@ fn jaccard<T: Ord>(a: &BTreeSet<T>, b: &BTreeSet<T>) -> f64 {
 }
 
 fn similarity(old: &Function, new: &Function) -> (f64, f64, f64, f64) {
-    let old_blocks: BTreeSet<u64> = old.blocks.iter().map(|block| block.hash).collect();
-    let new_blocks: BTreeSet<u64> = new.blocks.iter().map(|block| block.hash).collect();
-    let block = jaccard(&old_blocks, &new_blocks);
+    let block = jaccard(&old.block_hashes, &new.block_hashes);
     let strings = jaccard(&old.strings, &new.strings);
     let calls = jaccard(&old.calls, &new.calls);
     let combined = 0.7 * block + 0.15 * strings + 0.15 * calls;
     (combined, block, strings, calls)
 }
 
-fn candidate_pairs(old: &[Function], new: &[Function]) -> Vec<(usize, usize, f64)> {
-    let mut by_hash: HashMap<u64, Vec<usize>> = HashMap::new();
-    let mut by_call: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut by_string: HashMap<String, Vec<usize>> = HashMap::new();
-    for (index, function) in new.iter().enumerate() {
-        for hash in function.blocks.iter().map(|block| block.hash) {
-            by_hash.entry(hash).or_default().push(index);
-        }
-        for call in &function.calls {
-            by_call.entry(call.clone()).or_default().push(index);
-        }
-        for string in &function.strings {
-            by_string.entry(string.clone()).or_default().push(index);
+/// Evidence shared by more functions than this says nothing about any of them
+/// (`__stack_chk_fail`, a bare `ret` block), and pairing them all up is
+/// quadratic.
+const COMMON_EVIDENCE: usize = 64;
+
+/// Scored pairs of still unmatched functions that share some evidence.
+fn candidate_pairs(
+    old: &[Function],
+    new: &[Function],
+    used_old: &[bool],
+    used_new: &[bool],
+) -> Result<Vec<(usize, usize, f64)>, String> {
+    #[derive(PartialEq, Eq, Hash)]
+    enum Evidence<'a> {
+        Block(u64),
+        Call(&'a str),
+        Text(&'a str),
+    }
+    fn evidence(function: &Function) -> impl Iterator<Item = Evidence<'_>> {
+        let blocks = function.block_hashes.iter().copied().map(Evidence::Block);
+        let calls = function.calls.iter().map(|call| Evidence::Call(call));
+        let strings = function.strings.iter().map(|text| Evidence::Text(text));
+        blocks.chain(calls).chain(strings)
+    }
+    let mut index: HashMap<Evidence, Vec<usize>> = HashMap::new();
+    for (at, function) in new.iter().enumerate().filter(|(at, _)| !used_new[*at]) {
+        for key in evidence(function) {
+            index.entry(key).or_default().push(at);
         }
     }
-    let mut pairs: HashSet<(usize, usize)> = HashSet::new();
-    for (old_index, function) in old.iter().enumerate() {
-        for hash in function.blocks.iter().map(|block| block.hash) {
-            if let Some(indices) = by_hash.get(&hash) {
-                for &new_index in indices {
-                    pairs.insert((old_index, new_index));
-                }
-            }
+    let mut scored: Vec<(usize, usize, f64)> = Vec::new();
+    for (old_index, function) in old.iter().enumerate().filter(|(at, _)| !used_old[*at]) {
+        if old_index.is_multiple_of(256) {
+            crate::request::check()?;
+            crate::request::progress(old_index as u64, old.len() as u64, "matching functions");
         }
-        for call in &function.calls {
-            if let Some(indices) = by_call.get(call) {
-                for &new_index in indices {
-                    pairs.insert((old_index, new_index));
-                }
-            }
-        }
-        for string in &function.strings {
-            if let Some(indices) = by_string.get(string) {
-                for &new_index in indices {
-                    pairs.insert((old_index, new_index));
-                }
+        let partners: BTreeSet<usize> = evidence(function)
+            .filter_map(|key| index.get(&key))
+            .filter(|found| found.len() <= COMMON_EVIDENCE)
+            .flatten()
+            .copied()
+            .collect();
+        for new_index in partners {
+            let (score, _, _, _) = similarity(function, &new[new_index]);
+            if score >= MATCH_THRESHOLD {
+                scored.push((old_index, new_index, score));
             }
         }
     }
-    let mut scored: Vec<(usize, usize, f64)> = pairs
-        .into_iter()
-        .map(|(old_index, new_index)| {
-            let (score, _, _, _) = similarity(&old[old_index], &new[new_index]);
-            (old_index, new_index, score)
-        })
-        .filter(|(_, _, score)| *score >= MATCH_THRESHOLD)
-        .collect();
     scored.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
-    scored
+    Ok(scored)
 }
 
 fn name_pairs(old: &[Function], new: &[Function]) -> Vec<(usize, usize)> {
@@ -914,6 +927,19 @@ fn hex(value: u64) -> String {
     format!("0x{value:x}")
 }
 
+/// A name the tools made up from the address says nothing when it differs.
+fn pair_status(old: &Function, new: &Function) -> &'static str {
+    if old.block_hashes == new.block_hashes
+        && old.strings == new.strings
+        && old.calls == new.calls
+        && (old.name == new.name || !old.named || !new.named)
+    {
+        "unchanged"
+    } else {
+        "changed"
+    }
+}
+
 fn diff_of(
     old: Option<&Function>,
     new: Option<&Function>,
@@ -923,31 +949,20 @@ fn diff_of(
     match (old, new) {
         (Some(old), Some(new)) => {
             let (combined, block, strings, calls) = similarity(old, new);
-            let (rows, truncated) = rows_of(Some(old), Some(new), options.detail_limit());
-            let old_blocks: BTreeSet<u64> = old.blocks.iter().map(|block| block.hash).collect();
-            let new_blocks: BTreeSet<u64> = new.blocks.iter().map(|block| block.hash).collect();
             let strings_added: Vec<String> =
                 new.strings.difference(&old.strings).cloned().collect();
             let strings_removed: Vec<String> =
                 old.strings.difference(&new.strings).cloned().collect();
             let calls_added: Vec<String> = new.calls.difference(&old.calls).cloned().collect();
             let calls_removed: Vec<String> = old.calls.difference(&new.calls).cloned().collect();
-            let status = if old_blocks == new_blocks
-                && old.strings == new.strings
-                && old.calls == new.calls
-                && old.name == new.name
-            {
-                "unchanged"
-            } else {
-                "changed"
-            };
+            let status = pair_status(old, new);
             // An unchanged pair carries no rows: the report stays a diff, not a
             // listing of the whole library. The counts and similarity are still
             // there for a client that wants the pair.
             let (detail_rows, detail_truncated) = if status == "unchanged" {
                 (Vec::new(), false)
             } else {
-                (rows, truncated)
+                rows_of(Some(old), Some(new), options.detail_limit())
             };
             FunctionDiff {
                 status: status.to_string(),
@@ -963,8 +978,8 @@ fn diff_of(
                 strings_removed,
                 calls_added,
                 calls_removed,
-                blocks_added: new_blocks.difference(&old_blocks).count(),
-                blocks_removed: old_blocks.difference(&new_blocks).count(),
+                blocks_added: new.block_hashes.difference(&old.block_hashes).count(),
+                blocks_removed: old.block_hashes.difference(&new.block_hashes).count(),
                 detail_truncated,
                 detail: detail_rows,
             }
@@ -1045,11 +1060,6 @@ pub fn diff_builds(
     new_ctx: &ElfContext,
     options: &DiffOptions,
 ) -> Result<BuildDiff, String> {
-    let old_functions = extract(old_ctx)?;
-    let new_functions = extract(new_ctx)?;
-    let (old, old_truncated) = old_functions;
-    let (new, new_truncated) = new_functions;
-
     let old_arch =
         crate::signatures::arch_of(old_ctx.get_info().map(|info| info.e_machine).unwrap_or(0));
     let new_arch =
@@ -1059,6 +1069,8 @@ pub fn diff_builds(
             "the two builds are for different architectures: {old_arch} vs {new_arch}"
         ));
     }
+    let (old, old_truncated) = extract(old_ctx)?;
+    let (new, new_truncated) = extract(new_ctx)?;
 
     let mut used_old = vec![false; old.len()];
     let mut used_new = vec![false; new.len()];
@@ -1076,74 +1088,88 @@ pub fn diff_builds(
         used_new[new_index] = true;
         pairs.push((old_index, new_index, "body"));
     }
-    for (old_index, new_index, score) in candidate_pairs(&old, &new) {
+    for (old_index, new_index, _) in candidate_pairs(&old, &new, &used_old, &used_new)? {
         if used_old[old_index] || used_new[new_index] {
             continue;
         }
         used_old[old_index] = true;
         used_new[new_index] = true;
         pairs.push((old_index, new_index, "similarity"));
-        let _ = score;
     }
 
-    let mut functions: Vec<FunctionDiff> = Vec::new();
-    for (old_index, new_index, reason) in &pairs {
-        functions.push(diff_of(
-            Some(&old[*old_index]),
-            Some(&new[*new_index]),
-            reason,
-            options,
-        ));
+    // Only the rows of the requested page get their (large) detail built.
+    struct Row<'a> {
+        status: &'static str,
+        similarity: f64,
+        old: Option<&'a Function>,
+        new: Option<&'a Function>,
+        reason: &'static str,
     }
-    for (index, used) in used_old.iter().enumerate() {
-        if !used {
-            functions.push(diff_of(Some(&old[index]), None, "none", options));
-        }
-    }
-    for (index, used) in used_new.iter().enumerate() {
-        if !used {
-            functions.push(diff_of(None, Some(&new[index]), "none", options));
-        }
-    }
-
-    let matched = pairs.len();
-    let unchanged = functions
-        .iter()
-        .filter(|row| row.status == "unchanged")
-        .count();
-    let changed = functions
-        .iter()
-        .filter(|row| row.status == "changed")
-        .count();
-    let added = functions.iter().filter(|row| row.status == "added").count();
-    let removed = functions
-        .iter()
-        .filter(|row| row.status == "removed")
-        .count();
-
-    functions.sort_by(|a, b| {
-        status_rank(&a.status)
-            .cmp(&status_rank(&b.status))
-            .then(a.similarity.total_cmp(&b.similarity))
-            .then(a.name.cmp(&b.name))
-    });
-
-    let needle = options.filter.as_deref().map(str::to_lowercase);
-    let filtered: Vec<FunctionDiff> = match &needle {
-        Some(needle) => functions
-            .into_iter()
-            .filter(|row| row.name.to_lowercase().contains(needle))
-            .collect(),
-        None => functions,
+    let one_side = |status, old, new| Row {
+        status,
+        similarity: 0.0,
+        old,
+        new,
+        reason: "none",
     };
-    let total_functions = filtered.len();
+    let mut rows: Vec<Row> = pairs
+        .iter()
+        .map(|&(old_index, new_index, reason)| {
+            let (old, new) = (&old[old_index], &new[new_index]);
+            Row {
+                status: pair_status(old, new),
+                similarity: similarity(old, new).0,
+                old: Some(old),
+                new: Some(new),
+                reason,
+            }
+        })
+        .collect();
+    let unused = |used: &[bool], index: usize| !used[index];
+    rows.extend(
+        old.iter()
+            .enumerate()
+            .filter(|(index, _)| unused(&used_old, *index))
+            .map(|(_, function)| one_side("removed", Some(function), None)),
+    );
+    rows.extend(
+        new.iter()
+            .enumerate()
+            .filter(|(index, _)| unused(&used_new, *index))
+            .map(|(_, function)| one_side("added", None, Some(function))),
+    );
+
+    let count = |status: &str| rows.iter().filter(|row| row.status == status).count();
+    let matched = pairs.len();
+    let unchanged = count("unchanged");
+    let changed = count("changed");
+    let added = count("added");
+    let removed = count("removed");
+
+    fn name<'a>(row: &Row<'a>) -> &'a str {
+        row.new.or(row.old).map_or("", |function| &function.name)
+    }
+    rows.sort_by(|a, b| {
+        status_rank(a.status)
+            .cmp(&status_rank(b.status))
+            .then(a.similarity.total_cmp(&b.similarity))
+            .then(name(a).cmp(name(b)))
+    });
+    if let Some(needle) = options.filter.as_deref().map(str::to_lowercase) {
+        rows.retain(|row| {
+            [row.old, row.new]
+                .into_iter()
+                .flatten()
+                .any(|function| function.name.to_lowercase().contains(&needle))
+        });
+    }
+    let total_functions = rows.len();
     let offset = options.offset.min(total_functions);
-    let limit = options.limit();
-    let page = filtered
-        .into_iter()
-        .skip(offset)
-        .take(limit)
-        .collect::<Vec<_>>();
+    let mut page = Vec::new();
+    for row in rows.iter().skip(offset).take(options.limit()) {
+        crate::request::check()?;
+        page.push(diff_of(row.old, row.new, row.reason, options));
+    }
 
     let side = |ctx: &ElfContext, functions: &[Function]| BuildSide {
         path: ctx.path.clone(),
@@ -1290,7 +1316,7 @@ mod tests {
             target: None,
         };
         let insns = vec![other, branch, after];
-        assert_eq!(split_blocks(&insns, 0x10, 0x10, "aarch64").len(), 2);
+        assert_eq!(split_blocks(&insns, 0x10, 0x10, "aarch64", false).len(), 2);
 
         let call = DiffInsn {
             address: 0x18,
@@ -1299,7 +1325,7 @@ mod tests {
             kind: InsnKind::Call,
             target: Some(0x30),
         };
-        assert_eq!(split_blocks(&[call], 0x18, 4, "aarch64").len(), 1);
+        assert_eq!(split_blocks(&[call], 0x18, 4, "aarch64", false).len(), 1);
     }
 
     #[test]

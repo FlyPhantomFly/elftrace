@@ -821,3 +821,145 @@ fn a_cancelled_discovery_returns_the_cancel() {
     );
     assert!(!is_error, "{text}");
 }
+
+mod files_that_change {
+    use super::*;
+    use elftrace::mcp::Host;
+
+    fn tool(host: &Host, name: &str, arguments: Value) -> Result<Value, String> {
+        let request = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        });
+        let reply = elftrace::mcp::handle_message(host, &request.to_string()).unwrap();
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        if reply["result"]["isError"] == json!(true) {
+            return Err(text.to_string());
+        }
+        Ok(serde_json::from_str(text).unwrap())
+    }
+
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!(
+            "{}/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("elftrace-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_replaced_file_is_parsed_again_unless_it_holds_edits() {
+        let dir = folder("replaced");
+        let path = dir.join("lib.so");
+        std::fs::write(&path, fixture("emu_sample.so")).unwrap();
+        let host = Host::new();
+        let machine = |host: &Host| {
+            tool(host, "elf_info", json!({"path": path})).unwrap()["e_machine"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(machine(&host), 183);
+
+        let swap = |name: &str| {
+            let other = dir.join("next");
+            std::fs::write(&other, fixture(name)).unwrap();
+            std::fs::rename(&other, &path).unwrap();
+        };
+        swap("x86_sample.so");
+        assert_eq!(machine(&host), 62, "the new file must be read");
+
+        // An unsaved rename keeps the session on the image it was made on.
+        tool(
+            &host,
+            "rename_function",
+            json!({"path": path, "address": "0x1001", "name": "mine"}),
+        )
+        .unwrap();
+        swap("emu_sample.so");
+        assert_eq!(machine(&host), 62);
+
+        // A deleted file can still be closed.
+        std::fs::remove_file(&path).unwrap();
+        let closed = tool(&host, "close_file", json!({"path": path})).unwrap();
+        assert_eq!(closed["was_open"], json!(true));
+        assert!(tool(&host, "elf_info", json!({"path": path})).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Saving over a file another session has mapped must not truncate the
+    /// mapping: reading it would kill the process with SIGBUS.
+    #[test]
+    fn saving_over_an_open_file_leaves_its_session_readable() {
+        let dir = folder("over-open");
+        let (a, b) = (dir.join("a.so"), dir.join("b.so"));
+        std::fs::write(&a, fixture("x86_sample32.so")).unwrap();
+        std::fs::write(&b, fixture("emu_sample.so")).unwrap();
+        let mapped = elftrace::elf_parser::ElfContext::open(&b.to_string_lossy()).unwrap();
+        let before = fixture("emu_sample.so");
+
+        let host = Host::new();
+        tool(&host, "save", json!({"path": a, "output": b})).unwrap();
+        assert_eq!(&mapped.raw[..], &before[..]);
+        assert_eq!(std::fs::read(&b).unwrap(), fixture("x86_sample32.so"));
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names.len(), 2, "no temporary file is left: {names:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rename_keeps_an_odd_x86_address_and_refuses_a_bad_name() {
+        let dir = folder("rename");
+        let path = dir.join("x.so");
+        std::fs::write(&path, fixture("x86_sample.so")).unwrap();
+        let host = Host::new();
+        let rename = |name: &str| {
+            tool(
+                &host,
+                "rename_function",
+                json!({"path": path, "address": "0x1001", "name": name}),
+            )
+        };
+        assert_eq!(rename("odd").unwrap()["address"], json!("0x1001"));
+        assert!(rename("two\nlines").is_err());
+        assert!(rename("  ").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On stdio the cancel arrives on the same pipe the call came from.
+    #[test]
+    fn a_stdio_cancel_stops_a_queued_request() {
+        let lines = [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}),
+        ]
+        .map(|line| line.to_string())
+        .join("\n");
+        // The reader thread sees the cancel before request 2 in the same
+        // stream, so the order is the same on every run.
+        let mut output = Vec::new();
+        elftrace::mcp::serve_lines(std::io::Cursor::new(lines), &mut output).unwrap();
+        let ids: Vec<u64> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                serde_json::from_str::<Value>(line).unwrap()["id"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(ids, vec![1, 3]);
+    }
+}

@@ -84,7 +84,7 @@ data class NativeLinkRow(
     val symbol: String = ""
 ) {
     val implemented: Boolean get() = address != 0L && library.isNotEmpty()
-    val key: String get() = "$className#$methodName$signature@$library:${address}"
+    val key: String get() = "$className#$methodName$signature@$library:$address:$kind"
 }
 
 /** What `apkNativeLinks0` returns: the counts, the ABIs and the flat rows. */

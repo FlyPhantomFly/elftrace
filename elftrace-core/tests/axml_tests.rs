@@ -10,6 +10,8 @@ const BOOL: u8 = 0x12;
 struct Builder {
     values: Vec<String>,
     utf16: bool,
+    /// Resource ids by string index; empty writes no resource map.
+    ids: Vec<(u32, u32)>,
 }
 
 impl Builder {
@@ -17,6 +19,7 @@ impl Builder {
         Builder {
             values: Vec::new(),
             utf16: false,
+            ids: Vec::new(),
         }
     }
 
@@ -42,6 +45,16 @@ impl Builder {
         out.push(0);
         out.push(ty);
         out.extend_from_slice(&data.to_le_bytes());
+        out
+    }
+
+    /// An attribute Android finds by `id`, whatever text the pool gives it.
+    fn attr_id(&mut self, text: &str, id: u32, ty: u8, data: u32) -> Vec<u8> {
+        self.values.push(text.to_string());
+        let index = self.values.len() as u32 - 1;
+        self.ids.push((index, id));
+        let mut out = self.attr(text, ty, data);
+        out[4..8].copy_from_slice(&index.to_le_bytes());
         out
     }
 
@@ -120,7 +133,19 @@ impl Builder {
     }
 
     fn finish(self, body: Vec<u8>) -> Vec<u8> {
-        let pool = self.pool();
+        let mut pool = self.pool();
+        if !self.ids.is_empty() {
+            let mut map = vec![0u32; self.values.len()];
+            for (index, id) in &self.ids {
+                map[*index as usize] = *id;
+            }
+            pool.extend_from_slice(&0x0180u16.to_le_bytes());
+            pool.extend_from_slice(&8u16.to_le_bytes());
+            pool.extend_from_slice(&(8 + map.len() as u32 * 4).to_le_bytes());
+            for id in map {
+                pool.extend_from_slice(&id.to_le_bytes());
+            }
+        }
         let size = (8 + pool.len() + body.len()) as u32;
         let mut out = Vec::new();
         out.extend_from_slice(&0x0003u16.to_le_bytes());
@@ -438,4 +463,111 @@ fn typed_values_decode_to_text() {
     let root = axml::parse(&builder.finish(body)).unwrap();
     assert_eq!(root.text("versionCode").as_deref(), Some("42"));
     assert_eq!(root.boolean("debuggable"), Some(true));
+}
+
+const REF: u8 = 0x01;
+
+/// A manifest with one provider carrying `attributes` on top of its name.
+fn provider_manifest(make: impl FnOnce(&mut Builder) -> Vec<Vec<u8>>) -> Vec<u8> {
+    let mut builder = Builder::new();
+    let package = builder.text("com.example.app");
+    let name = builder.text(".Data");
+    let root = vec![builder.attr("package", STR, package)];
+    let mut body = builder.start("manifest", root);
+    let sdk = vec![builder.attr_id("targetSdkVersion", 0x0101_0270, INT, 33)];
+    body.extend(builder.start("uses-sdk", sdk));
+    body.extend(builder.end("uses-sdk"));
+    body.extend(builder.start("application", Vec::new()));
+    let mut attributes = vec![builder.attr_id("name", 0x0101_0003, STR, name)];
+    attributes.extend(make(&mut builder));
+    body.extend(builder.start("provider", attributes));
+    body.extend(builder.end("provider"));
+    body.extend(builder.end("application"));
+    body.extend(builder.end("manifest"));
+    builder.finish(body)
+}
+
+#[test]
+fn attributes_are_found_by_resource_id_not_by_name() {
+    let bytes = provider_manifest(|b| {
+        vec![
+            // A decoy Android ignores: the right text, but no id.
+            b.attr("exported", BOOL, 0),
+            // The real ones: blank and misleading names.
+            b.attr_id("", 0x0101_0010, BOOL, 1),
+            b.attr_id("theme", 0x0101_001b, BOOL, 1),
+        ]
+    });
+    let facts = manifest::parse(&bytes).expect("manifest parses");
+    let provider = &facts.components[0];
+    assert_eq!(provider.name, "com.example.app.Data");
+    assert_eq!(provider.exported, Some(true));
+    assert!(provider
+        .concerns
+        .iter()
+        .any(|text| text.contains("grants URI permissions")));
+
+    let only_decoy = provider_manifest(|b| vec![b.attr("exported", BOOL, 1)]);
+    let facts = manifest::parse(&only_decoy).unwrap();
+    assert_eq!(facts.components[0].exported, None);
+    assert!(!facts.components[0].effective_exported);
+}
+
+#[test]
+fn a_provider_guarded_per_direction_is_reported_per_direction() {
+    let concerns = |read: bool, write: bool| {
+        let bytes = provider_manifest(|b| {
+            let permission = b.text("com.example.P");
+            let mut out = vec![b.attr_id("exported", 0x0101_0010, BOOL, 1)];
+            if read {
+                out.push(b.attr_id("readPermission", 0x0101_0007, STR, permission));
+            }
+            if write {
+                out.push(b.attr_id("writePermission", 0x0101_0008, STR, permission));
+            }
+            out
+        });
+        let facts = manifest::parse(&bytes).unwrap();
+        facts.components[0].concerns.join("\n")
+    };
+    assert!(concerns(false, false).contains("with no permission"));
+    assert!(concerns(true, false).contains("no write permission"));
+    assert!(concerns(false, true).contains("no read permission"));
+    assert!(!concerns(true, true).contains("permission:"));
+}
+
+#[test]
+fn a_wrong_document_type_is_read_like_android_does() {
+    let mut bytes = sample_manifest();
+    bytes[0] = 0x00;
+    let facts = manifest::parse(&bytes).expect("Android does not check the type");
+    assert_eq!(facts.package.as_deref(), Some("com.example.app"));
+    // Not a licence to read anything: a resource table is still refused.
+    bytes[0] = 0x02;
+    assert!(manifest::parse(&bytes).is_err());
+}
+
+#[test]
+fn a_document_cut_short_keeps_its_root() {
+    let bytes = sample_manifest();
+    let facts = manifest::parse(&bytes[..bytes.len() - 60]).expect("still readable");
+    assert_eq!(facts.package.as_deref(), Some("com.example.app"));
+    assert_eq!(facts.min_sdk, Some(21));
+}
+
+#[test]
+fn null_and_dynamic_references_decode() {
+    let mut builder = Builder::new();
+    let attributes = vec![
+        builder.attr("nothing", REF, 0),
+        builder.attr("shared", 0x07, 0x0201_0000),
+    ];
+    let mut body = builder.start("manifest", attributes);
+    body.extend(builder.end("manifest"));
+    let root = axml::parse(&builder.finish(body)).unwrap();
+    assert_eq!(root.attribute("nothing"), Some(&axml::Value::None));
+    assert_eq!(
+        root.attribute("shared"),
+        Some(&axml::Value::Reference(0x0201_0000))
+    );
 }

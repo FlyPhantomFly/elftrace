@@ -119,7 +119,7 @@ pub fn emit_structured_c(
             h.params
                 .iter()
                 .map(|(name, is_ptr)| {
-                    if *is_ptr {
+                    if *is_ptr && !crate::decompiler::codegen::writes_register(func, name) {
                         format!("uint8_t* {}", name)
                     } else {
                         format!("int64_t {}", name)
@@ -130,7 +130,9 @@ pub fn emit_structured_c(
         };
         out.push_str(&format!("static int64_t {}({}) {{\n", h.name, h_sig));
         for l in &h.locals {
-            let ty = if super::regions::STACK_PTR_REGS.contains(&l.as_str()) {
+            let ty = if super::regions::STACK_PTR_REGS.contains(&l.as_str())
+                && !crate::decompiler::codegen::writes_register(func, l)
+            {
                 "uint8_t*"
             } else {
                 "int64_t"
@@ -222,7 +224,9 @@ pub fn emit_structured_c(
     if has_stack_mem {
         out.push_str("    uint8_t __stack_mem[512] = {0};\n");
         for ptr in stack_ptrs {
-            out.push_str(&format!("    uint8_t* {} = __stack_mem + 256;\n", ptr));
+            out.push_str(&crate::decompiler::codegen::declare_frame_register(
+                func, &ptr,
+            ));
         }
         out.push('\n');
     }
@@ -521,8 +525,13 @@ fn emit_block_stmts(
                             func.inferred_params.len(),
                         );
                         out.push_str(&format!(
-                            "{}{} = (uint64_t)(uint32_t)({});\n",
-                            ind_str, parent_name, src_str
+                            "{}{};\n",
+                            ind_str,
+                            crate::decompiler::codegen::sub_register_write(
+                                &dst_lower,
+                                &parent_name,
+                                &src_str
+                            )
                         ));
                         continue;
                     }

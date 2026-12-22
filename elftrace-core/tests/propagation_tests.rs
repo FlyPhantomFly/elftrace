@@ -224,3 +224,77 @@ fn propagate_exact_applies_to_all_clones() {
         }
     }
 }
+
+/// One-byte (x86) or two-byte (Thumb) `nop`s must fill the call they replace.
+#[test]
+fn a_nop_covers_the_whole_instruction() {
+    use elftrace::propagation::{propagate_callers, resolve_seed_patch, PropagateOptions};
+    for (file, thumb, nop) in [
+        ("x86_sample.so", false, vec![0x90]),
+        ("arm32_sample.so", true, vec![0x00, 0xbf]),
+    ] {
+        let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+        let mut ctx = ElfContext::open(&path).unwrap();
+        // A function something calls with a direct call.
+        let (callee, call) = ctx
+            .function_addresses()
+            .into_iter()
+            .find_map(|address| {
+                elftrace::xref::find_callers_to(&ctx, address)
+                    .into_iter()
+                    .find(|r| {
+                        elftrace::decompiler::find_function_range(&ctx, r.from_address).thumb
+                            == thumb
+                            && r.kind == "Call"
+                    })
+                    .map(|r| (address, r))
+            })
+            .unwrap_or_else(|| panic!("{file} has a direct call"));
+        let length = elftrace::patcher::instruction_length(&ctx, call.from_address, thumb).unwrap();
+        assert!(length > nop.len(), "{file}: {}", call.instruction);
+
+        let seed = resolve_seed_patch(&ctx, "quick", "nop", callee, thumb).unwrap();
+        let options = PropagateOptions {
+            dry_run: false,
+            ..Default::default()
+        };
+        let report = propagate_callers(&mut ctx, callee, &seed, &options);
+        let entry = report
+            .entries
+            .iter()
+            .find(|e| e.address == call.from_address)
+            .unwrap();
+        assert_eq!(entry.status, "applied");
+        assert_eq!(
+            entry.patched_bytes,
+            nop.repeat(length / nop.len()),
+            "{file}"
+        );
+
+        while ctx.undo_last().is_some() {}
+        let single = elftrace::patcher::apply_quick_patch(
+            &mut ctx,
+            call.from_address,
+            elftrace::patcher::QuickPatchType::Nop,
+            thumb,
+        );
+        assert_eq!(single.patched_bytes.len(), length, "{file}");
+    }
+}
+
+#[test]
+fn a_relative_branch_is_not_spread_and_every_part_of_a_patch_is() {
+    use elftrace::propagation::resolve_seed_patch;
+    let path = format!(
+        "{}/tests/fixtures/jni_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ctx = ElfContext::open(&path).unwrap();
+    assert!(resolve_seed_patch(&ctx, "asm", "b 0x1000", 0x1000, false).is_err());
+    assert_eq!(
+        resolve_seed_patch(&ctx, "asm", "nop; ret", 0x1000, false)
+            .unwrap()
+            .len(),
+        8
+    );
+}

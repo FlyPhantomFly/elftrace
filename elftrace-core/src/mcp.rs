@@ -82,8 +82,50 @@ type Shared<T> = Arc<parking_lot::Mutex<T>>;
 /// Who holds a cached file: the tool name and when it took the lock.
 type BusyNote = Arc<Mutex<Option<(String, Instant)>>>;
 
+/// What the file looked like when it was parsed (device, inode, length,
+/// modification time), to notice that it was replaced or rewritten since.
+type Stamp = Option<(u64, u64, u64, i64, i64)>;
+
+fn stamp_of(key: &str) -> Stamp {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(key).ok()?;
+    Some((
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+    ))
+}
+
+/// The cache key of `path`: its real path. A file that was deleted since it
+/// was opened keeps the key it had (`known` says which are cached), so its
+/// session can still be saved or closed.
+fn cache_key(text: &str, known: impl Fn(&str) -> bool) -> Result<String, String> {
+    let path = std::path::Path::new(text);
+    let error = match std::fs::canonicalize(path) {
+        Ok(real) => return Ok(real.to_string_lossy().into_owned()),
+        Err(error) => error,
+    };
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        let parent = if parent.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(parent) = std::fs::canonicalize(parent) {
+            let key = parent.join(name).to_string_lossy().into_owned();
+            if known(&key) {
+                return Ok(key);
+            }
+        }
+    }
+    Err(format!("cannot open '{text}': {error}"))
+}
+
 struct Slot<T> {
     key: String,
+    stamp: Stamp,
     value: Shared<T>,
     busy: BusyNote,
 }
@@ -92,6 +134,7 @@ impl<T> Clone for Slot<T> {
     fn clone(&self) -> Self {
         Self {
             key: self.key.clone(),
+            stamp: self.stamp,
             value: Arc::clone(&self.value),
             busy: Arc::clone(&self.busy),
         }
@@ -144,6 +187,11 @@ impl<T> Default for Cache<T> {
 }
 
 impl<T> Cache<T> {
+    fn holds(&self, key: &str) -> bool {
+        let slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+        slots.iter().any(|slot| slot.key == key)
+    }
+
     fn find(&self, key: &str) -> Option<Slot<T>> {
         let mut slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
         let pos = slots.iter().position(|slot| slot.key == key)?;
@@ -152,11 +200,26 @@ impl<T> Cache<T> {
         Some(slot)
     }
 
+    /// The cached value for `key`, unless the file on disk changed since it was
+    /// parsed. A value with unsaved edits is kept anyway (dropping it would
+    /// lose the edits), as is one a request is running on.
+    fn find_current(&self, key: &str, dirty: fn(&T) -> bool) -> Option<Slot<T>> {
+        let slot = self.find(key)?;
+        if slot.stamp == stamp_of(key) || slot.value.try_lock().is_none_or(|value| dirty(&value)) {
+            return Some(slot);
+        }
+        self.slots
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|other| !Arc::ptr_eq(&other.value, &slot.value));
+        None
+    }
+
     /// Insert a freshly parsed value, unless another request parsed the same
     /// file meanwhile: then theirs wins, so patches made through it are kept.
     /// `dirty` says whether a cached value holds unsaved edits; see
     /// [`evict_one`].
-    fn insert(&self, key: String, value: T, dirty: fn(&T) -> bool) -> Slot<T> {
+    fn insert(&self, key: String, stamp: Stamp, value: T, dirty: fn(&T) -> bool) -> Slot<T> {
         let mut slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(pos) = slots.iter().position(|slot| slot.key == key) {
             let slot = slots.remove(pos);
@@ -165,6 +228,7 @@ impl<T> Cache<T> {
         }
         let slot = Slot {
             key,
+            stamp,
             value: Arc::new(parking_lot::Mutex::new(value)),
             busy: Arc::new(Mutex::new(None)),
         };
@@ -301,21 +365,25 @@ struct BaseCache {
 
 impl BaseCache {
     fn context(&self, path: &str, key: &str) -> Result<Locked<ElfContext>, String> {
-        if let Some(slot) = self.files.find(key) {
+        if let Some(slot) = self.files.find_current(key, |_| false) {
             return lock_slot(slot, path);
         }
+        let stamp = stamp_of(key);
         let ctx = ElfContext::open(key)?;
-        let slot = self.files.insert(key.to_string(), ctx, |_| false);
+        let slot = self.files.insert(key.to_string(), stamp, ctx, |_| false);
         lock_slot(slot, path)
     }
 
     fn bundle(&self, path: &str, key: &str) -> Result<Locked<HermesBundle>, String> {
-        if let Some(slot) = self.bundles.find(key) {
+        if let Some(slot) = self.bundles.find_current(key, |_| false) {
             return lock_slot(slot, path);
         }
+        let stamp = stamp_of(key);
         let name = display_name(key);
         let bundle = HermesBundle::open_path(key, &name)?;
-        let slot = self.bundles.insert(key.to_string(), bundle, |_| false);
+        let slot = self
+            .bundles
+            .insert(key.to_string(), stamp, bundle, |_| false);
         lock_slot(slot, path)
     }
 }
@@ -374,12 +442,11 @@ impl Host {
 
     /// Parse `path` once and lock the cached context for this call.
     pub fn context(&self, path: &str) -> Result<Locked<ElfContext>, String> {
-        let canonical =
-            std::fs::canonicalize(path).map_err(|e| format!("cannot open '{path}': {e}"))?;
-        let key = canonical.to_string_lossy().into_owned();
-        if let Some(slot) = self.files.find(&key) {
+        let key = cache_key(path, |key| self.files.holds(key))?;
+        if let Some(slot) = self.files.find_current(&key, ElfContext::has_unsaved_edits) {
             return lock_slot(slot, path);
         }
+        let stamp = stamp_of(&key);
         if is_hermes_bundle(&key) {
             return Err(format!(
                 "'{path}' is a Hermes bytecode bundle, not an ELF: use hbc_info, then \
@@ -390,7 +457,9 @@ impl Host {
             Some(base) => base.context(path, &key)?.session_copy()?,
             None => ElfContext::open(&key)?,
         };
-        let slot = self.files.insert(key, ctx, ElfContext::has_unsaved_edits);
+        let slot = self
+            .files
+            .insert(key, stamp, ctx, ElfContext::has_unsaved_edits);
         lock_slot(slot, path)
     }
 
@@ -402,12 +471,14 @@ impl Host {
 
     /// Parse `path` as a Hermes bundle once and lock the cached session.
     pub fn bundle(&self, path: &str) -> Result<Locked<HermesBundle>, String> {
-        let canonical =
-            std::fs::canonicalize(path).map_err(|e| format!("cannot open '{path}': {e}"))?;
-        let key = canonical.to_string_lossy().into_owned();
-        if let Some(slot) = self.bundles.find(&key) {
+        let key = cache_key(path, |key| self.bundles.holds(key))?;
+        if let Some(slot) = self
+            .bundles
+            .find_current(&key, HermesBundle::has_unsaved_edits)
+        {
             return lock_slot(slot, path);
         }
+        let stamp = stamp_of(&key);
         let mut head = [0u8; 8];
         let hermes = match std::fs::File::open(&key) {
             Ok(mut file) => match std::io::Read::read_exact(&mut file, &mut head) {
@@ -432,7 +503,7 @@ impl Host {
         };
         let slot = self
             .bundles
-            .insert(key, bundle, HermesBundle::has_unsaved_edits);
+            .insert(key, stamp, bundle, HermesBundle::has_unsaved_edits);
         lock_slot(slot, path)
     }
 
@@ -479,9 +550,7 @@ impl Host {
     /// every unsaved patch and rename made through it. Other client sessions
     /// keep their copies; the next request in this session opens it afresh.
     pub fn close(&self, path: &str) -> Result<Value, String> {
-        let canonical =
-            std::fs::canonicalize(path).map_err(|e| format!("cannot open '{path}': {e}"))?;
-        let key = canonical.to_string_lossy().into_owned();
+        let key = cache_key(path, |key| self.files.holds(key) || self.bundles.holds(key))?;
         let mut closed = Vec::new();
         if let Some(slot) = self.files.remove(&key) {
             closed.push(describe_closed(&slot, "elf", |ctx: &ElfContext| {
@@ -813,13 +882,15 @@ fn initialize_result(params: &Value) -> Value {
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": "elftrace-mcp", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": "Static analysis for Android/iOS native binaries (.so, .dylib) and \
-    React Native Hermes bytecode bundles (.hbc, index.android.bundle). \
+        "instructions": "Static analysis for Android native libraries (.so), APKs and their DEX \
+    bytecode, and React Native Hermes bytecode bundles (.hbc, index.android.bundle). \
     Call current_file first: its 'kind' says which tool set applies, and its 'path' \
     lets every other tool work without one. For an ELF call elf_info, then \
     list_symbols, then decompile or disassemble a specific address. For a bundle call \
     hbc_info, then hbc_functions or hbc_strings, then hbc_decompile, hbc_disasm, \
-    hbc_string_xrefs or hbc_function_calls on an id. Tools marked readOnlyHint false \
+    hbc_string_xrefs or hbc_function_calls on an id. For an APK or split bundle call \
+    apk_info, then dex_classes, dex_xrefs and dex_disasm for its Java code, or \
+    apk_native_links and apk_extract for its libraries. Tools marked readOnlyHint false \
     in tools/list change a session or write files: patch, undo and hbc_patch_* edit \
     the in-memory image (an HBC patch is reassembled and re-parsed before it is \
     accepted), rename_function and identify_functions(apply) rename functions, \
@@ -967,6 +1038,10 @@ pub const TOOL_NAMES: &[&str] = &[
     "apk_components",
     "apk_icon",
     "apk_batch",
+    "dex_classes",
+    "dex_strings",
+    "dex_disasm",
+    "dex_xrefs",
     "hbc_info",
     "hbc_functions",
     "hbc_strings",
@@ -1329,17 +1404,19 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_list",
-            "description": "List the members of an APK/XAPK/zip worth analysing: native libraries (lib/<abi>/*.so, with ABI folders) and classes*.dex. Returns {path, libraries, dex_files, abis, returned, entries:[{name, size, compressed_size, method, kind}]}.",
+            "description": "List the members of an APK worth analysing: native libraries (lib/<abi>/*.so, with ABI folders), classes*.dex and Hermes bundles. In a bundle of split APKs ('splits') the members of every split are listed as '<split>.apk!/<member>'. 'anomalies' reports zip tricks used against analysis tools (duplicate names, unknown compression methods). Returns {path, libraries, dex_files, abis, splits, anomalies, total, offset, returned, truncated, entries:[{name, size, compressed_size, method, kind}]}.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .apk/.xapk/.zip"),
-                "kind": string_prop("Only this kind: 'native', 'dex' or 'other' (default all)")
+                "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
+                "kind": string_prop("Only this kind: 'native', 'dex', 'hermes' or 'other' (default all)"),
+                "offset": int_prop("Members to skip (default 0)"),
+                "limit": int_prop("Members to return (default 500, max 5000)")
             }), &["path"])
         },
         {
             "name": "apk_extract",
             "description": "Extract one .so (or a classes.dex) out of an APK and write it where the app can open it. Choose with 'entry' (exact member name), 'abi' (arm64-v8a, armeabi-v7a, ...) or nothing for the best native library. Returns {output, entry, kind, bytes}.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "entry": string_prop("Exact member name, e.g. lib/arm64-v8a/libfoo.so"),
                 "abi": string_prop("ABI folder to take the first library from (arm64-v8a, armeabi-v7a, x86_64, x86)"),
                 "out": string_prop("Where to write the result; inside the app a bare name lands in the MCP home folder")
@@ -1347,9 +1424,9 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_info",
-            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex with class/method/string counts, and the signing schemes with the signer certificate SHA-256. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
+            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex with class/method/string counts, and the signing schemes with the signer certificate SHA-256. Each DEX row says whether its own checksum and SHA-1 fit ('checksum_ok', 'signature_ok'). 'fingerprints' names packers, protections, frameworks and hooking libraries recognised by shipped file names (a lead, with the file as 'evidence'), 'splits' the APKs of a bundle and 'anomalies' zip tricks used against analysis tools. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "libraries": bool_prop("Include the full native library list (default true)")
             }), &["path"])
         },
@@ -1357,7 +1434,7 @@ fn tool_definitions() -> Value {
             "name": "apk_native_links",
             "description": "Link the Java `native` methods an APK's DEX files declare to the code that implements them: `Java_<mangled class>_<method>` exports in its .so libraries and `RegisterNatives` tables found in them. Reports per method the ABI, library, address and how it was found ('export' or 'register_natives'), the ABI folders where a method is declared but not implemented, near-miss exports with a different signature, and Java_* exports no DEX declares. Use the address with disassemble/decompile on the library.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "filter": string_prop("Case-insensitive substring of the class descriptor or method name"),
                 "missing_only": bool_prop("Only methods not implemented in every ABI (default false)"),
                 "limit": int_prop("Maximum methods to return (default 500, max 5000)")
@@ -1365,9 +1442,9 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_resources",
-            "description": "Query an APK's compiled resource table (resources.arsc) by name instead of by id: list its named resources with the resolved default value, filtered by 'filter' (case-insensitive substring of type/entry) and 'type' (e.g. string, drawable, layout), or look one up with 'id' (0x7f010000 or decimal). Also returns how many resources of each type the table names. Tables without name pools return an empty list and the counts stay zero, while values by id still resolve.",
+            "description": "Query an APK's compiled resource table (resources.arsc) by name instead of by id: list its named resources with the resolved default value, filtered by 'filter' (case-insensitive substring of type/entry) and 'type' (e.g. string, drawable, layout), or look one up with 'id' (0x7f010000 or decimal). Also returns how many resources of each type the table names. In a table without name pools the list is empty and the counts stay zero, but 'id' still resolves the value (package, type and name are then null). 'truncated' says 'limit' cut the list.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "filter": string_prop("Case-insensitive substring of 'type/entry'"),
                 "type": string_prop("Keep one resource type, e.g. string, drawable, layout"),
                 "id": string_prop("One resource id to resolve, e.g. 0x7f010000"),
@@ -1376,9 +1453,9 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_components",
-            "description": "The APK's declared components (activities, services, receivers, providers) with who can reach them: 'exported' is what the manifest declares and 'effective_exported' what Android will treat it as (a component with an intent filter and no android:exported counts as exported), plus permission, process, provider authorities, intent filters, the deep links they accept, and 'concerns' — plain-language review leads such as exported without a permission or reachable from a link. 'surface' lists app-level flags (debuggable, allowBackup, cleartext). Concerns are leads, not proof of a vulnerability.",
+            "description": "The APK's declared components (activities, services, receivers, providers) with who can reach them: 'exported' is what the manifest declares and 'effective_exported' what Android will treat it as (a component with an intent filter and no android:exported counts as exported), plus permission, a provider's read_permission and write_permission, process, provider authorities, intent filters, the deep links they accept, and 'concerns' — plain-language review leads such as exported without a permission or reachable from a link. 'surface' lists app-level flags (debuggable, allowBackup, cleartext). Concerns are leads, not proof of a vulnerability.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .apk/.xapk/.zip"),
+                "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "kind": string_prop("One component kind: activity, activity-alias, service, receiver, provider"),
                 "filter": string_prop("Case-insensitive substring of the name, a deep link or an authority"),
                 "exported_only": bool_prop("Only components reachable from outside the app (default false)"),
@@ -1389,18 +1466,63 @@ fn tool_definitions() -> Value {
             "name": "apk_icon",
             "description": "Take the APK's launcher icon out of the package: the zip member chosen ('path'), its mime type, byte size, density bucket and intrinsic width/height, plus the image itself as base64 in 'data_base64' (omitted above 1 MiB). 'declared' is the manifest's own value and 'adaptive' is true when it points at an <adaptive-icon> XML, in which case the raster chosen is the bitmap layer a pre-API-26 launcher would use; 'candidates' lists every raster sharing that name, highest density first.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the .apk/.xapk/.zip")
+                "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)")
             }), &["path"])
         },
         {
             "name": "apk_batch",
-            "description": "Triage a whole folder of APKs in one call: one compact row per package with its file, size, package name, label, version, min/target SDK, ABIs, DEX file and class counts, native library count, signing verdict and schemes, app-level reachability notes and how many components carry concerns. A file that fails to parse becomes a row with 'error' instead of failing the batch; files above 512 MiB go to 'skipped'. 'scanned' counts matching APKs, 'truncated' says 'limit' cut the rows.",
+            "description": "Triage a whole folder of APKs and split bundles in one call: one compact row per package with its file, size, package name, label, version, min/target SDK, ABIs, DEX file and class counts, native library count, signing verdict and schemes, fingerprints (packers and frameworks recognised by file names), app-level reachability notes and how many components carry concerns. A file that fails to parse becomes a row with 'error' instead of failing the batch; files above 512 MiB go to 'skipped'. 'scanned' counts matching APKs, 'truncated' says 'limit' cut the rows.",
             "inputSchema": object_schema(json!({
-                "directory": string_prop("Folder to scan for .apk files"),
+                "directory": string_prop("Folder to scan for .apk, .apks, .xapk and .apkm files"),
                 "recursive": bool_prop("Walk sub-folders too (default false, depth 8)"),
                 "filter": string_prop("Case-insensitive substring of the relative path"),
                 "limit": int_prop("Rows to report, default 50, at most 500")
             }), &["directory"])
+        },
+        {
+            "name": "dex_classes",
+            "description": "List the classes defined in an APK's DEX files (or in one .dex): descriptor, access flags, superclass, interfaces, source file and member counts, with the DEX they are in. Give 'class' to get one class with its 'field_list' and 'method_list' (name, signature, access, code_bytes).",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file"),
+                "filter": string_prop("Case-insensitive substring of the class name, e.g. com.example"),
+                "class": string_prop("One class in full: com.example.Foo or Lcom/example/Foo;"),
+                "offset": int_prop("Classes to skip (default 0)"),
+                "limit": int_prop("Classes to return (default 200, max 5000)")
+            }), &["path"])
+        },
+        {
+            "name": "dex_strings",
+            "description": "List the string constants of an APK's DEX files, with the DEX and string index of each. The pool also holds class, method and field names. Find the code that loads one with dex_xrefs (kind 'string').",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file"),
+                "filter": string_prop("Case-insensitive substring"),
+                "offset": int_prop("Strings to skip (default 0)"),
+                "limit": int_prop("Strings to return (default 200, max 5000)")
+            }), &["path"])
+        },
+        {
+            "name": "dex_disasm",
+            "description": "Disassemble one Java/Kotlin method to Dalvik bytecode: 'instructions' with offset (in 16-bit code units), mnemonic and operands (strings, types, fields and methods by name; parameter registers as p0, p1, ..., others as v0, v1, ...), register and parameter counts, and the try/catch 'handlers'. 'error' says where a damaged body stopped decoding. An overloaded method needs 'signature'. A native method has no bytecode; use apk_native_links.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file"),
+                "class": string_prop("Class in full: com.example.Foo or Lcom/example/Foo;"),
+                "method": string_prop("Method name, e.g. onCreate or <init>"),
+                "signature": string_prop("JNI signature of the overload, e.g. (Ljava/lang/String;)Z"),
+                "offset": int_prop("Instructions to skip (default 0)"),
+                "limit": int_prop("Instructions to return (default 1000, max 20000)")
+            }), &["path", "class", "method"])
+        },
+        {
+            "name": "dex_xrefs",
+            "description": "Find every bytecode instruction that uses a string, method, field or type: the using class, method and signature, the instruction offset and mnemonic, and the full 'target' it names. Matches a case-sensitive substring unless 'exact'. A method target reads Lcom/example/Foo;->bar(I)V and a field target Lcom/example/Foo;->baz:I, so 'Cipher->getInstance' and 'com.example.Foo->bar' both work.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file"),
+                "kind": string_prop("What 'target' is: string, method, field or type"),
+                "target": string_prop("The text to look for"),
+                "exact": bool_prop("Match the whole target, not a part of it (default false)"),
+                "offset": int_prop("References to skip (default 0)"),
+                "limit": int_prop("References to return (default 200, max 5000)")
+            }), &["path", "kind", "target"])
         },
         {
             "name": "triage_constant",
@@ -1768,7 +1890,13 @@ fn is_shared_storage_path(path: &str) -> bool {
 }
 
 fn optional_bool(args: &Value, key: &str, default: bool) -> bool {
-    args.get(key).and_then(Value::as_bool).unwrap_or(default)
+    match args.get(key) {
+        Some(Value::Bool(value)) => *value,
+        // Some clients send every argument as text.
+        Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("true") => true,
+        Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("false") => false,
+        _ => default,
+    }
 }
 
 /// One register value or address: an integer, or a "0x..." string.
@@ -1956,6 +2084,10 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "apk_components" => tool_apk_components(host, args),
         "apk_icon" => tool_apk_icon(host, args),
         "apk_batch" => tool_apk_batch(host, args),
+        "dex_classes" => tool_dex_classes(args),
+        "dex_strings" => tool_dex_strings(args),
+        "dex_disasm" => tool_dex_disasm(args),
+        "dex_xrefs" => tool_dex_xrefs(args),
         "hbc_info" => tool_hbc_info(host, args),
         "hbc_functions" => tool_hbc_functions(host, args),
         "hbc_strings" => tool_hbc_strings(host, args),
@@ -2286,6 +2418,23 @@ fn pattern_matches(haystack: &[u8], pattern: &[PatternByte]) -> bool {
             .all(|(want, byte)| byte & want.mask == want.value & want.mask)
 }
 
+/// The longest run of bytes a pattern gives in full: `(position, bytes)`.
+fn longest_fixed_run(pattern: &[PatternByte]) -> (usize, Vec<u8>) {
+    let mut best = (0, Vec::new());
+    let mut run = Vec::new();
+    for (index, byte) in pattern.iter().enumerate() {
+        if byte.mask == 0xff {
+            run.push(byte.value);
+            if run.len() > best.1.len() {
+                best = (index + 1 - run.len(), run.clone());
+            }
+        } else {
+            run.clear();
+        }
+    }
+    best
+}
+
 fn tool_find_pattern(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let pattern = optional_string(args, "pattern").ok_or_else(|| {
@@ -2301,41 +2450,54 @@ fn tool_find_pattern(host: &Host, args: &Value) -> Result<String, String> {
     let Some(sec) = info.sections.iter().find(|s| {
         s.name.eq_ignore_ascii_case(&section) || s.name == section.trim_start_matches('.')
     }) else {
-        return Ok(json!({
-            "pattern": pattern,
-            "section": section,
-            "matches": [],
-            "count": 0,
-            "hint": "No such section. elf_info lists the names with their sizes.",
-        })
-        .to_string());
+        return Err(format!(
+            "no section named '{section}'; elf_info lists the names with their sizes"
+        ));
     };
+    if sec.sh_type.starts_with("Uninitialized") {
+        return Err(format!("'{}' has no bytes in the file (NOBITS)", sec.name));
+    }
 
-    // A section is bounded by the file, but cap the walk so one query cannot
-    // stall the server on a huge .text.
-    const MAX_SCAN_BYTES: u64 = 16 * 1024 * 1024;
-    let section_size = sec.size.min(MAX_SCAN_BYTES);
     let offset = usize::try_from(sec.offset).unwrap_or(usize::MAX);
     let end = offset
-        .saturating_add(section_size as usize)
+        .saturating_add(usize::try_from(sec.size).unwrap_or(usize::MAX))
         .min(ctx.raw.len());
     let data = ctx.raw.get(offset..end).unwrap_or(&[]);
 
+    // Search for the longest run without wildcards, then check the rest.
+    let (anchor_at, anchor) = longest_fixed_run(&parsed);
     let mut matches = Vec::new();
     let mut truncated = false;
     let mut index = 0usize;
-    while index + parsed.len() <= data.len() {
-        if pattern_matches(&data[index..], &parsed) {
+    // In steps, so a cancel is seen on a huge section.
+    const STEP: usize = 16 << 20;
+    'scan: while index + parsed.len() <= data.len() {
+        crate::request::check()?;
+        crate::request::progress(index as u64, data.len() as u64, "scanning");
+        let until = index
+            .saturating_add(STEP)
+            .min(data.len() - parsed.len() + 1);
+        let hits: Box<dyn Iterator<Item = usize>> = if anchor.is_empty() {
+            Box::new(index..until)
+        } else {
+            let window = &data[index + anchor_at..until - 1 + anchor_at + anchor.len()];
+            let from = index;
+            Box::new(crate::scanner::find_overlapping(window, &anchor).map(move |hit| from + hit))
+        };
+        for hit in hits {
+            if !pattern_matches(&data[hit..], &parsed) {
+                continue;
+            }
             if matches.len() == max {
                 truncated = true;
-                break;
+                break 'scan;
             }
             matches.push(json!({
-                "address": hex(sec.vaddr.wrapping_add(index as u64)),
-                "section_offset": hex(index as u64),
+                "address": hex(sec.vaddr.wrapping_add(hit as u64)),
+                "section_offset": hex(hit as u64),
             }));
         }
-        index += 1;
+        index = until;
     }
 
     Ok(json!({
@@ -2387,11 +2549,17 @@ fn tool_list_patches(host: &Host, args: &Value) -> Result<String, String> {
 fn tool_rename_function(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let address = address_arg(args, "address")?;
-    let name = string_arg(args, "name")?;
+    let name = string_arg(args, "name")?.trim().to_string();
+    if name.is_empty() || name.len() > 1024 || name.chars().any(char::is_control) {
+        return Err(
+            "'name' must be 1 to 1024 characters without line breaks or control characters"
+                .to_string(),
+        );
+    }
     let mut ctx_guard = host.context_mut(&path)?;
     let ctx = &mut *ctx_guard;
-    ctx.rename_function(address, &name);
-    Ok(json!({"address": hex(address & !1), "name": name}).to_string())
+    let address = ctx.rename_function(address, &name);
+    Ok(json!({"address": hex(address), "name": name}).to_string())
 }
 
 fn tool_assemble(host: &Host, args: &Value) -> Result<String, String> {
@@ -2441,6 +2609,12 @@ fn tool_patch(host: &Host, args: &Value) -> Result<String, String> {
         }
         (None, Some(bytes)) => {
             let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
+            // Bit 0 of a Thumb code address is the mode, not a byte offset.
+            let address = if ctx.is_executable_address(address) {
+                ctx.code_address(address)
+            } else {
+                address
+            };
             let patch = crate::patcher::assemble_instruction_for(e_machine, &bytes, address)?;
             let offset = ctx
                 .vaddr_to_offset(address)
@@ -2539,8 +2713,7 @@ fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String>
                 "refusing to overwrite the input file; choose another output path".to_string(),
             );
         }
-        std::fs::write(&target, bytes)
-            .map_err(|e| write_failure(std::path::Path::new(&target), &e))?;
+        write_file(std::path::Path::new(&target), bytes)?;
         return Ok(json!({"output": target, "bytes": bytes.len()}).to_string());
     }
 
@@ -2597,7 +2770,7 @@ fn tool_hbc_info(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let summary = host.bundle(&path)?.summary();
     Ok(json!({
-        "path": summary.file,
+        "path": path,
         "kind": "hermes",
         "name": summary.file,
         "version": summary.version,
@@ -3116,7 +3289,7 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
                 run.output_address.map(hex).unwrap_or_else(|| "the requested address".to_string())
             )
         })?;
-        std::fs::write(target, bytes).map_err(|e| format!("cannot write {target}: {e}"))?;
+        write_file(std::path::Path::new(target), bytes)?;
         let sha256 = {
             use sha2::{Digest, Sha256};
             format!("{:x}", Sha256::digest(bytes))
@@ -3385,7 +3558,7 @@ fn reject_undefined_import(ctx: &ElfContext, address: u64) -> Result<(), String>
     }
     match ctx.syms_map.get(&0) {
         Some(sym) => Err(format!(
-            "'{}' is an undefined import at 0x0; the dynamic linker fills its address at load time, so this binary has no code of its own to disassemble or emulate (call the PLT stub instead, see list_imports/resolve_plt)",
+            "'{}' is an undefined import at 0x0; the dynamic linker fills its address at load time, so this binary has no code of its own to disassemble or emulate (call the PLT stub instead, see resolve_import, or plt_imports in discover_functions)",
             sym.sym
         )),
         None => Err(
@@ -3608,8 +3781,9 @@ fn tool_security_scan(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    serde_json::to_string(&crate::scanner::scan_security(ctx))
-        .map_err(|e| format!("could not serialize the scan report: {e}"))
+    let report = crate::scanner::scan_security(ctx);
+    crate::request::check()?;
+    serde_json::to_string(&report).map_err(|e| format!("could not serialize the scan report: {e}"))
 }
 
 fn tool_entropy(host: &Host, args: &Value) -> Result<String, String> {
@@ -4014,8 +4188,9 @@ fn plugin_manifest_by_id(key: &str) -> Result<String, String> {
     ))
 }
 
-fn read_package(path: &str) -> Result<(crate::apk::Package, Vec<u8>), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read '{path}': {e}"))?;
+fn read_package(path: &str) -> Result<(crate::apk::Package, crate::elf_parser::RawImage), String> {
+    let bytes = crate::elf_parser::RawImage::open(path)
+        .map_err(|e| format!("cannot read '{path}': {e}"))?;
     let package = crate::apk::open(path, &bytes)?;
     Ok((package, bytes))
 }
@@ -4029,13 +4204,20 @@ fn tool_apk_list(_host: &Host, args: &Value) -> Result<String, String> {
         .iter()
         .filter(|entry| kind.as_deref().map(|k| entry.kind == k).unwrap_or(true))
         .collect();
-    let shown: Vec<&crate::apk::Entry> = entries.iter().take(500).copied().collect();
+    let offset = optional_usize(args, "offset", 0)?;
+    let limit = optional_usize(args, "limit", 500)?.clamp(1, 5000);
+    let shown: Vec<&crate::apk::Entry> = entries.iter().skip(offset).take(limit).copied().collect();
     Ok(json!({
         "path": package.path,
         "libraries": package.libraries,
         "dex_files": package.dex_files,
         "abis": package.abis,
+        "splits": package.parts.iter().map(|part| &part.name).collect::<Vec<_>>(),
+        "anomalies": package.anomalies,
+        "total": entries.len(),
+        "offset": offset,
         "returned": shown.len(),
+        "truncated": offset.saturating_add(shown.len()) < entries.len(),
         "entries": shown,
     })
     .to_string())
@@ -4050,6 +4232,11 @@ fn tool_apk_extract(_host: &Host, args: &Value) -> Result<String, String> {
         .ok_or_else(|| {
             if let Some(name) = name {
                 format!("no member named '{name}' in {path}")
+            } else if let Some(abi) = abi.as_deref().filter(|_| package.libraries > 0) {
+                format!(
+                    "no native library for '{abi}' in this package; it has {}",
+                    package.abis.join(", ")
+                )
             } else {
                 "no native library in this package; pass 'entry' to take a classes.dex".to_string()
             }
@@ -4080,6 +4267,8 @@ fn tool_apk_info(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let (_, bytes) = read_package(&path)?;
     let mut summary = crate::apk::summarize(&path, &bytes)?;
+    // The digest loops stop early on a cancel and would report a bad signature.
+    crate::request::check()?;
     if !optional_bool(args, "libraries", true) {
         summary.libraries.clear();
     }
@@ -4106,38 +4295,42 @@ fn tool_apk_resources(_host: &Host, args: &Value) -> Result<String, String> {
     let counts = table.type_counts();
 
     let mut error = None;
+    let mut truncated = false;
     let rows: Vec<serde_json::Value> = match optional_string(args, "id") {
         Some(text) => match parse_resource_id(&text) {
-            Ok(id) => match table.name_of(id) {
-                Some(name) => vec![serde_json::json!({
-                    "id": format!("0x{id:08x}"),
-                    "package": name.package,
-                    "type": name.type_name,
-                    "name": name.name,
-                    "value": table.get(id),
-                })],
-                None => {
-                    error = Some(format!(
-                        "no resource with id 0x{id:08x} is named in this table"
-                    ));
+            Ok(id) => match (table.name_of(id), table.get(id)) {
+                (None, None) => {
+                    error = Some(format!("no resource with id 0x{id:08x} in this table"));
                     Vec::new()
                 }
+                // A table with its names stripped still resolves values.
+                (name, value) => vec![serde_json::json!({
+                    "id": format!("0x{id:08x}"),
+                    "package": name.map(|name| &name.package),
+                    "type": name.map(|name| &name.type_name),
+                    "name": name.map(|name| &name.name),
+                    "value": value,
+                })],
             },
             Err(reason) => return Err(reason),
         },
-        None => table
-            .list(search.as_deref(), type_filter.as_deref(), limit)
-            .into_iter()
-            .map(|resource| {
-                serde_json::json!({
-                    "id": format!("0x{:08x}", resource.id),
-                    "package": resource.package,
-                    "type": resource.type_name,
-                    "name": resource.name,
-                    "value": resource.value,
-                })
+        None => {
+            let mut found = table.list(search.as_deref(), type_filter.as_deref(), limit + 1);
+            truncated = found.len() > limit;
+            found.truncate(limit);
+            found
+        }
+        .into_iter()
+        .map(|resource| {
+            serde_json::json!({
+                "id": format!("0x{:08x}", resource.id),
+                "package": resource.package,
+                "type": resource.type_name,
+                "name": resource.name,
+                "value": resource.value,
             })
-            .collect(),
+        })
+        .collect(),
     };
 
     let value = serde_json::json!({
@@ -4146,10 +4339,60 @@ fn tool_apk_resources(_host: &Host, args: &Value) -> Result<String, String> {
         "named": counts.values().sum::<usize>(),
         "types": counts,
         "returned": rows.len(),
+        "truncated": truncated,
         "resources": rows,
         "error": error,
     });
     serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+fn dex_page(args: &Value, limit: usize, most: usize) -> Result<crate::dex_query::Page, String> {
+    Ok(crate::dex_query::Page {
+        offset: optional_usize(args, "offset", 0)?,
+        limit: optional_usize(args, "limit", limit)?.clamp(1, most),
+    })
+}
+
+fn tool_dex_classes(args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let filter = optional_string(args, "filter").filter(|text| !text.is_empty());
+    let class = optional_string(args, "class").filter(|text| !text.is_empty());
+    let page = dex_page(args, 200, 5000)?;
+    crate::dex_query::classes(&path, filter.as_deref(), class.as_deref(), page)
+        .map(|value| value.to_string())
+}
+
+fn tool_dex_strings(args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let filter = optional_string(args, "filter").filter(|text| !text.is_empty());
+    let page = dex_page(args, 200, 5000)?;
+    crate::dex_query::strings(&path, filter.as_deref(), page).map(|value| value.to_string())
+}
+
+fn tool_dex_disasm(args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let class = string_arg(args, "class")?;
+    let method = string_arg(args, "method")?;
+    let signature = optional_string(args, "signature").filter(|text| !text.is_empty());
+    let page = dex_page(args, 1000, 20_000)?;
+    crate::dex_query::disasm(&path, &class, &method, signature.as_deref(), page)
+        .map(|value| value.to_string())
+}
+
+fn tool_dex_xrefs(args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let kind = string_arg(args, "kind")?;
+    let target = string_arg(args, "target")?;
+    let exact = optional_bool(args, "exact", false);
+    let page = dex_page(args, 200, 5000)?;
+    crate::dex_query::xrefs(
+        &path,
+        &kind.trim().to_ascii_lowercase(),
+        &target,
+        exact,
+        page,
+    )
+    .map(|value| value.to_string())
 }
 
 /// One triage row per APK in a folder.
@@ -4157,11 +4400,7 @@ fn tool_apk_batch(_host: &Host, args: &Value) -> Result<String, String> {
     let directory = dir_arg(args, "directory")?;
     let recursive = optional_bool(args, "recursive", false);
     let filter = optional_string(args, "filter").filter(|text| !text.is_empty());
-    let limit = args
-        .get("limit")
-        .and_then(Value::as_u64)
-        .map(|value| value as usize)
-        .unwrap_or(50);
+    let limit = optional_usize(args, "limit", 50)?;
     let batch = crate::batch::scan(&directory, recursive, filter.as_deref(), limit)?;
     serde_json::to_string(&batch).map_err(|error| error.to_string())
 }
@@ -4277,7 +4516,8 @@ fn tool_triage_constant(host: &Host, args: &Value) -> Result<String, String> {
             .ok_or_else(|| format!("no symbol named '{name}' in {path}"))?,
         (None, None) => unreachable!("checked above"),
     };
-    let triage = crate::triage::probe(&ctx.raw[..], address, samples, &base);
+    reject_undefined_import(ctx, address)?;
+    let triage = crate::triage::probe(&ctx.raw[..], address, samples, &base)?;
     Ok(json!({
         "path": ctx.path,
         "function": hex(address),
@@ -4337,15 +4577,31 @@ fn tool_identify_functions(host: &Host, args: &Value) -> Result<String, String> 
         // One or more named libraries, merged into one set. A prologue two
         // releases name differently is then ambiguous, and `identify` leaves
         // it alone, which is the safe answer.
+        let arch = {
+            let ctx_guard = host.context(&path)?;
+            crate::signatures::arch_of(ctx_guard.get_info()?.e_machine)
+        };
         let mut merged: Option<crate::signatures::SignatureFile> = None;
+        let mut other_arch: Vec<String> = Vec::new();
         for (name, path) in named? {
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| format!("cannot read signatures '{}': {e}", path.display()))?;
             let file = crate::signatures::from_json(&text)?;
+            if file.arch != arch {
+                other_arch.push(format!("{name} ({})", file.arch));
+                continue;
+            }
+            if merged
+                .as_ref()
+                .is_some_and(|all| all.prefix_len != file.prefix_len)
+            {
+                // Hashes over different lengths cannot be compared.
+                continue;
+            }
             libraries_used.push(name);
             match merged.as_mut() {
                 None => merged = Some(file),
-                Some(all) if all.arch == file.arch && all.prefix_len == file.prefix_len => {
+                Some(all) => {
                     let seen: std::collections::HashSet<(String, u64)> = all
                         .functions
                         .iter()
@@ -4357,10 +4613,15 @@ fn tool_identify_functions(host: &Host, args: &Value) -> Result<String, String> 
                             .filter(|f| !seen.contains(&(f.name.clone(), f.hash))),
                     );
                 }
-                Some(_) => {}
             }
         }
-        crate::signatures::to_json(&merged.ok_or("no signatures")?)?
+        let merged = merged.ok_or_else(|| {
+            format!(
+                "no matching signature library for this {arch} binary; found {}",
+                other_arch.join(", ")
+            )
+        })?;
+        crate::signatures::to_json(&merged)?
     } else {
         // Same confinement as every other path: relative to the home folder,
         // and never outside it. This read used the raw argument, so a bare
@@ -4371,10 +4632,17 @@ fn tool_identify_functions(host: &Host, args: &Value) -> Result<String, String> 
             .map_err(|e| format!("cannot read signatures '{signature_path}': {e}"))?
     };
     let file = crate::signatures::from_json(&text)?;
-    let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(false);
+    let apply = optional_bool(args, "apply", false);
     let limit = optional_usize(args, "limit", 200)?.min(5000);
     let mut ctx_guard = host.context_mut(&path)?;
     let ctx = &mut *ctx_guard;
+    let arch = crate::signatures::arch_of(ctx.get_info()?.e_machine);
+    if file.arch != arch {
+        return Err(format!(
+            "these signatures are for {}, the binary is {arch}",
+            file.arch
+        ));
+    }
     let report = crate::signatures::identify(ctx, &file, apply);
     crate::request::check()?;
     let matches: Vec<Value> = report
@@ -4456,7 +4724,10 @@ fn tool_read_bytes(host: &Host, args: &Value) -> Result<String, String> {
         .ok_or_else(|| format!("{} is not mapped in any program segment", hex(address)))?;
     let offset = usize::try_from(mapped).map_err(|_| "file offset is too large")?;
     let end = offset.saturating_add(length).min(ctx.raw.len());
-    let bytes = &ctx.raw[offset..end];
+    let bytes = ctx
+        .raw
+        .get(offset..end)
+        .ok_or_else(|| format!("{} lies past the end of the file", hex(address)))?;
     let hex_bytes: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let ascii: String = bytes
         .iter()
@@ -4481,26 +4752,86 @@ fn tool_read_bytes(host: &Host, args: &Value) -> Result<String, String> {
 /// Serve MCP on stdin/stdout: one JSON-RPC message per line, one response line
 /// per request. This is the transport desktop clients launch the binary with.
 pub fn serve_stdio() -> std::io::Result<()> {
-    let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    // One buffered reader for the whole session: a reader rebuilt per line would
-    // read ahead and then discard the following requests that shared the read.
-    let mut reader = std::io::BufReader::new(stdin.lock());
-    let host = Host::new();
-    let mut line = String::new();
-    loop {
-        line.clear();
-        let read = reader.read_line(&mut line)?;
-        if read == 0 {
-            return Ok(());
+    let input = std::io::BufReader::new(std::io::stdin());
+    serve_lines(input, &mut std::io::stdout())
+}
+
+/// The stdio loop over any pair of streams. Requests run one at a time, in
+/// order. Lines are read on another thread meanwhile, so that a
+/// `notifications/cancelled` reaches the call that is running.
+pub fn serve_lines(
+    mut input: impl BufRead + Send + 'static,
+    output: &mut impl Write,
+) -> std::io::Result<()> {
+    let host = Arc::new(Host::new());
+    let (sender, lines) = std::sync::mpsc::channel::<std::io::Result<String>>();
+    // Requests cancelled before their turn came.
+    let dropped: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let reader_host = Arc::clone(&host);
+    let reader_dropped = Arc::clone(&dropped);
+    std::thread::spawn(move || {
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match input.read_until(b'\n', &mut line) {
+                Ok(0) => return,
+                Ok(_) => {}
+                Err(error) => {
+                    let _ = sender.send(Err(error));
+                    return;
+                }
+            }
+            let text = String::from_utf8_lossy(&line).into_owned();
+            if let Some(id) = cancelled_id(&text) {
+                if crate::request::cancel_in(reader_host.session(), &id) == 0 {
+                    let mut dropped = reader_dropped.lock().unwrap_or_else(|p| p.into_inner());
+                    // An id that already finished never comes back; keep only
+                    // the newest so such cancels cannot pile up.
+                    if dropped.len() == 64 {
+                        dropped.remove(0);
+                    }
+                    dropped.push(id);
+                }
+                continue;
+            }
+            if sender.send(Ok(text)).is_err() {
+                return;
+            }
+        }
+    });
+    for line in lines {
+        let line = line?;
+        {
+            let mut dropped = dropped.lock().unwrap_or_else(|p| p.into_inner());
+            if !dropped.is_empty() {
+                let id = serde_json::from_str::<Value>(&line)
+                    .ok()
+                    .and_then(|message| message.get("id").cloned());
+                if let Some(index) = dropped.iter().position(|other| Some(other) == id.as_ref()) {
+                    dropped.remove(index);
+                    continue;
+                }
+            }
         }
         if let Some(response) = handle_message(&host, &line) {
-            let mut out = stdout.lock();
-            out.write_all(response.as_bytes())?;
-            out.write_all(b"\n")?;
-            out.flush()?;
+            output.write_all(response.as_bytes())?;
+            output.write_all(b"\n")?;
+            output.flush()?;
         }
     }
+    Ok(())
+}
+
+/// The request id in a `notifications/cancelled` line.
+fn cancelled_id(line: &str) -> Option<Value> {
+    if !line.contains("notifications/cancelled") {
+        return None;
+    }
+    let message: Value = serde_json::from_str(line).ok()?;
+    if message.get("id").is_some() || message.get("method")? != "notifications/cancelled" {
+        return None;
+    }
+    message.pointer("/params/requestId").cloned()
 }
 
 /// Serve MCP over Streamable HTTP at `http://<addr>/mcp`.
@@ -4812,10 +5143,6 @@ fn write_output(
                 "refusing to overwrite the input file; choose another output path".to_string(),
             );
         }
-        if let Some(parent) = std::path::Path::new(&path).parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
         std::path::PathBuf::from(path)
     } else {
         let name = expand_tilde(name);
@@ -4826,8 +5153,45 @@ fn write_output(
         }
         std::path::PathBuf::from(name)
     };
-    std::fs::write(&target, bytes).map_err(|e| write_failure(&target, &e))?;
+    write_file(&target, bytes)?;
     Ok(target.to_string_lossy().into_owned())
+}
+
+/// Write a file by filling a temporary one beside it and renaming that over
+/// the target. A target some session has mapped keeps its old bytes for that
+/// session; truncating it in place would crash the server with SIGBUS on the
+/// next read, and a failed write would leave half a file.
+fn write_file(target: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // A symlink keeps pointing where it did: its target is what gets replaced.
+    let target = &std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let existing = std::fs::metadata(target).ok();
+    if existing.as_ref().is_some_and(|meta| meta.is_dir()) {
+        return Err(format!("cannot write {}: it is a folder", target.display()));
+    }
+    if existing.as_ref().is_some_and(|meta| !meta.is_file()) {
+        // A device or pipe cannot be replaced by a rename.
+        return std::fs::write(target, bytes).map_err(|e| write_failure(target, &e));
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| write_failure(parent, &e))?;
+    }
+    let temporary = target.with_file_name(format!(
+        ".elftrace-{}-{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let written = std::fs::write(&temporary, bytes).and_then(|()| {
+        if let Some(meta) = &existing {
+            // Shared storage on Android has no modes to set.
+            let _ = std::fs::set_permissions(&temporary, meta.permissions());
+        }
+        std::fs::rename(&temporary, target)
+    });
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&temporary);
+        write_failure(target, &e)
+    })
 }
 
 /// True when `target` names the same file as `input`. Both paths are resolved

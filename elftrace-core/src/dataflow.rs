@@ -109,6 +109,11 @@ impl Decoded {
             // condition; `loop` decrements and branches.
             || (m.starts_with('j') && m != "jmp")
             || m == "loop"
+            // ARM's `beq`, `bne.w`, ...
+            || (crate::disasm::is_jump(m)
+                && !matches!(m.trim_end_matches(".w"), "b" | "br" | "bx" | "bxj" | "tbb" | "tbh")
+                && !m.starts_with("bra")
+                && m != "jmp")
     }
 
     fn is_load(&self) -> bool {

@@ -9,6 +9,75 @@ pub const CHUNK_XML: u16 = 0x0003;
 const CHUNK_STRING_POOL: u16 = 0x0001;
 const START_ELEMENT: u16 = 0x0102;
 const END_ELEMENT: u16 = 0x0103;
+/// Resource ids of the attribute names, one per string-pool slot.
+const RESOURCE_MAP: u16 = 0x0180;
+const CHUNK_TABLE: u16 = 0x0002;
+
+/// `android.R.attr` ids of the attributes a manifest review reads.
+///
+/// Android looks attributes up by these ids and never by their text, so a
+/// package can blank the names or give an attribute a misleading one. Values
+/// from `android.R.attr`; `compileSdkVersion` is written by aapt2 but not public.
+const FRAMEWORK_ATTRIBUTES: &[(u32, &str)] = &[
+    (0x0101_0000, "theme"),
+    (0x0101_0001, "label"),
+    (0x0101_0002, "icon"),
+    (0x0101_0003, "name"),
+    (0x0101_0006, "permission"),
+    (0x0101_0007, "readPermission"),
+    (0x0101_0008, "writePermission"),
+    (0x0101_0009, "protectionLevel"),
+    (0x0101_000b, "sharedUserId"),
+    (0x0101_000c, "hasCode"),
+    (0x0101_000e, "enabled"),
+    (0x0101_000f, "debuggable"),
+    (0x0101_0010, "exported"),
+    (0x0101_0011, "process"),
+    (0x0101_0012, "taskAffinity"),
+    (0x0101_0018, "authorities"),
+    (0x0101_001b, "grantUriPermissions"),
+    (0x0101_001c, "priority"),
+    (0x0101_001d, "launchMode"),
+    (0x0101_0021, "targetPackage"),
+    (0x0101_0024, "value"),
+    (0x0101_0025, "resource"),
+    (0x0101_0026, "mimeType"),
+    (0x0101_0027, "scheme"),
+    (0x0101_0028, "host"),
+    (0x0101_0029, "port"),
+    (0x0101_002a, "path"),
+    (0x0101_002b, "pathPrefix"),
+    (0x0101_002c, "pathPattern"),
+    (0x0101_0202, "targetActivity"),
+    (0x0101_020c, "minSdkVersion"),
+    (0x0101_021b, "versionCode"),
+    (0x0101_021c, "versionName"),
+    (0x0101_0261, "sharedUserLabel"),
+    (0x0101_0270, "targetSdkVersion"),
+    (0x0101_0271, "maxSdkVersion"),
+    (0x0101_0272, "testOnly"),
+    (0x0101_0280, "allowBackup"),
+    (0x0101_028e, "required"),
+    (0x0101_03a9, "isolatedProcess"),
+    (0x0101_04ea, "extractNativeLibs"),
+    (0x0101_04ec, "usesCleartextTraffic"),
+    (0x0101_04ee, "autoVerify"),
+    (0x0101_0527, "networkSecurityConfig"),
+    (0x0101_052c, "roundIcon"),
+    (0x0101_0572, "compileSdkVersion"),
+    (0x0101_0576, "versionCodeMajor"),
+    (0x0101_057a, "appComponentFactory"),
+    (0x0101_0591, "isSplitRequired"),
+    (0x0101_061e, "pathSuffix"),
+    (0x0101_0620, "pathAdvancedPattern"),
+];
+
+fn framework_name(id: u32) -> Option<&'static str> {
+    FRAMEWORK_ATTRIBUTES
+        .binary_search_by_key(&id, |(known, _)| *known)
+        .ok()
+        .map(|index| FRAMEWORK_ATTRIBUTES[index].1)
+}
 
 const NO_INDEX: u32 = u32::MAX;
 
@@ -62,7 +131,14 @@ impl Value {
 pub struct Attribute {
     /// Namespace URI, e.g. `http://schemas.android.com/apk/res/android`.
     pub namespace: Option<String>,
+    /// The framework's name when the resource id is a known one, whatever the
+    /// string pool says; otherwise the pool's.
     pub name: String,
+    /// `android.R.attr` id (or an app attribute's), when the document maps one.
+    pub resource_id: Option<u32>,
+    /// Named like a framework attribute but without its id, in a document that
+    /// maps ids: Android does not see it, so neither does [`Element::attribute`].
+    pub ignored: bool,
     pub value: Value,
 }
 
@@ -79,7 +155,7 @@ impl Element {
     pub fn attribute(&self, name: &str) -> Option<&Value> {
         self.attributes
             .iter()
-            .find(|a| a.name == name)
+            .find(|a| a.name == name && !a.ignored)
             .map(|a| &a.value)
     }
 
@@ -95,14 +171,37 @@ impl Element {
         self.attribute(name).and_then(Value::as_i64)
     }
 
+    /// Replace every reference `lookup` can resolve, here and in all children.
+    pub fn resolve(&mut self, lookup: &dyn Fn(u32) -> Option<Value>) {
+        for attribute in &mut self.attributes {
+            if let Value::Reference(id) = attribute.value {
+                if let Some(value) = lookup(id) {
+                    attribute.value = value;
+                }
+            }
+        }
+        for child in &mut self.children {
+            child.resolve(lookup);
+        }
+    }
+
     pub fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Element> {
         self.children.iter().filter(move |c| c.name == name)
     }
 }
 
-/// True when the buffer starts with a binary-XML document chunk.
+/// True when the buffer starts with a binary-XML document chunk. Android does
+/// not check the chunk type, so some packages write a wrong one to stop other
+/// readers; a document that is otherwise well-formed is accepted too.
 pub fn looks_binary(bytes: &[u8]) -> bool {
-    u16_at(bytes, 0) == Some(CHUNK_XML) && u16_at(bytes, 2).is_some()
+    let (Some(kind), Some(header)) = (u16_at(bytes, 0), u16_at(bytes, 2)) else {
+        return false;
+    };
+    kind == CHUNK_XML
+        || (kind != CHUNK_TABLE
+            && header == 8
+            && u32_at(bytes, 4).is_some_and(|size| size as usize <= bytes.len())
+            && u16_at(bytes, 8) == Some(CHUNK_STRING_POOL))
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
@@ -233,8 +332,11 @@ fn parse_string_pool(bytes: &[u8], at: usize, end: usize) -> Result<Strings, Str
 fn decode_value(ty: u8, data: u32, raw: u32, strings: &Strings) -> Value {
     match ty {
         0x00 => Value::None,
-        0x01 => Value::Reference(data),
-        0x02 => Value::Attribute(data),
+        // `@null`.
+        0x01 | 0x07 if data == 0 => Value::None,
+        // 0x07 and 0x08 are the dynamic forms shared libraries use.
+        0x01 | 0x07 => Value::Reference(data),
+        0x02 | 0x08 => Value::Attribute(data),
         0x03 => strings
             .get(data)
             .or_else(|| strings.get(raw))
@@ -255,6 +357,7 @@ fn parse_element(
     at: usize,
     end: usize,
     strings: &Strings,
+    ids: &[u32],
 ) -> Result<Element, String> {
     let name_index = u32_at(bytes, at + 20).ok_or("truncated element")?;
     let name = strings
@@ -287,11 +390,17 @@ fn parse_element(
             break;
         };
         let data = u32_at(bytes, p + 16).unwrap_or(0);
-        let Some(name) = strings.get(attr_name) else {
+        let resource_id = ids.get(attr_name as usize).copied().filter(|id| *id != 0);
+        let known = resource_id.and_then(framework_name);
+        let Some(name) = known.map(str::to_string).or_else(|| strings.get(attr_name)) else {
             continue;
         };
         attributes.push(Attribute {
             namespace: strings.get(ns),
+            ignored: !ids.is_empty()
+                && known.is_none()
+                && FRAMEWORK_ATTRIBUTES.iter().any(|(_, known)| *known == name),
+            resource_id,
             name,
             value: decode_value(ty, data, raw, strings),
         });
@@ -316,6 +425,7 @@ pub fn parse(bytes: &[u8]) -> Result<Element, String> {
         declared.min(bytes.len())
     };
     let mut strings = Strings::default();
+    let mut ids: Vec<u32> = Vec::new();
     let mut stack: Vec<Element> = Vec::new();
     let mut root: Option<Element> = None;
     let mut offset = header.max(8);
@@ -327,15 +437,24 @@ pub fn parse(bytes: &[u8]) -> Result<Element, String> {
             break;
         };
         let size = size as usize;
-        if size < 8 || offset + size > end {
+        if size < 8 || size > end - offset {
             break;
         }
         match chunk_type {
             CHUNK_STRING_POOL => {
                 strings = parse_string_pool(bytes, offset, offset + size)?;
             }
+            RESOURCE_MAP => {
+                let header = u16_at(bytes, offset + 2).unwrap_or(8).max(8) as usize;
+                ids = bytes[offset..offset + size]
+                    .get(header..)
+                    .unwrap_or_default()
+                    .chunks_exact(4)
+                    .map(|raw| u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
+                    .collect();
+            }
             START_ELEMENT => {
-                let element = parse_element(bytes, offset, offset + size, &strings)?;
+                let element = parse_element(bytes, offset, offset + size, &strings, &ids)?;
                 if stack.len() >= 256 {
                     return Err("binary XML nests deeper than 256 elements".to_string());
                 }
@@ -357,6 +476,15 @@ pub fn parse(bytes: &[u8]) -> Result<Element, String> {
         }
         offset += size;
     }
-    root.or_else(|| stack.pop())
-        .ok_or_else(|| "binary XML has no elements".to_string())
+    // A document cut short leaves elements open: close them, so the caller
+    // still gets the outermost one with everything read so far.
+    while let Some(done) = stack.pop() {
+        match stack.last_mut() {
+            Some(parent) => parent.children.push(done),
+            None => {
+                root.get_or_insert(done);
+            }
+        }
+    }
+    root.ok_or_else(|| "binary XML has no elements".to_string())
 }

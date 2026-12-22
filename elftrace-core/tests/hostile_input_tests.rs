@@ -5,6 +5,9 @@
 //! deterministic mutation space instead: byte flips, zero/0xFF fills, header
 //! word corruption and truncation over a valid ELF, asserting the parser
 //! returns an error (or a sane empty answer) rather than panicking.
+//!
+//! The package formats (ZIP, binary XML, `resources.arsc`, DEX) and Hermes
+//! bundles get the same walk over the committed fixtures.
 
 use elftrace::elf_parser::ElfContext;
 use std::fs;
@@ -190,4 +193,117 @@ fn mutated_elfs_are_rejected_or_survived_without_panics() {
         accepted > 0,
         "every mutant was rejected - the corpus is not exercising the parser"
     );
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    fs::read(format!(
+        "{}/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture")
+}
+
+/// Run `parse` over `cases` mutants of `base`; it says whether the mutant was
+/// accepted. Fails on a panic, and when every mutant went the same way.
+fn hammer(name: &str, base: &[u8], cases: usize, parse: impl Fn(&[u8]) -> bool) {
+    assert!(parse(base), "{name}: the untouched input must parse");
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut accepted = 0;
+    for case in 0..cases {
+        let mutant = mutate(base, &mut rng);
+        match catch_unwind(AssertUnwindSafe(|| parse(&mutant))) {
+            Ok(true) => accepted += 1,
+            Ok(false) => {}
+            Err(_) => panic!("{name}: case {case} panicked ({} bytes)", mutant.len()),
+        }
+    }
+    assert!(
+        accepted > 0 && accepted < cases,
+        "{name}: {accepted} of {cases} mutants accepted"
+    );
+}
+
+fn package_member(name: &str) -> Vec<u8> {
+    let bytes = fixture("sample.apk");
+    let package = elftrace::apk::open("sample.apk", &bytes).unwrap();
+    let entry = elftrace::apk::find(&package, name).expect("member");
+    elftrace::apk::extract(&bytes, entry).unwrap()
+}
+
+#[test]
+fn mutated_packages_never_panic() {
+    hammer("apk", &fixture("sample.apk"), 1500, |bytes| {
+        let Ok(package) = elftrace::apk::open("m.apk", bytes) else {
+            return false;
+        };
+        for entry in &package.entries {
+            let _ = elftrace::apk::extract(bytes, entry);
+        }
+        let _ = elftrace::apk::summarize("m.apk", bytes);
+        let _ = elftrace::apk::icon(&package, bytes);
+        let _ = elftrace::link::links(bytes);
+        let _ = elftrace::signing::signing(bytes, &package);
+        true
+    });
+}
+
+#[test]
+fn mutated_manifests_and_resource_tables_never_panic() {
+    hammer(
+        "manifest",
+        &package_member("AndroidManifest.xml"),
+        3000,
+        |bytes| elftrace::manifest::parse(bytes).is_ok(),
+    );
+    hammer(
+        "resources.arsc",
+        &package_member("resources.arsc"),
+        3000,
+        |bytes| {
+            let Ok(table) = elftrace::resources::parse(bytes) else {
+                return false;
+            };
+            let _ = table.type_counts();
+            let _ = table.get(0x7f01_0000);
+            true
+        },
+    );
+}
+
+#[test]
+fn mutated_dex_files_never_panic() {
+    hammer("dex", &fixture("sample.dex"), 3000, |bytes| {
+        let _ = elftrace::dex::integrity(bytes);
+        let _ = elftrace::dex::string_literals(bytes);
+        let _ = elftrace::dex::native_methods(bytes);
+        let Ok(dex) = elftrace::dex::Dex::parse(bytes) else {
+            return false;
+        };
+        for class in 0..dex.class_count().min(64) {
+            let Ok((_, methods)) = dex.outline(class) else {
+                continue;
+            };
+            for method in methods {
+                let _ = dex.disassemble(method.code_offset);
+            }
+        }
+        true
+    });
+}
+
+#[test]
+fn mutated_hermes_bundles_never_panic() {
+    hammer("hbc", &fixture("hermes/jsx_cycle_v96.hbc"), 600, |bytes| {
+        let Ok(bundle) = elftrace::hermes::HermesBundle::open(bytes.to_vec(), "m.hbc") else {
+            return false;
+        };
+        let _ = bundle.summary();
+        let _ = bundle.functions(0, 20, "");
+        let _ = bundle.strings(0, 20, "");
+        for id in 0..4 {
+            let _ = bundle.disasm(id);
+            let _ = bundle.string_xrefs(id);
+        }
+        true
+    });
 }

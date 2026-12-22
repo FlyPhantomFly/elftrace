@@ -36,11 +36,11 @@ def elf_load_aligns(read_at):
     if head[4] == 2:
         phoff = struct.unpack(endian + "Q", head[32:40])[0]
         entsize, phnum = struct.unpack(endian + "HH", head[54:58])
-        align_at = 48
+        align_at, align_as = 48, "Q"
     elif head[4] == 1:
         phoff = struct.unpack(endian + "I", head[28:32])[0]
         entsize, phnum = struct.unpack(endian + "HH", head[42:46])
-        align_at = 28
+        align_at, align_as = 28, "I"
     else:
         raise Bad("unknown ELF class")
     if phoff == 0 or phnum == 0:
@@ -52,7 +52,7 @@ def elf_load_aligns(read_at):
         if len(ent) < entsize:
             raise Bad("truncated program header table")
         if struct.unpack(endian + "I", ent[0:4])[0] == PT_LOAD:
-            aligns.append(struct.unpack(endian + "Q", ent[align_at:align_at + 8])[0])
+            aligns.append(struct.unpack_from(endian + align_as, ent, align_at)[0])
     if not aligns:
         raise Bad("no PT_LOAD segments")
     return aligns

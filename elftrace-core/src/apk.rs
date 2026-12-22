@@ -3,12 +3,17 @@
 //! An APK is a zip whose interesting members are the native libraries under
 //! `lib/<abi>/` and the `classes*.dex` bytecode. The app already streams the
 //! zip on the device; this module is the same door for an MCP client, plus
-//! the entry extraction it needs.
+//! the entry extraction it needs. A bundle of split APKs (`.apks`, `.xapk`,
+//! `.apkm`) opens the same way: its members are named `base.apk!/classes.dex`.
 //!
 //! Only the central directory is trusted, and every offset and size is
 //! checked against the buffer, because a hostile package can claim anything.
 
+use std::collections::HashSet;
 use std::io::Read;
+use std::sync::Arc;
+
+pub use crate::signing::{signing, Signing};
 
 /// Refuse a single entry bigger than this: an APK that inflates to gigabytes
 /// from a few kilobytes is a decompression bomb, not a library.
@@ -16,15 +21,39 @@ pub const MAX_ENTRY: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Entry {
+    /// Member name; inside a split bundle, `base.apk!/lib/arm64-v8a/libx.so`.
     pub name: String,
     pub size: u64,
     pub compressed_size: u64,
-    /// `stored` or `deflate`.
+    /// `stored`, `deflate`, or `unknown` for a method Android does not know
+    /// (it then reads the entry as stored, and so does [`extract`]).
     pub method: &'static str,
-    /// What the entry is for: `native`, `dex` or `other`.
+    /// What the entry is for: `native`, `dex`, `hermes` or `other`.
     pub kind: &'static str,
     #[serde(skip)]
     local_offset: usize,
+    /// The inflated split this entry lives in. `None` when its bytes are in
+    /// the package buffer itself.
+    #[serde(skip)]
+    container: Option<Arc<Vec<u8>>>,
+}
+
+/// One APK inside a split bundle.
+#[derive(Debug, Clone)]
+pub struct Part {
+    pub name: String,
+    inflated: Option<Arc<Vec<u8>>>,
+    range: std::ops::Range<usize>,
+}
+
+impl Part {
+    /// The APK's own bytes, given the bundle buffer.
+    pub fn bytes<'a>(&'a self, bundle: &'a [u8]) -> &'a [u8] {
+        match &self.inflated {
+            Some(data) => data,
+            None => bundle.get(self.range.clone()).unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -37,32 +66,113 @@ pub struct Package {
     pub abis: Vec<String>,
     /// Hermes bundles, identified by entry name only; no header is read here.
     pub hermes_files: usize,
+    /// Oddities in the zip structure a normal build never has: things that
+    /// make tools and Android disagree about the content.
+    pub anomalies: Vec<String>,
+    /// The APKs of a split bundle (`.apks`, `.xapk`, `.apkm`), base first.
+    /// Empty for a plain APK.
+    #[serde(skip)]
+    pub parts: Vec<Part>,
 }
 
-fn read_u16(bytes: &[u8], at: usize) -> Option<u16> {
-    let slice = bytes.get(at..at + 2)?;
+pub(crate) fn read_u16(bytes: &[u8], at: usize) -> Option<u16> {
+    let slice = bytes.get(at..at.checked_add(2)?)?;
     Some(u16::from_le_bytes([slice[0], slice[1]]))
 }
 
-fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
-    let slice = bytes.get(at..at + 4)?;
+pub(crate) fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    let slice = bytes.get(at..at.checked_add(4)?)?;
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
+fn read_u64(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(read_u32(bytes, at)? as u64 | (read_u32(bytes, at.checked_add(4)?)? as u64) << 32)
+}
+
+/// Where the central directory is, and the end record that says so.
+pub(crate) struct Directory {
+    pub count: usize,
+    pub offset: usize,
+    /// Offset of the end-of-central-directory record.
+    pub end: usize,
+}
+
 /// Find the end-of-central-directory record by scanning backwards for its
-/// signature; a comment of up to 64 KiB may follow it.
+/// signature; a comment of up to 64 KiB may follow it. A record whose comment
+/// length reaches exactly to the end of the file wins over one that merely
+/// has the signature, which a comment can contain.
 fn eocd(bytes: &[u8]) -> Option<usize> {
     if bytes.len() < 22 {
         return None;
     }
     let start = bytes.len().saturating_sub(22 + 0xFFFF);
-    (start..=bytes.len() - 22)
-        .rev()
-        .find(|&pos| bytes[pos..pos + 4] == [0x50, 0x4B, 0x05, 0x06])
+    let mut fallback = None;
+    for pos in (start..=bytes.len() - 22).rev() {
+        if bytes[pos..pos + 4] != [0x50, 0x4B, 0x05, 0x06] {
+            continue;
+        }
+        if read_u16(bytes, pos + 20).map(|len| pos + 22 + len as usize) == Some(bytes.len()) {
+            return Some(pos);
+        }
+        fallback.get_or_insert(pos);
+    }
+    fallback
+}
+
+/// Read the end record, following it to the ZIP64 one when a field is
+/// saturated.
+pub(crate) fn central_directory(bytes: &[u8]) -> Option<Directory> {
+    let end = eocd(bytes)?;
+    let mut count = read_u16(bytes, end + 10)? as u64;
+    let mut offset = read_u32(bytes, end + 16)? as u64;
+    if count == 0xFFFF || offset == 0xFFFF_FFFF {
+        let record = end
+            .checked_sub(20)
+            .filter(|at| read_u32(bytes, *at) == Some(0x0706_4B50))
+            .and_then(|at| read_u64(bytes, at + 8))
+            .and_then(|at| usize::try_from(at).ok())
+            .filter(|at| read_u32(bytes, *at) == Some(0x0606_4B50));
+        if let Some(at) = record {
+            count = read_u64(bytes, at.checked_add(32)?)?;
+            offset = read_u64(bytes, at.checked_add(48)?)?;
+        }
+    }
+    Some(Directory {
+        count: usize::try_from(count).ok()?,
+        offset: usize::try_from(offset).ok()?,
+        end,
+    })
+}
+
+/// The 64-bit sizes and offset a ZIP64 extra field carries, for the fields
+/// that are saturated in the 32-bit record.
+fn zip64_fields(extra: &[u8], size: &mut u64, compressed: &mut u64, local: &mut u64) {
+    let mut at = 0;
+    while let (Some(id), Some(len)) = (read_u16(extra, at), read_u16(extra, at + 2)) {
+        let body = at + 4;
+        if id == 0x0001 {
+            let mut cursor = body;
+            for field in [size, compressed, local] {
+                if *field == 0xFFFF_FFFF {
+                    if let Some(value) = read_u64(extra, cursor) {
+                        *field = value;
+                    }
+                    cursor += 8;
+                }
+            }
+            return;
+        }
+        at = body + len as usize;
+    }
+}
+
+/// The part of a member name inside its own APK: what follows `x.apk!/`.
+pub fn member_name(name: &str) -> &str {
+    name.rsplit_once("!/").map(|(_, rest)| rest).unwrap_or(name)
 }
 
 fn kind_of(name: &str) -> &'static str {
-    let lower = name.to_ascii_lowercase();
+    let lower = member_name(name).to_ascii_lowercase();
     if lower.starts_with("lib/") && lower.ends_with(".so") {
         "native"
     } else if lower.starts_with("classes") && lower.ends_with(".dex") {
@@ -75,7 +185,7 @@ fn kind_of(name: &str) -> &'static str {
 }
 
 pub fn abi_of(name: &str) -> Option<String> {
-    let rest = name.strip_prefix("lib/")?;
+    let rest = member_name(name).strip_prefix("lib/")?;
     let abi = rest.split('/').next()?;
     if abi.is_empty() {
         None
@@ -84,22 +194,31 @@ pub fn abi_of(name: &str) -> Option<String> {
     }
 }
 
-/// Parse the central directory. Returns an error only for a buffer that is
-/// not a zip at all; a single broken entry is skipped.
-pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
-    let end = eocd(bytes).ok_or("not a zip archive (no end-of-central-directory record)")?;
-    let count = read_u16(bytes, end + 10).ok_or("truncated central directory")? as usize;
-    let start = read_u32(bytes, end + 16).ok_or("truncated central directory")? as usize;
-    if start > bytes.len() {
+/// Anomaly notes kept per package; a hostile file can earn thousands.
+const MAX_ANOMALIES: usize = 32;
+
+fn note(anomalies: &mut Vec<String>, text: String) {
+    if anomalies.len() < MAX_ANOMALIES {
+        anomalies.push(text);
+    }
+}
+
+/// Read one zip's central directory. A single broken entry ends the walk and
+/// is reported as an anomaly instead of failing the package.
+fn read_entries(bytes: &[u8]) -> Result<(Vec<Entry>, Vec<String>), String> {
+    let directory =
+        central_directory(bytes).ok_or("not a zip archive (no end-of-central-directory record)")?;
+    if directory.offset > bytes.len() {
         return Err("central directory points past the end of the file".to_string());
     }
-    let mut entries = Vec::with_capacity(count.min(8192));
-    let mut cursor = start;
-    for _ in 0..count {
-        if read_u32(bytes, cursor) != Some(0x0201_4B50) {
-            break;
-        }
+    let mut anomalies = Vec::new();
+    let mut entries: Vec<Entry> = Vec::with_capacity(directory.count.min(8192));
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut cursor = directory.offset;
+    let mut read = 0;
+    while read < directory.count && read_u32(bytes, cursor) == Some(0x0201_4B50) {
         let (
+            Some(flags),
             Some(method),
             Some(compressed),
             Some(size),
@@ -108,6 +227,7 @@ pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
             Some(comment_len),
             Some(local),
         ) = (
+            read_u16(bytes, cursor + 8),
             read_u16(bytes, cursor + 10),
             read_u32(bytes, cursor + 20),
             read_u32(bytes, cursor + 24),
@@ -120,24 +240,195 @@ pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
             break;
         };
         let name_at = cursor + 46;
-        let Some(name_bytes) = bytes.get(name_at..name_at + name_len as usize) else {
+        let extra_at = name_at + name_len as usize;
+        let extra_end = extra_at + extra_len as usize;
+        let Some(name_bytes) = bytes.get(name_at..extra_at) else {
             break;
         };
         let name = String::from_utf8_lossy(name_bytes).into_owned();
+        let (mut size, mut compressed, mut local) = (size as u64, compressed as u64, local as u64);
+        if let Some(extra) = bytes.get(extra_at..extra_end) {
+            zip64_fields(extra, &mut size, &mut compressed, &mut local);
+        }
+        let local_offset = usize::try_from(local).unwrap_or(usize::MAX);
+
+        if flags & 1 != 0 {
+            // Android ignores the flag; many unpackers stop on it.
+            note(
+                &mut anomalies,
+                format!("'{name}' is marked encrypted, which Android ignores"),
+            );
+        }
+        if method != 0 && method != 8 {
+            note(
+                &mut anomalies,
+                format!("'{name}' uses compression method {method}, which Android reads as stored"),
+            );
+        }
+        if name.starts_with('/') || name.split(['/', '\\']).any(|part| part == "..") {
+            note(
+                &mut anomalies,
+                format!("'{name}' would unpack outside its folder"),
+            );
+        }
+        match read_u16(bytes, local_offset.saturating_add(26))
+            .filter(|_| read_u32(bytes, local_offset) == Some(0x0403_4B50))
+        {
+            Some(len) => {
+                let at = local_offset + 30;
+                if bytes.get(at..at + len as usize) != Some(name_bytes) {
+                    note(
+                        &mut anomalies,
+                        format!("'{name}' has another name in its local header"),
+                    );
+                }
+            }
+            None => note(&mut anomalies, format!("'{name}' has no local header")),
+        }
         if !name.ends_with('/') {
+            if !seen.insert(name.clone()) {
+                note(&mut anomalies, format!("'{name}' is in the package twice"));
+            }
             entries.push(Entry {
                 kind: kind_of(&name),
                 name,
-                size: size as u64,
-                compressed_size: compressed as u64,
-                method: if method == 0 { "stored" } else { "deflate" },
-                local_offset: local as usize,
+                size,
+                compressed_size: compressed,
+                method: match method {
+                    0 => "stored",
+                    8 => "deflate",
+                    _ => "unknown",
+                },
+                local_offset,
+                container: None,
             });
         }
-        cursor = name_at + name_len as usize + extra_len as usize + comment_len as usize;
-        if cursor > bytes.len() {
-            break;
+        read += 1;
+        cursor = extra_end + comment_len as usize;
+    }
+    if read != directory.count {
+        anomalies.truncate(MAX_ANOMALIES - 1);
+        anomalies.push(format!(
+            "the end record promises {} entries but {read} are readable",
+            directory.count
+        ));
+    }
+    Ok((entries, anomalies))
+}
+
+/// APKs one bundle may hold, and how much memory its compressed splits may
+/// take once inflated.
+const MAX_PARTS: usize = 256;
+const MAX_INFLATED_PARTS: usize = 768 * 1024 * 1024;
+
+/// Replace a split bundle's `.apk` members by their own entries, named
+/// `base.apk!/classes.dex`. A stored split is read in place; a deflated one is
+/// inflated once and shared by its entries.
+fn expand_bundle(
+    bytes: &[u8],
+    outer: Vec<Entry>,
+    anomalies: &mut Vec<String>,
+) -> (Vec<Entry>, Vec<Part>) {
+    let mut kept = Vec::new();
+    let mut opened: Vec<(bool, Part, Vec<Entry>)> = Vec::new();
+    let mut inflated_total = 0usize;
+    for entry in outer {
+        if !entry.name.to_ascii_lowercase().ends_with(".apk") || opened.len() >= MAX_PARTS {
+            kept.push(entry);
+            continue;
         }
+        let (range, inflated) = if entry.method == "deflate" {
+            if entry.size.saturating_add(inflated_total as u64) > MAX_INFLATED_PARTS as u64 {
+                note(
+                    anomalies,
+                    format!("'{}' was not opened: too large to inflate", entry.name),
+                );
+                kept.push(entry);
+                continue;
+            }
+            match extract(bytes, &entry) {
+                Ok(data) => {
+                    inflated_total += data.len();
+                    (0..data.len(), Some(Arc::new(data)))
+                }
+                Err(error) => {
+                    note(anomalies, error);
+                    kept.push(entry);
+                    continue;
+                }
+            }
+        } else {
+            match data_range(bytes, &entry) {
+                Ok(range) => (range, None),
+                Err(error) => {
+                    note(anomalies, error);
+                    kept.push(entry);
+                    continue;
+                }
+            }
+        };
+        let part = Part {
+            name: entry.name.clone(),
+            inflated,
+            range,
+        };
+        let data = part.bytes(bytes);
+        let (mut inner, notes) = match read_entries(data) {
+            Ok(found) => found,
+            Err(error) => {
+                note(anomalies, format!("'{}': {error}", entry.name));
+                kept.push(entry);
+                continue;
+            }
+        };
+        for text in notes {
+            note(anomalies, format!("{}: {text}", entry.name));
+        }
+        // Only the base has no `split` attribute on its `<manifest>`.
+        let is_base = inner
+            .iter()
+            .find(|e| e.name == "AndroidManifest.xml")
+            .and_then(|e| extract(data, e).ok())
+            .and_then(|manifest| crate::axml::parse(&manifest).ok())
+            .is_some_and(|root| root.name == "manifest" && root.attribute("split").is_none());
+        for item in &mut inner {
+            item.name = format!("{}!/{}", part.name, item.name);
+            if part.inflated.is_none() {
+                item.local_offset = item.local_offset.saturating_add(part.range.start);
+            }
+            item.container = part.inflated.clone();
+        }
+        opened.push((is_base, part, inner));
+    }
+    // Base first, so a lookup that takes the first match answers from it. A
+    // bundletool archive holds several bases (one per ABI and standalone
+    // builds); the plainest name is the one a device installs from.
+    opened.sort_by_key(|(is_base, part, _)| {
+        let file = part.name.rsplit('/').next().unwrap_or(&part.name);
+        (
+            !is_base,
+            !matches!(file, "base.apk" | "base-master.apk" | "universal.apk"),
+            part.name.starts_with("standalones/"),
+        )
+    });
+    let mut entries = Vec::new();
+    let mut parts = Vec::new();
+    for (_, part, inner) in opened {
+        entries.extend(inner);
+        parts.push(part);
+    }
+    entries.extend(kept);
+    (entries, parts)
+}
+
+/// Parse a package: an APK, or a bundle of split APKs. Returns an error only
+/// for a buffer that is not a zip at all.
+pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
+    let (mut entries, mut anomalies) = read_entries(bytes)?;
+    let mut parts = Vec::new();
+    let is_apk = entries.iter().any(|e| e.name == "AndroidManifest.xml");
+    if !is_apk {
+        (entries, parts) = expand_bundle(bytes, entries, &mut anomalies);
     }
     let libraries = entries.iter().filter(|e| e.kind == "native").count();
     let dex_files = entries.iter().filter(|e| e.kind == "dex").count();
@@ -148,7 +439,7 @@ pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
         .filter_map(|e| abi_of(&e.name))
         .collect();
     abis.sort();
-    abis.dedup_by(|a, b| a == b);
+    abis.dedup();
     // 64-bit ABIs first: they are what a modern device actually runs.
     abis.sort_by_key(|abi| std::cmp::Reverse(abi.contains("64")));
     Ok(Package {
@@ -158,63 +449,74 @@ pub fn open(path: &str, bytes: &[u8]) -> Result<Package, String> {
         dex_files,
         abis,
         hermes_files,
+        anomalies,
+        parts,
     })
+}
+
+/// Where an entry's raw data sits in the buffer that holds it.
+fn data_range(source: &[u8], entry: &Entry) -> Result<std::ops::Range<usize>, String> {
+    let header = entry.local_offset;
+    if read_u32(source, header) != Some(0x0403_4B50) {
+        return Err(format!("'{}' has no local header at {header}", entry.name));
+    }
+    let (Some(name_len), Some(extra_len)) =
+        (read_u16(source, header + 26), read_u16(source, header + 28))
+    else {
+        return Err(format!("'{}' has a truncated local header", entry.name));
+    };
+    let start = header + 30 + name_len as usize + extra_len as usize;
+    let fits = |len: u64| {
+        usize::try_from(len)
+            .ok()
+            .and_then(|len| start.checked_add(len))
+            .filter(|end| *end <= source.len())
+    };
+    let end = match entry.method {
+        "deflate" => fits(entry.compressed_size),
+        "stored" => fits(entry.size),
+        // An unknown method is a trick to stop unpackers; one of the two
+        // sizes is usually a lie as well.
+        _ => fits(entry.size).or_else(|| fits(entry.compressed_size)),
+    };
+    end.map(|end| start..end)
+        .ok_or_else(|| format!("'{}' runs past the end of the file", entry.name))
 }
 
 /// The uncompressed bytes of one entry.
 pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
-    let header = entry.local_offset;
-    if read_u32(bytes, header) != Some(0x0403_4B50) {
-        return Err(format!("'{}' has no local header at {header}", entry.name));
-    }
-    let Some(name_len) = read_u16(bytes, header + 26) else {
-        return Err(format!("'{}' has a truncated local header", entry.name));
+    let source: &[u8] = match &entry.container {
+        Some(data) => data,
+        None => bytes,
     };
-    let Some(extra_len) = read_u16(bytes, header + 28) else {
-        return Err(format!("'{}' has a truncated local header", entry.name));
-    };
-    let data_at = header + 30 + name_len as usize + extra_len as usize;
     if entry.size > MAX_ENTRY {
         return Err(format!(
             "'{}' claims {} bytes; over the {} byte limit",
             entry.name, entry.size, MAX_ENTRY
         ));
     }
-    if entry.method == "stored" {
-        let end = data_at
-            .checked_add(entry.size as usize)
-            .ok_or("entry offset overflow")?;
-        let slice = bytes
-            .get(data_at..end)
-            .ok_or_else(|| format!("'{}' runs past the end of the file", entry.name))?;
+    let slice = &source[data_range(source, entry)?];
+    if entry.method != "deflate" {
         return Ok(slice.to_vec());
     }
-    let compressed = entry.compressed_size as usize;
-    let end = data_at
-        .checked_add(compressed)
-        .ok_or("entry offset overflow")?;
-    let slice = bytes
-        .get(data_at..end)
-        .ok_or_else(|| format!("'{}' runs past the end of the file", entry.name))?;
     // Do not trust the header's size for the allocation: a tiny hostile APK
     // can claim 512 MB. Grow from a small buffer as bytes actually inflate,
-    // stop one byte past the cap, and reject a size that disagrees with the
-    // header instead of returning truncated data.
+    // stop one byte past the claimed size, and reject a size that disagrees
+    // with the header instead of returning truncated data.
     let mut out = Vec::with_capacity((entry.size as usize).min(1 << 20));
     flate2::read::DeflateDecoder::new(slice)
-        .take(MAX_ENTRY + 1)
+        .take(entry.size + 1)
         .read_to_end(&mut out)
         .map_err(|e| format!("cannot inflate '{}': {e}", entry.name))?;
-    if out.len() as u64 > MAX_ENTRY {
-        return Err(format!(
-            "'{}' inflates past the {} byte limit",
-            entry.name, MAX_ENTRY
-        ));
-    }
     if out.len() as u64 != entry.size {
         return Err(format!(
-            "'{}' inflates to {} bytes but the header claims {}",
+            "'{}' inflates to {}{} bytes but the header claims {}",
             entry.name,
+            if out.len() as u64 > entry.size {
+                "at least "
+            } else {
+                ""
+            },
             out.len(),
             entry.size
         ));
@@ -222,38 +524,33 @@ pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Pick an entry: an explicit `name` (a `.so` or `classes.dex`), otherwise a
-/// native library for an ABI (`arm64-v8a` etc.), preferring arm64, then arm,
-/// then anything native.
+/// Pick an entry: an explicit `name` (a `.so` or `classes.dex`, with or
+/// without its folder), otherwise a native library for an ABI (`arm64-v8a`
+/// etc.). Without an ABI, arm64 is preferred, then arm, then anything native.
+/// An ABI the package does not carry is `None`, never another ABI's library.
 pub fn pick_library<'a>(
     package: &'a Package,
     abi: Option<&str>,
     name: Option<&str>,
 ) -> Option<&'a Entry> {
-    let natives = || package.entries.iter().filter(|e| e.kind == "native");
-    if let Some(name) = name {
-        if let Some(entry) = package.entries.iter().find(|e| e.name == name) {
-            return Some(entry);
-        }
-        return natives().find(|e| e.name.ends_with(&format!("/{name}")));
-    }
-    if let Some(abi) = abi {
-        let needle = format!("lib/{abi}/");
-        if let Some(hit) = natives().find(|e| e.name.starts_with(&needle)) {
-            return Some(hit);
-        }
-    }
-    for preferred in [
-        "lib/arm64-v8a/",
-        "lib/armeabi-v7a/",
-        "lib/x86_64/",
-        "lib/x86/",
-    ] {
-        if let Some(hit) = natives().find(|e| e.name.starts_with(preferred)) {
-            return Some(hit);
-        }
-    }
-    natives().next()
+    let of_abi = |entry: &Entry, wanted: &str| abi_of(&entry.name).as_deref() == Some(wanted);
+    let natives = || {
+        package
+            .entries
+            .iter()
+            .filter(|e| e.kind == "native" && abi.is_none_or(|abi| of_abi(e, abi)))
+    };
+    let preferred = |suffix: Option<&str>| {
+        let matches = |e: &&Entry| suffix.is_none_or(|suffix| e.name.ends_with(suffix));
+        ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"]
+            .into_iter()
+            .find_map(|wanted| natives().filter(matches).find(|e| of_abi(e, wanted)))
+            .or_else(|| natives().find(matches))
+    };
+    let Some(name) = name else {
+        return preferred(None);
+    };
+    find(package, name).or_else(|| preferred(Some(&format!("/{name}"))))
 }
 
 /// One native library member with the ABI folder it lives in.
@@ -264,8 +561,8 @@ pub struct NativeLibrary {
     pub size: u64,
 }
 
-/// Header-level facts about one `classes*.dex`. No bytecode is parsed, so
-/// this stays cheap even for a 17k-class DEX.
+/// Header-level facts about one `classes*.dex`. The file is hashed but no
+/// bytecode is parsed, so this stays cheap even for a 17k-class DEX.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DexInfo {
     pub name: String,
@@ -274,6 +571,11 @@ pub struct DexInfo {
     pub classes: u32,
     pub methods: u32,
     pub strings: u32,
+    /// The header's Adler-32 and SHA-1 match the file. Android refuses a wrong
+    /// checksum; a wrong signature means a tool edited the DEX without
+    /// recomputing it. False as well when the declared size is not in the file.
+    pub checksum_ok: bool,
+    pub signature_ok: bool,
 }
 
 /// Read the ID counts out of a DEX header; `None` for anything that is not
@@ -285,6 +587,7 @@ pub fn dex_header(bytes: &[u8]) -> Option<DexInfo> {
     let version = std::str::from_utf8(bytes.get(4..7)?)
         .ok()
         .map(|v| v.to_string());
+    let (checksum_ok, signature_ok) = crate::dex::integrity(bytes).unwrap_or((false, false));
     Some(DexInfo {
         name: String::new(),
         size: bytes.len() as u64,
@@ -292,362 +595,22 @@ pub fn dex_header(bytes: &[u8]) -> Option<DexInfo> {
         classes: read_u32(bytes, 0x60)?,
         methods: read_u32(bytes, 0x58)?,
         strings: read_u32(bytes, 0x38)?,
+        checksum_ok,
+        signature_ok,
     })
 }
 
-/// An entry by exact member name.
+/// An entry by exact member name. In a split bundle a name without its APK
+/// (`AndroidManifest.xml`) finds the base's member first.
 pub fn find<'a>(package: &'a Package, name: &str) -> Option<&'a Entry> {
-    package.entries.iter().find(|e| e.name == name)
-}
-
-/// The APK signing schemes present and the SHA-256 of the signer certificate.
-#[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct Signing {
-    /// `v2`, `v3`, `v3.1` (APK Signing Block) and/or `v1` (JAR signature).
-    pub schemes: Vec<String>,
-    /// Lowercase hex SHA-256 over the first signer certificate's DER encoding.
-    pub signer_sha256: Option<String>,
-    /// True only when the content digests match the file's bytes *and* the
-    /// signature over the signed data verifies with the embedded public key.
-    pub verified: bool,
-    /// `verified`, `modified`, `bad-signature`, `unsupported` or `unsigned`.
-    pub verdict: String,
-    pub verification_error: Option<String>,
-    pub error: Option<String>,
-}
-
-const APK_SIG_MAGIC: &[u8; 16] = b"APK Sig Block 42";
-const SIG_V2: u32 = 0x7109_871a;
-const SIG_V3: u32 = 0xf053_68c0;
-const SIG_V3_1: u32 = 0x1b93_ad61;
-
-fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
-    let slice = bytes.get(at..at.checked_add(8)?)?;
-    let mut raw = [0u8; 8];
-    raw.copy_from_slice(slice);
-    Some(u64::from_le_bytes(raw))
-}
-
-/// The pairs region of the APK Signing Block, which sits immediately before
-/// the central directory and ends with its size and magic.
-/// The signing block's pairs region and the offset where the block starts
-/// (which the content digest uses in place of the central-directory offset).
-fn signing_block_at(bytes: &[u8]) -> Option<(usize, &[u8])> {
-    let end = eocd(bytes)?;
-    let cd = read_u32(bytes, end + 16)? as usize;
-    let magic_at = cd.checked_sub(16)?;
-    if bytes.get(magic_at..cd)? != APK_SIG_MAGIC {
-        return None;
+    let exact = package.entries.iter().find(|e| e.name == name);
+    if exact.is_some() || package.parts.is_empty() {
+        return exact;
     }
-    let size = usize::try_from(u64_at(bytes, cd - 24)?).ok()?;
-    let start = cd.checked_sub(size.checked_add(8)?)?;
-    let declared = usize::try_from(u64_at(bytes, start)?).ok()?;
-    if declared != size {
-        return None;
-    }
-    Some((start, bytes.get(start + 8..cd - 24)?))
-}
-
-/// A length-prefixed byte range: `(content, offset after it)`.
-fn lp(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-    let len = read_u32(bytes, at)? as usize;
-    let start = at + 4;
-    let end = start.checked_add(len)?;
-    Some((bytes.get(start..end)?, end))
-}
-
-/// One signer of a v2/v3 scheme block.
-struct Signer<'a> {
-    signed_data: &'a [u8],
-    signatures: &'a [u8],
-    public_key: &'a [u8],
-}
-
-fn first_signer(value: &[u8]) -> Option<Signer<'_>> {
-    let (signers, _) = lp(value, 0)?;
-    let (signer, _) = lp(signers, 0)?;
-    let (signed_data, rest) = lp(signer, 0)?;
-    let (signatures, after) = lp(signer, rest)?;
-    let (public_key, _) = lp(signer, after)?;
-    Some(Signer {
-        signed_data,
-        signatures,
-        public_key,
-    })
-}
-
-/// Every `(algorithm, digest)` pair in the signed data's digest sequence.
-/// The sequence is itself length-prefixed, and so is every record in it.
-fn digests(signed_data: &[u8]) -> Option<Vec<(u32, &[u8])>> {
-    let (sequence, _) = lp(signed_data, 0)?;
-    let mut out = Vec::new();
-    let mut offset = 0;
-    while offset < sequence.len() {
-        let (record, next) = lp(sequence, offset)?;
-        offset = next;
-        let algorithm = read_u32(record, 0)?;
-        let (digest, _) = lp(record, 4)?;
-        out.push((algorithm, digest));
-    }
-    Some(out)
-}
-
-const CHUNK: usize = 1024 * 1024;
-
-/// The APK Signature Scheme content digest over three sections (everything
-/// before the signing block, the central directory, the end-of-central-
-/// directory with its CD offset replaced by the block's start). Each section
-/// splits into 1 MiB chunks hashed as `0xa5 || len || chunk`; the answer is one
-/// hash over `0x5a || chunk count || all chunk digests`, in section order.
-fn content_digest<D: sha2::Digest>(sections: [&[u8]; 3]) -> Vec<u8> {
-    let mut chunk_digests = Vec::new();
-    let mut count = 0u32;
-    for section in sections {
-        for chunk in section.chunks(CHUNK) {
-            let mut per_chunk = D::new();
-            per_chunk.update([0xa5]);
-            per_chunk.update((chunk.len() as u32).to_le_bytes());
-            per_chunk.update(chunk);
-            chunk_digests.extend_from_slice(&per_chunk.finalize());
-            count += 1;
-        }
-    }
-    let mut digest = D::new();
-    digest.update([0x5a]);
-    digest.update(count.to_le_bytes());
-    digest.update(&chunk_digests);
-    digest.finalize().to_vec()
-}
-
-fn apk_content_digest(
-    algorithm: u32,
-    bytes: &[u8],
-    block_start: usize,
-    cd: usize,
-    eocd_at: usize,
-) -> Option<Vec<u8>> {
-    let comment =
-        u16::from_le_bytes(bytes.get(eocd_at + 20..eocd_at + 22)?.try_into().ok()?) as usize;
-    let eocd_end = (eocd_at + 22 + comment).min(bytes.len());
-    let mut tail = bytes.get(eocd_at..eocd_end)?.to_vec();
-    tail.get_mut(16..20)?
-        .copy_from_slice(&(block_start as u32).to_le_bytes());
-    let sections = [bytes.get(..block_start)?, bytes.get(cd..eocd_at)?, &tail];
-    Some(match algorithm {
-        0x0101 | 0x0103 | 0x0201 => content_digest::<sha2::Sha256>(sections),
-        0x0102 | 0x0104 | 0x0202 => content_digest::<sha2::Sha512>(sections),
-        _ => return None,
-    })
-}
-
-fn verify_signature(
-    public_key: &[u8],
-    algorithm: u32,
-    message: &[u8],
-    signature: &[u8],
-) -> Result<(), String> {
-    use sha2::Digest;
-    match algorithm {
-        0x0101..=0x0104 => {
-            use rsa::pkcs8::DecodePublicKey;
-            use rsa::signature::Verifier;
-            let key = rsa::RsaPublicKey::from_public_key_der(public_key)
-                .map_err(|error| error.to_string())?;
-            let ok = match algorithm {
-                0x0101 => rsa::pss::VerifyingKey::<sha2::Sha256>::new(key)
-                    .verify(
-                        message,
-                        &rsa::pss::Signature::try_from(signature)
-                            .map_err(|error| error.to_string())?,
-                    )
-                    .is_ok(),
-                0x0102 => rsa::pss::VerifyingKey::<sha2::Sha512>::new(key)
-                    .verify(
-                        message,
-                        &rsa::pss::Signature::try_from(signature)
-                            .map_err(|error| error.to_string())?,
-                    )
-                    .is_ok(),
-                0x0103 => key
-                    .verify(
-                        rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
-                        &sha2::Sha256::digest(message),
-                        signature,
-                    )
-                    .is_ok(),
-                _ => key
-                    .verify(
-                        rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
-                        &sha2::Sha512::digest(message),
-                        signature,
-                    )
-                    .is_ok(),
-            };
-            if ok {
-                Ok(())
-            } else {
-                Err("signature does not verify with the embedded key".to_string())
-            }
-        }
-        0x0201 | 0x0202 => {
-            use p256::ecdsa::signature::hazmat::PrehashVerifier;
-            use p256::ecdsa::signature::Verifier;
-            use p256::pkcs8::DecodePublicKey;
-            let key = p256::ecdsa::VerifyingKey::from_public_key_der(public_key)
-                .map_err(|error| error.to_string())?;
-            let signature: p256::ecdsa::Signature =
-                p256::ecdsa::Signature::from_der(signature).map_err(|error| error.to_string())?;
-            let outcome = if algorithm == 0x0201 {
-                key.verify(message, &signature)
-            } else {
-                let digest = sha2::Sha512::digest(message);
-                key.verify_prehash(&digest, &signature)
-            };
-            outcome.map_err(|_| "signature does not verify with the embedded key".to_string())
-        }
-        other => Err(format!("no verifier for algorithm 0x{other:04x}")),
-    }
-}
-
-/// `(verified, verdict, error)` for one v2/v3 signer block.
-fn verify_scheme(
-    bytes: &[u8],
-    block_start: usize,
-    cd: usize,
-    eocd_at: usize,
-    value: &[u8],
-) -> (Option<bool>, Option<String>) {
-    let Some(signer) = first_signer(value) else {
-        return (Some(false), Some("signer block is truncated".to_string()));
-    };
-    let Some(signed_digests) = digests(signer.signed_data) else {
-        return (
-            Some(false),
-            Some("signed data has no digest sequence".to_string()),
-        );
-    };
-    let sequence = signer.signatures;
-    let mut offset = 0;
-    let mut last_error = "no signature this build can verify".to_string();
-    while offset < sequence.len() {
-        let Some((record, next)) = lp(sequence, offset) else {
-            break;
-        };
-        offset = next;
-        let Some(algorithm) = read_u32(record, 0) else {
-            break;
-        };
-        let Some((signature, _)) = lp(record, 4) else {
-            break;
-        };
-        match verify_signature(signer.public_key, algorithm, signer.signed_data, signature) {
-            Ok(()) => {}
-            Err(error) => {
-                last_error = error;
-                continue;
-            }
-        }
-        let Some((_, recorded)) = signed_digests
-            .iter()
-            .find(|(recorded_algorithm, _)| *recorded_algorithm == algorithm)
-        else {
-            return (
-                Some(false),
-                Some("signed data has no digest for its algorithm".to_string()),
-            );
-        };
-        let Some(computed) = apk_content_digest(algorithm, bytes, block_start, cd, eocd_at) else {
-            return (
-                Some(false),
-                Some(format!("no digest for algorithm 0x{algorithm:04x}")),
-            );
-        };
-        if computed != *recorded {
-            return (
-                Some(false),
-                Some("content digest does not match the signed digest".to_string()),
-            );
-        }
-        return (Some(true), None);
-    }
-    (Some(false), Some(last_error))
-}
-
-/// Walk v2/v3 scheme block → signers → signer → signed data → certificates
-/// and return the first certificate's DER bytes.
-fn first_certificate(value: &[u8]) -> Option<&[u8]> {
-    let (signers, _) = lp(value, 0)?;
-    let (signer, _) = lp(signers, 0)?;
-    let (signed_data, _) = lp(signer, 0)?;
-    let (_, after_digests) = lp(signed_data, 0)?;
-    let (certificates, _) = lp(signed_data, after_digests)?;
-    let (certificate, _) = lp(certificates, 0)?;
-    (!certificate.is_empty()).then_some(certificate)
-}
-
-/// One DER element: its tag, its whole encoding and its content bytes.
-fn der_at(bytes: &[u8], at: usize) -> Option<(u8, &[u8], &[u8], usize)> {
-    let tag = *bytes.get(at)?;
-    if tag & 0x1f == 0x1f {
-        return None;
-    }
-    let first = *bytes.get(at + 1)? as usize;
-    let (len, start) = if first < 0x80 {
-        (first, at + 2)
-    } else {
-        let count = first & 0x7f;
-        if count == 0 || count > 4 {
-            return None;
-        }
-        let mut len = 0usize;
-        for index in 0..count {
-            len = (len << 8) | *bytes.get(at + 2 + index)? as usize;
-        }
-        (len, at + 2 + count)
-    };
-    let end = start.checked_add(len)?;
-    Some((tag, bytes.get(at..end)?, bytes.get(start..end)?, end))
-}
-
-/// Re-encode one DER element around `content` (the authenticated attributes
-/// are stored with an implicit `[0]` tag but signed with the `SET OF` tag).
-fn der_wrap(tag: u8, content: &[u8]) -> Vec<u8> {
-    let mut out = vec![tag];
-    let len = content.len();
-    if len < 0x80 {
-        out.push(len as u8);
-    } else if len <= 0xff {
-        out.extend_from_slice(&[0x81, len as u8]);
-    } else {
-        out.extend_from_slice(&[0x82, (len >> 8) as u8, len as u8]);
-    }
-    out.extend_from_slice(content);
-    out
-}
-
-/// Standard base64, padding and line breaks tolerated.
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut value = 0u32;
-    let mut bits = 0u32;
-    for byte in text.bytes() {
-        let digit = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
-            _ => return None,
-        } as u32;
-        value = (value << 6) | digit;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((value >> bits) as u8);
-        }
-    }
-    Some(out)
+    package
+        .entries
+        .iter()
+        .find(|e| e.name.contains("!/") && member_name(&e.name) == name)
 }
 
 /// Standard base64 with padding, for handing image bytes over the JSON bridge.
@@ -677,481 +640,6 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-fn digest_with(algorithm: &str, data: &[u8]) -> Option<Vec<u8>> {
-    use sha2::Digest;
-    match algorithm {
-        "SHA-256" => Some(sha2::Sha256::digest(data).to_vec()),
-        "SHA-512" => Some(sha2::Sha512::digest(data).to_vec()),
-        _ => None,
-    }
-}
-
-/// `manifest`-style sections: the main attributes first, then one section per
-/// signed entry. Lines starting with a single space continue the previous one.
-fn manifest_sections(bytes: &[u8]) -> Vec<Vec<(String, String)>> {
-    let text = String::from_utf8_lossy(bytes);
-    let mut joined: Vec<String> = Vec::new();
-    for line in text.split('\n') {
-        let line = line.trim_end_matches('\r');
-        if let Some(rest) = line.strip_prefix(' ') {
-            if let Some(last) = joined.last_mut() {
-                last.push_str(rest);
-                continue;
-            }
-        }
-        joined.push(line.to_string());
-    }
-    let mut sections: Vec<Vec<(String, String)>> = vec![Vec::new()];
-    for line in joined {
-        if line.trim().is_empty() {
-            if sections.last().is_some_and(|section| !section.is_empty()) {
-                sections.push(Vec::new());
-            }
-            continue;
-        }
-        if let Some((key, value)) = line.split_once(':') {
-            if let Some(section) = sections.last_mut() {
-                section.push((key.trim().to_string(), value.trim().to_string()));
-            }
-        }
-    }
-    sections.retain(|section| !section.is_empty());
-    sections
-}
-
-fn section_value<'a>(section: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    section
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(key))
-        .map(|(_, value)| value.as_str())
-}
-
-/// The digest a MANIFEST.MF entry section carries, as `(algorithm, value)`.
-fn section_digest(section: &[(String, String)]) -> Option<(&'static str, &str)> {
-    for algorithm in ["SHA-256", "SHA-512"] {
-        let key = format!("{algorithm}-Digest");
-        if let Some(value) = section_value(section, &key) {
-            return Some((algorithm, value));
-        }
-    }
-    None
-}
-
-/// The `subjectPublicKeyInfo` of a DER certificate, as it appears in the cert.
-///
-/// `TBSCertificate` is walked structurally: `Name` values are the only
-/// sequences whose content is a `SET`, `Validity` is the only one that starts
-/// with a `Time`, and the key is the next sequence after issuer, validity and
-/// subject have all been seen.
-fn public_key_from_certificate(certificate: &[u8]) -> Option<&[u8]> {
-    let (tag, _, body, _) = der_at(certificate, 0)?;
-    if tag != 0x30 {
-        return None;
-    }
-    let (tag, _, tbs, _) = der_at(body, 0)?;
-    if tag != 0x30 {
-        return None;
-    }
-    let (first, _, _, after_first) = der_at(tbs, 0)?;
-    let mut at = if first == 0xa0 { after_first } else { 0 };
-    let mut names = 0;
-    let mut validity = false;
-    while let Some((tag, encoded, content, next)) = der_at(tbs, at) {
-        at = next;
-        if tag != 0x30 {
-            continue;
-        }
-        let Some((first, _, _, _)) = der_at(content, 0) else {
-            continue;
-        };
-        match first {
-            0x31 => names += 1,
-            0x17 | 0x18 if names == 1 => validity = true,
-            _ if names == 2 && validity => return Some(encoded),
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Map a signature-algorithm OID to the verifier ids `verify_signature` uses.
-fn signature_algorithm(oid: &[u8]) -> Option<u32> {
-    match oid {
-        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b] => Some(0x0103),
-        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d] => Some(0x0104),
-        [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02] => Some(0x0201),
-        [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04] => Some(0x0202),
-        _ => None,
-    }
-}
-
-fn message_digest_attribute(attributes: &[u8]) -> Option<&[u8]> {
-    const MESSAGE_DIGEST: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x04];
-    let mut at = 0;
-    while let Some((tag, _, attribute, next)) = der_at(attributes, at) {
-        at = next;
-        if tag != 0x30 {
-            continue;
-        }
-        let (oid_tag, _, oid, after_oid) = der_at(attribute, 0)?;
-        if oid_tag != 0x06 || oid != MESSAGE_DIGEST {
-            continue;
-        }
-        let (_, _, values, _) = der_at(attribute, after_oid)?;
-        let (_, _, value, _) = der_at(values, 0)?;
-        return Some(value);
-    }
-    None
-}
-
-/// Verify a PKCS#7 SignedData blob over `message`, returning the signer
-/// certificate's DER on success.
-fn verify_pkcs7<'a>(der: &'a [u8], message: &[u8]) -> Result<&'a [u8], String> {
-    let (tag, _, body, _) =
-        der_at(der, 0).ok_or_else(|| "signature block is not DER".to_string())?;
-    if tag != 0x30 {
-        return Err("signature block is not a SignedData sequence".to_string());
-    }
-    // The block is a ContentInfo { OID, [0] SignedData }; a bare SignedData
-    // starts with an INTEGER and is used as is.
-    let mut signed_data = body;
-    if let Some((0x06, _, _, after_oid)) = der_at(body, 0) {
-        if let Some((0xa0, _, inner, _)) = der_at(body, after_oid) {
-            if let Some((0x30, _, content, _)) = der_at(inner, 0) {
-                signed_data = content;
-            }
-        }
-    }
-    let mut at = 0;
-    let mut sets: Vec<&[u8]> = Vec::new();
-    let mut certificates: Option<&[u8]> = None;
-    while let Some((tag, _, content, next)) = der_at(signed_data, at) {
-        at = next;
-        match tag {
-            0xa0 => certificates = Some(content),
-            0x31 => sets.push(content),
-            _ => {}
-        }
-    }
-    if sets.len() < 2 {
-        return Err("SignedData has no signer infos".to_string());
-    }
-    let signer_infos = sets[sets.len() - 1];
-    let certificates = certificates.ok_or_else(|| "SignedData has no certificates".to_string())?;
-    let (_, certificate, _, _) =
-        der_at(certificates, 0).ok_or_else(|| "SignedData certificate set is empty".to_string())?;
-    let public_key = public_key_from_certificate(certificate)
-        .ok_or_else(|| "signer certificate has no public key".to_string())?;
-
-    let (_, _, signer, _) =
-        der_at(signer_infos, 0).ok_or_else(|| "signer info is truncated".to_string())?;
-    let mut elements: Vec<(u8, &[u8])> = Vec::new();
-    let mut at = 0;
-    while at < signer.len() {
-        let Some((tag, _, content, next)) = der_at(signer, at) else {
-            break;
-        };
-        at = next;
-        elements.push((tag, content));
-    }
-    if elements.len() < 5 {
-        return Err("signer info is truncated".to_string());
-    }
-    let (_, digest_algorithm) = elements[2];
-    let (digest_oid_tag, _, digest_oid, _) = der_at(digest_algorithm, 0)
-        .ok_or_else(|| "signer info has no digest algorithm".to_string())?;
-    if digest_oid_tag != 0x06 {
-        return Err("signer info has no digest algorithm".to_string());
-    }
-    let digest_algorithm = match digest_oid {
-        [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01] => "SHA-256",
-        [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03] => "SHA-512",
-        _ => return Err("signer info uses a digest this build does not know".to_string()),
-    };
-    let mut index = 3;
-    let mut authenticated = None;
-    if elements[index].0 == 0xa0 {
-        authenticated = Some(elements[index].1);
-        index += 1;
-    }
-    if elements.len() < index + 2 {
-        return Err("signer info has no signature".to_string());
-    }
-    let (_, algorithm) = elements[index];
-    let (signature_tag, signature) = elements[index + 1];
-    if signature_tag != 0x04 {
-        return Err("signer info has no signature".to_string());
-    }
-    let (oid_tag, _, oid, _) =
-        der_at(algorithm, 0).ok_or_else(|| "signer info has no signature algorithm".to_string())?;
-    if oid_tag != 0x06 {
-        return Err("signer info has no signature algorithm".to_string());
-    }
-    let algorithm = signature_algorithm(oid)
-        .ok_or_else(|| "signature algorithm is not one this build verifies".to_string())?;
-
-    let signed_bytes = match authenticated {
-        Some(attributes) => {
-            let recorded = message_digest_attribute(attributes)
-                .ok_or_else(|| "authenticated attributes have no message digest".to_string())?;
-            let expected = digest_with(digest_algorithm, message)
-                .ok_or_else(|| "message digest algorithm is unknown".to_string())?;
-            if expected != recorded {
-                return Err("the signature does not cover this .SF file".to_string());
-            }
-            der_wrap(0x31, attributes)
-        }
-        None => message.to_vec(),
-    };
-    verify_signature(public_key, algorithm, &signed_bytes, signature)?;
-    Ok(certificate)
-}
-
-/// Verify a JAR (v1) signature: every entry against MANIFEST.MF, that manifest
-/// against the .SF file, and the .SF against the PKCS#7 block. Returns the
-/// verdict, the reason and the signer certificate.
-fn verify_v1(bytes: &[u8], package: &Package) -> (Option<bool>, Option<String>, Option<Vec<u8>>) {
-    let find = |suffix: &str| -> Option<&Entry> {
-        package.entries.iter().find(|entry| {
-            let name = entry.name.to_ascii_uppercase();
-            name.starts_with("META-INF/")
-                && name.ends_with(suffix)
-                && !name["META-INF/".len()..].contains('/')
-        })
-    };
-    let (Some(manifest), Some(sf), Some(block)) = (
-        find("MANIFEST.MF"),
-        find(".SF"),
-        find(".RSA")
-            .or_else(|| find(".EC"))
-            .or_else(|| find(".DSA")),
-    ) else {
-        return (
-            Some(false),
-            Some(
-                "a JAR signature needs MANIFEST.MF, an .SF file and a signature block".to_string(),
-            ),
-            None,
-        );
-    };
-    let unreadable = |entry: &Entry| {
-        (
-            Some(false),
-            Some(format!("'{}' cannot be read", entry.name)),
-            None,
-        )
-    };
-    let manifest_bytes = match extract(bytes, manifest) {
-        Ok(data) => data,
-        Err(_) => return unreadable(manifest),
-    };
-    let sections = manifest_sections(&manifest_bytes);
-    let mut named: Vec<&str> = Vec::new();
-    for section in sections.iter().skip(1) {
-        let Some(name) = section_value(section, "Name") else {
-            continue;
-        };
-        let Some((algorithm, recorded)) = section_digest(section) else {
-            return (
-                Some(false),
-                Some(format!("'{name}' has no supported digest in MANIFEST.MF")),
-                None,
-            );
-        };
-        let Some(entry) = package.entries.iter().find(|entry| entry.name == name) else {
-            return (
-                Some(false),
-                Some(format!(
-                    "MANIFEST.MF names '{name}', which is not in the package"
-                )),
-                None,
-            );
-        };
-        let Ok(data) = extract(bytes, entry) else {
-            return unreadable(entry);
-        };
-        let Some(recorded) = base64_decode(recorded) else {
-            return (
-                Some(false),
-                Some(format!("'{name}' has an unreadable digest in MANIFEST.MF")),
-                None,
-            );
-        };
-        if digest_with(algorithm, &data).as_deref() != Some(recorded.as_slice()) {
-            return (
-                Some(false),
-                Some(format!("'{name}' does not match its MANIFEST.MF digest")),
-                None,
-            );
-        }
-        named.push(name);
-    }
-    for entry in &package.entries {
-        if entry.name.starts_with("META-INF/") || entry.name.ends_with('/') {
-            continue;
-        }
-        if !named.contains(&entry.name.as_str()) {
-            return (
-                Some(false),
-                Some(format!("'{}' is not covered by MANIFEST.MF", entry.name)),
-                None,
-            );
-        }
-    }
-
-    let sf_bytes = match extract(bytes, sf) {
-        Ok(data) => data,
-        Err(_) => return unreadable(sf),
-    };
-    let sf_sections = manifest_sections(&sf_bytes);
-    let Some(main) = sf_sections.first() else {
-        return (Some(false), Some("the .SF file is empty".to_string()), None);
-    };
-    let whole = ["SHA-256", "SHA-512"].into_iter().find_map(|algorithm| {
-        section_value(main, &format!("{algorithm}-Digest-Manifest")).map(|value| (algorithm, value))
-    });
-    let Some((algorithm, recorded)) = whole else {
-        return (
-            Some(false),
-            Some("the .SF file does not cover MANIFEST.MF".to_string()),
-            None,
-        );
-    };
-    let Some(recorded) = base64_decode(recorded) else {
-        return (
-            Some(false),
-            Some("the .SF manifest digest is unreadable".to_string()),
-            None,
-        );
-    };
-    if digest_with(algorithm, &manifest_bytes).as_deref() != Some(recorded.as_slice()) {
-        return (
-            Some(false),
-            Some("MANIFEST.MF does not match the .SF signature file".to_string()),
-            None,
-        );
-    }
-
-    let block_bytes = match extract(bytes, block) {
-        Ok(data) => data,
-        Err(_) => return unreadable(block),
-    };
-    match verify_pkcs7(&block_bytes, &sf_bytes) {
-        Ok(certificate) => (Some(true), None, Some(certificate.to_vec())),
-        Err(error) => (Some(false), Some(error), None),
-    }
-}
-
-/// Read the signing schemes and the signer certificate digest. Never fails:
-/// an unsigned or malformed block is reported in the struct.
-pub fn signing(bytes: &[u8], package: &Package) -> Signing {
-    let mut signing = Signing::default();
-    let has_v1 = package.entries.iter().any(|entry| {
-        let name = entry.name.to_ascii_uppercase();
-        name.starts_with("META-INF/")
-            && (name.ends_with(".RSA") || name.ends_with(".DSA") || name.ends_with(".EC"))
-    });
-
-    let mut certificate: Option<&[u8]> = None;
-    let mut v1_certificate: Option<Vec<u8>> = None;
-    // v3 is checked in preference to v2: it is the scheme newer devices enforce.
-    let mut v2_check: Option<(usize, usize, usize, &[u8])> = None;
-    let mut v3_check: Option<(usize, usize, usize, &[u8])> = None;
-    if let Some((block_start, pairs)) = signing_block_at(bytes) {
-        let eocd_at = eocd(bytes).unwrap_or(0);
-        let cd = read_u32(bytes, eocd_at + 16).unwrap_or(0) as usize;
-        let mut offset = 0;
-        while offset + 12 <= pairs.len() {
-            let Some(len) = u64_at(pairs, offset) else {
-                break;
-            };
-            let len = match usize::try_from(len) {
-                Ok(len) if len >= 4 => len,
-                _ => break,
-            };
-            let Some(id) = read_u32(pairs, offset + 8) else {
-                break;
-            };
-            let Some(end) = (offset + 8).checked_add(len) else {
-                break;
-            };
-            let Some(value) = pairs.get(offset + 12..end) else {
-                break;
-            };
-            let scheme = match id {
-                SIG_V2 => Some("v2"),
-                SIG_V3 => Some("v3"),
-                SIG_V3_1 => Some("v3.1"),
-                _ => None,
-            };
-            if let Some(scheme) = scheme {
-                if !signing.schemes.iter().any(|s| s == scheme) {
-                    signing.schemes.push(scheme.to_string());
-                }
-                if certificate.is_none() {
-                    certificate = first_certificate(value);
-                }
-                let slot = if id == SIG_V2 {
-                    &mut v2_check
-                } else {
-                    &mut v3_check
-                };
-                if slot.is_none() {
-                    *slot = Some((block_start, cd, eocd_at, value));
-                }
-            }
-            offset = end;
-        }
-    }
-    let check = v3_check.or(v2_check);
-    if has_v1 {
-        signing.schemes.push("v1".to_string());
-    }
-    if certificate.is_none()
-        && signing
-            .schemes
-            .iter()
-            .any(|s| s == "v2" || s == "v3" || s == "v3.1")
-    {
-        signing.error = Some("signing block has no readable signer certificate".to_string());
-    }
-    match check {
-        Some((block_start, cd, eocd_at, value)) => {
-            let (verified, error) = verify_scheme(bytes, block_start, cd, eocd_at, value);
-            signing.verified = verified.unwrap_or(false);
-            signing.verdict = if signing.verified {
-                "verified"
-            } else {
-                "unverified"
-            }
-            .to_string();
-            signing.verification_error = error;
-        }
-        None if has_v1 => {
-            let (verified, error, der) = verify_v1(bytes, package);
-            signing.verified = verified.unwrap_or(false);
-            signing.verdict = if signing.verified {
-                "verified"
-            } else {
-                "v1-unverified"
-            }
-            .to_string();
-            signing.verification_error = error;
-            v1_certificate = der;
-        }
-        None => signing.verdict = "unsigned".to_string(),
-    }
-    if certificate.is_none() {
-        certificate = v1_certificate.as_deref();
-    }
-    if let Some(der) = certificate {
-        use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(der);
-        signing.signer_sha256 = Some(digest.iter().map(|b| format!("{b:02x}")).collect());
-    }
-    signing
-}
-
 /// Everything phase one of APK support reports about a package.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Summary {
@@ -1163,13 +651,20 @@ pub struct Summary {
     pub target_sdk: Option<i64>,
     pub abis: Vec<String>,
     pub dex_files: Vec<String>,
-    /// Hermes bundle members (`.hbc`/`.bundle`), listed by name only; no
-    /// bytecode is parsed now that the Hermes engine is gone.
+    /// Hermes bundle members (`.hbc`, `index.android.bundle`), listed by name
+    /// only; open one with the `hbc_*` tools to read it.
     pub hermes_files: Vec<String>,
     /// Per-DEX identity counts, read from each header.
     pub dex: Vec<DexInfo>,
     pub libraries: Vec<NativeLibrary>,
     pub signing: Signing,
+    /// Packers, protections, frameworks and hooking libraries recognised by
+    /// the names of the files the package ships.
+    pub fingerprints: Vec<crate::fingerprints::Fingerprint>,
+    /// The APKs of a split bundle, base first; empty for a plain APK.
+    pub splits: Vec<String>,
+    /// Zip structure oddities (see [`Package::anomalies`]).
+    pub anomalies: Vec<String>,
     pub manifest: Option<crate::manifest::Manifest>,
     /// Why the manifest could not be read, when it could not.
     pub manifest_error: Option<String>,
@@ -1195,27 +690,20 @@ pub struct ResourceSummary {
     pub types: std::collections::BTreeMap<String, usize>,
 }
 
-/// Read the manifest facts out of an APK buffer, resolving `android:label` and
-/// `android:icon` through `resources.arsc` when the manifest references them.
+/// Read the manifest facts out of an APK buffer, resolving its references
+/// through `resources.arsc` when the package has a readable one.
 pub fn manifest(package: &Package, bytes: &[u8]) -> Result<crate::manifest::Manifest, String> {
+    manifest_with(package, bytes, resource_table(package, bytes).ok().as_ref())
+}
+
+fn manifest_with(
+    package: &Package,
+    bytes: &[u8],
+    table: Option<&crate::resources::Table>,
+) -> Result<crate::manifest::Manifest, String> {
     let entry = find(package, "AndroidManifest.xml")
         .ok_or("the package has no AndroidManifest.xml at its root")?;
-    let data = extract(bytes, entry)?;
-    let mut facts = crate::manifest::parse(&data)?;
-    if facts.label_ref.is_some() || facts.icon_ref.is_some() {
-        let table = find(package, "resources.arsc")
-            .and_then(|entry| extract(bytes, entry).ok())
-            .and_then(|data| crate::resources::parse(&data).ok());
-        if let Some(table) = table {
-            if facts.label_ref.is_some() {
-                facts.label = facts.label_ref.and_then(|id| table.text(id));
-            }
-            if facts.icon_ref.is_some() {
-                facts.icon = facts.icon_ref.and_then(|id| table.text(id));
-            }
-        }
-    }
-    Ok(facts)
+    crate::manifest::parse_with(&extract(bytes, entry)?, table)
 }
 
 /// A launcher icon taken out of the package: the manifest's choice when it is
@@ -1330,10 +818,12 @@ pub fn icon(package: &Package, bytes: &[u8]) -> Result<Icon, String> {
         .filter(|stem| !stem.is_empty());
 
     let rasters = || {
-        package
-            .entries
-            .iter()
-            .filter(|entry| entry.name.starts_with("res/") && raster_mime(&entry.name).is_some())
+        package.entries.iter().filter(|entry| {
+            let name = member_name(&entry.name);
+            // A resource-shortened package keeps its files outside `res/`.
+            (name.starts_with("res/") || Some(name) == declared.as_deref())
+                && raster_mime(name).is_some()
+        })
     };
     let mut candidates: Vec<&Entry> = match stem {
         Some(stem) => rasters().filter(|e| file_stem(&e.name) == stem).collect(),
@@ -1384,7 +874,8 @@ pub fn icon(package: &Package, bytes: &[u8]) -> Result<Icon, String> {
 /// signing. A missing or unreadable manifest is reported, not fatal.
 pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
     let package = open(path, bytes)?;
-    let (manifest, manifest_error) = match manifest(&package, bytes) {
+    let table = resource_table(&package, bytes);
+    let (manifest, manifest_error) = match manifest_with(&package, bytes, table.as_ref().ok()) {
         Ok(manifest) => (Some(manifest), None),
         Err(error) => (None, Some(error)),
     };
@@ -1428,7 +919,7 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         .collect();
     hermes_files.sort();
     let signing = signing(bytes, &package);
-    let (resources, resources_error) = match resource_table(&package, bytes) {
+    let (resources, resources_error) = match table {
         Ok(table) => (
             Some(ResourceSummary {
                 total: table.entry_count(),
@@ -1453,6 +944,9 @@ pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
         hermes_files,
         libraries,
         signing,
+        fingerprints: crate::fingerprints::detect(package.entries.iter().map(|e| e.name.as_str())),
+        splits: package.parts.iter().map(|part| part.name.clone()).collect(),
+        anomalies: package.anomalies.clone(),
         manifest,
         manifest_error,
         resources,

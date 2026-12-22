@@ -382,6 +382,13 @@ fn parse_imm_target(ops: &str) -> Option<u64> {
     None
 }
 
+/// `bl`/`blx` with any condition. `ble`, `blt`, `bls` and `blo` share the
+/// prefix but are branches inside a function.
+pub(crate) fn is_arm_call(mnemonic: &str) -> bool {
+    let base = mnemonic.split('.').next().unwrap_or("");
+    base == "bl" || base == "blx" || (base.starts_with("bl") && base.len() > 3)
+}
+
 /// Immediate target of a direct branch or call, taken from Capstone's operand
 /// detail. Register-indirect forms (`br x8`, `jmp rax`) carry no immediate and
 /// return `None`, as do architectures whose detail exposes no immediate here.
@@ -519,6 +526,57 @@ fn resolve_x86_64_syscall(nr: u64) -> Option<&'static str> {
         322 => "execveat",
         _ => return None,
     })
+}
+
+/// A jump, conditional or not, on any architecture; calls are not jumps, and
+/// neither are `bic`, `bfi` and the other data instructions that start with `b`.
+pub(crate) fn is_jump(mnemonic: &str) -> bool {
+    let name = mnemonic.trim_end_matches(".w").trim_end_matches(".n");
+    match name {
+        "b" | "br" | "bx" | "bxj" | "braa" | "brab" | "braaz" | "brabz" => true,
+        "cbz" | "cbnz" | "tbz" | "tbnz" | "tbb" | "tbh" => true,
+        "loop" | "loope" | "loopne" => true,
+        _ if name.starts_with('j') => true,
+        _ => name.strip_prefix('b').is_some_and(|condition| {
+            matches!(
+                condition.trim_start_matches('.'),
+                "eq" | "ne"
+                    | "cs"
+                    | "hs"
+                    | "cc"
+                    | "lo"
+                    | "mi"
+                    | "pl"
+                    | "vs"
+                    | "vc"
+                    | "hi"
+                    | "ls"
+                    | "ge"
+                    | "lt"
+                    | "gt"
+                    | "le"
+            )
+        }),
+    }
+}
+
+/// An instruction that returns to the caller.
+pub(crate) fn is_return(mnemonic: &str, operands: &str) -> bool {
+    match mnemonic {
+        "ret" | "retaa" | "retab" | "retf" => true,
+        "bx" => operands == "lr",
+        "pop" | "pop.w" => operands.contains("pc"),
+        "ldm" | "ldm.w" => operands.contains("sp") && operands.contains("pc"),
+        "ldr" | "ldr.w" => operands.starts_with("pc, [sp"),
+        _ => false,
+    }
+}
+
+/// The address a direct jump goes to: its last operand, which matters for
+/// `tbz w0, #0x1f, #0x4000`.
+pub(crate) fn jump_target(operands: &str) -> Option<u64> {
+    let last = operands.rsplit(',').next()?.trim().trim_start_matches('#');
+    u64::from_str_radix(last.strip_prefix("0x")?, 16).ok()
 }
 
 #[cfg(test)]
@@ -730,5 +788,25 @@ mod tests {
             out.data[1].comment.as_deref(),
             Some("; syscall: ptrace [Anti-Debug]")
         );
+    }
+
+    #[test]
+    fn jumps_returns_and_their_targets_are_told_apart() {
+        for name in [
+            "b", "b.eq", "beq", "bls", "b.w", "bne.w", "cbz", "tbnz", "jmp", "jne", "br",
+        ] {
+            assert!(super::is_jump(name), "{name}");
+        }
+        for name in [
+            "bl", "blx", "blr", "bic", "bics", "bfi", "bfxil", "bsr", "bswap", "brk", "bkpt",
+        ] {
+            assert!(!super::is_jump(name), "{name}");
+        }
+        assert!(super::is_return("pop", "{r4, pc}"));
+        assert!(!super::is_return("ldr", "r0, [pc, #0x10]"));
+        assert!(!super::is_return("leave", ""));
+        assert_eq!(super::jump_target("w0, #0x1f, #0x4000"), Some(0x4000));
+        assert_eq!(super::jump_target("0x1234"), Some(0x1234));
+        assert_eq!(super::jump_target("x8"), None);
     }
 }

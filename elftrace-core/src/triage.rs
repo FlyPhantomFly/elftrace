@@ -48,7 +48,12 @@ fn probe_arguments() -> Vec<Vec<u64>> {
 }
 
 /// Run `address` once per probe argument set and summarise what changed.
-pub fn probe(raw: &[u8], address: u64, samples: usize, base: &EmulationOptions) -> Triage {
+pub fn probe(
+    raw: &[u8],
+    address: u64,
+    samples: usize,
+    base: &EmulationOptions,
+) -> Result<Triage, String> {
     let sets = probe_arguments();
     let samples = samples.clamp(2, sets.len());
     let mut triage = Triage {
@@ -60,6 +65,7 @@ pub fn probe(raw: &[u8], address: u64, samples: usize, base: &EmulationOptions) 
     let mut same_writes = true;
     let mut same_strings = true;
     for args in sets.into_iter().take(samples) {
+        crate::request::check()?;
         let options = EmulationOptions {
             args,
             ..base.clone()
@@ -98,5 +104,5 @@ pub fn probe(raw: &[u8], address: u64, samples: usize, base: &EmulationOptions) 
     if let Some(run) = first {
         triage.return_value = Some(run.return_value);
     }
-    triage
+    Ok(triage)
 }

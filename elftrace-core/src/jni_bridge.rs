@@ -58,6 +58,11 @@ where
     }
 }
 
+/// The same guard for an export that returns a plain value.
+fn guard_value<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(fallback)
+}
+
 // Native handlers.
 
 /// A zero-length byte array, or `null` when the VM refuses (out of memory).
@@ -178,8 +183,8 @@ unsafe fn handle_disasm(
             env.new_string(json).unwrap().as_raw() as jstring
         }
         Err(err) => {
-            let err_json = format!("{{\"error\":\"{}\", \"data\":[]}}", err);
-            env.new_string(err_json).unwrap().as_raw() as jstring
+            let err_json = serde_json::json!({ "error": err, "data": [] });
+            env.new_string(err_json.to_string()).unwrap().as_raw() as jstring
         }
     }
 }
@@ -401,7 +406,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_write0(
     address: jlong,
     bytes: jbyteArray,
 ) -> jboolean {
-    handle_write(&env, handle, address, bytes)
+    guard_value(0, || handle_write(&env, handle, address, bytes))
 }
 
 #[no_mangle]
@@ -507,7 +512,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_save0(
     _class: JClass,
     handle: jlong,
 ) -> jbyteArray {
-    handle_save(&mut env, handle)
+    guard_value(std::ptr::null_mut(), || handle_save(&mut env, handle))
 }
 
 #[no_mangle]
@@ -881,22 +886,18 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_quickPatch(
                 .as_raw() as jstring
         }
     };
-    // The Kotlin `thumb` flag is only a hint: both UI call sites default it to
-    // false, so auto-detect Thumb here (same rule as apply_plugin_patch) or an
-    // ARM32 Thumb binary gets A32 encodings written into its Thumb code.
-    let is_thumb = {
-        let ctx = &*(handle as *const ElfContext);
-        let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
-        e_machine == 40
-            && (thumb == JNI_TRUE
-                || (address & 1) != 0
-                || crate::decompiler::find_function_range(ctx, address as u64).thumb)
-    };
     guard_jstring(
         &mut env,
         "{\"success\":false,\"error\":\"panic while patching\"}",
         |env| {
             let ctx = &mut *(handle as *mut ElfContext);
+            // The Kotlin `thumb` flag is only a hint: both UI call sites default it
+            // to false, so auto-detect Thumb here (same rule as apply_plugin_patch)
+            // or an ARM32 Thumb binary gets A32 encodings in its Thumb code.
+            let is_thumb = ctx.get_info().map(|info| info.e_machine).unwrap_or(183) == 40
+                && (thumb == JNI_TRUE
+                    || (address & 1) != 0
+                    || crate::decompiler::find_function_range(ctx, address as u64).thumb);
             let res = crate::patcher::apply_quick_patch(ctx, address as u64, ptype, is_thumb);
             let json = serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string());
             env.new_string(json).unwrap().as_raw() as jstring
@@ -1001,11 +1002,10 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_renameFunction(
         Ok(s) => s.into(),
         Err(_) => return 0,
     };
-    if ctx.rename_function(address as u64, &name) {
+    guard_value(0, || {
+        ctx.rename_function(address as u64, &name);
         1
-    } else {
-        0
-    }
+    })
 }
 
 #[no_mangle]
@@ -1303,10 +1303,9 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_undoLast(
         return -1;
     }
     let ctx = &mut *(handle as *mut ElfContext);
-    match ctx.undo_last() {
-        Some(addr) => addr as jlong,
-        None => -1,
-    }
+    guard_value(-1, || {
+        ctx.undo_last().map_or(-1, |address| address as jlong)
+    })
 }
 
 /// Number of reversible patches currently recorded (0 = nothing to undo).
@@ -1415,8 +1414,10 @@ fn package_json<T: serde::Serialize>(result: Result<T, String>) -> String {
     }
 }
 
-fn read_bytes(path: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|error| format!("cannot read '{path}': {error}"))
+/// Mapped, not read: a package can be larger than the app's memory.
+fn read_bytes(path: &str) -> Result<crate::elf_parser::RawImage, String> {
+    crate::elf_parser::RawImage::open(path)
+        .map_err(|error| format!("cannot read '{path}': {error}"))
 }
 
 unsafe fn path_arg(env: &mut JNIEnv, path: &JString) -> Result<String, String> {
@@ -1582,7 +1583,8 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkComponents0(
                             || component
                                 .deep_links
                                 .iter()
-                                .any(|link| link.to_ascii_lowercase().contains(text))
+                                .chain(&component.authorities)
+                                .any(|item| item.to_ascii_lowercase().contains(text))
                     }
                     None => true,
                 })

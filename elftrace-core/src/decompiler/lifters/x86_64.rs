@@ -1,7 +1,8 @@
 //! x86-64 / AMD64 (64-bit PC) Instruction Lifter into Architecture-Independent IR.
 
-use crate::decompiler::ir::{BinaryOp, IrExpr, IrStmt, IrType, UnaryOp};
-use crate::decompiler::lifters::InstructionLifter;
+use crate::decompiler::arch::ArchKind;
+use crate::decompiler::ir::{BinaryOp, IrExpr, IrStmt, IrType};
+use crate::decompiler::lifters::{flags, InstructionLifter};
 use crate::elf_parser::ElfContext;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -13,6 +14,16 @@ pub struct X86_64Lifter {
     pub last_cmp: Option<IrExpr>,
     pub arg_live: ArgLiveness,
     pub prologue_done: bool,
+    /// `cqo` ran and neither half of the dividend changed since.
+    pub sign_extended: bool,
+    /// The entry block is over.
+    entry_done: bool,
+    /// Values pushed in this block and not popped: `push_0`, `push_1`, ...
+    pushed: usize,
+    /// Registers the function has written.
+    assigned: std::collections::HashSet<String>,
+    /// `rdx` was cleared and not changed since.
+    pub zero_extended: bool,
 }
 
 impl X86_64Lifter {
@@ -21,6 +32,11 @@ impl X86_64Lifter {
             last_cmp: None,
             arg_live: ArgLiveness::default(),
             prologue_done: false,
+            sign_extended: false,
+            entry_done: false,
+            pushed: 0,
+            assigned: std::collections::HashSet::new(),
+            zero_extended: false,
         }
     }
 }
@@ -36,6 +52,14 @@ impl InstructionLifter for X86_64Lifter {
         self.last_cmp = None;
         self.arg_live.written = 0;
         self.prologue_done = false;
+        self.sign_extended = false;
+        self.zero_extended = false;
+        self.entry_done = true;
+        self.pushed = 0;
+    }
+
+    fn pending_flags(&mut self) -> Vec<&mut IrExpr> {
+        self.last_cmp.iter_mut().collect()
     }
 
     fn lift(
@@ -58,30 +82,40 @@ impl InstructionLifter for X86_64Lifter {
             || mnem == "ret"
             || mnem == "leave";
 
+        if mnem == "ret" || mnem.starts_with('j') {
+            self.entry_done = true;
+        }
+        if mnem == "push" {
+            // Saved for the caller, or room made with `push rax`, before the
+            // function writes the register.
+            let register = !ops.contains('[') && ops.starts_with('r');
+            if register && !self.entry_done && !self.assigned.contains(ops) {
+                return Vec::new();
+            }
+            let slot = IrExpr::reg(&format!("push_{}", self.pushed), IrType::Int64);
+            self.pushed += 1;
+            return vec![IrStmt::Assign {
+                dst: slot,
+                src: parse_x86_operand(ops, next_pc, ctx),
+            }];
+        }
+        if mnem == "pop" {
+            if self.pushed > 0 {
+                self.pushed -= 1;
+                let slot = format!("push_{}", self.pushed);
+                self.assigned.insert(ops.to_string());
+                return vec![IrStmt::Assign {
+                    dst: IrExpr::reg(ops, IrType::Int64),
+                    src: IrExpr::reg(&slot, IrType::Int64),
+                }];
+            }
+            if matches!(ops, "rbp" | "rbx" | "r12" | "r13" | "r14" | "r15") {
+                return Vec::new();
+            }
+        }
+
         // Prologue / epilogue / frame handling
         if !self.prologue_done {
-            if mnem == "push"
-                && (ops.contains("rbp")
-                    || ops.contains("r12")
-                    || ops.contains("r13")
-                    || ops.contains("r14")
-                    || ops.contains("r15")
-                    || ops.contains("rbx")
-                    || ops.contains("rax"))
-            {
-                return Vec::new();
-            }
-            if mnem == "pop"
-                && (ops.contains("rbp")
-                    || ops.contains("r12")
-                    || ops.contains("r13")
-                    || ops.contains("r14")
-                    || ops.contains("r15")
-                    || ops.contains("rbx")
-                    || ops.contains("rax"))
-            {
-                return Vec::new();
-            }
             if mnem == "mov" && ops == "rbp, rsp" {
                 return Vec::new();
             }
@@ -99,9 +133,11 @@ impl InstructionLifter for X86_64Lifter {
 
         let stmts = match mnem {
             // Control Flow
-            "ret" | "leave" => {
+            "ret" => {
                 vec![IrStmt::Return(None)]
             }
+            // Takes the frame down; the function returns at the `ret` after it.
+            "leave" => Vec::new(),
             "ud2" => {
                 vec![IrStmt::Trap]
             }
@@ -147,6 +183,27 @@ impl InstructionLifter for X86_64Lifter {
                 }
             }
 
+            // `sbb r, r`: all ones when the compare said "below", else zero.
+            "sbb"
+                if ops
+                    .split_once(',')
+                    .is_some_and(|(a, b)| a.trim() == b.trim()) =>
+            {
+                let reg = ops.split(',').next().unwrap_or("").trim();
+                let ty = infer_x86_operand_type(reg);
+                let below = flags::condition(&self.last_cmp, flags::x86_cc("b"));
+                self.last_cmp = None;
+                vec![IrStmt::Assign {
+                    dst: IrExpr::reg(reg, ty),
+                    src: IrExpr::Ternary {
+                        cond: Box::new(below),
+                        true_val: Box::new(IrExpr::Const(u64::MAX)),
+                        false_val: Box::new(IrExpr::Const(0)),
+                        ty,
+                    },
+                }]
+            }
+
             // Comparisons
             "cmp" => {
                 let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
@@ -162,6 +219,7 @@ impl InstructionLifter for X86_64Lifter {
                 }
                 Vec::new()
             }
+            // `test` compares with zero, so ZF means "equal", as after `cmp`.
             "test" => {
                 let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
                 if parts.len() == 2 {
@@ -169,7 +227,7 @@ impl InstructionLifter for X86_64Lifter {
                     let r2 = parse_x86_operand(parts[1], next_pc, ctx);
                     if parts[0] == parts[1] {
                         self.last_cmp = Some(IrExpr::Binary(
-                            BinaryOp::Ne,
+                            BinaryOp::Eq,
                             Box::new(r1),
                             Box::new(IrExpr::Const(0)),
                             IrType::Int8,
@@ -182,7 +240,7 @@ impl InstructionLifter for X86_64Lifter {
                             IrType::Int64,
                         );
                         self.last_cmp = Some(IrExpr::Binary(
-                            BinaryOp::Ne,
+                            BinaryOp::Eq,
                             Box::new(band),
                             Box::new(IrExpr::Const(0)),
                             IrType::Int8,
@@ -192,171 +250,15 @@ impl InstructionLifter for X86_64Lifter {
                 Vec::new()
             }
 
-            // Jumps / Branches
-            "je" | "jz" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(cond) = self.last_cmp.take() {
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jne" | "jnz" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::Ne, l, r, ty)
-                        }
-                        other => IrExpr::Unary(UnaryOp::Not, Box::new(other), IrType::Int8),
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jl" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::LtS, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jb" | "jc" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::LtU, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jle" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::LeS, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jbe" | "jna" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::LeU, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jg" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::GtS, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "ja" | "jnbe" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::GtU, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jge" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::GeS, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jae" | "jnb" => {
-                let target = parse_x86_target(ops, next_pc).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::GeU, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
+            // Jumps / Branches. The edge is kept even when the condition is not
+            // known: without it the code reads as falling through.
+            m if m.starts_with('j') => match parse_x86_target(ops, next_pc) {
+                Some(target) => vec![IrStmt::Branch {
+                    cond: Some(flags::condition(&self.last_cmp, flags::x86_cc(&m[1..]))),
+                    target,
+                }],
+                None => vec![IrStmt::Asm(format!("{} {}", mnem, ops))],
+            },
 
             // LEA (Load Effective Address - PC-Relative String / Variable Resolution)
             "lea" => {
@@ -366,7 +268,7 @@ impl InstructionLifter for X86_64Lifter {
                     let src = parse_x86_lea(parts[1], next_pc, ctx);
                     vec![IrStmt::Assign { dst, src }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
 
@@ -377,43 +279,7 @@ impl InstructionLifter for X86_64Lifter {
                     let dst = IrExpr::reg(parts[0], IrType::Int64);
                     let src = parse_x86_operand(parts[1], next_pc, ctx);
                     let cond_suffix = &m[4..];
-                    let cond = match (&self.last_cmp, cond_suffix) {
-                        // Signed conditions.
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "l") => {
-                            IrExpr::Binary(BinaryOp::LtS, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "le") => {
-                            IrExpr::Binary(BinaryOp::LeS, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "g") => {
-                            IrExpr::Binary(BinaryOp::GtS, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ge") => {
-                            IrExpr::Binary(BinaryOp::GeS, l.clone(), r.clone(), *ty)
-                        }
-                        // Unsigned conditions (b/be/a/ae). Previously conflated
-                        // with the signed aliases, so cmovb/cmovbe/cmova/cmovae
-                        // took the wrong branch when the sign bit was set.
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "b" | "c") => {
-                            IrExpr::Binary(BinaryOp::LtU, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "be") => {
-                            IrExpr::Binary(BinaryOp::LeU, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "a") => {
-                            IrExpr::Binary(BinaryOp::GtU, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ae") => {
-                            IrExpr::Binary(BinaryOp::GeU, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ne" | "nz") => {
-                            IrExpr::Binary(BinaryOp::Ne, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(other), _) => other.clone(),
-                        (None, _) => {
-                            IrExpr::reg(format!("flag_{}", cond_suffix).as_str(), IrType::Int8)
-                        }
-                    };
+                    let cond = flags::condition(&self.last_cmp, flags::x86_cc(cond_suffix));
                     vec![IrStmt::Assign {
                         dst: dst.clone(),
                         src: IrExpr::Ternary {
@@ -424,46 +290,13 @@ impl InstructionLifter for X86_64Lifter {
                         },
                     }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             m if m.starts_with("set") => {
                 let dst = parse_x86_operand(ops, next_pc, ctx);
                 let cond_suffix = &m[3..];
-                let cond = match (&self.last_cmp, cond_suffix) {
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "l") => {
-                        IrExpr::Binary(BinaryOp::LtS, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "b" | "c") => {
-                        IrExpr::Binary(BinaryOp::LtU, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "le") => {
-                        IrExpr::Binary(BinaryOp::LeS, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "be" | "na") => {
-                        IrExpr::Binary(BinaryOp::LeU, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "g") => {
-                        IrExpr::Binary(BinaryOp::GtS, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "a" | "nbe") => {
-                        IrExpr::Binary(BinaryOp::GtU, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ge") => {
-                        IrExpr::Binary(BinaryOp::GeS, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ae" | "nb") => {
-                        IrExpr::Binary(BinaryOp::GeU, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "e" | "z") => {
-                        IrExpr::Binary(BinaryOp::Eq, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ne" | "nz") => {
-                        IrExpr::Binary(BinaryOp::Ne, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(other), _) => other.clone(),
-                    (None, _) => IrExpr::Const(1),
-                };
+                let cond = flags::condition(&self.last_cmp, flags::x86_cc(cond_suffix));
                 vec![IrStmt::Assign {
                     dst,
                     src: IrExpr::Ternary {
@@ -475,33 +308,32 @@ impl InstructionLifter for X86_64Lifter {
                 }]
             }
 
-            // Zeroing Idioms & Logic
-            "xor" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int64);
-                    if parts[0] == parts[1] {
-                        vec![IrStmt::Assign {
-                            dst,
-                            src: IrExpr::Const(0),
-                        }]
-                    } else {
-                        let rhs = parse_x86_operand(parts[1], next_pc, ctx);
-                        vec![IrStmt::Assign {
-                            dst: dst.clone(),
-                            src: IrExpr::Binary(
-                                BinaryOp::Xor,
-                                Box::new(dst),
-                                Box::new(rhs),
-                                IrType::Int64,
-                            ),
-                        }]
+            // Arithmetic and logic, `xor r, r` included
+            "add" | "sub" | "and" | "or" | "xor" | "inc" | "dec" | "neg" | "not" | "shl"
+            | "sal" | "shr" | "sar" | "rol" | "ror" => {
+                let ty = infer_x86_operand_type(ops.split(',').next().unwrap_or(""));
+                let lifted = flags::x86_arithmetic(
+                    ArchKind::X86_64,
+                    mnem,
+                    ops,
+                    ty,
+                    |s| parse_x86_operand(s, next_pc, ctx),
+                    |s| parse_x86_mem_ptr(s, next_pc),
+                );
+                match lifted {
+                    Some((stmt, flags)) => {
+                        if flags.is_some() {
+                            self.last_cmp = flags;
+                        }
+                        vec![stmt]
                     }
-                } else {
-                    Vec::new()
+                    None => {
+                        self.last_cmp = None;
+                        vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
+                    }
                 }
             }
-            "mov" => {
+            "mov" | "movabs" => {
                 let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
                 if parts.len() == 2 {
                     let dst_raw = parts[0];
@@ -538,196 +370,30 @@ impl InstructionLifter for X86_64Lifter {
                         vec![IrStmt::Assign { dst, src }]
                     }
                 } else {
-                    Vec::new()
-                }
-            }
-            "add" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst_raw = parts[0];
-                    let rhs = parse_x86_operand(parts[1], next_pc, ctx);
-                    let ty = infer_x86_operand_type(dst_raw);
-                    if dst_raw.contains('[') {
-                        let ptr = parse_x86_mem_ptr(dst_raw, next_pc);
-                        let load = IrExpr::Load {
-                            ptr: Box::new(ptr.clone()),
-                            ty,
-                        };
-                        let val = IrExpr::Binary(BinaryOp::Add, Box::new(load), Box::new(rhs), ty);
-                        vec![IrStmt::Store { ptr, val, ty }]
-                    } else {
-                        let dst = IrExpr::reg(dst_raw, ty);
-                        vec![IrStmt::Assign {
-                            dst: dst.clone(),
-                            src: IrExpr::Binary(BinaryOp::Add, Box::new(dst), Box::new(rhs), ty),
-                        }]
-                    }
-                } else {
-                    Vec::new()
-                }
-            }
-            "sub" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst_raw = parts[0];
-                    let rhs = parse_x86_operand(parts[1], next_pc, ctx);
-                    let ty = infer_x86_operand_type(dst_raw);
-                    if dst_raw.contains('[') {
-                        let ptr = parse_x86_mem_ptr(dst_raw, next_pc);
-                        let load = IrExpr::Load {
-                            ptr: Box::new(ptr.clone()),
-                            ty,
-                        };
-                        let val = IrExpr::Binary(BinaryOp::Sub, Box::new(load), Box::new(rhs), ty);
-                        vec![IrStmt::Store { ptr, val, ty }]
-                    } else {
-                        let dst = IrExpr::reg(dst_raw, ty);
-                        vec![IrStmt::Assign {
-                            dst: dst.clone(),
-                            src: IrExpr::Binary(BinaryOp::Sub, Box::new(dst), Box::new(rhs), ty),
-                        }]
-                    }
-                } else {
-                    Vec::new()
-                }
-            }
-            "inc" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 1 {
-                    let ty = infer_x86_operand_type(parts[0]);
-                    let dst = IrExpr::reg(parts[0], ty);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Add,
-                            Box::new(dst),
-                            Box::new(IrExpr::Const(1)),
-                            ty,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
-                }
-            }
-            "dec" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 1 {
-                    let ty = infer_x86_operand_type(parts[0]);
-                    let dst = IrExpr::reg(parts[0], ty);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Sub,
-                            Box::new(dst),
-                            Box::new(IrExpr::Const(1)),
-                            ty,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "imul" => {
+                self.last_cmp = None;
+                let ty = infer_x86_operand_type(ops.split(',').next().unwrap_or(""));
                 let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
                 if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int64);
+                    let dst = IrExpr::reg(parts[0], ty);
                     let rhs = parse_x86_operand(parts[1], next_pc, ctx);
                     vec![IrStmt::Assign {
                         dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Mul,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int64,
-                        ),
+                        src: IrExpr::Binary(BinaryOp::Mul, Box::new(dst), Box::new(rhs), ty),
                     }]
                 } else if parts.len() == 3 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int64);
+                    let dst = IrExpr::reg(parts[0], ty);
                     let r1 = parse_x86_operand(parts[1], next_pc, ctx);
                     let r2 = parse_x86_operand(parts[2], next_pc, ctx);
                     vec![IrStmt::Assign {
                         dst,
-                        src: IrExpr::Binary(
-                            BinaryOp::Mul,
-                            Box::new(r1),
-                            Box::new(r2),
-                            IrType::Int64,
-                        ),
+                        src: IrExpr::Binary(BinaryOp::Mul, Box::new(r1), Box::new(r2), ty),
                     }]
                 } else {
-                    Vec::new()
-                }
-            }
-            "and" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int64);
-                    let rhs = parse_x86_operand(parts[1], next_pc, ctx);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::And,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int64,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
-                }
-            }
-            "or" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int64);
-                    let rhs = parse_x86_operand(parts[1], next_pc, ctx);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Or,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int64,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
-                }
-            }
-            "shl" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int64);
-                    let rhs = parse_x86_operand(parts[1], next_pc, ctx);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Shl,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int64,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
-                }
-            }
-            "shr" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int64);
-                    let rhs = parse_x86_operand(parts[1], next_pc, ctx);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::ShrU,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int64,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "addsd" | "addss" | "subsd" | "subss" | "mulsd" | "mulss" | "divsd" | "divss" => {
@@ -753,7 +419,7 @@ impl InstructionLifter for X86_64Lifter {
                         src: IrExpr::Binary(op, Box::new(dst), Box::new(rhs), ty),
                     }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "ucomisd" | "ucomiss" | "comisd" | "comiss" => {
@@ -804,25 +470,7 @@ impl InstructionLifter for X86_64Lifter {
                         vec![IrStmt::Assign { dst, src }]
                     }
                 } else {
-                    Vec::new()
-                }
-            }
-            "sar" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int64);
-                    let rhs = parse_x86_operand(parts[1], next_pc, ctx);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::ShrS,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int64,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "movzx" => {
@@ -847,7 +495,7 @@ impl InstructionLifter for X86_64Lifter {
                         ),
                     }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "movsx" => {
@@ -878,7 +526,7 @@ impl InstructionLifter for X86_64Lifter {
                         ),
                     }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "movsxd" => {
@@ -903,7 +551,7 @@ impl InstructionLifter for X86_64Lifter {
                         ),
                     }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "cdq" => {
@@ -948,12 +596,38 @@ impl InstructionLifter for X86_64Lifter {
             "cdqe" => {
                 let rax = IrExpr::reg("rax", IrType::Int64);
                 let eax = IrExpr::reg("eax", IrType::Int32);
-                vec![IrStmt::Assign { dst: rax, src: eax }]
+                vec![IrStmt::Assign {
+                    dst: rax,
+                    src: flags::sign_extend(eax, 32, IrType::Int64),
+                }]
             }
             "idiv" => {
                 let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
+                self.last_cmp = None;
                 let op_ty = infer_x86_operand_type(parts[0]);
                 if op_ty == IrType::Int64 {
+                    // After `cqo` the 128-bit dividend is just `rax`.
+                    if self.sign_extended && !matches!(parts[0], "rax" | "rdx") {
+                        let divide = |op| {
+                            IrExpr::Binary(
+                                op,
+                                Box::new(IrExpr::reg("rax", IrType::Int64)),
+                                Box::new(parse_x86_operand(parts[0], next_pc, ctx)),
+                                IrType::Int64,
+                            )
+                        };
+                        self.sign_extended = false;
+                        return vec![
+                            IrStmt::Assign {
+                                dst: IrExpr::reg("rdx", IrType::Int64),
+                                src: divide(BinaryOp::Mod),
+                            },
+                            IrStmt::Assign {
+                                dst: IrExpr::reg("rax", IrType::Int64),
+                                src: divide(BinaryOp::DivS),
+                            },
+                        ];
+                    }
                     return vec![IrStmt::Asm(format!("{} {}", mnem, ops))];
                 }
                 let divisor = parse_x86_operand(parts[0], next_pc, ctx);
@@ -1021,7 +695,35 @@ impl InstructionLifter for X86_64Lifter {
             "div" => {
                 let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
                 let op_ty = infer_x86_operand_type(parts[0]);
+                self.last_cmp = None;
                 if op_ty == IrType::Int64 {
+                    // With `rdx` cleared the 128-bit dividend is just `rax`.
+                    if self.zero_extended && !matches!(parts[0], "rax" | "rdx") {
+                        let rax = || Box::new(IrExpr::reg("rax", IrType::Int64));
+                        let by = || Box::new(parse_x86_operand(parts[0], next_pc, ctx));
+                        let quotient = IrExpr::Binary(BinaryOp::DivU, rax(), by(), IrType::Int64);
+                        let whole = IrExpr::Binary(
+                            BinaryOp::Mul,
+                            Box::new(quotient.clone()),
+                            by(),
+                            IrType::Int64,
+                        );
+                        return vec![
+                            IrStmt::Assign {
+                                dst: IrExpr::reg("rdx", IrType::Int64),
+                                src: IrExpr::Binary(
+                                    BinaryOp::Sub,
+                                    rax(),
+                                    Box::new(whole),
+                                    IrType::Int64,
+                                ),
+                            },
+                            IrStmt::Assign {
+                                dst: IrExpr::reg("rax", IrType::Int64),
+                                src: quotient,
+                            },
+                        ];
+                    }
                     return vec![IrStmt::Asm(format!("{} {}", mnem, ops))];
                 }
                 let divisor = parse_x86_operand(parts[0], next_pc, ctx);
@@ -1087,7 +789,8 @@ impl InstructionLifter for X86_64Lifter {
                 }
             }
 
-            "nop" => Vec::new(),
+            "nop" | "endbr64" => Vec::new(),
+            "int3" => vec![IrStmt::Trap],
             _ => vec![IrStmt::Asm(format!("{} {}", mnem, ops))],
         };
 
@@ -1098,9 +801,30 @@ impl InstructionLifter for X86_64Lifter {
             } = s
             {
                 mark_x86_64_arg_written(r.as_str(), &mut self.arg_live);
+                let full = ArchKind::X86_64.normalize_sub_register(r);
+                self.assigned.insert(full.clone());
+                if full == "rdx" {
+                    self.zero_extended = false;
+                }
+                if matches!(
+                    ArchKind::X86_64.normalize_sub_register(r).as_str(),
+                    "rax" | "rdx"
+                ) {
+                    self.sign_extended = false;
+                }
             }
         }
 
+        if let [IrStmt::Assign {
+            dst: IrExpr::Reg(r, IrType::Int32 | IrType::Int64),
+            src: IrExpr::Const(0),
+        }] = stmts.as_slice()
+        {
+            self.zero_extended |= ArchKind::X86_64.normalize_sub_register(r) == "rdx";
+        }
+        if mnem == "cqo" {
+            self.sign_extended = true;
+        }
         stmts
     }
 }

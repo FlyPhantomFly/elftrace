@@ -21,18 +21,179 @@ pub struct ScanReport {
 // Signatures are stored XOR-masked with 0x5A so the scanner does NOT match its own .rodata table
 const XOR_KEY: u8 = 0x5A;
 
-const AES_SBOX_MASKED: [u8; 16] = [
-    57, 38, 45, 33, 168, 49, 53, 159, 106, 91, 61, 113, 164, 141, 241, 44,
+/// `(name, severity, description, first 16 bytes masked)` of the tables and
+/// constants a cipher or hash keeps in memory. Multi-byte words are stored the
+/// little-endian way, as every Android ABI does.
+const CRYPTO: &[(&str, &str, &str, [u8; 16])] = &[
+    (
+        "AES S-Box Substitution Table",
+        "Medium",
+        "Standard AES encryption table found",
+        [
+            57, 38, 45, 33, 168, 49, 53, 159, 106, 91, 61, 113, 164, 141, 241, 44,
+        ],
+    ),
+    (
+        "AES Inverse S-Box Table",
+        "Medium",
+        "Standard AES decryption table found",
+        [
+            8, 83, 48, 143, 106, 108, 255, 98, 229, 26, 249, 196, 219, 169, 141, 161,
+        ],
+    ),
+    (
+        "AES T-Table (Te0)",
+        "Medium",
+        "Table-driven AES encryption rounds found",
+        [
+            255, 57, 57, 156, 222, 38, 38, 162, 195, 45, 45, 180, 215, 33, 33, 172,
+        ],
+    ),
+    (
+        "SM4 S-Box Substitution Table",
+        "Medium",
+        "SM4 (GB/T 32907) block cipher table found",
+        [
+            140, 202, 179, 164, 150, 187, 103, 237, 76, 236, 78, 152, 114, 161, 118, 95,
+        ],
+    ),
+    (
+        "SM4 System Parameters (FK)",
+        "Medium",
+        "SM4 (GB/T 32907) key schedule constants found",
+        [
+            156, 224, 235, 249, 10, 105, 240, 12, 205, 203, 39, 61, 134, 120, 42, 232,
+        ],
+    ),
+    (
+        "ChaCha20 / Salsa20 Constant (256-bit key)",
+        "Medium",
+        "ChaCha or Salsa stream cipher constant found",
+        [
+            63, 34, 42, 59, 52, 62, 122, 105, 104, 119, 56, 35, 46, 63, 122, 49,
+        ],
+    ),
+    (
+        "ChaCha20 / Salsa20 Constant (128-bit key)",
+        "Medium",
+        "ChaCha or Salsa stream cipher constant found",
+        [
+            63, 34, 42, 59, 52, 62, 122, 107, 108, 119, 56, 35, 46, 63, 122, 49,
+        ],
+    ),
+    (
+        "Blowfish P-Array",
+        "Medium",
+        "Blowfish (or bcrypt) key schedule constants found",
+        [
+            210, 48, 101, 126, 137, 82, 249, 223, 116, 208, 67, 73, 30, 41, 42, 89,
+        ],
+    ),
+    (
+        "SHA-256 Round Constants",
+        "Low",
+        "Standard SHA-256 hashing algorithm constants found",
+        [
+            194, 117, 208, 24, 203, 30, 109, 43, 149, 161, 154, 239, 255, 129, 239, 179,
+        ],
+    ),
+    (
+        "SHA-256 Initialization Constants",
+        "Low",
+        "Standard SHA-256 initial hash value found",
+        [
+            61, 188, 83, 48, 223, 244, 61, 225, 40, 169, 52, 102, 96, 175, 21, 255,
+        ],
+    ),
+    (
+        "SHA-512 Round Constants",
+        "Low",
+        "Standard SHA-384/SHA-512 hashing algorithm constants found",
+        [
+            120, 244, 114, 141, 194, 117, 208, 24, 151, 63, 181, 121, 203, 30, 109, 43,
+        ],
+    ),
+    (
+        "SHA-512 Initialization Constants",
+        "Low",
+        "Standard SHA-512 initial hash value found",
+        [
+            82, 147, 230, 169, 61, 188, 83, 48, 97, 253, 144, 222, 223, 244, 61, 225,
+        ],
+    ),
+    (
+        "MD5 Round Constants",
+        "Low",
+        "Standard MD5 hashing algorithm constants found",
+        [
+            34, 254, 48, 141, 12, 237, 157, 178, 129, 42, 122, 126, 180, 148, 231, 155,
+        ],
+    ),
+    (
+        "MD5 Initialization Constants",
+        "Low",
+        "Standard MD5 hashing algorithm initialization vector found",
+        [
+            91, 121, 31, 61, 211, 241, 151, 181, 164, 134, 224, 194, 44, 14, 104, 74,
+        ],
+    ),
+    (
+        "CRC-32 Table",
+        "Low",
+        "Standard CRC-32 checksum table found (zlib, integrity checks)",
+        [
+            90, 90, 90, 90, 204, 106, 93, 45, 118, 59, 84, 180, 224, 11, 83, 195,
+        ],
+    ),
 ];
-const AES_INVSBOX_MASKED: [u8; 16] = [
-    8, 83, 48, 143, 106, 108, 255, 98, 229, 26, 249, 196, 219, 169, 141, 161,
-];
-const SHA256_K_MASKED: [u8; 16] = [
-    194, 117, 208, 24, 203, 30, 109, 43, 149, 161, 154, 239, 255, 129, 239, 179,
-];
-const MD5_INIT_MASKED: [u8; 16] = [
-    91, 121, 31, 61, 211, 241, 151, 181, 164, 134, 224, 194, 44, 14, 104, 74,
-];
+
+/// SHA-1 starts from the four MD5 words plus this one.
+const SHA1_FIFTH_WORD: u32 = 0xc3d2_e1f0;
+
+/// Every crypto constant in `raw`, as `(offset, name, severity, description,
+/// matched bytes)`, in file order.
+fn crypto_constants(raw: &[u8]) -> Vec<(usize, &'static str, &'static str, &'static str, String)> {
+    let mut found = Vec::new();
+    for (name, severity, description, masked) in CRYPTO {
+        if crate::request::cancelled() {
+            break;
+        }
+        // Unmasked only in memory; see XOR_KEY.
+        let pattern = unmask(masked);
+        for offset in memchr::memmem::find_iter(raw, &pattern) {
+            let fifth = raw
+                .get(offset + 16..offset + 20)
+                .map(|word| u32::from_le_bytes(word.try_into().expect("four bytes")));
+            let sha1 = *name == "MD5 Initialization Constants" && fifth == Some(SHA1_FIFTH_WORD);
+            let (name, description) = if sha1 {
+                (
+                    "SHA-1 Initialization Constants",
+                    "Standard SHA-1 hashing algorithm initialization vector found",
+                )
+            } else {
+                (*name, *description)
+            };
+            let shown = format!("{:02X?}", &pattern[..8]);
+            found.push((offset, name, *severity, description, shown));
+        }
+    }
+    found.sort_by_key(|(offset, ..)| *offset);
+    found
+}
+
+/// Every position of `needle`, also where two matches overlap.
+pub fn find_overlapping<'a>(
+    haystack: &'a [u8],
+    needle: &'a [u8],
+) -> impl Iterator<Item = usize> + 'a {
+    let finder = memchr::memmem::Finder::new(needle);
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let hit = from + finder.find(haystack.get(from..)?)?;
+        from = hit + 1;
+        Some(hit)
+    })
+}
 
 fn unmask(masked: &[u8]) -> Vec<u8> {
     masked.iter().map(|b| b ^ XOR_KEY).collect()
@@ -42,69 +203,24 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
     let mut findings = Vec::new();
     let raw = &ctx.raw;
 
-    // Binary signatures (crypto), dynamically unmasked in RAM.
-    let aes_sbox = unmask(&AES_SBOX_MASKED);
-    let aes_inv = unmask(&AES_INVSBOX_MASKED);
-    let sha256_k = unmask(&SHA256_K_MASKED);
-    let md5_init = unmask(&MD5_INIT_MASKED);
-
-    let patterns = [
-        (
-            &aes_sbox[..],
-            "Cryptography",
-            "AES S-Box Substitution Table",
-            "Medium",
-            "Standard AES-128 / 256 encryption or decryption table found",
-        ),
-        (
-            &aes_inv[..],
-            "Cryptography",
-            "AES Inverse S-Box Table",
-            "Medium",
-            "Standard AES decryption table found",
-        ),
-        (
-            &sha256_k[..],
-            "Cryptography",
-            "SHA-256 Round Constants",
-            "Low",
-            "Standard SHA-256 hashing algorithm constants found",
-        ),
-        (
-            &md5_init[..],
-            "Cryptography",
-            "MD5 Initialization Constants",
-            "Low",
-            "Standard MD5 hashing algorithm initialization vector found",
-        ),
-    ];
-
-    // Single pass over the file: every signature here is the same fixed length
-    // (16 bytes). The old code did one full `windows()` scan per pattern (4
-    // passes over the whole binary); this does one pass and checks all patterns
-    // at each offset. For a large .so that cuts the work ~4x.
-    if !patterns.is_empty() {
-        let sig_len = patterns[0].0.len();
-        if sig_len > 0 && raw.len() >= sig_len {
-            for off in 0..=(raw.len() - sig_len) {
-                let window = &raw[off..off + sig_len];
-                for (pat, cat, name, sev, desc) in patterns.iter() {
-                    if window == *pat {
-                        let off_u64 = off as u64;
-                        let vaddr = offset_to_vaddr(ctx, off_u64).unwrap_or(0);
-                        findings.push(SecurityFinding {
-                            category: cat.to_string(),
-                            name: name.to_string(),
-                            address: vaddr,
-                            offset: off_u64,
-                            matched_value: format!("{:02X?}", &pat[..8]),
-                            severity: sev.to_string(),
-                            description: desc.to_string(),
-                        });
-                    }
-                }
-            }
-        }
+    for (offset, name, severity, description, matched_value) in crypto_constants(raw) {
+        let offset = offset as u64;
+        let address = offset_to_vaddr(ctx, offset).unwrap_or(0);
+        let section = ctx
+            .get_section_name_for_vaddr(address)
+            .filter(|section| address != 0 && !section.is_empty());
+        findings.push(SecurityFinding {
+            category: "Cryptography".to_string(),
+            name: name.to_string(),
+            address,
+            offset,
+            matched_value,
+            severity: severity.to_string(),
+            description: match section {
+                Some(section) => format!("{description} (in {section})"),
+                None => description.to_string(),
+            },
+        });
     }
 
     // String signatures (anti-debug, root, tamper, packers), XOR masked.
@@ -451,7 +567,7 @@ pub fn build_binary_facts(ctx: &ElfContext) -> BinaryFacts {
                         }
                     }
                 }
-                if name == ".init_array" && data.len() >= 8 {
+                if name == ".init_array" {
                     let esz = if is64 { 8 } else { 4 };
                     init_constructors = data.len() / esz;
                 }
@@ -481,4 +597,86 @@ fn dynstr_at(ctx: &ElfContext, off: u64) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha1_is_not_reported_as_md5() {
+        let words =
+            |list: &[u32]| -> Vec<u8> { list.iter().flat_map(|word| word.to_le_bytes()).collect() };
+        let md5 = words(&[0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476]);
+        let mut raw = vec![0xffu8; 3];
+        raw.extend(&md5);
+        raw.extend(words(&[SHA1_FIFTH_WORD]));
+        raw.extend(&md5);
+        let names: Vec<(usize, &str)> = crypto_constants(&raw)
+            .into_iter()
+            .map(|(offset, name, ..)| (offset, name))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                (3, "SHA-1 Initialization Constants"),
+                (23, "MD5 Initialization Constants")
+            ]
+        );
+    }
+
+    #[test]
+    fn every_signature_is_found_once() {
+        for (name, _, _, masked) in CRYPTO {
+            let raw: Vec<u8> = masked.iter().map(|byte| byte ^ XOR_KEY).collect();
+            let found = crypto_constants(&raw);
+            assert_eq!(found.len(), 1, "{name}");
+            assert_eq!(found[0].1, *name);
+        }
+    }
+
+    /// The constants are recomputed here rather than copied, so a typo in the
+    /// table cannot hide.
+    #[test]
+    fn derived_constants_match_their_definitions() {
+        let of = |name: &str| -> Vec<u8> {
+            let row = CRYPTO.iter().find(|row| row.0 == name).expect(name);
+            row.3.iter().map(|byte| byte ^ XOR_KEY).collect()
+        };
+        let word = |bytes: &[u8], at: usize| {
+            u32::from_le_bytes(bytes[at * 4..at * 4 + 4].try_into().unwrap())
+        };
+        let crc = of("CRC-32 Table");
+        let md5 = of("MD5 Round Constants");
+        for index in 0..4u32 {
+            let mut value = index;
+            for _ in 0..8 {
+                value = (value >> 1) ^ (0xedb8_8320 * (value & 1));
+            }
+            assert_eq!(word(&crc, index as usize), value);
+            let sine = ((index + 1) as f64).sin().abs() * 4_294_967_296.0;
+            assert_eq!(word(&md5, index as usize), sine as u32);
+        }
+        let sbox = of("AES S-Box Substitution Table");
+        let te0 = of("AES T-Table (Te0)");
+        for (index, &s) in sbox.iter().take(4).enumerate() {
+            let twice = (s << 1) ^ (0x1b * (s >> 7));
+            assert_eq!(
+                word(&te0, index),
+                u32::from_be_bytes([twice, s, s, twice ^ s])
+            );
+        }
+        let fraction =
+            |prime: f64, root: fn(f64) -> f64| (root(prime).fract() * 4_294_967_296.0) as u32;
+        for (index, prime) in [2.0, 3.0, 5.0, 7.0].into_iter().enumerate() {
+            assert_eq!(
+                word(&of("SHA-256 Initialization Constants"), index),
+                fraction(prime, f64::sqrt)
+            );
+            assert_eq!(
+                word(&of("SHA-256 Round Constants"), index),
+                fraction(prime, f64::cbrt)
+            );
+        }
+    }
 }

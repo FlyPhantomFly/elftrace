@@ -178,10 +178,10 @@ fn extract_dynamic_tables<'a>(raw: &'a [u8], is_64: bool) -> DynamicTables<'a> {
     let mut loads: Vec<(u64, usize, usize)> = Vec::new();
     for i in 0..phnum {
         let off = phoff.saturating_add(i.saturating_mul(phentsize));
-        if off + phentsize > raw.len() {
-            break;
-        }
-        let ph = &raw[off..off + phentsize];
+        let ph = match off.checked_add(phentsize).and_then(|end| raw.get(off..end)) {
+            Some(ph) => ph,
+            None => break,
+        };
         let (p_type, p_flags, p_offset, p_vaddr, p_filesz) = if is_64 && phentsize >= 56 {
             (
                 u32::from_le_bytes(ph[0..4].try_into().unwrap()),
@@ -1458,7 +1458,7 @@ impl ElfContext {
             for section in obj.sections() {
                 let start = section.address();
                 let size = section.size();
-                if address >= start && address < start + size {
+                if address >= start && address - start < size {
                     return section.name().ok().map(|s| s.to_string());
                 }
             }
@@ -1466,107 +1466,107 @@ impl ElfContext {
         None
     }
 
+    /// Find `JNINativeMethod` tables (`{name, signature, function}` triples
+    /// passed to `RegisterNatives`) and name the functions they point at.
+    /// Returns how many functions were named.
     pub fn scan_dynamic_jni(&mut self) -> usize {
-        let is_64 = match object::File::parse(&*self.raw) {
-            Ok(f) => f.is_64(),
-            Err(_) => true,
+        let Ok(obj) = object::File::parse(&*self.raw) else {
+            return 0;
         };
+        let is_64 = obj.is_64();
+        let arm32 = obj.architecture() == object::Architecture::Arm;
+        let width = if is_64 { 8 } else { 4 };
 
-        let mut data_slices: Vec<(u64, Vec<u8>)> = Vec::new();
-        let mut text_range: Option<(u64, u64)> = None;
-
-        if let Ok(obj_file) = object::File::parse(&*self.raw) {
-            for sec in obj_file.sections() {
-                let name = sec.name().unwrap_or("");
-                if name == ".text" {
-                    text_range = Some((sec.address(), sec.address() + sec.size()));
-                } else if name == ".data" || name == ".rodata" || name == ".data.rel.ro" {
-                    if let Ok(bytes) = sec.data() {
-                        data_slices.push((sec.address(), bytes.to_vec()));
+        let mut code: Vec<(u64, u64)> = Vec::new();
+        let mut data: Vec<(u64, Vec<u8>)> = Vec::new();
+        for section in obj.sections() {
+            let bytes = || section.data().ok().filter(|bytes| !bytes.is_empty());
+            match section.name().unwrap_or("") {
+                ".text" => code.push((
+                    section.address(),
+                    section.address().saturating_add(section.size()),
+                )),
+                ".data" | ".rodata" | ".data.rel.ro" => {
+                    if let Some(bytes) = bytes() {
+                        data.push((section.address(), bytes.to_vec()));
                     }
                 }
+                _ => {}
             }
         }
+        if code.is_empty() {
+            return 0;
+        }
 
-        let (text_start, text_end) = match text_range {
-            Some(r) => r,
-            None => return 0,
+        relocate(&obj, &mut data);
+
+        let word = |bytes: &[u8], at: usize| -> u64 {
+            let mut value = [0u8; 8];
+            value[..width].copy_from_slice(&bytes[at..at + width]);
+            u64::from_le_bytes(value)
         };
-
         let mut discovered = Vec::new();
-
-        for (_sec_vaddr, sec_data) in data_slices {
-            if is_64 {
-                // 64-bit JNINativeMethod: 24 bytes (name: 8B, sig: 8B, fnPtr: 8B)
-                for chunk in sec_data.as_chunks::<24>().0 {
-                    let name_ptr = u64::from_le_bytes(chunk[0..8].try_into().unwrap());
-                    let sig_ptr = u64::from_le_bytes(chunk[8..16].try_into().unwrap());
-                    let fn_ptr = u64::from_le_bytes(chunk[16..24].try_into().unwrap());
-
-                    if fn_ptr >= text_start && fn_ptr < text_end {
-                        if let Some(sig) = self.get_string_at_vaddr(sig_ptr) {
-                            if sig.starts_with('(') && sig.contains(')') {
-                                if let Some(name) = self.get_string_at_vaddr(name_ptr) {
-                                    if !name.is_empty()
-                                        && name.len() < 64
-                                        && name
-                                            .chars()
-                                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                                    {
-                                        discovered.push((fn_ptr, name, sig));
-                                    }
-                                }
-                            }
+        for (start, bytes) in &data {
+            // A table starts at any pointer-aligned address, not only at a
+            // multiple of the entry size from the section start.
+            let mut at = (start.wrapping_neg() % width as u64) as usize;
+            while at + 3 * width <= bytes.len() {
+                let function = word(bytes, at + 2 * width);
+                let entry = if arm32 { function & !1 } else { function };
+                let row = code
+                    .iter()
+                    .any(|(from, to)| entry >= *from && entry < *to)
+                    .then(|| {
+                        let signature = self.get_string_at_vaddr(word(bytes, at + width))?;
+                        if !is_jni_signature(&signature) {
+                            return None;
                         }
+                        let name = self.get_string_at_vaddr(word(bytes, at))?;
+                        let valid = !name.is_empty()
+                            && name.len() <= 256
+                            && name
+                                .chars()
+                                .all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+                        valid.then_some((entry, name, signature))
+                    })
+                    .flatten();
+                match row {
+                    Some((entry, name, signature)) => {
+                        discovered.push((entry, arm32 && function & 1 != 0, name, signature));
+                        at += 3 * width;
                     }
-                }
-            } else {
-                // 32-bit ARM (armeabi-v7a) JNINativeMethod: 12 bytes (name: 4B, sig: 4B, fnPtr: 4B)
-                for chunk in sec_data.as_chunks::<12>().0 {
-                    let name_ptr = u32::from_le_bytes(chunk[0..4].try_into().unwrap()) as u64;
-                    let sig_ptr = u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as u64;
-                    let fn_ptr = u32::from_le_bytes(chunk[8..12].try_into().unwrap()) as u64;
-
-                    let clean_fn = fn_ptr & !1;
-                    if clean_fn >= text_start && clean_fn < text_end {
-                        if let Some(sig) = self.get_string_at_vaddr(sig_ptr) {
-                            if sig.starts_with('(') && sig.contains(')') {
-                                if let Some(name) = self.get_string_at_vaddr(name_ptr) {
-                                    if !name.is_empty()
-                                        && name.len() < 64
-                                        && name
-                                            .chars()
-                                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                                    {
-                                        discovered.push((fn_ptr, name, sig));
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    None => at += width,
                 }
             }
         }
 
         let count = discovered.len();
-        for (fn_ptr, name, sig) in discovered {
-            let clean_addr = fn_ptr & !1;
-            let display = format!("{} [Dynamic JNI]", name);
-            self.syms_map.insert(
-                clean_addr,
-                SymsDTO {
-                    sym: display.clone(),
-                    value: clean_addr,
-                    size: 0,
-                    thumb: false,
-                    demangled: Some(display),
-                    jni_class: None,
-                    jni_method: Some(name),
-                    json: Some(sig),
-                },
-            );
+        for (address, thumb, name, signature) in discovered {
+            use std::collections::btree_map::Entry;
+            match self.syms_map.entry(address) {
+                // A name from the symbol table says more than the method name.
+                Entry::Occupied(mut entry) => {
+                    let symbol = entry.get_mut();
+                    if registered_native(symbol).is_none() {
+                        symbol.jni_method = Some(name);
+                        symbol.json = Some(signature);
+                    }
+                }
+                Entry::Vacant(entry) => {
+                    let display = format!("{name}{DYNAMIC_JNI}");
+                    entry.insert(SymsDTO {
+                        sym: display.clone(),
+                        value: address,
+                        size: 0,
+                        thumb,
+                        demangled: Some(display),
+                        jni_class: None,
+                        jni_method: Some(name),
+                        json: Some(signature),
+                    });
+                }
+            }
         }
-
         count
     }
 
@@ -1585,20 +1585,23 @@ impl ElfContext {
             }
             match sym.kind() {
                 object::SymbolKind::Text => {
-                    out.insert(sym.address() & !1);
+                    out.insert(self.code_address(sym.address()));
                 }
                 object::SymbolKind::Unknown => {
                     // Compilers that emit no type at all (stripped `.symtab`
                     // or old linkers) still mark real entries through
                     // `syms_map`; mapping symbols like `$d`/`$x` do not.
+                    // The linker's own names (`_DYNAMIC`) have no type either and
+                    // are data.
                     let name = sym.name().unwrap_or("");
-                    if self
-                        .syms_map
-                        .get(&(sym.address() & !1))
-                        .map(|s| s.sym == name)
-                        .unwrap_or(false)
+                    if self.is_executable_address(sym.address())
+                        && self
+                            .syms_map
+                            .get(&(self.code_address(sym.address())))
+                            .map(|s| s.sym == name)
+                            .unwrap_or(false)
                     {
-                        out.insert(sym.address() & !1);
+                        out.insert(self.code_address(sym.address()));
                     }
                 }
                 _ => {}
@@ -1607,8 +1610,10 @@ impl ElfContext {
         out
     }
 
-    pub fn rename_function(&mut self, address: u64, new_name: &str) -> bool {
-        let clean_addr = address & !1;
+    /// Name the function at `address`; returns the address the name is stored
+    /// under (without the Thumb bit on 32-bit ARM, as given elsewhere).
+    pub fn rename_function(&mut self, address: u64, new_name: &str) -> u64 {
+        let clean_addr = self.code_address(address);
         if let Some(sym) = self.syms_map.get_mut(&clean_addr) {
             sym.sym = new_name.to_string();
             sym.demangled = Some(new_name.to_string());
@@ -1631,7 +1636,18 @@ impl ElfContext {
         // The memoized ElfInfo (get_info) and the enclosing-symbol index both
         // derive from syms_map; drop them so the next query reflects the rename.
         self.invalidate_symbol_caches();
-        true
+        clean_addr
+    }
+
+    /// The address code at `address` starts at: bit 0 selects Thumb on 32-bit
+    /// ARM and is part of the address on every other architecture.
+    pub fn code_address(&self, address: u64) -> u64 {
+        let arm = self.raw.get(18..20) == Some([40u8, 0].as_slice());
+        if arm {
+            address & !1
+        } else {
+            address
+        }
     }
 
     /// True when the session holds work that exists only in memory: a patch
@@ -1814,6 +1830,15 @@ impl ElfContext {
         self.revision = next_revision();
     }
 
+    /// Make every patch recorded after the first `kept` one entry, so one undo
+    /// takes back a patch that was written in several parts.
+    pub fn merge_undo(&mut self, kept: usize, address: u64, original: Vec<u8>, patched: Vec<u8>) {
+        if self.undo_stack.len() > kept + 1 {
+            self.undo_stack.truncate(kept);
+            self.push_undo(address, original, patched);
+        }
+    }
+
     /// Changes whenever the in-memory image changes (patch or undo).
     pub fn revision(&self) -> u64 {
         self.revision
@@ -1837,7 +1862,7 @@ impl ElfContext {
         let address = entry.address;
         let original = entry.original;
         let offset = self.vaddr_to_offset(address)? as usize;
-        if offset + original.len() > self.raw.len() {
+        if original.len() > self.raw.len().saturating_sub(offset) {
             return None;
         }
         self.raw[offset..offset + original.len()].copy_from_slice(&original);
@@ -1845,33 +1870,142 @@ impl ElfContext {
     }
 }
 
+/// The class and method of a `Java_*` export, undoing the JNI name mangling:
+/// `_` separates, `_1` is `_`, `_0xxxx` a UTF-16 unit, and `__` starts the
+/// signature of an overloaded method.
 fn parse_jni_name(sym: &str) -> (Option<String>, Option<String>) {
-    if !sym.starts_with("Java_") {
+    let Some(rest) = sym.strip_prefix("Java_") else {
+        return (None, None);
+    };
+    let mut parts = vec![String::new()];
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        let last = parts.last_mut().expect("never empty");
+        if c != '_' {
+            last.push(c);
+            continue;
+        }
+        match chars.clone().next() {
+            Some('1') => {
+                chars.next();
+                last.push('_');
+            }
+            Some('0') => {
+                let hex: String = chars.clone().skip(1).take(4).collect();
+                match u32::from_str_radix(&hex, 16) {
+                    Ok(unit) if hex.len() == 4 => {
+                        chars.nth(4);
+                        last.push(char::from_u32(unit).unwrap_or('\u{fffd}'));
+                    }
+                    _ => last.push('_'),
+                }
+            }
+            Some('_') | None => break,
+            Some(_) => parts.push(String::new()),
+        }
+    }
+    let method = parts.pop().filter(|name| !name.is_empty());
+    if parts.is_empty() || method.is_none() {
         return (None, None);
     }
-    let rest = &sym[5..];
-    let parts: Vec<&str> = rest.split('_').collect();
-    if parts.len() >= 2 {
-        let method = parts.last().unwrap().to_string();
-        let class = parts[..parts.len() - 1].join(".");
-        (Some(class), Some(method))
-    } else {
-        (None, None)
-    }
+    (Some(parts.join(".")), method)
 }
 
-/// The `JNI_OnLoad` registration rows in [syms]: `(address, name, signature)`.
-/// Rows are the entries `scan_dynamic_jni` added, marked by the display suffix;
-/// a `Java_*` export or an ordinary symbol is not a registration.
+/// Ends the display name of a function only a `RegisterNatives` table names.
+const DYNAMIC_JNI: &str = " [Dynamic JNI]";
+
+/// Whether `text` is a well-formed JNI method signature, `(ILjava/lang/String;)V`.
+fn is_jni_signature(text: &str) -> bool {
+    fn one(text: &str) -> Option<&str> {
+        let element = text.trim_start_matches('[');
+        match element.chars().next()? {
+            'Z' | 'B' | 'C' | 'S' | 'I' | 'J' | 'F' | 'D' => Some(&element[1..]),
+            'L' => element
+                .find(';')
+                .filter(|end| *end > 1)
+                .map(|end| &element[end + 1..]),
+            _ => None,
+        }
+    }
+    let Some((mut parameters, result)) =
+        text.strip_prefix('(').and_then(|rest| rest.split_once(')'))
+    else {
+        return false;
+    };
+    while !parameters.is_empty() {
+        match one(parameters) {
+            Some(rest) => parameters = rest,
+            None => return false,
+        }
+    }
+    result == "V" || one(result) == Some("")
+}
+
+/// The method name and signature a `RegisterNatives` table gives this function.
+pub fn registered_native(symbol: &SymsDTO) -> Option<(&str, &str)> {
+    let name = symbol.jni_method.as_deref()?;
+    let signature = symbol.json.as_deref()?;
+    is_jni_signature(signature).then_some((name, signature))
+}
+
+/// The `RegisterNatives` rows in `syms`: `(address, name, signature)`. A
+/// `Java_*` export or an ordinary symbol is not a registration.
 pub fn register_native_rows(syms: &[SymsDTO]) -> Vec<(u64, String, String)> {
     syms.iter()
-        .filter(|s| s.sym.ends_with(" [Dynamic JNI]"))
-        .filter_map(|s| {
-            let name = s.jni_method.clone()?;
-            let signature = s.json.clone()?;
-            Some((s.value, name, signature))
+        .filter_map(|symbol| {
+            let (name, signature) = registered_native(symbol)?;
+            Some((symbol.value, name.to_string(), signature.to_string()))
         })
         .collect()
+}
+
+/// Fill in the pointers the loader would write into these sections. In a
+/// 64-bit library they are zero in the file and only the relocations hold them.
+pub(crate) fn relocate(obj: &object::File, data: &mut [(u64, Vec<u8>)]) {
+    use object::ObjectSymbolTable;
+    let Some(relocations) = obj.dynamic_relocations() else {
+        return;
+    };
+    let width = if obj.is_64() { 8 } else { 4 };
+    let symbols = obj.dynamic_symbol_table();
+    data.sort_by_key(|(start, _)| *start);
+    for (at, relocation) in relocations {
+        let implicit = relocation.has_implicit_addend();
+        let base = match relocation.target() {
+            // A 32-bit slot already holds its image-relative address.
+            object::RelocationTarget::Absolute if implicit => continue,
+            object::RelocationTarget::Absolute => 0,
+            object::RelocationTarget::Symbol(index) => {
+                match symbols
+                    .as_ref()
+                    .and_then(|table| table.symbol_by_index(index).ok())
+                {
+                    Some(symbol) if symbol.address() != 0 => symbol.address(),
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        let index = data.partition_point(|(start, _)| *start <= at);
+        let Some((start, bytes)) = index.checked_sub(1).and_then(|i| data.get_mut(i)) else {
+            continue;
+        };
+        let offset = (at - *start) as usize;
+        if let Some(slot) = offset
+            .checked_add(width)
+            .and_then(|end| bytes.get_mut(offset..end))
+        {
+            let addend = if implicit {
+                let mut held = [0u8; 8];
+                held[..width].copy_from_slice(slot);
+                u64::from_le_bytes(held)
+            } else {
+                relocation.addend() as u64
+            };
+            let value = base.wrapping_add(addend);
+            slot.copy_from_slice(&value.to_le_bytes()[..width]);
+        }
+    }
 }
 
 fn demangle_name(sym: &str) -> Option<String> {

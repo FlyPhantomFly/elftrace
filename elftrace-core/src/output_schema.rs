@@ -188,7 +188,8 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     (
         "apk_list",
-        "{path: str, libraries: int, dex_files: int, abis: [str], returned: int, \
+        "{path: str, libraries: int, dex_files: int, abis: [str], splits: [str], anomalies: [str], \
+          total: int, offset: int, returned: int, truncated: bool, \
           entries: [{name: str, size: int, compressed_size: int, method: str, kind: str}]}",
     ),
     (
@@ -199,10 +200,12 @@ const SHAPES: &[(&str, &str)] = &[
         "apk_info",
         "{path: str, package: str?, version_name: str?, version_code: int?, min_sdk: int?, \
           target_sdk: int?, abis: [str], dex_files: [str], hermes_files: [str], \
-          dex: [{name: str, size: int, version: str, classes: int, methods: int, strings: int}], \
+          dex: [{name: str, size: int, version: str, classes: int, methods: int, strings: int, \
+            checksum_ok: bool, signature_ok: bool}], \
           libraries: [{name: str, abi: str, size: int}], \
           signing: {schemes: [str], signer_sha256: str?, verified: bool, verdict: str, \
             verification_error: str?, error: str?}, \
+          fingerprints: [{name: str, kind: str, evidence: str}], splits: [str], anomalies: [str], \
           manifest: {package: str?, version_name: str?, version_code: int?, min_sdk: int?, \
             target_sdk: int?, compile_sdk: int?, label: str?, icon: str?, label_ref: int?, \
             icon_ref: int?, debuggable: bool?, allow_backup: bool?, extract_native_libs: bool?, \
@@ -224,14 +227,16 @@ const SHAPES: &[(&str, &str)] = &[
     (
         "apk_resources",
         "{path: str, total: int, named: int, types: {*: int}, returned: int, \
-          resources: [{id: str, package: str, type: str, name: str, \
+          truncated: bool, \
+          resources: [{id: str, package: str?, type: str?, name: str?, \
             value: {kind: str, value: any}?}], error: str?}",
     ),
     (
         "apk_components",
         "{path: str, package: str?, total: int, returned: int, truncated: bool, surface: [str], \
           components: [{kind: str, name: str, exported: bool?, effective_exported: bool, \
-            permission: str?, process: str?, authorities: [str], \
+            permission: str?, read_permission: str?, write_permission: str?, process: str?, \
+            authorities: [str], \
             intent_filters: [{actions: [str], categories: [str], data: [str], priority: int?}], \
             deep_links: [str], launcher: bool, concerns: [str]}]}",
     ),
@@ -245,8 +250,34 @@ const SHAPES: &[(&str, &str)] = &[
         "{directory: str, scanned: int, returned: int, truncated: bool, skipped: [str], \
           rows: [{file: str, size: int, package_name: str?, label: str?, version_name: str?, \
             version_code: int?, min_sdk: int?, target_sdk: int?, abis: [str], dex_files: int, \
-            classes: int, native_libraries: int, signing: str, schemes: [str], surface: [str], \
+            classes: int, native_libraries: int, signing: str, schemes: [str], fingerprints: [str], surface: [str], \
             concerns: int, error: str?}]}",
+    ),
+    (
+        "dex_classes",
+        "{path: str, dex_files: int, total: int, offset: int, returned: int, truncated: bool, \
+          classes: [{dex: str, class: str, access: str, superclass: str?, interfaces: [str], \
+            source_file: str?, fields: int, methods: int, \
+            field_list?: [{name: str, type: str, access: str}], \
+            method_list?: [{name: str, signature: str, access: str, code_bytes: int}]}]}",
+    ),
+    (
+        "dex_strings",
+        "{path: str, total: int, offset: int, returned: int, truncated: bool, \
+          strings: [{dex: str, index: int, value: str}]}",
+    ),
+    (
+        "dex_disasm",
+        "{path: str, dex: str, class: str, name: str, signature: str, access: str, \
+          registers: int, parameters: int, total: int, offset: int, returned: int, \
+          truncated: bool, instructions: [{offset: int, mnemonic: str, operands: str}], \
+          handlers: [str], error: str?}",
+    ),
+    (
+        "dex_xrefs",
+        "{path: str, kind: str, target: str, offset: int, returned: int, truncated: bool, \
+          references: [{dex: str, class: str, method: str, signature: str, offset: int, \
+            mnemonic: str, target: str}]}",
     ),
     (
         "triage_constant",

@@ -390,3 +390,78 @@ fn a_type_chunk_with_type_id_zero_does_not_underflow() {
     );
     assert!(parsed.name_of(0x7f00_0000).is_none());
 }
+
+#[test]
+fn compact_entries_are_read() {
+    // Android 14's form: key u16, flags u16 (0x8 | type << 8), data u32.
+    let compact = |key: u16, kind: u8, data: u32| {
+        let mut out = key.to_le_bytes().to_vec();
+        out.extend_from_slice(&(0x0008u16 | (kind as u16) << 8).to_le_bytes());
+        out.extend_from_slice(&data.to_le_bytes());
+        out
+    };
+    let entries = [compact(1, TYPE_STRING, 1), compact(0, 0x12, 1)].concat();
+    let offsets = [0u32.to_le_bytes(), 8u32.to_le_bytes()].concat();
+    let types = type_chunk(1, 0, offsets, 2, entries, false);
+    let bytes = table(vec![
+        pool(&["zero", "one"]),
+        package_chunk_named(0x7f, &["string"], &["first", "second"], vec![types]),
+    ]);
+    let parsed = resources::parse(&bytes).expect("table parses");
+    assert_eq!(parsed.text(0x7f01_0000).as_deref(), Some("one"));
+    assert_eq!(parsed.name_of(0x7f01_0000).unwrap().name, "second");
+    assert_eq!(parsed.get(0x7f01_0001), Some(Value::Bool(true)));
+    assert_eq!(parsed.name_of(0x7f01_0001).unwrap().name, "first");
+}
+
+#[test]
+fn one_bad_string_does_not_lose_the_table() {
+    let mut strings = pool(&["bad", "good"]);
+    // The first string's offset now points far outside the pool.
+    strings[28..32].copy_from_slice(&0x00ff_0000u32.to_le_bytes());
+    let types = plain_type(1, &[(TYPE_STRING, 0), (TYPE_STRING, 1)], false);
+    let bytes = table(vec![strings, package_chunk(0x7f, vec![types])]);
+    let parsed = resources::parse(&bytes).expect("table parses");
+    assert_eq!(parsed.text(0x7f01_0001).as_deref(), Some("good"));
+    assert_eq!(parsed.text(0x7f01_0000).as_deref(), Some(""));
+}
+
+#[test]
+fn a_dynamic_reference_is_followed() {
+    let types = plain_type(1, &[(TYPE_STRING, 0), (0x07, 0x7f01_0000)], false);
+    let bytes = table(vec![pool(&["Hello"]), package_chunk(0x7f, vec![types])]);
+    let parsed = resources::parse(&bytes).unwrap();
+    assert_eq!(parsed.text(0x7f01_0001).as_deref(), Some("Hello"));
+}
+
+#[test]
+fn manifest_references_resolve_through_the_table() {
+    use elftrace::axml::{Attribute, Element, Value as Xml};
+    let types = plain_type(1, &[(0x12, 1), (TYPE_STRING, 0)], false);
+    let bytes = table(vec![pool(&["a.b;c.d"]), package_chunk(0x7f, vec![types])]);
+    let parsed = resources::parse(&bytes).unwrap();
+    let attribute = |name: &str, id: u32| Attribute {
+        namespace: None,
+        name: name.to_string(),
+        resource_id: None,
+        ignored: false,
+        value: Xml::Reference(id),
+    };
+    let mut element = Element {
+        name: "provider".to_string(),
+        attributes: vec![
+            attribute("exported", 0x7f01_0000),
+            attribute("authorities", 0x7f01_0001),
+            attribute("process", 0x7f09_0000),
+        ],
+        children: Vec::new(),
+    };
+    element.resolve(&|id| match parsed.get(id)? {
+        Value::Str(text) => Some(Xml::Str(text)),
+        Value::Bool(value) => Some(Xml::Bool(value)),
+        _ => None,
+    });
+    assert_eq!(element.boolean("exported"), Some(true));
+    assert_eq!(element.text("authorities").as_deref(), Some("a.b;c.d"));
+    assert_eq!(element.text("process").as_deref(), Some("@0x7f090000"));
+}

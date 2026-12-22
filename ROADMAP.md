@@ -15,8 +15,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   bundle, but hermes-decomp cannot be stopped mid-function: its `hbc-worker`
   thread keeps one core busy until the function is done (minutes for a large
   function such as #2604 in a 50,334-function test bundle). See idea 44.
-- **Emulator cancel.** An emulator run cannot be cancelled mid-run (the
-  Unicorn handle is not `Send`); runs are capped at 10 s. See idea 44.
 - **In-process Ghidra.** Without the helper file (desktop builds,
   `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel or its
   timeout only after it returns, and a crash in it still takes the process
@@ -37,20 +35,16 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-44. **Stop work that cannot be cancelled today.** Run hermes-decomp in the
-    helper process (like Ghidra) so a cancelled Hermes decompile is killed
-    instead of finishing in a background thread, and cancel an emulator run
-    mid-way (an instruction-count hook that polls the request flag, since the
-    Unicorn handle cannot move threads). Both are under Known limits. Touch
-    `src/hermes.rs`, `src/ghidra_helper.rs`, `src/bin/elftrace_decomp.rs`,
-    `src/emulator.rs`.
-40. **Fuzzing and a regression corpus.** The hostile-input test mutates one
-    valid ELF; add bounded fuzz targets for ELF section/symbol tables,
-    APK/ZIP + `resources.arsc` + AXML, the DEX link parser and Hermes tables,
-    run them nightly with a time budget, and commit minimized crashers as
-    tests. A one-off 18,800-input mutation run over the APK, AXML, ARSC, DEX
-    and Hermes parsers during the 2026-12 audit found no panic or hang; a
-    standing job keeps it that way. Touch `elftrace-core/fuzz/`,
+44. **Kill a cancelled Hermes decompile.** Run hermes-decomp in the helper
+    process (like Ghidra) so a cancel ends it instead of leaving it to finish
+    in a background thread (see Known limits). An emulator run already stops
+    at its next basic block. Touch `src/hermes.rs`, `src/ghidra_helper.rs`,
+    `src/bin/elftrace_decomp.rs`.
+40. **Coverage-guided fuzzing.** `tests/hostile_input_tests.rs` runs a fixed
+    set of mutations over ELF, ZIP, AXML, `resources.arsc`, DEX and Hermes
+    fixtures on every test run. Still wanted: `cargo-fuzz` targets for the
+    same parsers, run nightly with a time budget, with minimized crashers
+    committed as tests. Touch `elftrace-core/fuzz/`,
     `tests/hostile_input_tests.rs`, `.github/workflows/`.
 39. **Expand the emulator suite and publish evidence.** The CI `device-test`
     job runs the smoke battery (`tools/device_smoke.py`). Port the manual
@@ -68,11 +62,11 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     This reuses the cached image the helper already holds and saves a round
     trip per function. Touch `src/mcp.rs`, `src/ghidra.rs`,
     `src/ghidra_helper.rs`, `app/.../DecompileScreen.kt`.
-22. **Queue status and per-call deadlines.** `lock_slot` waits a fixed 30 s
-    on a busy file and the single Ghidra helper serializes every decompile;
-    expose queue position in `server_status` (and the dialog's activity
-    panel), let a client pass a timeout that covers the wait, and report
-    which file is next behind the helper. Touch `src/mcp.rs`,
+22. **Queue status and per-call deadlines.** `decompile` takes a `timeout_ms`
+    that covers its wait; every other tool still waits a fixed 30 s on a busy
+    file. Give them the same argument, and show the queue position behind the
+    single Ghidra helper in `server_status` and the dialog's activity panel.
+    Touch `src/mcp.rs`,
     `src/request.rs`, `src/ghidra_helper.rs`.
 26. **Richer emulator stubs and execution traces.** Packer and decryptor
     routines call common libc helpers and syscalls: add `malloc`/`free`/
@@ -82,7 +76,9 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     intact. Touch `src/emulator.rs`, `src/mcp.rs` (`emulate_function` args),
     `tests/emulator_tests.rs`.
 24. **Structured decompilation for ARM32 and x86.** Jump-table recovery is
-    AArch64-only (`recover` returns `None` for other machines) and most
+    AArch64-only (`recover` returns `None` for other machines; elsewhere an
+    indirect jump is written as `__asm__`, see `rt_switch` in
+    `tests/roundtrip_tests.rs`) and most
     structuring tests pin AArch64 output. Add ARM32 Thumb and x86 switch-table
     patterns, widen the structuring test matrix, and compare results against
     the Ghidra helper on the x86/ARM32 fixtures. Touch
@@ -101,12 +97,14 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     string editing preview, and optional source-map emission. Touch
     `elftrace-core/Cargo.toml`, `src/hermes.rs`, `src/hermes.rs` tests,
     `app/.../HermesCodeScreen.kt`.
-30. **Deeper APK and DEX analysis.** Merge split APKs/XAPK sets by package,
-    resolve manifest labels/themes through `resources.arsc`, add a DEX
-    method/field browser that links Java declarations to native `Java_*` and
-    `RegisterNatives` targets, and report signer lineage/rotation certificates.
-    Touch `src/apk.rs`, `src/manifest.rs`, `src/resources.rs`, `src/link.rs`,
-    `src/mcp.rs`, `app/.../HomeScreen.kt`.
+30. **APK and DEX analysis in the app.** The engine and MCP server read split
+    bundles, verify signatures, resolve the manifest through `resources.arsc`
+    and browse DEX classes, code and references; the app shows none of it yet.
+    Add a package screen (signature verdict, fingerprints, splits, anomalies)
+    and a class browser that jumps from a native method to its library. In the
+    engine: the signer rotation lineage and styled/bag resources. Touch
+    `src/signing.rs`, `src/resources.rs`, `src/jni_bridge.rs`,
+    `app/.../HomeScreen.kt`.
 10. **More signature libraries.** libc++/libc++abi/libunwind signatures from
     three NDK releases ship since 3.1.0. Still wanted: OpenSSL/BoringSSL, the
     Flutter engine and Unity, which need reference builds with symbols, so
@@ -120,10 +118,10 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     `.github/workflows/build.yml`, `elftrace-core/src/bin/elftrace-mcp.rs`,
     `README.md`.
 42. **Lint and documentation gates.** Add `ktlint` or Detekt for the app
-    Kotlin, ShellCheck for `tools/*.sh`, a test that the README tool count
-    matches `TOOL_NAMES.len()` and the docs' commands and links, and a
-    dependency update bot for Cargo/Gradle/GitHub Actions. Touch
-    `.github/workflows/build.yml`, `tests/mcp_tests.rs`, `tools/`.
+    Kotlin, ShellCheck for `tools/*.sh`, and a dependency update bot for
+    Cargo/Gradle/GitHub Actions. (`tests/mcp_tests.rs` already checks the
+    README tool count and the documents' links.) Touch
+    `.github/workflows/build.yml`, `tools/`.
 
 ### Low
 
@@ -152,9 +150,26 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     warnings on Compose 2026.11.01, but the state-holder overload removes the
     state-sync boilerplate; migrate while it is still a small change.
 
+## Not planned
+
+Considered and left out, so they are not proposed again without a new reason:
+
+- **A Java decompiler.** jadx does this well; the `dex_*` tools answer the
+  questions that connect Java to native code.
+- **Taint analysis and vulnerability rule packs.** Component `concerns`,
+  security scans and plugins cover the native side; a general scanner is a
+  different product.
+- **An IL2CPP metadata parser.** The layout changes with every Unity version;
+  ELFTrace reads the `script.json` that Il2CppDumper writes.
+- **App bundles for the store (`.aab`).** They hold protobuf manifests and
+  resources and are never installed on a device.
+
 ## Done
 
-Unreleased:
+### 3.4.0
+
+Also most of 30 (the DEX tools, split bundles and signature checks) and the
+fixed mutation tests of 40.
 
 28. **Function similarity and build diff.** `diff_builds` compares two builds
     of one library: functions match on stable names, exact bodies, basic-block

@@ -6,8 +6,8 @@ use super::lifters::arm32::Arm32Lifter;
 use super::lifters::arm64::Arm64Lifter;
 use super::lifters::x86_32::X86_32Lifter;
 use super::lifters::x86_64::X86_64Lifter;
-use super::lifters::InstructionLifter;
-use crate::disasm::disassemble;
+use super::lifters::{flags, InstructionLifter};
+use crate::disasm::{disassemble, is_jump, is_return, jump_target};
 use crate::elf_parser::ElfContext;
 use std::collections::{HashMap, HashSet};
 
@@ -78,15 +78,13 @@ impl DecompilerPipeline {
 
         for (i, ins) in insns.iter().enumerate() {
             let mnem = ins.mnemonic.as_str();
-            let is_branch = mnem.starts_with('b')
-                || mnem.starts_with('j')
-                || mnem.starts_with("cb")
-                || mnem.starts_with("tb");
-            let is_ret = mnem == "ret" || mnem == "leave" || (mnem == "bx" && ins.op_str == "lr");
+            // A block also ends at a call: the lifter forgets what it knew.
+            let is_branch = is_jump(mnem) || mnem.starts_with("bl");
+            let is_ret = is_return(mnem, &ins.op_str);
 
             if is_branch {
-                if let Some(target) = parse_target_addr(&ins.op_str) {
-                    if target >= address && target < address + size {
+                if let Some(target) = jump_target(&ins.op_str) {
+                    if target >= address && target - address < size {
                         block_starts.insert(target);
                     }
                 }
@@ -106,7 +104,10 @@ impl DecompilerPipeline {
         let mut current_end = insns[0].address;
 
         for ins in &insns {
-            if block_starts.contains(&ins.address) && !current_stmts.is_empty() {
+            // A block with no statements (only a compare, or padding in front of
+            // a loop) stays: a branch may lead to it, and what was known before
+            // it does not hold on that path.
+            if block_starts.contains(&ins.address) && ins.address != current_start {
                 blocks.push(IrBlock {
                     id: current_block_id,
                     start_address: current_start,
@@ -120,7 +121,10 @@ impl DecompilerPipeline {
             }
             current_end = ins.address;
 
-            let lifted = lifter.lift(ctx, ins.address, &ins.mnemonic, &ins.op_str, &ins.bytes);
+            let mut lifted = lifter.lift(ctx, ins.address, &ins.mnemonic, &ins.op_str, &ins.bytes);
+            if !flags::writes_flags(self.arch, ins.mnemonic.trim()) {
+                lifted = flags::keep_compared_values(self.arch, lifter.pending_flags(), lifted);
+            }
             current_stmts.extend(lifted);
         }
 
@@ -131,6 +135,52 @@ impl DecompilerPipeline {
                 end_address: current_end,
                 stmts: current_stmts,
             });
+        }
+
+        // The i386 lifter states stack offsets from `esp` on entry.
+        let base_stack_offset = 4;
+        if self.arch == ArchKind::Arm32 {
+            drop_unused_frame_pointer(&mut blocks);
+        }
+        let (first, last) = (insns[0].address, insns[insns.len() - 1].address);
+        for block in &mut blocks {
+            flags::drop_unread_copies(&mut block.stmts);
+            if self.arch == ArchKind::X86_32 {
+                // An argument's slot is that parameter, also when written.
+                for stmt in &mut block.stmts {
+                    if let IrStmt::Store { ptr, val, ty } = stmt {
+                        if resolve_x86_stack_arg(ptr, base_stack_offset).is_some() {
+                            let ptr = Box::new(ptr.clone());
+                            *stmt = IrStmt::Assign {
+                                dst: IrExpr::Load { ptr, ty: *ty },
+                                src: val.clone(),
+                            };
+                        }
+                    }
+                }
+            }
+            // A jump out of the function to a known one is a tail call.
+            if let Some(IrStmt::Branch { cond: None, target }) = block.stmts.last() {
+                let target = *target;
+                let sym = ctx.syms_map.get(&target);
+                if let Some(sym) = sym.filter(|_| !(first..=last).contains(&target)) {
+                    let name = sym.demangled.as_deref().unwrap_or(sym.sym.as_str());
+                    block.stmts.pop();
+                    block.stmts.extend([
+                        IrStmt::Comment("tail call with the current argument registers".into()),
+                        IrStmt::Call {
+                            target: IrExpr::Const(target),
+                            name: Some(name.to_string()),
+                            args: Vec::new(),
+                            ret_dst: Some(IrExpr::reg(
+                                self.arch.default_return_register(),
+                                self.arch.pointer_type(),
+                            )),
+                        },
+                        IrStmt::Return(None),
+                    ]);
+                }
+            }
         }
 
         // Def-use analysis: infer the actual function parameters used.
@@ -242,18 +292,6 @@ impl DecompilerPipeline {
         let mut fn_ptr_params: HashSet<String> = HashSet::new();
         let mut reg_aliases: HashMap<String, String> = HashMap::new();
 
-        let pushed_bytes = if self.arch == ArchKind::X86_32 {
-            insns
-                .iter()
-                .take(4)
-                .filter(|ins| ins.mnemonic == "push")
-                .count() as u64
-                * 4
-        } else {
-            0
-        };
-        let base_stack_offset = 4 + pushed_bytes;
-
         for block in &blocks {
             for stmt in &block.stmts {
                 match stmt {
@@ -303,14 +341,21 @@ impl DecompilerPipeline {
             for (i, &arg_reg) in arg_candidates.iter().enumerate().take(max_i + 1) {
                 let norm = self.arch.normalize_sub_register(arg_reg);
                 let is_fn_ptr = fn_ptr_params.contains(&norm);
-                let is_ptr = ptr_params.contains_key(&norm) || is_fn_ptr;
-                let ty = if let Some(&deref_ty) = ptr_params.get(&norm) {
+                // A register written later holds other values too; typed as
+                // a pointer, C would scale the arithmetic done on it.
+                let reused = defined.contains(&norm);
+                let is_ptr = !reused && (ptr_params.contains_key(&norm) || is_fn_ptr);
+                let is_fn_ptr = is_ptr && is_fn_ptr;
+                let ty = if let Some(&deref_ty) = ptr_params.get(&norm).filter(|_| is_ptr) {
                     deref_ty
                 } else {
                     match self.arch {
                         ArchKind::AArch64 => {
                             let w_name = format!("w{}", &norm[1..]);
-                            if raw_reads.contains(&w_name) {
+                            if raw_reads.contains(&w_name)
+                                && !raw_reads.contains(&norm)
+                                && !assigned_regs.contains(&norm)
+                            {
                                 IrType::Int32
                             } else {
                                 IrType::Int64
@@ -320,7 +365,8 @@ impl DecompilerPipeline {
                             let is_32 = raw_reads.iter().any(|r| {
                                 (r.starts_with('e') || r.ends_with('d'))
                                     && self.arch.normalize_sub_register(r) == norm
-                            });
+                            }) && !raw_reads.contains(&norm)
+                                && !assigned_regs.contains(&norm);
                             if is_32 {
                                 IrType::Int32
                             } else {
@@ -455,36 +501,85 @@ fn infer_return_info(arch: ArchKind, assigned_regs: &HashSet<String>) -> (IrType
     }
 }
 
-fn count_x86_stack_args(blocks: &[IrBlock], base_arg_offset: u64) -> usize {
-    let mut max_arg_idx = 0;
-    let mut found = false;
-    for b in blocks {
-        for s in &b.stmts {
-            if let IrStmt::Assign { src, .. } = s {
-                check_stack_load(src, &mut max_arg_idx, &mut found, base_arg_offset);
+/// Most ARM functions set a frame pointer and never use it.
+fn drop_unused_frame_pointer(blocks: &mut [IrBlock]) {
+    for fp in ["r7", "fp", "r11"] {
+        let is_setup = |s: &IrStmt| match s {
+            IrStmt::Assign {
+                dst: IrExpr::Reg(d, _),
+                src: IrExpr::Reg(base, _),
+            } => d == fp && base == "sp",
+            IrStmt::Assign {
+                dst: IrExpr::Reg(d, _),
+                src: IrExpr::Binary(BinaryOp::Add, base, by, _),
+            } => {
+                d == fp
+                    && matches!(**by, IrExpr::Const(_))
+                    && matches!(&**base, IrExpr::Reg(b, _) if b == "sp" || b == fp)
             }
-            if let IrStmt::DivRem { divisor, .. } = s {
-                check_stack_load(divisor, &mut max_arg_idx, &mut found, base_arg_offset);
-            }
+            _ => false,
+        };
+        let quoted = format!("\"{fp}\"");
+        let rest = blocks.iter().flat_map(|b| &b.stmts);
+        if rest
+            .filter(|s| !is_setup(s))
+            .any(|s| format!("{s:?}").contains(&quoted))
+        {
+            continue;
         }
-    }
-    if found {
-        max_arg_idx + 1
-    } else {
-        0
+        for block in blocks.iter_mut() {
+            block.stmts.retain(|s| !is_setup(s));
+        }
     }
 }
 
-fn check_stack_load(expr: &IrExpr, max_idx: &mut usize, found: &mut bool, base_arg_offset: u64) {
-    if let IrExpr::Load { ptr, .. } = expr {
-        if let Some(idx) = resolve_x86_stack_arg(ptr.as_ref(), base_arg_offset) {
-            if idx < 16 {
-                if idx >= *max_idx {
-                    *max_idx = idx;
-                }
-                *found = true;
+fn count_x86_stack_args(blocks: &[IrBlock], base_arg_offset: u64) -> usize {
+    let mut count = 0;
+    let mut check = |expr: &IrExpr| check_stack_load(expr, &mut count, base_arg_offset);
+    for stmt in blocks.iter().flat_map(|b| &b.stmts) {
+        match stmt {
+            IrStmt::Assign { src, .. } => check(src),
+            IrStmt::Store { ptr, val, .. } => {
+                check(ptr);
+                check(val);
+            }
+            IrStmt::DivRem { divisor, .. } => check(divisor),
+            IrStmt::Call { target, args, .. } => {
+                check(target);
+                args.iter().for_each(&mut check);
+            }
+            IrStmt::Branch { cond: Some(e), .. } | IrStmt::Return(Some(e)) => check(e),
+            IrStmt::IndirectBranch { target } => check(target),
+            _ => {}
+        }
+    }
+    count
+}
+
+/// Raise `count` to cover every stack argument `expr` reads.
+fn check_stack_load(expr: &IrExpr, count: &mut usize, base_arg_offset: u64) {
+    match expr {
+        IrExpr::Load { ptr, .. } => match resolve_x86_stack_arg(ptr, base_arg_offset) {
+            Some(idx) if idx < 16 => *count = (*count).max(idx + 1),
+            Some(_) => {}
+            None => check_stack_load(ptr, count, base_arg_offset),
+        },
+        IrExpr::Unary(_, e, _) => check_stack_load(e, count, base_arg_offset),
+        IrExpr::Binary(_, a, b, _) => {
+            check_stack_load(a, count, base_arg_offset);
+            check_stack_load(b, count, base_arg_offset);
+        }
+        IrExpr::Ternary {
+            cond,
+            true_val,
+            false_val,
+            ..
+        } => {
+            for e in [cond, true_val, false_val] {
+                check_stack_load(e, count, base_arg_offset);
             }
         }
+        _ => {}
     }
 }
 
@@ -493,26 +588,14 @@ pub fn resolve_x86_stack_arg(expr: &IrExpr, base_offset: u64) -> Option<usize> {
         IrExpr::Binary(BinaryOp::Add, lhs, rhs, _) => {
             if let (IrExpr::Reg(r, _), IrExpr::Const(off)) = (lhs.as_ref(), rhs.as_ref()) {
                 let r_lower = r.to_lowercase();
-                if r_lower == "ebp" && *off >= 8 {
-                    return Some(((*off - 8) / 4) as usize);
-                } else if r_lower == "esp" && *off >= base_offset {
+                if r_lower == "esp" && *off >= base_offset {
                     return Some(((*off - base_offset) / 4) as usize);
                 }
             }
         }
         IrExpr::Reg(r, _) => {
             let r_lower = r.to_lowercase();
-            if r_lower.contains("ebp +") {
-                let off_str = r_lower.split('+').nth(1)?.trim().trim_end_matches(')');
-                let off = u64::from_str_radix(
-                    off_str.trim_start_matches("0x").trim_start_matches("0X"),
-                    16,
-                )
-                .ok()?;
-                if off >= 8 {
-                    return Some(((off - 8) / 4) as usize);
-                }
-            } else if r_lower.contains("esp +") {
+            if r_lower.contains("esp +") {
                 let off_str = r_lower.split('+').nth(1)?.trim().trim_end_matches(')');
                 let off = u64::from_str_radix(
                     off_str.trim_start_matches("0x").trim_start_matches("0X"),
@@ -568,22 +651,6 @@ fn collect_reads(
         }
         _ => {}
     }
-}
-
-fn parse_target_addr(op_str: &str) -> Option<u64> {
-    for part in op_str.split(',') {
-        let trimmed = part.trim().trim_start_matches('#');
-        if trimmed.starts_with("0x") || trimmed.starts_with("0X") {
-            if let Ok(addr) = u64::from_str_radix(&trimmed[2..], 16) {
-                return Some(addr);
-            }
-        } else if let Ok(addr) = u64::from_str_radix(trimmed, 16) {
-            if addr > 0x1000 {
-                return Some(addr);
-            }
-        }
-    }
-    None
 }
 
 fn check_ptr_access(

@@ -63,7 +63,8 @@ fn triage_flags_a_constant_and_a_dependent_function() {
         address(&ctx, "emu_hello"),
         4,
         &EmulationOptions::default(),
-    );
+    )
+    .unwrap();
     assert_eq!(constant.returned, 4, "notes: {:?}", constant.notes);
     assert!(constant.constant_return);
     assert!(constant.is_constant(), "{:?}", constant);
@@ -73,7 +74,8 @@ fn triage_flags_a_constant_and_a_dependent_function() {
         address(&ctx, "emu_add"),
         4,
         &EmulationOptions::default(),
-    );
+    )
+    .unwrap();
     assert_eq!(dependent.returned, 4, "notes: {:?}", dependent.notes);
     assert!(!dependent.constant_return);
     assert!(!dependent.is_constant());

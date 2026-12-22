@@ -154,7 +154,7 @@ fn test_scan_thumb_bl_is_collected() {
     // bl 0x2100 from 0x2000 (thumb target bit set on the branch)
     let code = [0x00u8, 0xf0, 0x7e, 0xf8];
     scan_region_for_calls(40, 0x2000, &code, &mut out);
-    assert_eq!(out.into_iter().collect::<Vec<_>>(), vec![0x2100u64]);
+    assert_eq!(out.into_iter().collect::<Vec<_>>(), vec![0x2101u64]);
 }
 
 #[test]
@@ -198,131 +198,129 @@ fn test_scan_for_function_end_aarch64_bounds_at_ret() {
     assert_eq!(end2, None);
 }
 
+/// A library the NDK compiler built, stripped: the pointers in its vtables are
+/// zero in the file, and one method is reachable through the vtable only.
 #[test]
-fn test_scan_vtables_recovers_class_names_and_slots() {
-    use elftrace::discovery::scan_vtables;
-
-    // .data.rel.ro layout at 0x3000:
-    //   0x2ff0: _ZTS8MyWidget string ptr -> 0x2040 (in .rodata)
-    //   0x2ff8: typeinfo ptr (unknown, ignored)
-    //   0x3000: fn ptr 1 -> 0x1000 (exec)
-    //   0x3008: fn ptr 2 -> 0x2000 (exec)
-    //   0x3010: 0 (ends the run)
-    let ro = 0x2000u64;
-    let mut rodata = vec![0u8; 0x100];
-    let ts = b"_ZTS8MyWidget\0";
-    rodata[0x40..0x40 + ts.len()].copy_from_slice(ts);
-    let ts_addr = ro + 0x40;
-
-    let mut drr = vec![0u8; 0x40];
-    let drr_base = 0x3000u64;
-    // i starts at 2, so slots live at offsets 0..; header at -16/-8.
-    drr[0x00..0x08].copy_from_slice(&(drr_base + 0x10).to_le_bytes()); // fn1
-    drr[0x08..0x10].copy_from_slice(&(drr_base + 0x20).to_le_bytes()); // fn2
-    drr[0x10..0x18].copy_from_slice(&0u64.to_le_bytes()); // end run
-    drr[0x20..0x28].copy_from_slice(&ts_addr.to_le_bytes()); // _ZTS ptr (i=4? no—
-                                                             // header must sit at vt_addr-16, so rewrite: put header right before slots.
-    let mut drr2 = vec![0u8; 0x40];
-    drr2[0x00..0x08].copy_from_slice(&ts_addr.to_le_bytes()); // _ZTS ptr
-    drr2[0x08..0x10].copy_from_slice(&(ro + 0x80).to_le_bytes()); // typeinfo ptr
-    drr2[0x10..0x18].copy_from_slice(&(0x1000u64).to_le_bytes()); // vf0
-    drr2[0x18..0x20].copy_from_slice(&(0x2000u64).to_le_bytes()); // vf1
-                                                                  // 0x20.. zeros end the run.
-
-    // Same layout but with zeroed file-image pointers filled by RELATIVE
-    // relocations — how real shared libraries look on disk (AArch64 RELA).
-    let mut relocs = std::collections::HashMap::new();
-    relocs.insert(drr_base, ts_addr);
-    relocs.insert(drr_base + 0x08, ro + 0x80);
-    relocs.insert(drr_base + 0x10, 0x1000u64);
-    relocs.insert(drr_base + 0x18, 0x2000u64);
-    let drr3 = vec![0u8; 0x40]; // all zeros in the file image
-    let out3 = scan_vtables(
-        (drr_base, &drr3),
-        &[(0x1000, 0x2000)],
-        (ro, &rodata),
-        &relocs,
+fn vtables_and_unwind_entries_of_a_real_library_are_recovered() {
+    for name in ["cpp_classes.so", "cpp_classes_arm32.so"] {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        let ctx = ElfContext::open(&path).unwrap();
+        let report = elftrace::discovery::discover(&ctx, 1 << 20);
+        let names: Vec<&str> = report.vtables.iter().map(|(_, n)| n.as_str()).collect();
+        for expected in [
+            "vtable for media::Decoder",
+            "media::Decoder::vf0",
+            "media::Decoder::vf1",
+            "vtable for Session",
+        ] {
+            assert!(names.contains(&expected), "{name}: {names:?}");
+        }
+        assert!(
+            names
+                .iter()
+                .any(|n| n.starts_with("vtable for Session [base +")),
+            "{name}: the second base has its own table: {names:?}"
+        );
+    }
+    let path = format!(
+        "{}/tests/fixtures/cpp_classes.so",
+        env!("CARGO_MANIFEST_DIR")
     );
+    let ctx = ElfContext::open(&path).unwrap();
+    let report = elftrace::discovery::discover(&ctx, 1 << 20);
+    let exported = ctx
+        .syms_map
+        .values()
+        .find(|s| s.sym == "make_session")
+        .unwrap();
+    assert_eq!(
+        report.fde_sizes.get(&exported.value),
+        Some(&exported.size),
+        "the unwind entry starts and ends where the symbol does"
+    );
+    // The slots hold what the loader would write: the virtual functions, found
+    // through their unwind entries alone.
     assert!(
-        out3.contains(&(drr_base, "vtable for MyWidget".to_string())),
-        "got {:?}",
-        out3
+        report.functions.len() >= 4,
+        "virtual functions: {:?}",
+        report.functions
     );
-    assert!(out3.contains(&(drr_base + 0x10, "MyWidget::vf0".to_string())));
+    for function in &report.functions {
+        assert_eq!(
+            report.fde_sizes.get(&function.address),
+            Some(&function.size)
+        );
+    }
+}
 
-    let out = scan_vtables(
-        (drr_base, &drr2),
-        &[(0x1000, 0x2000)],
-        (ro, &rodata),
-        &std::collections::HashMap::new(),
+/// A Thumb `bl` leads to Thumb code, so the function it finds is Thumb too.
+#[test]
+fn functions_called_from_thumb_code_are_thumb() {
+    let path = format!(
+        "{}/tests/fixtures/arm32_stripped.so",
+        env!("CARGO_MANIFEST_DIR")
     );
-    assert!(
-        out.contains(&(drr_base, "vtable for MyWidget".to_string())),
-        "got {:?}",
-        out
-    );
-    assert!(out.contains(&(drr_base + 0x10, "MyWidget::vf0".to_string())));
-    assert!(out.contains(&(drr_base + 0x18, "MyWidget::vf1".to_string())));
-    let _ = drr; // unused variant kept minimal
+    let ctx = ElfContext::open(&path).unwrap();
+    let report = elftrace::discovery::discover(&ctx, 1 << 20);
+    assert!(report.functions.iter().any(|f| f.thumb));
 }
 
 #[test]
-fn test_scan_string_refs_aarch64_finds_rodata_reference() {
+fn an_x86_sweep_goes_on_after_bytes_it_cannot_decode() {
+    // call +0x10; two invalid bytes (`06` does not exist in 64-bit mode);
+    // call +0x20.
+    let code = [0xe8, 0x10, 0, 0, 0, 0x06, 0x06, 0xe8, 0x20, 0, 0, 0, 0xc3];
+    let mut out = HashSet::new();
+    scan_region_for_calls(62, 0x1000, &code, &mut out);
+    assert_eq!(out, HashSet::from([0x1015, 0x102c]));
+}
+
+#[test]
+fn string_references_are_found_and_overwritten_registers_forgotten() {
     use elftrace::discovery::scan_string_refs_aarch64;
-
-    // Code at 0x1000:
-    //   adrp x0, page(0x2000)   ; page of the string
-    //   add  x0, x0, #0x34      ; -> 0x2034
-    // then junk.
-    // adrp x0, imm = ((0x2000>>12) - (0x1000>>12)) = 1 => immhi=0<<2|immlo=1
-    let adrp_imm_lo = 1u32; // immlo bits 29-30
-    let adrp: u32 = (1u32 << 31) | (adrp_imm_lo << 29) | (0b10000 << 24);
-    let add: u32 = (0b0_0010_0010u32 << 23) | (0x34 << 10);
-
-    let mut code = Vec::new();
-    code.extend_from_slice(&adrp.to_le_bytes());
-    code.extend_from_slice(&add.to_le_bytes());
-    code.extend_from_slice(&0xD65F_03C0u32.to_le_bytes()); // ret
-
-    // rodata range [0x2000, 0x2100): a string at 0x2034.
-    let mut ro = vec![0u8; 0x100];
-    ro[0x34..0x34 + 6].copy_from_slice(b"hello\0");
-
-    let out = scan_string_refs_aarch64(0x1000, &code, (0x2000, 0x2100), |a| a == 0x2034);
-    assert_eq!(out, vec![(0x2034u64, 0x1004u64)]);
+    // Encodings checked with an assembler.
+    let code: Vec<u8> = [
+        0xb000_0000u32, // 1000: adrp x0, 0x2000
+        0x9100_d000,    // 1004: add  x0, x0, #0x34     -> 0x2034
+        0xb000_0001,    // 1008: adrp x1, 0x2000
+        0xf940_1c22,    // 100c: ldr  x2, [x1, #0x38]   -> 0x2038
+        0xaa03_03e1,    // 1010: mov  x1, x3
+        0x9100_d024,    // 1014: add  x4, x1, #0x34     x1 is no longer the page
+        0xb000_0005,    // 1018: adrp x5, 0x2000
+        0x9400_0010,    // 101c: bl   ...
+        0x9100_d0a5,    // 1020: add  x5, x5, #0x34     lost in the call
+        0xd65f_03c0,    // 1024: ret
+        0xd503_201f,    // 1028: nop
+    ]
+    .iter()
+    .flat_map(|word| word.to_le_bytes())
+    .collect();
+    let out = scan_string_refs_aarch64(0x1000, &code, (0x2000, 0x2100), |_| true);
+    assert_eq!(out, vec![(0x2034, 0x1004), (0x2038, 0x100c)]);
 }
 
 #[test]
-fn test_scan_eh_frame_extracts_fde_starts_and_sizes() {
+fn an_unwind_entry_counts_from_its_own_address() {
     use elftrace::discovery::scan_eh_frame;
-
-    // One CIE (length 0x10) then one FDE whose pc_begin is pcrel to its own
-    // pc_begin field. Layout at section offset 0:
-    //   CIE: len=0x10, id=0, version, aug, ...
-    //   FDE at 0x14: len=0x0c, cie_ptr=0x14, pc_begin_pcrel, pc_range
-    let cie_ptr = 0x14u32;
-    let fde_field_pos: i64 = (cie_ptr + 4 + 4) as i64; // file offset of pc_begin field
-    let func_start: i64 = 0x2000;
-    let pcrel = (func_start - fde_field_pos) as i32;
-    let range: u32 = 0x40;
-
+    let base = 0x5000u64;
     let mut data = Vec::new();
-    // CIE
+    // CIE "zR", pointers relative to their own address, 4 bytes signed.
     data.extend_from_slice(&0x10u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes()); // CIE id
-    data.extend_from_slice(&[3u8, 0, 0, 0]); // version + aug
-    data.extend_from_slice(&[0u8, 0, 0, 0]); // code align etc.
-    data.extend_from_slice(&[0u8, 0, 0, 0]);
-    // FDE
-    data.extend_from_slice(&0x0cu32.to_le_bytes());
-    data.extend_from_slice(&cie_ptr.to_le_bytes());
-    data.extend_from_slice(&pcrel.to_le_bytes());
-    data.extend_from_slice(&range.to_le_bytes());
-    // terminator
     data.extend_from_slice(&0u32.to_le_bytes());
-
-    let out = scan_eh_frame(&data);
-    assert_eq!(out, vec![(0x2000u64, 0x40u64)]);
+    data.extend_from_slice(&[1, b'z', b'R', 0, 4, 0x78, 30, 1, 0x1b, 0, 0, 0]);
+    // FDE
+    let id_at = data.len() as u32 + 4;
+    let field = base + id_at as u64 + 4;
+    data.extend_from_slice(&0x0cu32.to_le_bytes());
+    data.extend_from_slice(&id_at.to_le_bytes());
+    data.extend_from_slice(&(0x2000i64 - field as i64).to_le_bytes()[..4]);
+    data.extend_from_slice(&0x40u32.to_le_bytes());
+    data.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(scan_eh_frame(base, &data, 8), vec![(0x2000, 0x40)]);
+    // Cut anywhere, it must stop, not panic.
+    for end in 0..data.len() {
+        let _ = scan_eh_frame(base, &data[..end], 8);
+    }
 }
 
 #[test]
@@ -396,4 +394,48 @@ fn register_native_rows_take_only_jni_onload_registrations() {
             ),
         ]
     );
+}
+
+/// The table sits one pointer into its section, its 64-bit slots are filled by
+/// relocations, and one entry has no valid signature.
+#[test]
+fn register_natives_tables_are_read_through_relocations() {
+    for (name, thumb) in [
+        ("natives_table.so", false),
+        ("natives_table_arm32.so", true),
+    ] {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        let ctx = elftrace::elf_parser::ElfContext::open(&path).unwrap();
+        let mut rows: Vec<(String, String)> = ctx
+            .register_natives()
+            .into_iter()
+            .map(|(_, method, signature)| (method, signature))
+            .collect();
+        rows.sort();
+        let expected = [
+            ("check", "()I"),
+            ("decodeKey", "(I)I"),
+            ("openStore", "()J"),
+        ];
+        assert_eq!(
+            rows,
+            expected.map(|(a, b)| (a.to_string(), b.to_string())),
+            "{name}"
+        );
+        for symbol in ctx.syms_map.values().filter(|s| s.json.is_some()) {
+            assert_eq!(symbol.thumb, thumb, "{name}: {}", symbol.sym);
+            assert_eq!(symbol.value & 1, 0);
+        }
+        // An exported function keeps its symbol name, and `_1` in it is `_`.
+        let exported = ctx
+            .syms_map
+            .values()
+            .find(|s| s.sym == "Java_com_example_my_1app_Native_check")
+            .expect("the export is not overwritten");
+        assert_eq!(
+            exported.jni_class.as_deref(),
+            Some("com.example.my_app.Native")
+        );
+        assert_eq!(exported.jni_method.as_deref(), Some("check"));
+    }
 }

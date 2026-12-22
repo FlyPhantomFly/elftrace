@@ -24,9 +24,12 @@ newer).
 - **Hermes / HBC** — bundle info, functions, strings, HASM disassembly,
   JavaScript decompilation, string/function xrefs and calls, and patching
   and saving of a bundle.
-- **APK support** — list and extract entries, inspect the manifest,
-  components, resources, icon and native library links, and scan a folder
-  of APKs.
+- **APK support** — APKs and split bundles (`.apks`, `.xapk`, `.apkm`): list
+  and extract entries, verify the signature, inspect the manifest, components,
+  resources, icon and native library links, recognise packers and frameworks,
+  and scan a folder.
+- **DEX bytecode** — over MCP: classes and members, strings, Dalvik
+  disassembly of a method, and who uses a string, method, field or type.
 - **Patching and saving** — patch instructions or data in memory, undo,
   rename functions, assemble instructions, and save a patched ELF image.
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
@@ -34,7 +37,7 @@ newer).
   also be shared back through the app's `FileProvider`.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
-- **MCP server** — 54 tools over the Streamable HTTP endpoint `/mcp`
+- **MCP server** — 58 tools over the Streamable HTTP endpoint `/mcp`
   (default `http://127.0.0.1:8765/mcp`), with per-client sessions
   (`Mcp-Session-Id`), cancellation, progress notifications, paged replies and
   output schemas for every JSON reply. The same engine ships as a standalone

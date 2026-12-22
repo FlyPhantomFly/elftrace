@@ -20,7 +20,7 @@
 //!   parses, instead of handing out a corrupt bundle.
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Once;
 
 use crate::elf_parser::RawImage;
@@ -681,21 +681,22 @@ impl HermesBundle {
                     continue;
                 };
                 for instruction in &instructions {
-                    let Some(string_id) = instruction.operands.iter().find_map(|operand| {
-                        if matches!(
-                            operand.ty,
-                            OperandType::UInt8S | OperandType::UInt16S | OperandType::UInt32S
-                        ) {
-                            operand.value.as_u32()
-                        } else {
-                            None
-                        }
-                    }) else {
-                        continue;
-                    };
-                    // A string operand that points outside the table is a
+                    // `CreateRegExp` and the object literals name more than
+                    // one string. One that points outside the table is a
                     // different operand overload, not a reference.
-                    if parsed.strings.get(string_id as usize).is_none() {
+                    let strings: BTreeSet<u32> = instruction
+                        .operands
+                        .iter()
+                        .filter(|operand| {
+                            matches!(
+                                operand.ty,
+                                OperandType::UInt8S | OperandType::UInt16S | OperandType::UInt32S
+                            )
+                        })
+                        .filter_map(|operand| operand.value.as_u32())
+                        .filter(|id| parsed.strings.get(*id as usize).is_some())
+                        .collect();
+                    if strings.is_empty() {
                         continue;
                     }
                     let opcode = format
@@ -703,7 +704,14 @@ impl HermesBundle {
                         .get(instruction.opcode as usize)
                         .map(|definition| definition.name.clone())
                         .unwrap_or_else(|| format!("op{}", instruction.opcode));
-                    out.push((string_id, function_id as u32, instruction.offset, opcode));
+                    for string_id in strings {
+                        out.push((
+                            string_id,
+                            function_id as u32,
+                            instruction.offset,
+                            opcode.clone(),
+                        ));
+                    }
                 }
             }
             Ok::<_, String>(out)
@@ -926,6 +934,14 @@ mod fallback_tests {
     use super::*;
     use std::sync::atomic::Ordering;
 
+    /// The forced panic is one switch for the whole process, so the tests that
+    /// decompile take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn my_turn() -> std::sync::MutexGuard<'static, ()> {
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn sample() -> HermesBundle {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sample.hbc");
         HermesBundle::open(std::fs::read(path).unwrap(), "sample.hbc").unwrap()
@@ -933,6 +949,7 @@ mod fallback_tests {
 
     #[test]
     fn a_decompiler_panic_falls_back_to_hasm_and_the_next_call_still_decompiles() {
+        let _turn = my_turn();
         let bundle = sample();
         test_hook::PANIC_ON.store(0, Ordering::SeqCst);
         let fallback = bundle.decompile_or_disasm(0);
@@ -984,6 +1001,7 @@ mod fallback_tests {
 
     #[test]
     fn inside_an_mcp_request_the_detached_worker_falls_back_too() {
+        let _turn = my_turn();
         let bundle = sample();
         let state = crate::request::RequestState::new("hbc_decompile");
         test_hook::PANIC_ON.store(0, Ordering::SeqCst);
@@ -996,6 +1014,7 @@ mod fallback_tests {
 
     #[test]
     fn a_cancel_is_not_turned_into_a_fallback() {
+        let _turn = my_turn();
         let bundle = sample();
         let state = crate::request::RequestState::new("hbc_decompile");
         state.cancel();

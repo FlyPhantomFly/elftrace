@@ -2,7 +2,7 @@
 """Check that every place that names the ELFTrace version agrees.
 
     python3 tools/check_version.py              # source tree
-    python3 tools/check_version.py --tag v3.3.0 # a release tag as well
+    python3 tools/check_version.py --tag v3.4.0 # a release tag as well
 
 Compares `elftrace-core/Cargo.toml` `version`, `app/build.gradle.kts`
 `appVersion`, and the first versioned `## x.y.z` section of `CHANGELOG.md`

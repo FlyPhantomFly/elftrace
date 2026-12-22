@@ -33,9 +33,11 @@ pub struct Row {
     pub dex_files: usize,
     pub classes: u64,
     pub native_libraries: usize,
-    /// `verified`, `modified`, `bad-signature`, `unsupported` or `unsigned`.
+    /// `verified`, `unverified`, `v1-unverified` or `unsigned`.
     pub signing: String,
     pub schemes: Vec<String>,
+    /// Products recognised by file names (packers, frameworks, ...).
+    pub fingerprints: Vec<String>,
     /// App-level reachability notes (debuggable, allowBackup, cleartext).
     pub surface: Vec<String>,
     /// Components whose `concerns` list is non-empty.
@@ -45,7 +47,7 @@ pub struct Row {
 
 /// A folder's worth of rows.
 ///
-/// `scanned` counts APKs that matched the filter, `truncated` says `limit` cut
+/// `scanned` counts packages that matched the filter, `truncated` says `limit` cut
 /// the list, and `skipped` names files too large to read.
 #[derive(Debug, Clone, Serialize)]
 pub struct Batch {
@@ -57,14 +59,18 @@ pub struct Batch {
     pub rows: Vec<Row>,
 }
 
-fn is_apk(path: &Path) -> bool {
+/// An APK or a bundle of split APKs.
+fn is_package(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .map(|ext| ext.eq_ignore_ascii_case("apk"))
-        .unwrap_or(false)
+        .is_some_and(|ext| {
+            ["apk", "apks", "xapk", "apkm"]
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known))
+        })
 }
 
-/// Every `.apk` under `directory`, sorted, so the row order and the rows a
+/// Every package under `directory`, sorted, so the row order and the rows a
 /// limit keeps are repeatable. Collecting all of them (instead of stopping at
 /// a multiple of the limit) also means a filter cannot miss matching files
 /// that happen to sit later in the directory.
@@ -91,7 +97,7 @@ fn collect(directory: &Path, recursive: bool) -> Vec<PathBuf> {
                         pending.push((path, depth + 1));
                     }
                 }
-                Ok(kind) if kind.is_file() && is_apk(&path) => found.push(path),
+                Ok(kind) if kind.is_file() && is_package(&path) => found.push(path),
                 _ => {}
             }
         }
@@ -106,12 +112,13 @@ fn row_for(root: &Path, path: &Path) -> Result<Row, String> {
         .unwrap_or(path)
         .to_string_lossy()
         .to_string();
-    let meta = std::fs::metadata(path).map_err(|error| format!("{error}"))?;
+    let meta = std::fs::metadata(path).map_err(|error| error.to_string())?;
     let size = meta.len();
     if size > MAX_FILE {
         return Err(format!("larger than {MAX_FILE} bytes, not read"));
     }
-    let bytes = std::fs::read(path).map_err(|error| format!("{error}"))?;
+    let bytes = crate::elf_parser::RawImage::open(&path.to_string_lossy())
+        .map_err(|error| error.to_string())?;
     let summary = crate::apk::summarize(&path.to_string_lossy(), &bytes)?;
     let (package, label, min_sdk, target_sdk, surface, concerns) = match &summary.manifest {
         Some(facts) => (
@@ -143,13 +150,19 @@ fn row_for(root: &Path, path: &Path) -> Result<Row, String> {
         native_libraries: summary.libraries.len(),
         signing: summary.signing.verdict.clone(),
         schemes: summary.signing.schemes.clone(),
+        fingerprints: summary
+            .fingerprints
+            .iter()
+            .map(|hit| hit.name.clone())
+            .collect(),
         surface,
         concerns,
         error: summary.manifest_error.clone(),
     })
 }
 
-/// Scan a folder (optionally recursively) for `.apk` files and triage each.
+/// Scan a folder (optionally recursively) for APKs and split bundles
+/// (`.apk`, `.apks`, `.xapk`, `.apkm`) and triage each.
 ///
 /// `filter` is a case-insensitive substring of the relative path; `limit` is
 /// clamped to `MAX_ROWS`.
@@ -212,6 +225,7 @@ pub fn scan(
                 native_libraries: 0,
                 signing: String::new(),
                 schemes: Vec::new(),
+                fingerprints: Vec::new(),
                 surface: Vec::new(),
                 concerns: 0,
                 error: Some(error),

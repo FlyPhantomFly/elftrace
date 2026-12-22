@@ -128,6 +128,26 @@ fn every_tool_that_takes_a_side_path_confines_it() {
         "{text}"
     );
 
+    // The DEX and APK readers open the package themselves.
+    for (tool, mut arguments) in [
+        ("dex_classes", json!({})),
+        ("dex_strings", json!({})),
+        ("dex_disasm", json!({"class": "a.B", "method": "c"})),
+        ("dex_xrefs", json!({"kind": "string", "target": "x"})),
+        ("apk_info", json!({})),
+        ("apk_native_links", json!({})),
+        ("apk_resources", json!({})),
+        ("apk_components", json!({})),
+        ("apk_icon", json!({})),
+    ] {
+        arguments["path"] = json!("/etc/hostname");
+        let (text, is_error) = call_tool(&host, tool, arguments);
+        assert!(
+            is_error && text.contains("outside the MCP home folder"),
+            "{tool}: {text}"
+        );
+    }
+
     // emulate_function used to write output_out to the raw argument.
     let outside = format!(
         "{}/elftrace-outside-output-{}.bin",

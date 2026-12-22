@@ -128,14 +128,22 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
     for sym in obj_file.symbols() {
         if let Ok(name) = sym.name() {
             if !name.is_empty() && sym.size() > 0 {
-                sym_table.push((sym.address(), sym.address() + sym.size(), name.to_string()));
+                sym_table.push((
+                    sym.address(),
+                    sym.address().saturating_add(sym.size()),
+                    name.to_string(),
+                ));
             }
         }
     }
     for sym in obj_file.dynamic_symbols() {
         if let Ok(name) = sym.name() {
             if !name.is_empty() && sym.size() > 0 {
-                sym_table.push((sym.address(), sym.address() + sym.size(), name.to_string()));
+                sym_table.push((
+                    sym.address(),
+                    sym.address().saturating_add(sym.size()),
+                    name.to_string(),
+                ));
             }
         }
     }
@@ -381,30 +389,29 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
                         j += 4;
                     }
                 } else {
-                    // Fallback Capstone scan for x86 / x86_64
-                    let insns =
-                        match disassemble(data, sec_vaddr, data.len() as u64, e_machine, false) {
-                            Ok(c) => c.data,
-                            Err(_) => continue,
-                        };
-                    for ins in insns {
-                        let mnem = ins.mnemonic.as_str();
-                        let ops = ins.op_str.as_str();
-                        let from_addr = ins.address;
-                        if mnem == "call" {
-                            if let Some(to_addr) = parse_imm_addr(ops) {
-                                if to_addr == target_vaddr {
-                                    refs.push(XRefItem {
-                                        from_address: from_addr,
-                                        to_address: to_addr,
-                                        kind: "Call".to_string(),
-                                        instruction: format!("{:<7} {}", mnem, ops),
-                                        caller_func: find_caller(from_addr),
-                                    });
-                                }
+                    crate::discovery::sweep_x86(
+                        e_machine,
+                        sec_vaddr,
+                        data,
+                        &mut |from_address, _, mnemonic, operands| {
+                            // A jump to a function start is a tail call, as `b`
+                            // is on AArch64.
+                            let kind = match mnemonic {
+                                "call" => "Call",
+                                _ if mnemonic.starts_with('j') => "Jump",
+                                _ => return,
+                            };
+                            if crate::discovery::immediate_target(operands) == Some(target_vaddr) {
+                                refs.push(XRefItem {
+                                    from_address,
+                                    to_address: target_vaddr,
+                                    kind: kind.to_string(),
+                                    instruction: format!("{mnemonic:<7} {operands}"),
+                                    caller_func: find_caller(from_address),
+                                });
                             }
-                        }
-                    }
+                        },
+                    );
                 }
             }
         }
@@ -473,7 +480,11 @@ fn collect_data_refs(
 
     // Pointer words stored directly in the file (REL-style binaries, or a
     // non-PIE image where the link-time value is present).
-    let ptr_size = if e_machine == 183 { 8usize } else { 4usize };
+    let ptr_size = if matches!(e_machine, 183 | 62) {
+        8usize
+    } else {
+        4usize
+    };
     let mut seen: BTreeSet<(u64, &'static str)> = BTreeSet::new();
     for (base, data) in data_regions {
         let mut off = 0usize;

@@ -288,6 +288,9 @@ impl Helper {
             match proc.lines.recv_timeout(POLL_INTERVAL) {
                 Ok(line) => {
                     let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                        // Whether this was the reply is unknown. Keeping the
+                        // helper would hand the next call this call's answer.
+                        self.reset(&mut slot);
                         return None;
                     };
                     if let Some(message) = value.get("progress").and_then(Value::as_str) {

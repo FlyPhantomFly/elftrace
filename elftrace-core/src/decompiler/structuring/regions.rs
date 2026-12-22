@@ -575,6 +575,12 @@ fn transform_loop_control(
 
 pub fn negate_condition(expr: IrExpr) -> IrExpr {
     match expr {
+        // `!(a < b)` is not `a >= b` when one of them is not a number.
+        IrExpr::Binary(_, _, _, IrType::Float32 | IrType::Float64)
+            if !matches!(expr, IrExpr::Binary(BinaryOp::Eq | BinaryOp::Ne, ..)) =>
+        {
+            IrExpr::Unary(UnaryOp::Not, Box::new(expr), IrType::Int8)
+        }
         IrExpr::Binary(BinaryOp::Eq, l, r, ty) => IrExpr::Binary(BinaryOp::Ne, l, r, ty),
         IrExpr::Binary(BinaryOp::Ne, l, r, ty) => IrExpr::Binary(BinaryOp::Eq, l, r, ty),
         IrExpr::Binary(BinaryOp::LtS, l, r, ty) => IrExpr::Binary(BinaryOp::GeS, l, r, ty),

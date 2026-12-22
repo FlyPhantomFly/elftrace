@@ -17,6 +17,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -280,11 +281,17 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     fun emulateFunction(address: Long, argsJson: String, onResult: (EmulationReport) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value
-            val token = JNIBridge.createToken("emulate")
-            _emulationToken.value = token
-            val report = b?.emulateFunction(address, argsJson, token)
-                ?: EmulationReport(error = "No file is open")
-            _emulationToken.value = null
+            val report = if (b == null) {
+                EmulationReport(error = "No file is open")
+            } else {
+                val token = JNIBridge.createToken("emulate")
+                _emulationToken.value = token
+                try {
+                    b.emulateFunction(address, argsJson, token)
+                } finally {
+                    _emulationToken.value = null
+                }
+            }
             launch(Dispatchers.Main) { onResult(report) }
         }
     }
@@ -408,12 +415,13 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 inHouseText(b, addr)?.let { _decompileText.value = it }
             }
         }
-        val token = JNIBridge.createToken("decompile")
-        _decompileToken.value = token
         viewModelScope.launch(nativeDispatcher) {
             preview.join()
             if (decompileBuiltFor == want) return@launch
             val b = _bridge.value ?: return@launch
+            // Only now: a token no call runs under would never be released.
+            val token = JNIBridge.createToken("decompile")
+            _decompileToken.value = token
             _decompilePending.value = true
             val text: String? = try {
                 b.decompile(addr, token)
@@ -563,6 +571,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * in [openError] for the UI.
      */
     private suspend fun openElf(path: String, fileName: String, knownKey: String?): Boolean {
+        val name = fileName.ifEmpty { File(path).name }
+        // Open first: when it fails, the document on screen stays as it is.
+        val newBridge = JNIBridge.open(path) ?: run {
+            openError.value = "Could not open $name — unsupported format or not enough memory"
+            return false
+        }
         // One document at a time: an ELF replaces an open bundle.
         val hb = hermesBridge
         hermesBridge = null
@@ -578,11 +592,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         clearHermesStringXrefs()
         clearHermesCalls()
 
-        currentFileName.value = if (fileName.isNotEmpty()) fileName else File(path).name
-        val newBridge = JNIBridge.open(path) ?: run {
-            openError.value = "Could not open ${File(path).name} — unsupported format or not enough memory"
-            return false
-        }
+        currentFileName.value = name
+        // Addresses found in the previous library mean nothing in this one.
+        _stringXrefs.value = emptyList()
+        clearBuildDiff()
         // We are already on the single native thread, so no lock is needed.
         // Close the previous bridge before swapping it out.
         val old = _bridge.value
@@ -618,8 +631,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             for (j in store.journal(sessionKey)) {
                 if (j.patched.isNotEmpty()) b.patchBytes(j.address, j.patched)
             }
-            _undoDepth.value = b.undoLen()
         }
+        _undoDepth.value = b.undoLen()
 
         val info = b.getInfo()
         _elfInfo.value = info
@@ -633,8 +646,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (sessionKey.isNotEmpty()) store.touchSession(sessionKey, path, currentFileName.value)
         _recentSessions.value = store.recentSessions()
 
-        // Pick the first symbol that is actually executable code. The symbol
-        // table often starts with undefined imports (address 0, e.g. strchr).
+        // The symbol table often starts with undefined imports (address 0, e.g.
+        // strchr): start at the first symbol the library defines.
         val firstSym = info.syms.firstOrNull { it.value != 0L }
         val restored = previous?.takeIf { it.lastAddress != 0L }
         val firstAddr = restored?.lastAddress ?: firstSym?.value ?: info.entry
@@ -838,7 +851,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             ZipFile(apkPath).use { zip ->
                 val entry = zip.getEntry("lib/$abi/$library")
                     ?: zip.entries().asSequence().firstOrNull { it.name.endsWith("/$abi/$library") }
-                    ?: return false
+                    ?: return extractFromSplit(zip, "lib/$abi/$library", out)
                 val part = File(out.absolutePath + ".part")
                 try {
                     zip.getInputStream(entry).use { bytes ->
@@ -853,6 +866,27 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         } catch (_: Exception) {
             false
         }
+
+    /** The library inside one of the APKs a bundle (.apks, .xapk, .apkm) holds. */
+    private fun extractFromSplit(bundle: ZipFile, name: String, out: File): Boolean {
+        val part = File(out.absolutePath + ".part")
+        try {
+            for (split in bundle.entries()) {
+                if (!split.name.endsWith(".apk", ignoreCase = true)) continue
+                ZipInputStream(bundle.getInputStream(split)).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        if (entry.name != name) continue
+                        FileOutputStream(part).use { zip.copyTo(it) }
+                        return part.renameTo(out)
+                    }
+                }
+            }
+            return false
+        } finally {
+            part.delete()
+        }
+    }
 
     private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
@@ -1077,6 +1111,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             // `hbc_*` call works without one, just like the ELF tools do.
             try { JNIBridge.setCurrentFile(path, name) } catch (_: Throwable) {}
             _elfInfo.value = null
+            sessionKey = ""
+            _bookmarks.value = emptyList()
+            _undoDepth.value = 0
+            _stringXrefs.value = emptyList()
+            clearBuildDiff()
             _registerNatives.value = emptyList()
             _instructions.value = emptyList()
             _decompileText.value = ""
@@ -1338,6 +1377,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val b = hermesBridge
             hermesBridge = null
             try { b?.close() } catch (_: Throwable) {}
+            try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         }
     }
 
@@ -1951,7 +1991,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: return@launch
             _isRunningPlugins.value = true
-            var seen = HashSet<String>()
+            val seen = HashSet<String>()
             val updated = _plugins.value.map { plugin ->
                 if (plugin.enabled) {
                     val report = b.runPlugin(plugin.rawJson)

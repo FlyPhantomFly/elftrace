@@ -275,7 +275,9 @@ internal fun BuildDiffSheet(
                         )
                     }
                 } else {
-                    items(rows, key = { "${it.status}:${it.name}" }) { row ->
+                    // Names repeat (static functions of the same name); a row is
+                    // its pair of addresses.
+                    items(rows, key = { "${it.status}:${it.old?.address}:${it.new?.address}:${it.name}" }) { row ->
                         FunctionDiffRowView(
                             row = row,
                             selected = false,

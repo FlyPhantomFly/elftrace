@@ -8,7 +8,7 @@ so this check refuses three things a plain scan would wave through:
 * any <failure> or <error>, counted by element presence (a <failure> that holds
   only text is falsy in ElementTree, so `find('failure') or find('error')`
   silently drops every real failure);
-* a report older than the newest test source or build file, which means the
+* a report older than the newest source or build file, which means the
   numbers describe code that is no longer here.
 
 Usage: tools/check_unit_test_results.py [--results DIR] [--sources DIR ...]
@@ -21,7 +21,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 DEFAULT_RESULTS = "app/build/test-results/testDebugUnitTest"
-DEFAULT_SOURCES = ["app/src/test", "app/build.gradle.kts", "gradle.properties"]
+DEFAULT_SOURCES = ["app/src/main/java", "app/src/test", "app/build.gradle.kts", "gradle.properties"]
 
 
 def newest_source_mtime(sources):
@@ -66,7 +66,7 @@ def main():
     newest_source = newest_source_mtime(args.sources)
     if newest_source > run_started:
         print(
-            "FAIL: the reports are older than the newest test source; rerun "
+            "FAIL: the reports are older than the newest source; rerun "
             "./gradlew :app:testDebugUnitTest before trusting them"
         )
         return 1

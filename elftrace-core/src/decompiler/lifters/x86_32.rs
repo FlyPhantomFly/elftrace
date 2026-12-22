@@ -1,20 +1,42 @@
 //! x86 / i386 (32-bit PC) Instruction Lifter into Architecture-Independent IR.
 
-use crate::decompiler::ir::{BinaryOp, IrExpr, IrStmt, IrType, UnaryOp};
+use crate::decompiler::arch::ArchKind;
+use crate::decompiler::ir::{BinaryOp, IrExpr, IrStmt, IrType};
 use crate::decompiler::lifters::x86_64::infer_x86_operand_type;
-use crate::decompiler::lifters::InstructionLifter;
+use crate::decompiler::lifters::{flags, InstructionLifter};
 use crate::elf_parser::ElfContext;
+use std::collections::{HashMap, HashSet};
 
 pub struct X86_32Lifter {
     pub last_cmp: Option<IrExpr>,
-    pub prologue_done: bool,
+    pub entry_done: bool,
+    /// How far `esp` is below its value on entry, and the same for `ebp` while
+    /// it is the frame pointer.
+    depth: i64,
+    frame: Option<i64>,
+    /// `depth` at the targets of the branches seen so far.
+    depths: HashMap<u64, i64>,
+    /// Values pushed in this block and not popped: `push_0`, `push_1`, ...
+    pushed: usize,
+    /// `depth` and `frame` in the body, for the code after a `ret`.
+    body: i64,
+    body_frame: Option<i64>,
+    /// Registers the function has written.
+    assigned: HashSet<String>,
 }
 
 impl X86_32Lifter {
     pub fn new() -> Self {
         Self {
             last_cmp: None,
-            prologue_done: false,
+            entry_done: false,
+            depth: 0,
+            frame: None,
+            depths: HashMap::new(),
+            pushed: 0,
+            body: 0,
+            body_frame: None,
+            assigned: HashSet::new(),
         }
     }
 }
@@ -28,68 +50,192 @@ impl Default for X86_32Lifter {
 impl InstructionLifter for X86_32Lifter {
     fn reset_state(&mut self) {
         self.last_cmp = None;
-        self.prologue_done = false;
+        self.entry_done = true;
+        self.pushed = 0;
+    }
+
+    fn pending_flags(&mut self) -> Vec<&mut IrExpr> {
+        self.last_cmp.iter_mut().collect()
     }
 
     fn lift(
         &mut self,
         ctx: &ElfContext,
-        _address: u64,
+        address: u64,
         mnemonic: &str,
         op_str: &str,
-        _insn_bytes: &[u8],
+        insn_bytes: &[u8],
     ) -> Vec<IrStmt> {
+        let mnem = mnemonic.trim();
+        if let Some(depth) = self.depths.get(&address) {
+            self.depth = *depth;
+        }
+        let next = address + insn_bytes.len() as u64;
+        if mnem == "call" && parse_x86_target(op_str) == Some(next) {
+            // `call next; pop ebx` reads the address of the `pop`.
+            self.depth += 4;
+            let slot = format!("push_{}", self.pushed);
+            self.pushed += 1;
+            return vec![IrStmt::Assign {
+                dst: IrExpr::reg(&slot, IrType::Int32),
+                src: IrExpr::Const(next),
+            }];
+        }
+        let ops = self.rebase_stack(op_str.trim());
+        let stmts = match (mnem, ops.strip_suffix(", esp")) {
+            ("mov", Some(reg)) if reg != "ebp" => {
+                let address = self.rebase_stack("[esp]");
+                self.lift_one(ctx, "lea", &format!("{reg}, {address}"))
+            }
+            _ => self.lift_one(ctx, mnem, &ops),
+        };
+        self.move_stack(mnem, op_str.trim());
+        for stmt in &stmts {
+            match stmt {
+                IrStmt::Assign {
+                    dst: IrExpr::Reg(r, _),
+                    ..
+                } => {
+                    let r = ArchKind::X86_32.normalize_sub_register(r);
+                    self.assigned.insert(r);
+                }
+                IrStmt::Branch { target, .. } => {
+                    self.depths.insert(*target, self.depth);
+                }
+                _ => {}
+            }
+        }
+        stmts
+    }
+}
+
+impl X86_32Lifter {
+    /// Rewrite a stack operand so that its offset counts from `esp` on entry:
+    /// there `[esp + 4]` is the first argument, whatever was pushed since.
+    fn rebase_stack(&self, ops: &str) -> String {
+        let Some((before, rest)) = ops.split_once('[') else {
+            return ops.to_string();
+        };
+        let Some((inner, after)) = rest.split_once(']') else {
+            return ops.to_string();
+        };
+        let base = inner.split([' ', '+', '-']).next().unwrap_or("");
+        let depth = match (base, self.frame) {
+            ("esp", _) => self.depth,
+            ("ebp", Some(frame)) => frame,
+            _ => return ops.to_string(),
+        };
+        let mut offset = -depth;
+        let mut index = String::new();
+        let spaced = inner[3..].replace('+', " + ").replace('-', " - ");
+        let words: Vec<&str> = spaced.split_whitespace().collect();
+        for pair in words.chunks(2) {
+            let [sign, term] = pair else {
+                return ops.to_string();
+            };
+            let number = match term.strip_prefix("0x") {
+                Some(hex) => i64::from_str_radix(hex, 16).ok(),
+                None => term.parse().ok(),
+            };
+            match number {
+                Some(n) if *sign == "-" => offset -= n,
+                Some(n) => offset += n,
+                None => index = format!("{index} {sign} {term}"),
+            }
+        }
+        let sign = if offset < 0 { '-' } else { '+' };
+        let offset = offset.unsigned_abs();
+        format!("{before}[esp{index} {sign} {offset:#x}]{after}")
+    }
+
+    /// Follow what the instruction does to `esp` and `ebp`.
+    fn move_stack(&mut self, mnem: &str, ops: &str) {
+        let amount = || {
+            let n = ops.split_once(',')?.1.trim();
+            match n.strip_prefix("0x") {
+                Some(hex) => i64::from_str_radix(hex, 16).ok(),
+                None => n.parse().ok(),
+            }
+        };
+        match mnem {
+            "push" => self.depth += 4,
+            "pop" => {
+                self.depth -= 4;
+                if ops == "ebp" {
+                    self.frame = None;
+                }
+            }
+            "sub" if ops.starts_with("esp,") => self.depth += amount().unwrap_or(0),
+            "add" if ops.starts_with("esp,") => self.depth -= amount().unwrap_or(0),
+            // The ABI has `esp + 4` aligned to 16 on entry.
+            "and" if ops.starts_with("esp,") => {
+                self.depth += (12 - self.depth).rem_euclid(16);
+            }
+            "mov" if ops == "ebp, esp" => self.frame = Some(self.depth),
+            "mov" if ops == "esp, ebp" => self.depth = self.frame.unwrap_or(self.depth),
+            "leave" => {
+                self.depth = self.frame.take().unwrap_or(self.depth) - 4;
+            }
+            _ => {}
+        }
+        // After a return the code belongs to a path that still has the frame.
+        if mnem == "ret" {
+            self.depth = self.body;
+            self.frame = self.body_frame;
+        } else if matches!(mnem, "call" | "cmp" | "test") || mnem.starts_with('j') {
+            self.body = self.depth;
+            self.body_frame = self.frame;
+        }
+    }
+
+    fn lift_one(&mut self, ctx: &ElfContext, mnemonic: &str, op_str: &str) -> Vec<IrStmt> {
         let mnem = mnemonic.trim();
         let ops = op_str.trim();
 
-        let is_branch_or_call = mnem.starts_with('b')
-            || mnem.starts_with('j')
-            || mnem.starts_with("cb")
-            || mnem.starts_with("tb")
-            || mnem == "call"
-            || mnem == "ret"
-            || mnem == "leave";
-
-        // Prologue / epilogue / frame handling
-        if !self.prologue_done {
-            if mnem == "push"
-                && (ops.contains("ebp")
-                    || ops.contains("ebx")
-                    || ops.contains("edi")
-                    || ops.contains("esi")
-                    || ops.contains("eax"))
-            {
-                return Vec::new();
-            }
-            if mnem == "pop"
-                && (ops.contains("ebp")
-                    || ops.contains("ebx")
-                    || ops.contains("edi")
-                    || ops.contains("esi")
-                    || ops.contains("eax"))
-            {
-                return Vec::new();
-            }
-            if mnem == "mov" && ops == "ebp, esp" {
-                return Vec::new();
-            }
-            if mnem == "sub" && ops.starts_with("esp,") {
-                return Vec::new();
-            }
-            if mnem == "add" && ops.starts_with("esp,") {
-                return Vec::new();
-            }
+        if mnem == "ret" || mnem.starts_with('j') {
+            self.entry_done = true;
         }
-
-        if is_branch_or_call {
-            self.prologue_done = true;
+        // A frame adjustment only moves `esp`, which `lift` keeps track of.
+        if matches!(mnem, "sub" | "add" | "and") && ops.starts_with("esp,")
+            || matches!(ops, "ebp, esp" | "esp, ebp") && mnem == "mov"
+        {
+            return Vec::new();
+        }
+        if mnem == "push" {
+            // The function saves the registers it is going to use, or makes room
+            // with `push eax`, before anything else.
+            let register = !ops.contains('[') && ops.starts_with('e');
+            if register && !self.entry_done && !self.assigned.contains(ops) {
+                return Vec::new();
+            }
+            let slot = IrExpr::reg(&format!("push_{}", self.pushed), IrType::Int32);
+            self.pushed += 1;
+            return vec![IrStmt::Assign {
+                dst: slot,
+                src: parse_x86_operand(ops),
+            }];
+        }
+        if mnem == "pop" {
+            if self.pushed > 0 {
+                self.pushed -= 1;
+                let slot = format!("push_{}", self.pushed);
+                return vec![IrStmt::Assign {
+                    dst: IrExpr::reg(ops, IrType::Int32),
+                    src: IrExpr::reg(&slot, IrType::Int32),
+                }];
+            }
+            if matches!(ops, "ebp" | "ebx" | "edi" | "esi") {
+                return Vec::new();
+            }
         }
 
         match mnem {
             // Control Flow
-            "ret" | "leave" => {
+            "ret" => {
                 vec![IrStmt::Return(None)]
             }
+            // Takes the frame down; the function returns at the `ret` after it.
+            "leave" => Vec::new(),
             "ud2" => {
                 vec![IrStmt::Trap]
             }
@@ -101,17 +247,50 @@ impl InstructionLifter for X86_32Lifter {
                 }
             }
             "call" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
+                self.last_cmp = None;
+                // The arguments pushed in this block, the last one first.
+                let args: Vec<IrExpr> = (0..std::mem::take(&mut self.pushed))
+                    .rev()
+                    .map(|i| IrExpr::reg(&format!("push_{i}"), IrType::Int32))
+                    .collect();
+                let Some(target) = parse_x86_target(ops) else {
+                    return vec![IrStmt::Call {
+                        target: parse_x86_operand(ops),
+                        name: None,
+                        args,
+                        ret_dst: Some(IrExpr::reg("eax", IrType::Int32)),
+                    }];
+                };
                 let name = ctx
                     .syms_map
                     .get(&target)
                     .map(|s| s.demangled.as_deref().unwrap_or(s.sym.as_str()).to_string());
-                self.last_cmp = None;
                 vec![IrStmt::Call {
                     target: IrExpr::Const(target),
                     name,
-                    args: Vec::new(),
+                    args,
                     ret_dst: Some(IrExpr::reg("eax", IrType::Int32)),
+                }]
+            }
+
+            // `sbb r, r`: all ones when the compare said "below", else zero.
+            "sbb"
+                if ops
+                    .split_once(',')
+                    .is_some_and(|(a, b)| a.trim() == b.trim()) =>
+            {
+                let reg = ops.split(',').next().unwrap_or("").trim();
+                let ty = infer_x86_operand_type(reg);
+                let below = flags::condition(&self.last_cmp, flags::x86_cc("b"));
+                self.last_cmp = None;
+                vec![IrStmt::Assign {
+                    dst: IrExpr::reg(reg, ty),
+                    src: IrExpr::Ternary {
+                        cond: Box::new(below),
+                        true_val: Box::new(IrExpr::Const(u64::MAX)),
+                        false_val: Box::new(IrExpr::Const(0)),
+                        ty,
+                    },
                 }]
             }
 
@@ -130,6 +309,7 @@ impl InstructionLifter for X86_32Lifter {
                 }
                 Vec::new()
             }
+            // `test` compares with zero, so ZF means "equal", as after `cmp`.
             "test" => {
                 let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
                 if parts.len() == 2 {
@@ -137,7 +317,7 @@ impl InstructionLifter for X86_32Lifter {
                     let r2 = parse_x86_operand(parts[1]);
                     if parts[0] == parts[1] {
                         self.last_cmp = Some(IrExpr::Binary(
-                            BinaryOp::Ne,
+                            BinaryOp::Eq,
                             Box::new(r1),
                             Box::new(IrExpr::Const(0)),
                             IrType::Int8,
@@ -150,7 +330,7 @@ impl InstructionLifter for X86_32Lifter {
                             IrType::Int32,
                         );
                         self.last_cmp = Some(IrExpr::Binary(
-                            BinaryOp::Ne,
+                            BinaryOp::Eq,
                             Box::new(band),
                             Box::new(IrExpr::Const(0)),
                             IrType::Int8,
@@ -160,171 +340,15 @@ impl InstructionLifter for X86_32Lifter {
                 Vec::new()
             }
 
-            // Jumps / Branches
-            "je" | "jz" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(cond) = self.last_cmp.take() {
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jne" | "jnz" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::Ne, l, r, ty)
-                        }
-                        other => IrExpr::Unary(UnaryOp::Not, Box::new(other), IrType::Int8),
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jl" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::LtS, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jb" | "jc" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::LtU, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jle" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::LeS, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jbe" | "jna" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::LeU, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jg" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::GtS, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "ja" | "jnbe" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::GtU, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jge" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::GeS, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
-            "jae" | "jnb" => {
-                let target = parse_x86_target(ops).unwrap_or(0);
-                if let Some(last) = self.last_cmp.take() {
-                    let cond = match last {
-                        IrExpr::Binary(BinaryOp::Eq, l, r, ty) => {
-                            IrExpr::Binary(BinaryOp::GeU, l, r, ty)
-                        }
-                        other => other,
-                    };
-                    vec![IrStmt::Branch {
-                        cond: Some(cond),
-                        target,
-                    }]
-                } else {
-                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
-                }
-            }
+            // Jumps / Branches. The edge is kept even when the condition is not
+            // known: without it the code reads as falling through.
+            m if m.starts_with('j') => match parse_x86_target(ops) {
+                Some(target) => vec![IrStmt::Branch {
+                    cond: Some(flags::condition(&self.last_cmp, flags::x86_cc(&m[1..]))),
+                    target,
+                }],
+                None => vec![IrStmt::Asm(format!("{} {}", mnem, ops))],
+            },
 
             // LEA (Load Effective Address - ebx GOT offsets)
             "lea" => {
@@ -338,7 +362,7 @@ impl InstructionLifter for X86_32Lifter {
                     };
                     vec![IrStmt::Assign { dst, src }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
 
@@ -349,43 +373,7 @@ impl InstructionLifter for X86_32Lifter {
                     let dst = IrExpr::reg(parts[0], IrType::Int32);
                     let src = parse_x86_operand(parts[1]);
                     let cond_suffix = &m[4..];
-                    let cond = match (&self.last_cmp, cond_suffix) {
-                        // Signed conditions.
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "l") => {
-                            IrExpr::Binary(BinaryOp::LtS, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "le") => {
-                            IrExpr::Binary(BinaryOp::LeS, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "g") => {
-                            IrExpr::Binary(BinaryOp::GtS, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ge") => {
-                            IrExpr::Binary(BinaryOp::GeS, l.clone(), r.clone(), *ty)
-                        }
-                        // Unsigned conditions (b/be/a/ae). Previously conflated
-                        // with the signed aliases, so cmovb/cmovbe/cmova/cmovae
-                        // took the wrong branch when the sign bit was set.
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "b" | "c") => {
-                            IrExpr::Binary(BinaryOp::LtU, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "be") => {
-                            IrExpr::Binary(BinaryOp::LeU, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "a") => {
-                            IrExpr::Binary(BinaryOp::GtU, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ae") => {
-                            IrExpr::Binary(BinaryOp::GeU, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ne" | "nz") => {
-                            IrExpr::Binary(BinaryOp::Ne, l.clone(), r.clone(), *ty)
-                        }
-                        (Some(other), _) => other.clone(),
-                        (None, _) => {
-                            IrExpr::reg(format!("flag_{}", cond_suffix).as_str(), IrType::Int8)
-                        }
-                    };
+                    let cond = flags::condition(&self.last_cmp, flags::x86_cc(cond_suffix));
                     vec![IrStmt::Assign {
                         dst: dst.clone(),
                         src: IrExpr::Ternary {
@@ -396,46 +384,13 @@ impl InstructionLifter for X86_32Lifter {
                         },
                     }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             m if m.starts_with("set") => {
                 let dst = parse_x86_operand(ops);
                 let cond_suffix = &m[3..];
-                let cond = match (&self.last_cmp, cond_suffix) {
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "l") => {
-                        IrExpr::Binary(BinaryOp::LtS, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "b" | "c") => {
-                        IrExpr::Binary(BinaryOp::LtU, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "le") => {
-                        IrExpr::Binary(BinaryOp::LeS, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "be" | "na") => {
-                        IrExpr::Binary(BinaryOp::LeU, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "g") => {
-                        IrExpr::Binary(BinaryOp::GtS, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "a" | "nbe") => {
-                        IrExpr::Binary(BinaryOp::GtU, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ge") => {
-                        IrExpr::Binary(BinaryOp::GeS, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ae" | "nb") => {
-                        IrExpr::Binary(BinaryOp::GeU, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "e" | "z") => {
-                        IrExpr::Binary(BinaryOp::Eq, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(IrExpr::Binary(BinaryOp::Eq, l, r, ty)), "ne" | "nz") => {
-                        IrExpr::Binary(BinaryOp::Ne, l.clone(), r.clone(), *ty)
-                    }
-                    (Some(other), _) => other.clone(),
-                    (None, _) => IrExpr::Const(1),
-                };
+                let cond = flags::condition(&self.last_cmp, flags::x86_cc(cond_suffix));
                 vec![IrStmt::Assign {
                     dst,
                     src: IrExpr::Ternary {
@@ -447,33 +402,32 @@ impl InstructionLifter for X86_32Lifter {
                 }]
             }
 
-            // Zeroing Idioms & Logic
-            "xor" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int32);
-                    if parts[0] == parts[1] {
-                        vec![IrStmt::Assign {
-                            dst,
-                            src: IrExpr::Const(0),
-                        }]
-                    } else {
-                        let rhs = parse_x86_operand(parts[1]);
-                        vec![IrStmt::Assign {
-                            dst: dst.clone(),
-                            src: IrExpr::Binary(
-                                BinaryOp::Xor,
-                                Box::new(dst),
-                                Box::new(rhs),
-                                IrType::Int32,
-                            ),
-                        }]
+            // Arithmetic and logic, `xor r, r` included
+            "add" | "sub" | "and" | "or" | "xor" | "inc" | "dec" | "neg" | "not" | "shl"
+            | "sal" | "shr" | "sar" | "rol" | "ror" => {
+                let ty = infer_x86_operand_type(ops.split(',').next().unwrap_or(""));
+                let lifted = flags::x86_arithmetic(
+                    ArchKind::X86_32,
+                    mnem,
+                    ops,
+                    ty,
+                    parse_x86_operand,
+                    parse_x86_mem_ptr,
+                );
+                match lifted {
+                    Some((stmt, flags)) => {
+                        if flags.is_some() {
+                            self.last_cmp = flags;
+                        }
+                        vec![stmt]
                     }
-                } else {
-                    Vec::new()
+                    None => {
+                        self.last_cmp = None;
+                        vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
+                    }
                 }
             }
-            "mov" => {
+            "mov" | "movabs" => {
                 let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
                 if parts.len() == 2 {
                     let dst_raw = parts[0];
@@ -510,146 +464,30 @@ impl InstructionLifter for X86_32Lifter {
                         vec![IrStmt::Assign { dst, src }]
                     }
                 } else {
-                    Vec::new()
-                }
-            }
-            "add" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int32);
-                    let rhs = parse_x86_operand(parts[1]);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Add,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int32,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
-                }
-            }
-            "sub" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int32);
-                    let rhs = parse_x86_operand(parts[1]);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Sub,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int32,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
-                }
-            }
-            "inc" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 1 {
-                    let ty = infer_x86_operand_type(parts[0]);
-                    let dst = IrExpr::reg(parts[0], ty);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Add,
-                            Box::new(dst),
-                            Box::new(IrExpr::Const(1)),
-                            ty,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
-                }
-            }
-            "dec" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 1 {
-                    let ty = infer_x86_operand_type(parts[0]);
-                    let dst = IrExpr::reg(parts[0], ty);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Sub,
-                            Box::new(dst),
-                            Box::new(IrExpr::Const(1)),
-                            ty,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "imul" => {
+                self.last_cmp = None;
+                let ty = infer_x86_operand_type(ops.split(',').next().unwrap_or(""));
                 let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
                 if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int32);
+                    let dst = IrExpr::reg(parts[0], ty);
                     let rhs = parse_x86_operand(parts[1]);
                     vec![IrStmt::Assign {
                         dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::Mul,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int32,
-                        ),
+                        src: IrExpr::Binary(BinaryOp::Mul, Box::new(dst), Box::new(rhs), ty),
                     }]
                 } else if parts.len() == 3 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int32);
+                    let dst = IrExpr::reg(parts[0], ty);
                     let r1 = parse_x86_operand(parts[1]);
                     let r2 = parse_x86_operand(parts[2]);
                     vec![IrStmt::Assign {
                         dst,
-                        src: IrExpr::Binary(
-                            BinaryOp::Mul,
-                            Box::new(r1),
-                            Box::new(r2),
-                            IrType::Int32,
-                        ),
+                        src: IrExpr::Binary(BinaryOp::Mul, Box::new(r1), Box::new(r2), ty),
                     }]
                 } else {
-                    Vec::new()
-                }
-            }
-            "shr" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int32);
-                    let rhs = parse_x86_operand(parts[1]);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::ShrU,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int32,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
-                }
-            }
-            "sar" => {
-                let parts: Vec<&str> = ops.split(',').map(|s| s.trim()).collect();
-                if parts.len() == 2 {
-                    let dst = IrExpr::reg(parts[0], IrType::Int32);
-                    let rhs = parse_x86_operand(parts[1]);
-                    vec![IrStmt::Assign {
-                        dst: dst.clone(),
-                        src: IrExpr::Binary(
-                            BinaryOp::ShrS,
-                            Box::new(dst),
-                            Box::new(rhs),
-                            IrType::Int32,
-                        ),
-                    }]
-                } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "movzx" => {
@@ -674,7 +512,7 @@ impl InstructionLifter for X86_32Lifter {
                         ),
                     }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "movsx" => {
@@ -709,7 +547,7 @@ impl InstructionLifter for X86_32Lifter {
                         vec![IrStmt::Assign { dst, src }]
                     }
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "movsxd" => {
@@ -720,7 +558,7 @@ impl InstructionLifter for X86_32Lifter {
                     let src = parse_x86_operand(parts[1]);
                     vec![IrStmt::Assign { dst, src }]
                 } else {
-                    Vec::new()
+                    vec![IrStmt::Asm(format!("{} {}", mnem, ops))]
                 }
             }
             "cdq" => {
@@ -776,7 +614,8 @@ impl InstructionLifter for X86_32Lifter {
                 }]
             }
 
-            "nop" => Vec::new(),
+            "nop" | "endbr32" => Vec::new(),
+            "int3" => vec![IrStmt::Trap],
             _ => vec![IrStmt::Asm(format!("{} {}", mnem, ops))],
         }
     }
@@ -892,7 +731,8 @@ fn parse_x86_operand(s: &str) -> IrExpr {
     if let Ok(c) = t.parse::<u64>() {
         return IrExpr::Const(c);
     }
-    let ty = infer_x86_operand_type(t);
+    // The size prefix is gone from `t`.
+    let ty = infer_x86_operand_type(s);
     if t.contains('[') && t.ends_with(']') {
         let ptr_expr = parse_x86_mem_ptr(t);
         return IrExpr::Load {

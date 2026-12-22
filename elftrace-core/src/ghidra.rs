@@ -17,7 +17,7 @@
 //! hands the same two directories in through [`set_paths`]; those win over the
 //! environment, which stays in use for host builds and tests.
 
-use crate::disasm::detail_branch_target;
+use crate::disasm::{detail_branch_target, is_arm_call};
 use crate::elf_parser::ElfContext;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
@@ -125,7 +125,8 @@ fn libc_signature(name: &str) -> Option<(c_int, &'static [c_int])> {
         "dlclose" => Some((1, PTR1)),
         "dlerror" => Some((0, NONE)),
         "getenv" => Some((0, PTR1)),
-        "atoi" | "usleep" | "sleep" => Some((1, PTR1)),
+        "atoi" => Some((1, PTR1)),
+        "usleep" | "sleep" => Some((1, &[1])),
         "nanosleep" => Some((1, PTR2)),
         "clock_gettime" => Some((1, PTR_INT)),
         "qsort" => Some((0, QSORT)),
@@ -141,11 +142,12 @@ fn libc_signature(name: &str) -> Option<(c_int, &'static [c_int])> {
         "AAsset_seek" => Some((2, &[0, 2, 1])),
         // pthreads the table above misses.
         "pthread_mutex_destroy" | "pthread_mutex_trylock" => Some((1, PTR1)),
-        "pthread_cond_signal"
-        | "pthread_cond_broadcast"
-        | "pthread_cond_wait"
-        | "pthread_cond_destroy" => Some((1, PTR1)),
-        "pthread_detach" | "pthread_equal" => Some((1, PTR1)),
+        "pthread_cond_signal" | "pthread_cond_broadcast" | "pthread_cond_destroy" => {
+            Some((1, PTR1))
+        }
+        "pthread_cond_wait" => Some((1, PTR2)),
+        "pthread_detach" => Some((1, PTR1)),
+        "pthread_equal" => Some((1, PTR2)),
         "pthread_self" => Some((0, NONE)),
         "pthread_key_create" => Some((1, &[0, 0])),
         "pthread_key_delete" => Some((1, &[1])),
@@ -984,7 +986,7 @@ fn relocation_patches(
     stub_by_name: &std::collections::HashMap<String, u64>,
 ) -> std::collections::BTreeMap<u64, u64> {
     use object::Architecture::*;
-    use object::{Object, ObjectSection, ObjectSymbol};
+    use object::{Object, ObjectSection, ObjectSymbol, ObjectSymbolTable};
     let mut out = std::collections::BTreeMap::new();
     let arch = obj.architecture();
     // Import slots (GLOB_DAT/JUMP_SLOT) are in `.rela.plt`/`.rel.plt`; the rest
@@ -1017,8 +1019,13 @@ fn relocation_patches(
                 (word(0), word(8), word(16) as i64)
             };
             let sym_index = (info >> if is_rel { 8 } else { 32 }) as usize;
-            let rtype = (info & 0xffff_ffff) as u32;
-            let symbol = || obj.dynamic_symbols().nth(sym_index);
+            // ELF32 packs the type into the low byte, below the symbol index.
+            let rtype = (info & if is_rel { 0xff } else { 0xffff_ffff }) as u32;
+            // By table index: the symbol iterator leaves out the null entry.
+            let symbol = || {
+                let table = obj.dynamic_symbol_table()?;
+                table.symbol_by_index(object::SymbolIndex(sym_index)).ok()
+            };
             let stub = || {
                 symbol()
                     .and_then(|sym| sym.name().ok())
@@ -1229,7 +1236,7 @@ fn arm32_code_modes(obj: &object::File) -> Arm32CodeModes {
             let mnem = insn.mnemonic().unwrap_or("");
             let ops = insn.op_str().unwrap_or("");
             dot += insn.bytes().len().max(2);
-            if mnem.starts_with("bl") {
+            if is_arm_call(mnem) {
                 if let Some(target) = detail_branch_target(cs, insn) {
                     // `bl` stays in the caller's mode; `blx` is how ARMv7 code
                     // switches between ARM and Thumb.
@@ -1245,13 +1252,15 @@ fn arm32_code_modes(obj: &object::File) -> Arm32CodeModes {
                     }
                 }
             }
-            let returns = (mnem.starts_with("bx") && ops.starts_with("lr"))
-                || (mnem.starts_with("pop") && ops.contains("pc"))
-                || (mnem.starts_with("ldr") && ops.contains("pc"))
-                || mnem.starts_with("udf")
-                || mnem.starts_with("undef")
-                || mnem == "b"
-                || mnem == "b.w";
+            // A conditional return falls through, and a literal load only
+            // names `pc` as its base.
+            let returns = match mnem.split('.').next().unwrap_or("") {
+                "bx" => ops.starts_with("lr"),
+                "pop" => ops.contains("pc"),
+                "ldr" => ops.starts_with("pc"),
+                "udf" | "undef" | "b" => true,
+                _ => false,
+            };
             if returns {
                 break;
             }
@@ -1271,7 +1280,11 @@ fn arm32_code_modes(obj: &object::File) -> Arm32CodeModes {
         // follows a tail branch or a shared epilogue past it, and stopping at
         // the size cuts that code into the default mode, which is the classic
         // "bad instruction data" listing.
-        let mut end = all.get(i + 1).map(|(a, _)| *a).unwrap_or(*start + 4);
+        // The last function runs to the end of its section.
+        let mut end = match all.get(i + 1) {
+            Some((next, _)) => *next,
+            None => *start + region_at(&regions, *start).map_or(4, |text| text.len() as u64),
+        };
         if end <= *start {
             end = *start + 4;
         }
@@ -1280,6 +1293,23 @@ fn arm32_code_modes(obj: &object::File) -> Arm32CodeModes {
     Arm32CodeModes {
         discovered,
         thumb_ranges,
+    }
+}
+
+/// Write relocated pointers into a segment loaded at `base`. A 32-bit slot is
+/// one word (`pointer` = 4): writing eight bytes would clear the one after it.
+fn apply_pointers(
+    bytes: &mut [u8],
+    base: u64,
+    patches: &std::collections::BTreeMap<u64, u64>,
+    pointer: usize,
+) {
+    let end = base.saturating_add(bytes.len() as u64);
+    for (addr, value) in patches.range(base..end) {
+        let at = (*addr - base) as usize;
+        if at + pointer <= bytes.len() {
+            bytes[at..at + pointer].copy_from_slice(&value.to_le_bytes()[..pointer]);
+        }
     }
 }
 
@@ -1319,6 +1349,7 @@ fn build_image(ctx: &ElfContext) -> Option<(String, Vec<(u64, u64)>)> {
         stub_by_name.entry(name.clone()).or_insert(*addr);
     }
     let patches = relocation_patches(&obj, &stub_by_name);
+    let pointer = if obj.is_64() { 8 } else { 4 };
     for seg in obj.segments() {
         let Ok(data) = seg.data() else { continue };
         if data.is_empty() {
@@ -1326,13 +1357,7 @@ fn build_image(ctx: &ElfContext) -> Option<(String, Vec<(u64, u64)>)> {
         }
         let mut bytes = data.to_vec();
         let base = seg.address();
-        let end = base + bytes.len() as u64;
-        for (addr, value) in patches.range(base..end) {
-            let at = (*addr - base) as usize;
-            if at + 8 <= bytes.len() {
-                bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-            }
-        }
+        apply_pointers(&mut bytes, base, &patches, pointer);
         xml.push_str(&format!(
             "  <bytechunk space=\"ram\" offset=\"0x{:x}\">",
             seg.address()
@@ -2287,6 +2312,58 @@ fn string_end(line: &str, open: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arm_branches_below_or_equal_are_not_calls() {
+        for call in ["bl", "blx", "bleq", "blne", "bllt", "blxeq", "bl.w"] {
+            assert!(is_arm_call(call), "{call}");
+        }
+        for branch in ["b", "ble", "blt", "bls", "blo", "ble.w", "bx", "bge"] {
+            assert!(!is_arm_call(branch), "{branch}");
+        }
+    }
+
+    /// `.text` ends with a Thumb function here; it was given four bytes.
+    #[test]
+    fn the_last_thumb_function_is_thumb_to_its_end() {
+        let path = format!(
+            "{}/tests/fixtures/natives_table_arm32.so",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let raw = std::fs::read(path).unwrap();
+        let obj = object::File::parse(&raw[..]).unwrap();
+        assert_eq!(arm32_code_modes(&obj).thumb_ranges, [(0x294, 0x2ba)]);
+    }
+
+    #[test]
+    fn a_32_bit_pointer_leaves_the_next_word_alone() {
+        let patches = std::collections::BTreeMap::from([(0x1000, 0x2278), (0x100c, 0x10)]);
+        let mut bytes = [0xaa; 16];
+        apply_pointers(&mut bytes, 0x1000, &patches, 4);
+        assert_eq!(bytes[..4], [0x78, 0x22, 0, 0]);
+        assert_eq!(bytes[4..12], [0xaa; 8]);
+        assert_eq!(bytes[12..], [0x10, 0, 0, 0]);
+        let mut bytes = [0xaa; 16];
+        apply_pointers(&mut bytes, 0x1000, &patches, 8);
+        assert_eq!(bytes[..8], 0x2278u64.to_le_bytes());
+        assert_eq!(bytes[8..], [0xaa; 8], "a pointer cut off by the end");
+    }
+
+    /// `third` holds `&table[2]`: symbol 4 plus an addend. Counting symbols
+    /// without the null entry read symbol 5 instead.
+    #[test]
+    fn symbol_relocations_use_the_symbol_they_name() {
+        for (file, slot, value) in [
+            ("emu_loader.so", 0x8440, 0x8438),
+            ("emu_loader_arm32.so", 0x2280, 0x2278),
+        ] {
+            let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+            let raw = std::fs::read(path).unwrap();
+            let obj = object::File::parse(&raw[..]).unwrap();
+            let patches = relocation_patches(&obj, &std::collections::HashMap::new());
+            assert_eq!(patches.get(&slot), Some(&value), "{file}");
+        }
+    }
     use object::Object;
 
     // Both assertions live in one test: the paths are process-global, so two

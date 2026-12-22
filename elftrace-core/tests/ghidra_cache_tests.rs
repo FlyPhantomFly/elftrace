@@ -84,7 +84,7 @@ fn decompiled_listings_are_cached_per_image_key_and_helper_is_introspectable() {
 
     // A rename changes the symbol edition and the name: the listing is made
     // again and the image reloaded with the new symbol table.
-    assert!(ctx.rename_function(addr, "renamed_add"));
+    assert_eq!(ctx.rename_function(addr, "renamed_add"), addr);
     let renamed = ghidra::decompile(&ctx, addr, "renamed_add").expect("renamed listing");
     assert!(renamed.contains("void renamed_add(void)"), "{renamed}");
     assert!(renamed.contains("opened 2"), "{renamed}");
@@ -94,7 +94,7 @@ fn decompiled_listings_are_cached_per_image_key_and_helper_is_introspectable() {
 
     // Renaming back changes the symbol edition again even though the name is
     // the old one: the old pre-rename cache entry must not answer.
-    assert!(ctx.rename_function(addr, &name));
+    assert_eq!(ctx.rename_function(addr, &name), addr);
     let renamed_back = ghidra::decompile(&ctx, addr, &name).expect("renamed-back listing");
     assert!(
         renamed_back.contains("void emu_add(void)"),

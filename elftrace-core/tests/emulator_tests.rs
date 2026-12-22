@@ -1759,3 +1759,88 @@ fn a_cancelled_token_stops_the_run() {
     assert_eq!(run.stop_reason, "cancelled");
     assert!(!run.returned);
 }
+
+/// `int *third = &table[2]` is a symbol relocation with an addend: explicit on
+/// AArch64, stored in the relocated word on ARM32.
+#[test]
+fn a_pointer_into_the_middle_of_an_exported_table_keeps_its_offset() {
+    for file in ["emu_loader.so", "emu_loader_arm32.so"] {
+        let run = heap_run(file, "read_third", EmulationOptions::default());
+        assert!(
+            run.returned,
+            "{file}: stop {} ({:?})",
+            run.stop_reason, run.fault
+        );
+        assert_eq!(run.return_value, 33, "{file}");
+    }
+}
+
+#[test]
+fn a_run_that_uses_up_its_time_says_timeout() {
+    let opts = EmulationOptions {
+        timeout_ms: 50,
+        max_instructions: MAX_INSTRUCTIONS_LIMIT,
+        ..EmulationOptions::default()
+    };
+    let run = heap_run("emu_loader.so", "spin", opts);
+    // A very fast host may run out of instructions first.
+    assert!(!run.returned);
+    if run.stop_reason != "instruction_limit" {
+        assert_eq!(run.stop_reason, "timeout");
+    }
+}
+
+/// Arguments nine and up go to the stack, where they used to land on top of the
+/// stack string.
+#[test]
+fn stack_arguments_do_not_overwrite_the_stack_string() {
+    let opts = EmulationOptions {
+        stack_string: Some("keep me whole, please".to_string()),
+        // The string sits in the last page of the stack.
+        output_from: Some((0x7_0003_F000, 21)),
+        ..args(&[1, 2, 3, 4, 5, 6, 7, 8, 9])
+    };
+    let run = heap_run("many_args.so", "stack_args", opts);
+    assert!(run.returned, "stop {} ({:?})", run.stop_reason, run.fault);
+    // The string is argument one, so 8 and 9 are the two on the stack.
+    assert_eq!(run.return_value, 8 * 1000 + 9);
+    assert_eq!(run.output.as_deref(), Some(&b"keep me whole, please"[..]));
+}
+
+#[test]
+fn a_setup_call_runs_in_its_own_instruction_set() {
+    let ctx = arm32_context();
+    let opts = EmulationOptions {
+        setup: Some(SetupCall {
+            address: function_address(&ctx, "arm_entry"),
+            args: vec![4],
+        }),
+        ..args(&[3])
+    };
+    // The target is Thumb code, the setup function ARM code.
+    let run = arm32_run("thumb_entry", opts);
+    assert_eq!(run.return_value, 21, "{:?}", run.setup_note);
+    let note = run.setup_note.unwrap();
+    assert!(note.ends_with("returned 0xd"), "{note}");
+}
+
+#[test]
+fn a_setup_call_that_aborts_does_not_mark_the_run_as_aborted() {
+    for file in jni_files() {
+        let ctx = ElfContext::open(&heap_path(file)).unwrap();
+        let opts = EmulationOptions {
+            setup: Some(SetupCall {
+                address: function_address(&ctx, "Java_elftrace_probe_abort"),
+                args: Vec::new(),
+            }),
+            ..EmulationOptions::default()
+        };
+        let run = heap_run(file, "JNI_OnLoad", opts);
+        assert!(run.returned, "{file}: stop {}", run.stop_reason);
+        let note = run.setup_note.unwrap();
+        assert!(
+            note.contains("did not finish") && note.contains("abort"),
+            "{file}: {note}"
+        );
+    }
+}

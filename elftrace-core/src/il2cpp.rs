@@ -36,9 +36,10 @@ pub fn load_script_json(ctx: &mut ElfContext, json_path: &str) -> Result<usize, 
         wrapper.script_method
     };
 
-    let count = methods.len();
+    let mut count = 0;
     for m in methods {
         if m.address != 0 && !m.name.is_empty() {
+            count += 1;
             let clean_addr = m.address & !1;
             let (cls, meth) = parse_cs_method(&m.name);
             // Merge rather than overwrite: a real .dynsym / PLT entry may already
@@ -119,12 +120,40 @@ pub fn load_global_metadata(_ctx: &mut ElfContext, dat_path: &str) -> Result<usi
     Ok(0)
 }
 
+/// The class and method of a C# method name. Il2CppDumper writes
+/// `Namespace.Class$$Method`; other tools use `::` or a dot, where the last one
+/// separates the method (`System.String.Concat`, `System.Object..ctor`).
 fn parse_cs_method(full_name: &str) -> (Option<String>, Option<String>) {
-    if let Some((cls, meth)) = full_name.split_once("::") {
-        (Some(cls.to_string()), Some(meth.to_string()))
-    } else if let Some((cls, meth)) = full_name.split_once('.') {
-        (Some(cls.to_string()), Some(meth.to_string()))
-    } else {
-        (None, Some(full_name.to_string()))
+    let split = full_name
+        .split_once("$$")
+        .or_else(|| full_name.rsplit_once("::"))
+        .or_else(|| match full_name.strip_suffix("..ctor") {
+            Some(class) => Some((class, ".ctor")),
+            None => full_name.rsplit_once('.'),
+        });
+    match split {
+        Some((class, method)) => (Some(class.to_string()), Some(method.to_string())),
+        None => (None, Some(full_name.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_method_name_is_split_from_its_whole_class_name() {
+        for (name, class, method) in [
+            ("System.String$$Concat", Some("System.String"), "Concat"),
+            ("Game.Player$$.ctor", Some("Game.Player"), ".ctor"),
+            ("Game.Player::Jump", Some("Game.Player"), "Jump"),
+            ("System.String.Concat", Some("System.String"), "Concat"),
+            ("System.Object..ctor", Some("System.Object"), ".ctor"),
+            ("Main", None, "Main"),
+        ] {
+            let (got_class, got_method) = parse_cs_method(name);
+            assert_eq!(got_class.as_deref(), class, "{name}");
+            assert_eq!(got_method.as_deref(), Some(method), "{name}");
+        }
     }
 }

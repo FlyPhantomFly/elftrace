@@ -18,9 +18,12 @@ use std::rc::Rc;
 use std::sync::Mutex;
 
 use object::{
-    Object, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags, RelocationTarget,
+    Object, ObjectSection, ObjectSegment, ObjectSymbol, ObjectSymbolTable, RelocationFlags,
+    RelocationTarget,
 };
-use unicorn_engine::unicorn_const::{Arch, HookType, MemType, Mode, Prot, MILLISECOND_SCALE};
+use unicorn_engine::unicorn_const::{
+    Arch, HookType, MemType, Mode, Prot, Query, MILLISECOND_SCALE,
+};
 use unicorn_engine::{RegisterARM, RegisterARM64, RegisterX86, Unicorn};
 
 const PAGE: u64 = 0x1000;
@@ -80,6 +83,9 @@ const MAX_ARGS_ARM32: usize = 4;
 /// Arguments past the registers are passed on the stack, and a Java native
 /// routinely takes more than eight (`JNIEnv*`, `jclass`, then the parameters).
 const MAX_STACK_ARGS: usize = 4;
+/// Stack kept for arguments: the most a call can end up with is the 12 above
+/// plus a stack string, an input buffer and a JNI pointer.
+const ARGUMENT_AREA: u64 = 128;
 const MAX_RECORDED_WRITE_BYTES: u64 = 256 * 1024;
 /// Control-flow trace entries kept per run. A loop only raises the count of an
 /// address already listed, so this bounds distinct targets, not total hits.
@@ -167,10 +173,6 @@ impl Guest {
 
     fn is_arm32(self) -> bool {
         matches!(self, Guest::Arm32 { .. })
-    }
-
-    fn is_x86(self) -> bool {
-        matches!(self, Guest::X86_64 | Guest::X86_32)
     }
 
     /// Bytes of the synthetic return stub.
@@ -469,6 +471,17 @@ struct HookState {
     canceled: bool,
 }
 
+impl HookState {
+    /// Forget why a constructor or setup call stopped, so the call that follows
+    /// is not reported as having stopped for the same reason. A cancel stays.
+    fn forget_stop(&mut self) {
+        self.fault = None;
+        self.bad_branch = None;
+        self.aborted = None;
+        self.target_hit = None;
+    }
+}
+
 /// One control-flow target the guest reached, and how often it was hit again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceStep {
@@ -554,6 +567,8 @@ fn arm32_thumb_mode(obj: &object::File<'_>, segs: &[SegmentLoad], target: u64) -
     let from_symbol = obj
         .symbols()
         .chain(obj.dynamic_symbols())
+        // Mapping symbols (`$a`, `$t`) sit at the even address of Thumb code too.
+        .filter(|sym| !sym.name().is_ok_and(|name| name.starts_with('$')))
         .find(|sym| sym.address() & !1 == target && sym.address() != 0)
         .map(|sym| sym.address() & 1 == 1);
     match from_symbol {
@@ -1027,6 +1042,16 @@ impl VarArgs {
         }
     }
 
+    /// One integer argument; `pair` is a 64-bit one on a 32-bit target, which
+    /// travels in two words like a `double`.
+    fn next_int(&mut self, uc: &mut Unicorn<'_, ()>, pair: bool) -> u64 {
+        if pair {
+            self.next_f64(uc).to_bits()
+        } else {
+            self.next(uc)
+        }
+    }
+
     /// One `double` argument for `%f`/`%e`/`%g`: the vector bank per ABI, then
     /// the overflow area (word pairs for the 32-bit ABIs).
     fn next_f64(&mut self, uc: &mut Unicorn<'_, ()>) -> f64 {
@@ -1404,6 +1429,7 @@ mod float_format_tests {
 /// formatter cannot honour is named in `notes`; it never guesses silently.
 fn format_guest(
     uc: &mut Unicorn<'_, ()>,
+    is_32bit: bool,
     fmt: u64,
     args: &mut VarArgs,
     notes: &mut Vec<String>,
@@ -1414,6 +1440,8 @@ fn format_guest(
         return String::new();
     }
     let bytes = read_span(uc, fmt, len);
+    // A `long long` takes two words where a register holds one.
+    let wide = |size: u8| is_32bit && size == 2;
     let mut out = String::new();
     let mut i = 0usize;
     while i < bytes.len() {
@@ -1489,7 +1517,7 @@ fn format_guest(
                 precision = Some(clamp_span(value, notes));
             }
         }
-        // 0: int, 1: long, 2: long long, 3: size_t/ptrdiff/j; 4: short, 5: char.
+        // 0: int, 1: long, 2: long long/intmax_t, 3: size_t/ptrdiff_t; 4: short, 5: char.
         let mut size = 0u8;
         match bytes.get(i) {
             Some(b'l') => {
@@ -1500,9 +1528,14 @@ fn format_guest(
                     size = 2;
                 }
             }
-            Some(b'z') | Some(b't') | Some(b'j') => {
+            Some(b'z') | Some(b't') => {
                 i += 1;
                 size = 3;
+            }
+            // `intmax_t` has 64 bits on every target.
+            Some(b'j') => {
+                i += 1;
+                size = 2;
             }
             Some(b'h') => {
                 i += 1;
@@ -1521,11 +1554,12 @@ fn format_guest(
         i += 1;
         let text = match conv {
             b'd' | b'i' => {
-                let raw = args.next(uc);
+                let raw = args.next_int(uc, wide(size));
                 let value = match size {
                     4 => raw as u16 as i16 as i64,
                     5 => raw as u8 as i8 as i64,
                     0 => raw as u32 as i32 as i64,
+                    1 | 3 if is_32bit => raw as u32 as i32 as i64,
                     _ => raw as i64,
                 };
                 let (sign, magnitude) = if value < 0 {
@@ -1546,7 +1580,7 @@ fn format_guest(
                 pad_number(sign, "", &digits, width, left, zero && precision.is_none())
             }
             b'u' | b'x' | b'X' | b'o' => {
-                let raw = args.next(uc);
+                let raw = args.next_int(uc, wide(size));
                 let value = match size {
                     4 => raw as u16 as u64,
                     5 => raw as u8 as u64,
@@ -1597,11 +1631,11 @@ fn format_guest(
             }
             b'c' => {
                 let ch = (args.next(uc) & 0xff) as u8 as char;
-                let text = ch.to_string();
-                match width {
-                    Some(w) if text.len() < w && left => format!("{text}{}", " ".repeat(w - 1)),
-                    Some(w) if text.len() < w => format!("{}{text}", " ".repeat(w - 1)),
-                    _ => text,
+                let pad = " ".repeat(width.unwrap_or(0).saturating_sub(1));
+                if left {
+                    format!("{ch}{pad}")
+                } else {
+                    format!("{pad}{ch}")
                 }
             }
             b's' => {
@@ -1618,14 +1652,11 @@ fn format_guest(
                         Some(p) => text.chars().take(p).collect::<String>(),
                         None => text,
                     };
-                    match width {
-                        Some(w) if text.len() < w && left => {
-                            format!("{text}{}", " ".repeat(w - text.len()))
-                        }
-                        Some(w) if text.len() < w => {
-                            format!("{}{text}", " ".repeat(w - text.len()))
-                        }
-                        _ => text,
+                    let pad = width.unwrap_or(0).saturating_sub(text.chars().count());
+                    if left {
+                        format!("{text}{}", " ".repeat(pad))
+                    } else {
+                        format!("{}{text}", " ".repeat(pad))
                     }
                 }
             }
@@ -1639,11 +1670,12 @@ fn format_guest(
             }
         };
         out.push_str(&text);
-        if out.len() > MAX_STUB_XFER as usize {
+        if out.chars().count() > MAX_STUB_XFER as usize {
             notes.push(format!(
                 "printf: output exceeds the {MAX_STUB_XFER}-byte stub limit; it was cut there"
             ));
-            out.truncate(MAX_STUB_XFER as usize);
+            // One char is one guest byte; cutting at a byte offset could split one.
+            out = out.chars().take(MAX_STUB_XFER as usize).collect();
             break;
         }
     }
@@ -1660,7 +1692,7 @@ fn service_print(
 ) {
     let fmt = call_arg(uc, guest, call.fmt);
     let mut args = varargs(uc, guest, call);
-    let text = format_guest(uc, fmt, &mut args, notes);
+    let text = format_guest(uc, guest.kind().is_32bit(), fmt, &mut args, notes);
     let bytes = guest_bytes(&text);
     let total = bytes.len() as u64;
     match call.dst {
@@ -2104,7 +2136,9 @@ struct JniArray {
 /// First handle value for a guest string. Distinct from any mapped address and
 /// from null (so a 32-bit guest keeps all 32 bits of it), and it stays unmapped
 /// so reading through it faults honestly.
-const JNI_STRING_HANDLE_BASE: u64 = 0xE1F0_0000;
+/// They have 16 bits of index, so they get a block of their own: a base shared
+/// with the other handles made the 4097th string read as the first class.
+const JNI_STRING_HANDLE_BASE: u64 = 0xE1F1_0000;
 /// First handle for a `jclass`. Unmapped like the string handles, so passing it
 /// somewhere the emulator does not recognise fails instead of reading memory.
 const JNI_CLASS_HANDLE_BASE: u64 = 0xE1F0_1000;
@@ -2155,7 +2189,9 @@ const JNI_ARRAY_TYPES: [(&str, u64); 8] = [
 /// Guest memory an array's elements live in: zeroed, so a fresh array reads as
 /// the zeros a real JVM would hand out.
 const JNI_ARRAY_ARENA: u64 = 1 << 20;
-const JNI_HANDLE_LIMIT: u64 = 0xEFF;
+/// Highest index of the other handle kinds. Also their index mask, so it must
+/// be all ones: 0xEFF lost every handle with bit 8 set.
+const JNI_HANDLE_LIMIT: u64 = 0xFFF;
 const JNI_STRING_HANDLE_TAG: u64 = 0xFFFF_0000;
 
 /// The dispatch table a JNI entry point takes as its first argument, when
@@ -2829,7 +2865,7 @@ fn jni_array(calls: &JniCalls, handle: u64) -> Result<&JniArray, String> {
             "JNI array operation is not available: the array argument was null".to_string(),
         );
     }
-    if (JNI_ARRAY_HANDLE_BASE..JNI_ARRAY_HANDLE_BASE + JNI_HANDLE_LIMIT).contains(&handle) {
+    if (JNI_ARRAY_HANDLE_BASE..=JNI_ARRAY_HANDLE_BASE + JNI_HANDLE_LIMIT).contains(&handle) {
         if let Some(array) = calls.arrays.get((handle - JNI_ARRAY_HANDLE_BASE) as usize) {
             return Ok(array);
         }
@@ -3013,11 +3049,8 @@ fn handle_index(handle: u64, base: u64) -> Option<usize> {
 /// `jclass` is an instance of `java/lang/Class`. `None` for anything else, so
 /// the caller reports an unknown handle instead of inventing a class for it.
 fn jni_object_class(calls: &JniCalls, handle: u64) -> Option<String> {
-    if let Some(index) = handle_index(handle, JNI_STRING_HANDLE_BASE) {
-        return calls
-            .strings
-            .get(index)
-            .map(|_| "java/lang/String".to_string());
+    if jni_string_ptr(calls, handle).is_ok() {
+        return Some("java/lang/String".to_string());
     }
     if let Some(index) = handle_index(handle, JNI_OBJECT_HANDLE_BASE) {
         return calls.objects.get(index).cloned();
@@ -3172,7 +3205,7 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
             at32(o).map(u64::from)
         }
     };
-    let phoff = word(32)? as usize;
+    let phoff = word(if is64 { 32 } else { 28 })? as usize;
     let phentsize = at16(if is64 { 54 } else { 42 })? as usize;
     let phnum = at16(if is64 { 56 } else { 44 })? as usize;
     let mut loads = Vec::new();
@@ -3180,9 +3213,11 @@ fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
     for i in 0..phnum {
         let p = phoff.checked_add(i.checked_mul(phentsize)?)?;
         let ty = at32(p)?;
-        let off = word(p.saturating_add(8))?;
-        let vaddr = word(p.saturating_add(16))?;
-        let filesz = word(p.saturating_add(32))?;
+        // Elf64_Phdr has p_flags second, Elf32_Phdr near the end.
+        let (off_at, vaddr_at, filesz_at) = if is64 { (8, 16, 32) } else { (4, 8, 16) };
+        let off = word(p.saturating_add(off_at))?;
+        let vaddr = word(p.saturating_add(vaddr_at))?;
+        let filesz = word(p.saturating_add(filesz_at))?;
         match ty {
             1 => loads.push((vaddr, off, filesz)),
             2 => dynamic = Some((off, filesz)),
@@ -3324,6 +3359,7 @@ fn apply_dynamic_relocations(
                 (true, R_AARCH64_ABS64 | R_AARCH64_GLOB_DAT | R_AARCH64_JUMP_SLOT)
                 | (false, R_X86_64_64 | R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT) => {
                     let index = (r_info >> 32) as usize;
+                    // S + A: the addend matters for a pointer into an object.
                     let entry = tables
                         .symtab
                         .checked_add(index.saturating_mul(tables.syment))
@@ -3332,7 +3368,7 @@ fn apply_dynamic_relocations(
                         .and_then(|entry| at64(entry.saturating_add(8)))
                         .unwrap_or(0);
                     if st_value != 0 {
-                        bias.wrapping_add(st_value)
+                        bias.wrapping_add(st_value).wrapping_add(addend)
                     } else {
                         let name_off = entry.and_then(&at32).unwrap_or(0) as usize;
                         let name = c_str_at(raw, tables.strtab.saturating_add(name_off))
@@ -3413,7 +3449,13 @@ fn dynamic_symbol_values(raw: &[u8]) -> Vec<(String, u64)> {
                 .map(u64::from)
                 .unwrap_or(0)
         };
-        if value == 0 {
+        // An import can carry a value (its PLT entry); only a section index says
+        // that this image defines the symbol.
+        let section_at = entry.saturating_add(if is64 { 6 } else { 14 });
+        let undefined = raw
+            .get(section_at..section_at.saturating_add(2))
+            .is_none_or(|index| index == [0, 0]);
+        if value == 0 || undefined {
             continue;
         }
         if let Some(name) = c_str_at(raw, tables.strtab.saturating_add(name_off as usize)) {
@@ -3522,7 +3564,7 @@ fn service_linker(
                 prot |= Prot::EXEC;
             }
             let start = at & !0xfff;
-            let end = (at.saturating_add(len) + 0xfff) & !0xfff;
+            let end = at.saturating_add(len).saturating_add(0xfff) & !0xfff;
             match uc.mem_protect(start, end.saturating_sub(start).max(1), prot) {
                 Ok(()) => notes.push(format!("mprotect {:#x}+{:#x} -> {}", at, len, flags)),
                 Err(e) => notes.push(format!("mprotect {:#x}+{:#x} failed: {}", at, len, e)),
@@ -3588,15 +3630,23 @@ fn apply_relocations(
                     // one, which turns imports into section-address symbols, so
                     // the stub is never written and the PLT branches into data.
                     RelocationTarget::Symbol(index) => {
-                        // Match on the symbol's own table index: iterating
-                        // `.dynsym` skips its null entry, so `nth(index)` is
-                        // off by one for every import.
-                        let sym = obj.dynamic_symbols().find(|sym| sym.index() == index);
+                        let sym = obj
+                            .dynamic_symbol_table()
+                            .and_then(|table| table.symbol_by_index(index).ok());
                         match sym {
                             Some(sym) => {
                                 let defined = !sym.is_undefined() && sym.address() != 0;
                                 if defined {
-                                    bias.saturating_add(sym.address())
+                                    // S + A. The word a 32-bit GOT slot holds
+                                    // before relocation is not an addend.
+                                    let slot_word = guest.kind().is_32bit()
+                                        && !matches!(
+                                            (guest.kind(), r_type),
+                                            (ArchKind::Arm32, R_ARM_ABS32)
+                                                | (ArchKind::X86_32, R_386_32)
+                                        );
+                                    let addend = if slot_word { 0 } else { addend };
+                                    bias.wrapping_add(sym.address()).wrapping_add(addend)
                                 } else {
                                     // Undefined (imported) symbol: one `ret` stub
                                     // per name, so the report can name calls.
@@ -3703,7 +3753,8 @@ fn executable_ranges(obj: &object::File<'_>, segs: &[SegmentLoad]) -> Vec<(u64, 
 
 /// Truncate at the first NUL and keep it only when the bytes look like text.
 fn c_string_at(emu: &Unicorn<'_, ()>, addr: u64) -> Option<String> {
-    let bytes = emu.mem_read_as_vec(addr, 256).ok()?;
+    // In pieces: the string may end just before the end of its mapping.
+    let bytes = read_span(emu, addr, 256);
     let end = bytes.iter().position(|b| *b == 0)?;
     if end < 4 {
         return None;
@@ -3778,6 +3829,16 @@ fn forced_jni_table(choice: Option<&str>) -> Result<Option<JniTable>, String> {
         Some(text) if text == "vm" => Ok(Some(JniTable::Vm)),
         Some(text) => Err(format!("jni must be \"env\" or \"vm\", not {:?}", text)),
     }
+}
+
+fn program_counter(uc: &Unicorn<'_, ()>, guest: Guest) -> u64 {
+    match guest {
+        Guest::Arm32 { .. } => uc.reg_read(RegisterARM::PC),
+        Guest::Arm64 => uc.reg_read(RegisterARM64::PC),
+        Guest::X86_64 => uc.reg_read(RegisterX86::RIP),
+        Guest::X86_32 => uc.reg_read(RegisterX86::EIP),
+    }
+    .unwrap_or(0)
 }
 
 /// Run one function from `raw`'s image. `address` is the image-relative
@@ -4116,21 +4177,8 @@ pub fn emulate_function(
 
     let trap = trap_page;
     let stack_top = stack_base + STACK_SIZE;
-    let mut sp = stack_top - 64;
-    // An argument slot the caller leaves out reads as zero, never the value an
-    // earlier call left there. The stack string and input buffer are written
-    // below this area, so clearing they can't be hit.
-    if !guest.is_x86() {
-        let slot: u64 = if matches!(guest, Guest::Arm32 { .. }) {
-            4
-        } else {
-            8
-        };
-        for index in 0..MAX_STACK_ARGS {
-            emu.mem_write(sp + slot * index as u64, &vec![0u8; slot as usize])
-                .map_err(|e| format!("Failed to clear stack argument {}: {}", index, e))?;
-        }
-    }
+    // Stack arguments are written upwards from here; see `ARGUMENT_AREA`.
+    let mut sp = stack_top - ARGUMENT_AREA;
 
     // Assemble the argument list; a stack string takes the first argument
     // slot and the numeric args move up one.
@@ -4138,20 +4186,16 @@ pub fn emulate_function(
     if let Some(text) = &opts.stack_string {
         let mut bytes = text.as_bytes().to_vec();
         bytes.push(0);
+        // Above the argument area, so neither the arguments nor the callee's
+        // own frame run over the text.
         let len = align_up(bytes.len() as u64);
-        // x86 pushes its arguments downward from SP, so the string gets its
-        // own area near the stack top instead of the register-guided one.
-        let ptr = if guest.is_x86() {
-            let area = stack_top - PAGE;
-            emu.mem_write(area, &bytes)
-                .map_err(|e| format!("Failed to write the stack string: {}", e))?;
-            area
-        } else {
-            sp = sp.checked_sub(len.max(16)).ok_or("stack overflow")?;
-            emu.mem_write(sp, &bytes)
-                .map_err(|e| format!("Failed to write the stack string: {}", e))?;
-            sp
-        };
+        if len > STACK_SIZE / 2 {
+            return Err("the stack string does not fit on the stack".to_string());
+        }
+        let ptr = stack_top - len;
+        emu.mem_write(ptr, &bytes)
+            .map_err(|e| format!("Failed to write the stack string: {}", e))?;
+        sp = ptr - ARGUMENT_AREA;
         registers.insert(0, ptr);
     }
     let mut buffer_address: Option<u64> = None;
@@ -4224,6 +4268,10 @@ pub fn emulate_function(
                   registers: &[u64],
                   sp: u64|
      -> Result<(), String> {
+        // An argument slot the caller leaves out reads as zero, never the value
+        // an earlier call (the constructor or setup call) left there.
+        emu.mem_write(sp, &[0u8; ARGUMENT_AREA as usize])
+            .map_err(|e| format!("Failed to clear the stack arguments: {}", e))?;
         match guest {
             Guest::Arm32 { .. } => {
                 const ARMV7_ARGS: [RegisterARM; 4] = [
@@ -4517,11 +4565,7 @@ pub fn emulate_function(
         0,
         u64::MAX,
         move |uc, access, addr, _size, _value| {
-            let pc = match fault_guest {
-                Guest::Arm32 { .. } => uc.reg_read(RegisterARM::PC).unwrap_or(0),
-                Guest::Arm64 => uc.reg_read(RegisterARM64::PC).unwrap_or(0),
-                Guest::X86_64 | Guest::X86_32 => uc.reg_read(RegisterX86::RIP).unwrap_or(0),
-            };
+            let pc = program_counter(uc, fault_guest);
             let mut st = unmapped.borrow_mut();
             if st.fault.is_none() {
                 st.fault = Some(Fault {
@@ -4669,6 +4713,7 @@ pub fn emulate_function(
             st.trace_seen.clear();
             st.trace_dropped = 0;
             st.last_block = 0;
+            st.forget_stop();
         } else {
             construct_note = Some(format!(
                 "construct_this: no argument-less C++ constructor in the symbol table for {:#x}; \
@@ -4747,6 +4792,15 @@ pub fn emulate_function(
                 at
             ));
         }
+        // The loader has its own instruction set: a Thumb target says nothing
+        // about it, and bit 0 of the address is the mode, not an offset.
+        let (at, thumb) = match kind {
+            ArchKind::Arm32 => (
+                at & !1,
+                at & 1 != 0 || arm32_thumb_mode(&obj, &segs, at & !1),
+            ),
+            _ => (at, false),
+        };
         let mut args = setup.args.clone();
         if let Some(table) = jni_entry_table(raw, at) {
             args.insert(
@@ -4758,7 +4812,7 @@ pub fn emulate_function(
             );
         }
         set_up(&mut emu, guest, &args, sp)?;
-        let started = bias + at + u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
+        let started = bias + at + u64::from(thumb);
         let outcome = emu.emu_start(
             started,
             trap,
@@ -4772,8 +4826,18 @@ pub fn emulate_function(
             Guest::X86_64 => emu.reg_read(RegisterX86::RAX).unwrap_or(0),
             Guest::X86_32 => emu.reg_read(RegisterX86::EAX).unwrap_or(0),
         };
+        let back = program_counter(&emu, guest) == trap;
+        let stopped = {
+            let st = state.borrow();
+            match (&st.aborted, &jni_calls.borrow().refused) {
+                (Some(name), _) => format!("it called {name}"),
+                (None, Some(reason)) => reason.clone(),
+                _ => "it was stopped before it returned".to_string(),
+            }
+        };
         setup_note = Some(match (outcome, fault) {
-            (Ok(()), None) => format!("setup 0x{:x} returned {:#x}", at, returned),
+            (Ok(()), None) if back => format!("setup 0x{:x} returned {:#x}", at, returned),
+            (Ok(()), None) => format!("setup 0x{:x} did not finish ({})", at, stopped),
             (Err(e), _) => format!("setup 0x{:x} did not finish ({})", at, e),
             (_, Some(f)) => format!(
                 "setup 0x{:x} faulted at {:#x} ({})",
@@ -4789,6 +4853,7 @@ pub fn emulate_function(
         st.trace_seen.clear();
         st.trace_dropped = 0;
         st.last_block = 0;
+        st.forget_stop();
         drop(st);
         let mut calls = jni_calls.borrow_mut();
         let registered: Vec<String> = calls
@@ -4996,6 +5061,9 @@ pub fn emulate_function(
                 ("aborted".to_string(), false)
             } else if pc == trap {
                 ("returned".to_string(), true)
+            } else if emu.query(Query::TIMEOUT).is_ok_and(|expired| expired != 0) {
+                // Unicorn ends a run that used up its time without an error.
+                ("timeout".to_string(), false)
             } else {
                 ("instruction_limit".to_string(), false)
             }
@@ -5269,5 +5337,109 @@ mod merge_ranges_tests {
             merge_ranges(vec![(0x100, 0x200), (0x200, 0x300)]),
             vec![(0x100, 0x300)]
         );
+    }
+}
+
+#[cfg(test)]
+mod guest_tests {
+    use super::*;
+
+    const DATA: u64 = 0x1000_0000;
+
+    fn guest_memory(bytes: &[u8]) -> Unicorn<'static, ()> {
+        let mut uc = Unicorn::new(Arch::ARM, Mode::LITTLE_ENDIAN).unwrap();
+        uc.mem_map(DATA, 0x40_0000, Prot::ALL).unwrap();
+        uc.mem_write(DATA, bytes).unwrap();
+        uc
+    }
+
+    fn format(bytes: &[u8], words: &[u32]) -> (String, Vec<String>) {
+        let mut uc = guest_memory(bytes);
+        let list = DATA + 0x20_0000;
+        for (index, word) in words.iter().enumerate() {
+            uc.mem_write(list + 4 * index as u64, &word.to_le_bytes())
+                .unwrap();
+        }
+        let mut args = VarArgs::Words {
+            ptr: list,
+            align8: true,
+        };
+        let mut notes = Vec::new();
+        let text = format_guest(&mut uc, true, DATA, &mut args, &mut notes);
+        (text, notes)
+    }
+
+    #[test]
+    fn a_long_long_takes_two_words_and_a_long_keeps_its_sign_on_32_bit() {
+        let value = (-5_000_000_000i64) as u64;
+        let (text, _) = format(
+            b"%d %lld %ld|%jx\0",
+            // One word of padding: a 64-bit argument starts on an even word.
+            &[
+                1,
+                0,
+                value as u32,
+                (value >> 32) as u32,
+                -7i32 as u32,
+                0,
+                2,
+                1,
+            ],
+        );
+        assert_eq!(text, "1 -5000000000 -7|100000002");
+    }
+
+    /// The cut used to be made at a byte offset of the UTF-8 text, which panics
+    /// inside a character, and so inside a C callback.
+    #[test]
+    fn over_long_output_is_cut_between_characters() {
+        let mut text = b"x".to_vec();
+        text.extend(std::iter::repeat_n(0xE9, MAX_STUB_XFER as usize - 1));
+        text.extend_from_slice(b"\0");
+        let at = 0x10;
+        let mut memory = b"a%s\0".to_vec();
+        memory.resize(at, 0);
+        memory.extend(text);
+        let (out, notes) = format(&memory, &[DATA as u32 + at as u32]);
+        assert_eq!(guest_bytes(&out).len(), MAX_STUB_XFER as usize);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+    }
+
+    #[test]
+    fn every_handle_index_resolves_to_its_own_entry() {
+        let mut calls = JniCalls {
+            strings: (0..5000).collect(),
+            ..JniCalls::default()
+        };
+        for index in 0..=JNI_HANDLE_LIMIT {
+            let name = format!("c/K{index}");
+            let handle = class_handle(&mut calls, &name).unwrap();
+            assert_eq!(jni_class_name(&calls, handle), name);
+            assert!(jni_string_ptr(&calls, handle).is_err());
+        }
+        assert!(class_handle(&mut calls, "one/TooMany").is_err());
+        assert_eq!(
+            jni_string_ptr(&calls, JNI_STRING_HANDLE_BASE | 4999),
+            Ok(4999)
+        );
+    }
+
+    #[test]
+    fn the_dynamic_table_of_a_32_bit_file_is_read() {
+        for file in ["arm32_sample.so", "x86_sample32.so", "emu_sample.so"] {
+            let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+            let raw = std::fs::read(path).unwrap();
+            let obj = object::File::parse(&raw[..]).unwrap();
+            let mut wanted: Vec<(String, u64)> = obj
+                .dynamic_symbols()
+                .filter(|symbol| symbol.address() != 0 && !symbol.is_undefined())
+                .map(|symbol| (symbol.name().unwrap().to_string(), symbol.address()))
+                .collect();
+            let mut found = dynamic_symbol_values(&raw);
+            wanted.sort();
+            found.sort();
+            assert!(!wanted.is_empty(), "{file}");
+            assert_eq!(found, wanted, "{file}");
+        }
     }
 }

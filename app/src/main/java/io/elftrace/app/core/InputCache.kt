@@ -196,7 +196,10 @@ object InputCache {
     /** Deletes every copy except the [keep] most recently used. */
     fun prune(dir: File, keep: Int = KEPT) {
         val files = dir.listFiles()?.filter { it.isFile } ?: return
-        files.filter { it.name.endsWith(".part") }.forEach { it.delete() }
+        // A fresh one may belong to a copy that is still running.
+        val abandoned = System.currentTimeMillis() - 60 * 60 * 1000
+        files.filter { it.name.endsWith(".part") && it.lastModified() < abandoned }
+            .forEach { it.delete() }
         files.filterNot { it.name.endsWith(".part") }
             .sortedByDescending { it.lastModified() }
             .drop(keep)

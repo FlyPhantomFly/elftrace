@@ -17,21 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{apk, elf_parser::ElfContext};
 
-/// `ACC_NATIVE` in `class_def` / `encoded_method` access flags.
-const ACC_NATIVE: u32 = 0x0100;
-const MAX_METHODS: usize = 50_000;
+/// Libraries one report analyses; what is left out is named in `errors`.
 const MAX_LIBRARIES: usize = 64;
-
-/// A `native` method declared in a DEX: the class descriptor as the DEX writes
-/// it (`Lcom/example/Foo;`), the method name and its JNI signature.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct NativeMethod {
-    pub class: String,
-    pub name: String,
-    /// JNI signature such as `(ILjava/lang/String;)J` — the DEX parameter
-    /// descriptors concatenated plus the return descriptor.
-    pub signature: String,
-}
 
 /// One place a declared method was found implemented.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -84,261 +71,9 @@ pub struct Links {
     pub errors: Vec<String>,
 }
 
-/// Every string constant one DEX image holds, in table order.
-pub fn dex_string_literals(bytes: &[u8]) -> Result<Vec<String>, String> {
-    Dex::parse(bytes)?.string_literals()
-}
-
-/// Every `native` method declared in one DEX image.
-pub fn native_methods(bytes: &[u8]) -> Result<Vec<NativeMethod>, String> {
-    Dex::parse(bytes)?.native_methods()
-}
-
-// Header offsets (in bytes) of the identifier tables this reader walks.
-const STRING_IDS: usize = 0x38;
-const TYPE_IDS: usize = 0x40;
-const PROTO_IDS: usize = 0x48;
-const METHOD_IDS: usize = 0x58;
-const CLASS_DEFS: usize = 0x60;
-const STRING_ID_SIZE: usize = 4;
-const TYPE_ID_SIZE: usize = 4;
-const PROTO_ID_SIZE: usize = 12;
-const METHOD_ID_SIZE: usize = 8;
-const CLASS_DEF_SIZE: usize = 32;
-
-/// A DEX read just far enough to list its declared `native` methods: the
-/// string, type, proto, method and class tables plus each class's encoded
-/// methods. This is the only DEX parsing the link needs, so it lives here
-/// rather than in a bytecode engine.
-struct Dex<'a> {
-    bytes: &'a [u8],
-}
-
-impl<'a> Dex<'a> {
-    fn parse(bytes: &'a [u8]) -> Result<Self, String> {
-        if bytes.len() < 0x70 || !bytes.starts_with(b"dex\n") {
-            return Err("not a DEX image".to_string());
-        }
-        let dex = Dex { bytes };
-        for (at, stride) in [
-            (STRING_IDS, STRING_ID_SIZE),
-            (TYPE_IDS, TYPE_ID_SIZE),
-            (PROTO_IDS, PROTO_ID_SIZE),
-            (METHOD_IDS, METHOD_ID_SIZE),
-            (CLASS_DEFS, CLASS_DEF_SIZE),
-        ] {
-            dex.table(at, stride)?;
-        }
-        Ok(dex)
-    }
-
-    fn u16(&self, at: usize) -> Result<u16, String> {
-        self.bytes
-            .get(at..at + 2)
-            .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
-            .ok_or_else(|| format!("offset {at:#x} is past the end of the DEX"))
-    }
-
-    fn u32(&self, at: usize) -> Result<u32, String> {
-        self.bytes
-            .get(at..at + 4)
-            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-            .ok_or_else(|| format!("offset {at:#x} is past the end of the DEX"))
-    }
-
-    fn uleb(&self, mut at: usize) -> Result<(u32, usize), String> {
-        let mut value = 0u32;
-        for shift in (0..35).step_by(7) {
-            let byte = *self
-                .bytes
-                .get(at)
-                .ok_or_else(|| format!("ULeb128 at {at:#x} runs past the end of the DEX"))?;
-            value |= u32::from(byte & 0x7f) << shift;
-            at += 1;
-            if byte & 0x80 == 0 {
-                return Ok((value, at));
-            }
-        }
-        Err(format!("ULeb128 at {at:#x} is longer than five bytes"))
-    }
-
-    /// `(count, offset)` of one identifier table, checked against the image so
-    /// a truncated file fails instead of reading past its end.
-    fn table(&self, at: usize, stride: usize) -> Result<(usize, usize), String> {
-        let count = self.u32(at)? as usize;
-        let offset = self.u32(at + 4)? as usize;
-        if count > 0 {
-            offset
-                .checked_add(count.saturating_mul(stride))
-                .filter(|end| *end <= self.bytes.len())
-                .ok_or_else(|| {
-                    format!("{count} entries at {offset:#x} run past the end of the DEX")
-                })?;
-        }
-        Ok((count, offset))
-    }
-
-    fn string(&self, index: usize) -> Result<String, String> {
-        let (count, offset) = self.table(STRING_IDS, STRING_ID_SIZE)?;
-        if index >= count {
-            return Err(format!(
-                "string index {index} is past the {count} the DEX declares"
-            ));
-        }
-        let start = self.u32(offset + index * STRING_ID_SIZE)? as usize;
-        let (_, mut at) = self.uleb(start)?;
-        let mut units = Vec::new();
-        loop {
-            let byte = *self
-                .bytes
-                .get(at)
-                .ok_or_else(|| format!("string at {start:#x} has no NUL terminator"))?;
-            if byte == 0 {
-                return Ok(String::from_utf16_lossy(&units));
-            }
-            let (unit, next) = self.mutf8_unit(at)?;
-            units.push(unit);
-            at = next;
-        }
-    }
-
-    /// Every string the image holds, in table order.
-    fn string_literals(&self) -> Result<Vec<String>, String> {
-        let (count, _) = self.table(STRING_IDS, STRING_ID_SIZE)?;
-        (0..count).map(|index| self.string(index)).collect()
-    }
-
-    /// One MUTF-8 code unit, the 1-3 byte form DEX string data uses (a NUL is
-    /// written `c0 80`, and surrogates are stored one unit each).
-    fn mutf8_unit(&self, at: usize) -> Result<(u16, usize), String> {
-        let cut = |at: usize| format!("MUTF-8 at {at:#x} is cut short");
-        let invalid = |at: usize| format!("MUTF-8 is malformed at {at:#x}");
-        let first = self.bytes[at];
-        match first {
-            0x01..=0x7f => Ok((u16::from(first), at + 1)),
-            0xc0..=0xdf => {
-                let second = *self.bytes.get(at + 1).ok_or_else(|| cut(at))?;
-                if second & 0xc0 != 0x80 {
-                    return Err(invalid(at + 1));
-                }
-                Ok((
-                    ((u16::from(first) & 0x1f) << 6) | u16::from(second & 0x3f),
-                    at + 2,
-                ))
-            }
-            0xe0..=0xef => {
-                let second = *self.bytes.get(at + 1).ok_or_else(|| cut(at))?;
-                let third = *self.bytes.get(at + 2).ok_or_else(|| cut(at))?;
-                if second & 0xc0 != 0x80 || third & 0xc0 != 0x80 {
-                    return Err(invalid(at + 1));
-                }
-                Ok((
-                    ((u16::from(first) & 0x0f) << 12)
-                        | ((u16::from(second) & 0x3f) << 6)
-                        | u16::from(third & 0x3f),
-                    at + 3,
-                ))
-            }
-            _ => Err(invalid(at)),
-        }
-    }
-
-    fn type_name(&self, index: usize) -> Result<String, String> {
-        let (count, offset) = self.table(TYPE_IDS, TYPE_ID_SIZE)?;
-        if index >= count {
-            return Err(format!(
-                "type index {index} is past the {count} the DEX declares"
-            ));
-        }
-        self.string(self.u32(offset + index * TYPE_ID_SIZE)? as usize)
-    }
-
-    /// Parameter and return type descriptors of one prototype.
-    fn proto(&self, index: usize) -> Result<(Vec<String>, String), String> {
-        let (count, offset) = self.table(PROTO_IDS, PROTO_ID_SIZE)?;
-        if index >= count {
-            return Err(format!(
-                "proto index {index} is past the {count} the DEX declares"
-            ));
-        }
-        let at = offset + index * PROTO_ID_SIZE;
-        let return_type = self.type_name(self.u32(at + 4)? as usize)?;
-        let parameters_at = self.u32(at + 8)? as usize;
-        let mut parameters = Vec::new();
-        if parameters_at != 0 {
-            for entry in 0..self.u32(parameters_at)? {
-                let type_index = self.u16(parameters_at + 4 + entry as usize * 2)?;
-                parameters.push(self.type_name(type_index as usize)?);
-            }
-        }
-        Ok((parameters, return_type))
-    }
-
-    fn native_methods(&self) -> Result<Vec<NativeMethod>, String> {
-        let (class_count, class_offset) = self.table(CLASS_DEFS, CLASS_DEF_SIZE)?;
-        let (method_count, method_offset) = self.table(METHOD_IDS, METHOD_ID_SIZE)?;
-        let mut out = Vec::new();
-        for index in 0..class_count {
-            let class = class_offset + index * CLASS_DEF_SIZE;
-            let descriptor = self.type_name(self.u32(class)? as usize)?;
-            let class_data = self.u32(class + 24)? as usize;
-            if class_data == 0 {
-                continue;
-            }
-            let (static_fields, at) = self.uleb(class_data)?;
-            let (instance_fields, at) = self.uleb(at)?;
-            let (direct, at) = self.uleb(at)?;
-            let (virtual_methods, mut at) = self.uleb(at)?;
-            let fields = u64::from(static_fields) + u64::from(instance_fields);
-            for _ in 0..fields {
-                let (_, next) = self.uleb(at)?;
-                let (_, next) = self.uleb(next)?;
-                at = next;
-            }
-            for count in [direct, virtual_methods] {
-                let mut method = 0u32;
-                for _ in 0..count {
-                    let (difference, next) = self.uleb(at)?;
-                    let (access_flags, next) = self.uleb(next)?;
-                    let (_, next) = self.uleb(next)?;
-                    at = next;
-                    method = method.wrapping_add(difference);
-                    if access_flags & ACC_NATIVE == 0 {
-                        continue;
-                    }
-                    let id = method as usize;
-                    if id >= method_count {
-                        return Err(format!(
-                            "class {descriptor} names method {id}, past the {method_count} the DEX declares"
-                        ));
-                    }
-                    let at = method_offset + id * METHOD_ID_SIZE;
-                    let (parameters, return_type) = self.proto(self.u16(at + 2)? as usize)?;
-                    out.push(NativeMethod {
-                        class: descriptor.clone(),
-                        name: self.string(self.u32(at + 4)? as usize)?,
-                        signature: jni_signature(&parameters, &return_type),
-                    });
-                    if out.len() >= MAX_METHODS {
-                        return Ok(out);
-                    }
-                }
-            }
-        }
-        Ok(out)
-    }
-}
-
-/// `(params)return` from DEX type descriptors, which are already in JNI form.
-pub fn jni_signature(parameters: &[String], return_type: &str) -> String {
-    let mut out = String::from("(");
-    for parameter in parameters {
-        out.push_str(parameter);
-    }
-    out.push(')');
-    out.push_str(return_type);
-    out
-}
+pub use crate::dex::{
+    jni_signature, native_methods, string_literals as dex_string_literals, NativeMethod,
+};
 
 /// The JNI mangling rule (`CheckJNI`'s `MangleForJni`): `.` and `/` become `_`,
 /// `_` becomes `_1`, `;` `_2`, `[` `_3`, and every other non-alphanumeric
@@ -398,13 +133,11 @@ fn read_library(name: &str, bytes: Vec<u8>) -> Result<LibJni, String> {
     let ctx = ElfContext::from_bytes(bytes).map_err(|e| format!("{name}: {e}"))?;
     let mut out = LibJni::default();
     for (address, sym) in &ctx.syms_map {
-        if let Some(method) = sym.sym.strip_suffix(" [Dynamic JNI]") {
-            out.registered.push((
-                *address,
-                method.to_string(),
-                sym.json.clone().unwrap_or_default(),
-            ));
-        } else if sym.sym.starts_with("Java_") && *address != 0 {
+        if let Some((method, signature)) = crate::elf_parser::registered_native(sym) {
+            out.registered
+                .push((*address, method.to_string(), signature.to_string()));
+        }
+        if sym.sym.starts_with("Java_") && *address != 0 {
             out.exports.push((*address, sym.sym.clone()));
         }
     }
@@ -420,6 +153,7 @@ pub fn links(bytes: &[u8]) -> Result<Links, String> {
 
     let mut declared: Vec<NativeMethod> = Vec::new();
     for entry in package.entries.iter().filter(|e| e.kind == "dex") {
+        crate::request::check()?;
         report.dex_files += 1;
         match apk::extract(bytes, entry).map_err(|e| e.to_string()) {
             Ok(data) => match native_methods(&data) {
@@ -439,12 +173,25 @@ pub fn links(bytes: &[u8]) -> Result<Links, String> {
 
     // abi -> library name -> what it exposes
     let mut libraries: BTreeMap<String, Vec<(String, LibJni)>> = BTreeMap::new();
-    for entry in package
+    if package.libraries > MAX_LIBRARIES {
+        report.errors.push(format!(
+            "only the first {MAX_LIBRARIES} of {} native libraries were read; a method whose code is in another shows as missing",
+            package.libraries
+        ));
+    }
+    for (index, entry) in package
         .entries
         .iter()
         .filter(|e| e.kind == "native")
         .take(MAX_LIBRARIES)
+        .enumerate()
     {
+        crate::request::check()?;
+        crate::request::progress(
+            index as u64,
+            package.libraries.min(MAX_LIBRARIES) as u64,
+            "reading native libraries",
+        );
         let abi = apk::abi_of(&entry.name).unwrap_or_default();
         let short = entry
             .name

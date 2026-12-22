@@ -1,6 +1,6 @@
 [package]
 name = "elftrace"
-version = "3.3.0"
+version = "3.4.0"
 edition = "2021"
 
 [lib]
@@ -24,12 +24,15 @@ capstone = { version = "0.14", default-features = false, features = [
 ] }
 cpp_demangle = "0.5"
 rhai = "1.26"
+memchr = "2"
 memmap2 = "0.9"
 libc = "0.2"
 # APK support: read and inflate the deflated entries of a zip container.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # APK signing block: verify v2/v3 content digests and the signer signature.
 sha2 = "0.10"
+# JAR (v1) signatures of old packages, and the signature field of a DEX header.
+sha1 = { version = "0.10", features = ["oid"] }
 rsa = { version = "0.9", features = ["sha2"] }
 p256 = { version = "0.13", features = ["ecdsa"] }
 unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_aarch64", "arch_x86"] }
@@ -69,3 +72,8 @@ codegen-units = 1
 # Trade-off: keeps unwinding tables (~500 KB). Robustness against malformed
 # /adversarial ELF input is worth it for an on-device analysis tool.
 panic = "unwind"
+
+# The tests parse the (large) test binaries themselves and run the emulator;
+# without optimization that takes minutes. Overflow checks stay on.
+[profile.test]
+opt-level = 1

@@ -206,7 +206,7 @@ pub fn scan_string_refs_aarch64(
     let mut out = Vec::new();
     let mut adrp_regs: HashMap<u32, u64> = HashMap::new();
     let (ro_lo, ro_hi) = rodata;
-    let mut addr = base & !3;
+    let mut addr = base.next_multiple_of(4);
     let end = base + data.len() as u64;
     while addr + 8 <= end {
         let i = (addr - base) as usize;
@@ -229,46 +229,46 @@ pub fn scan_string_refs_aarch64(
             continue;
         }
 
-        // ADD Xd, Xn, #imm (M=0, shift=00): sf 00 100010
-        if (word >> 23) == 0b0_0010_0010 && (word >> 22) & 1 == 0 {
-            let rd = word & 0x1F;
-            let rn = (word >> 5) & 0x1F;
-            let imm12 = (word >> 10) & 0xFFF;
-            if let Some(&page) = adrp_regs.get(&rn) {
-                let target = page + imm12 as u64;
-                if target >= ro_lo && target < ro_hi && is_string(target) {
-                    out.push((target, addr));
-                }
+        let rd = word & 0x1F;
+        let rn = (word >> 5) & 0x1F;
+        let imm12 = u64::from((word >> 10) & 0xFFF);
+        // ADD Xd, Xn, #imm12
+        let sum = (word >> 22 == 0b10_0100_0100)
+            .then(|| adrp_regs.get(&rn).map(|page| page.wrapping_add(imm12)))
+            .flatten();
+        // LDR Xt, [Xn, #imm12 * 8]
+        let loaded = (word >> 22 == 0b11_1110_0101)
+            .then(|| adrp_regs.get(&rn).map(|page| page.wrapping_add(imm12 * 8)))
+            .flatten();
+        if let Some(target) = sum.or(loaded) {
+            if target >= ro_lo && target < ro_hi && is_string(target) {
+                out.push((target, addr));
             }
-            adrp_regs.remove(&rd); // conservative: rd overwritten
-                                   // rd now holds page+off; keep mapping for ldr Xt,[rd] usage:
-            let combined = adrp_regs.get(&rn).map(|p| p + imm12 as u64);
-            adrp_regs.remove(&rd);
-            if let Some(c) = combined {
-                adrp_regs.insert(rd, c);
-            }
-            addr += 4;
-            continue;
         }
 
-        // LDR Xt, [Xn, #imm12] (size=11, V=0, opc=01, imm12 scaled by 8)
-        if (word >> 22) == 0b1_1111_0101 {
-            let rt = word & 0x1F;
-            let rn = (word >> 5) & 0x1F;
-            let imm12 = ((word >> 10) & 0xFFF) as u64 * 8;
-            if let Some(&page) = adrp_regs.get(&rn) {
-                let target = page + imm12;
-                if target >= ro_lo && target < ro_hi && is_string(target) {
-                    out.push((target, addr));
+        // Forget the registers this instruction overwrites.
+        match (word >> 25) & 0xF {
+            // Data processing, with an immediate or registers.
+            0b1000 | 0b1001 | 0b0101 | 0b1101 => {
+                adrp_regs.remove(&rd);
+            }
+            // A call may change every caller-saved register.
+            0b1010 | 0b1011 if word >> 26 == 0b10_0101 || word & 0xFFFF_FC1F == 0xD63F_0000 => {
+                adrp_regs.retain(|register, _| (19..=28).contains(register));
+            }
+            // Loads into general registers (bit 22), one or a pair.
+            0b0100 | 0b1100 if word & (1 << 22) != 0 => {
+                adrp_regs.remove(&rd);
+                if (word >> 27) & 0x7 == 0b101 {
+                    adrp_regs.remove(&((word >> 10) & 0x1F));
                 }
             }
-            adrp_regs.remove(&rt);
-            addr += 4;
-            continue;
+            _ => {}
         }
-
-        // Unknown instruction: assume it may clobber tracked registers is too
-        // aggressive; branch/ret targets rarely reuse adrp scratch regs. Keep.
+        // `add x1, x0, #off` leaves an address a later load may start from.
+        if let Some(sum) = sum {
+            adrp_regs.insert(rd, sum);
+        }
         addr += 4;
     }
     out
@@ -276,114 +276,92 @@ pub fn scan_string_refs_aarch64(
 
 /// Recover C++ vtables and class names from `.data.rel.ro`.
 ///
-/// Itanium ABI layout: a `-8` from a vtable pointer sits a `typeinfo` pointer,
-/// and before that a pointer to a `_ZTS<N>ClassName...` type-string in
-/// `.rodata` (or `.data.rel.ro`). A run of 2+ consecutive pointers into
-/// executable sections after that header is a vtable; each entry becomes a
-/// named virtual function `ClassName::vfN`, and the class name is recovered
-/// from the type string. Returns (address, name) pairs for both the vtable
-/// slots and the class symbol at the vtable base.
+/// Itanium ABI layout: before the function pointers of a vtable sit the
+/// offset to the top of the object and a pointer to the class's `typeinfo`,
+/// whose second word points at the mangled class name (`9MyService`,
+/// `N7android7SurfaceE`). `data_rel_ro` must have its relocations applied
+/// ([`crate::elf_parser::relocate`]): the pointers are zero in a 64-bit file.
+/// `strings` are the sections a class name may lie in. Returns `(address,
+/// name)` for the vtable and each of its slots.
 pub fn scan_vtables(
     data_rel_ro: (u64, &[u8]),
     exec: &[(u64, u64)],
-    rodata: (u64, &[u8]),
-    relocs: &HashMap<u64, u64>,
+    strings: &[(u64, &[u8])],
+    width: usize,
 ) -> Vec<(u64, String)> {
-    use std::collections::HashMap;
     let (base, data) = data_rel_ro;
-    let (ro_base, ro_data) = rodata;
-    let in_exec = |a: u64| exec.iter().any(|(b, len)| a >= *b && a < b + *len);
-    let read_ptr = |off: usize| -> Option<u64> {
-        if off + 8 <= data.len() {
-            let raw = u64::from_le_bytes(data[off..off + 8].try_into().unwrap());
-            if raw == 0 {
-                // Unloaded file image: RELATIVE relocations carry the real
-                // pointer values in their addends.
-                return relocs.get(&(base + off as u64)).copied();
-            }
-            Some(raw)
-        } else {
-            None
-        }
+    let word = |offset: usize| -> Option<u64> {
+        let bytes = data.get(offset..offset.checked_add(width)?)?;
+        let mut value = [0u8; 8];
+        value[..width].copy_from_slice(bytes);
+        Some(u64::from_le_bytes(value))
     };
-    // typeinfo type-string name: "_ZTS" prefix, class name up to ".." or NUL.
-    let class_name_from_ts = |addr: u64| -> Option<String> {
-        if addr < ro_base || addr >= ro_base + ro_data.len() as u64 {
+    let in_exec = |address: u64| {
+        exec.iter()
+            .any(|(start, len)| address >= *start && address - start < *len)
+    };
+    let class_name = |address: u64| -> Option<String> {
+        let (start, bytes) = strings
+            .iter()
+            .find(|(start, bytes)| address >= *start && address - start < bytes.len() as u64)?;
+        let bytes = &bytes[(address - start) as usize..];
+        let len = bytes.iter().take(1024).position(|&byte| byte == 0)?;
+        // A leading `*` marks a type local to the library.
+        let mangled = std::str::from_utf8(&bytes[..len])
+            .ok()?
+            .trim_start_matches('*');
+        if !mangled.starts_with(|c: char| c.is_ascii_digit() || c == 'N' || c == 'S') {
             return None;
         }
-        let bytes = &ro_data[(addr - ro_base) as usize..];
-        let take = bytes.len().min(256);
-        let end = bytes[..take].iter().position(|&b| b == 0).unwrap_or(take);
-        let s = std::str::from_utf8(&bytes[..end]).ok()?;
-        let rest = s.strip_prefix("_ZTS")?;
-        let name_len: Option<usize> = rest
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .try_fold(0usize, |acc, c| {
-                c.to_digit(10).map(|d| acc * 10 + d as usize)
-            });
-        let name_len = name_len?;
-        Some(
-            rest.chars()
-                .skip_while(|c| c.is_ascii_digit())
-                .take(name_len)
-                .collect(),
-        )
+        let symbol = cpp_demangle::Symbol::new(format!("_ZTS{mangled}")).ok()?;
+        symbol
+            .demangle()
+            .ok()?
+            .strip_prefix("typeinfo name for ")
+            .map(str::to_string)
     };
 
     let mut out = Vec::new();
-    let mut seen_classes: HashMap<u64, String> = HashMap::new();
-    let n = data.len() / 8;
-    for i in 0..n {
-        let off = i * 8;
-        // Candidate vtable header: [i-2] = type-string ptr, [i-1] = typeinfo
-        // ptr (skip: unknown pointee), [i..] = fn pointers.
-        if i < 2 {
-            continue;
+    let mut at = 2 * width;
+    while at + width <= data.len() {
+        if (at / width).is_multiple_of(1 << 16) && crate::request::cancelled() {
+            break;
         }
-        // Class name: try the direct _ZTS pointer at [i-16] first, then the
-        // standard Itanium layout where [i-8] is a typeinfo pointer whose
-        // first word points at the _ZTS string.
-        let class = read_ptr(off - 16)
-            .and_then(&class_name_from_ts)
-            .or_else(|| {
-                read_ptr(off - 8).and_then(|ti| {
-                    let ti_off = (ti as usize).checked_sub(base as usize)?;
-                    let zts = if ti_off + 8 <= data.len() {
-                        let raw = u64::from_le_bytes(data[ti_off..ti_off + 8].try_into().ok()?);
-                        if raw != 0 {
-                            Some(raw)
-                        } else {
-                            relocs.get(&ti).copied()
-                        }
-                    } else {
-                        None
-                    }?;
-                    class_name_from_ts(zts)
+        let slots = (0..)
+            .map_while(|slot| word(at + slot * width).filter(|pointer| in_exec(*pointer & !1)))
+            .count();
+        let class = (slots > 0)
+            .then(|| {
+                // Zero for the class itself, negative for its further bases.
+                let to_top = word(at - 2 * width)?;
+                let to_top = if width == 8 {
+                    to_top as i64
+                } else {
+                    i64::from(to_top as u32 as i32)
+                };
+                if !(-0x10_0000..=0).contains(&to_top) {
+                    return None;
+                }
+                let typeinfo = word(at - width)?.checked_sub(base)?;
+                let name = class_name(word(usize::try_from(typeinfo).ok()?.checked_add(width)?)?)?;
+                Some(if to_top == 0 {
+                    name
+                } else {
+                    format!("{name} [base +{}]", -to_top)
                 })
-            });
-        let class = match class {
-            Some(c) => c,
-            None => continue,
-        };
-        // Count consecutive exec pointers from slot i.
-        let mut slots = 0usize;
-        while let Some(p) = read_ptr(off + slots * 8) {
-            if p != 0 && in_exec(p) {
-                slots += 1;
-            } else {
-                break;
+            })
+            .flatten();
+        if let Some(class) = class {
+            let address = base + at as u64;
+            out.push((address - 2 * width as u64, format!("vtable for {class}")));
+            for slot in 0..slots {
+                out.push((
+                    address + (slot * width) as u64,
+                    format!("{class}::vf{slot}"),
+                ));
             }
         }
-        if slots < 2 {
-            continue;
-        }
-        let vt_addr = base + off as u64;
-        seen_classes.insert(vt_addr, class.clone());
-        out.push((vt_addr.wrapping_sub(16), format!("vtable for {}", class)));
-        for s in 0..slots {
-            out.push((base + (off + s * 8) as u64, format!("{}::vf{}", class, s)));
-        }
+        at += width * slots.max(1);
     }
     out
 }
@@ -440,7 +418,13 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
                     if s != 0 {
                         imm |= !0x01FF_FFFF;
                     }
-                    out.insert((from + 4).wrapping_add(imm as u64));
+                    // `bl` stays in Thumb (bit 0 of the target says so);
+                    // `blx` switches to word-aligned ARM code.
+                    out.insert(if hw2 & 0x1000 != 0 {
+                        (from + 4).wrapping_add(imm as u64) | 1
+                    } else {
+                        ((from + 4) & !3).wrapping_add(imm as u64) & !3
+                    });
                 }
                 // ARM-mode instructions are 4-byte aligned; decoding them on the
                 // 2-byte halfword walk would read misaligned garbage.
@@ -459,56 +443,70 @@ pub fn scan_region_for_calls(e_machine: u64, base: u64, data: &[u8], out: &mut H
                     } else {
                         0
                     };
-                    out.insert((from + 8).wrapping_add(((imm24 << 2) | h) as u64));
+                    let target = (from + 8).wrapping_add(((imm24 << 2) | h) as u64);
+                    out.insert(if is_blx { target | 1 } else { target });
                 }
                 i += 2;
             }
         }
         _ => {
-            // x86 / x86-64: let Capstone decode so variable-length instructions
-            // cannot desync the sweep.
-            use capstone::prelude::*;
-            let cs = if e_machine == 62 {
-                Capstone::new()
-                    .x86()
-                    .mode(arch::x86::ArchMode::Mode64)
-                    .build()
-            } else {
-                Capstone::new()
-                    .x86()
-                    .mode(arch::x86::ArchMode::Mode32)
-                    .build()
-            };
-            let cs = match cs {
-                Ok(c) => c,
-                Err(_) => return,
-            };
-            const CHUNK: usize = 1 << 16;
-            let mut off = 0usize;
-            while off < data.len() {
-                if crate::request::cancelled() {
-                    return;
-                }
-                let end = (off + CHUNK).min(data.len());
-                let chunk = &data[off..end];
-                if let Ok(insns) = cs.disasm_all(chunk, base + off as u64) {
-                    for ins in insns.iter() {
-                        if ins.mnemonic() != Some("call") {
-                            continue;
-                        }
-                        let Some(ops) = ins.op_str() else { continue };
-                        let ops = ops.trim();
-                        let imm = ops.strip_prefix('#').unwrap_or(ops);
-                        if let Some(hex) = imm.strip_prefix("0x") {
-                            if let Ok(target) = u64::from_str_radix(hex, 16) {
-                                out.insert(target);
-                            }
-                        }
+            sweep_x86(
+                e_machine as u32,
+                base,
+                data,
+                &mut |_, _, mnemonic, operands| {
+                    if mnemonic == "call" {
+                        out.extend(immediate_target(operands));
                     }
-                }
-                off = end;
+                },
+            );
+        }
+    }
+}
+
+/// The target of a direct `call 0x1234` or `jmp 0x1234`.
+pub(crate) fn immediate_target(operands: &str) -> Option<u64> {
+    let digits = operands.trim().strip_prefix("0x")?;
+    u64::from_str_radix(digits, 16).ok()
+}
+
+/// Called with `(address, bytes, mnemonic, operands)` of each instruction.
+type InstructionVisitor<'a> = &'a mut dyn FnMut(u64, &[u8], &str, &str);
+
+/// Decode x86 code from start to end, calling `visit(address, bytes, mnemonic,
+/// operands)`. Capstone stops at a byte it cannot decode (data between
+/// functions); the sweep goes on one byte later instead of losing the rest.
+/// Stops early when the request is cancelled.
+pub(crate) fn sweep_x86(e_machine: u32, base: u64, data: &[u8], visit: InstructionVisitor) {
+    use capstone::prelude::*;
+    let mode = if e_machine == 62 {
+        arch::x86::ArchMode::Mode64
+    } else {
+        arch::x86::ArchMode::Mode32
+    };
+    let Ok(cs) = Capstone::new().x86().mode(mode).build() else {
+        return;
+    };
+    const CHUNK: usize = 1 << 16;
+    let mut offset = 0usize;
+    while offset < data.len() {
+        if crate::request::cancelled() {
+            return;
+        }
+        let end = (offset + CHUNK).min(data.len());
+        let mut next = offset;
+        if let Ok(instructions) = cs.disasm_all(&data[offset..end], base + offset as u64) {
+            for instruction in instructions.iter() {
+                next += instruction.bytes().len();
+                visit(
+                    instruction.address(),
+                    instruction.bytes(),
+                    instruction.mnemonic().unwrap_or(""),
+                    instruction.op_str().unwrap_or(""),
+                );
             }
         }
+        offset = next.max(offset + 1);
     }
 }
 
@@ -523,42 +521,127 @@ fn synthesized_name(addr: u64) -> String {
 /// false positives. The FDE also encodes the function's size (`pc_range`),
 /// so a function recovered here gets a precise span instead of the
 /// distance-to-next-start guess. Returns `(pc_begin, size)` pairs.
-/// Only the DWARF32, 64-bit little-endian layout Android ships is parsed;
-/// anything else stops the walk cleanly.
-pub fn scan_eh_frame(data: &[u8]) -> Vec<(u64, u64)> {
+/// `base` is the section's address, which position-relative pointers count
+/// from. Pointers are read the way the entry's CIE says (`zR`); an encoding
+/// Android compilers do not use skips that entry.
+pub fn scan_eh_frame(base: u64, data: &[u8], width: usize) -> Vec<(u64, u64)> {
     let mut out = Vec::new();
+    let mut encodings: HashMap<usize, Option<u8>> = HashMap::new();
     let mut i = 0usize;
-    while i + 12 <= data.len() {
-        let length = u32::from_le_bytes(data[i..i + 4].try_into().unwrap()) as u64;
-        if length == 0 {
-            break; // terminator
+    while i + 8 <= data.len() {
+        let length = u32::from_le_bytes(data[i..i + 4].try_into().unwrap()) as usize;
+        if length == 0 || length == 0xFFFF_FFFF {
+            break; // the terminator, or DWARF64, which Android does not ship
         }
-        if length == 0xFFFF_FFFF {
-            break; // DWARF64: not shipped on Android, stop parsing
-        }
-        let entry_len = length as usize;
-        if i + 4 + entry_len > data.len() {
+        let start = i + 4;
+        let Some(entry) = start
+            .checked_add(length)
+            .and_then(|end| data.get(start..end))
+        else {
+            break;
+        };
+        if entry.len() < 4 {
             break;
         }
-        let entry = &data[i + 4..i + 4 + entry_len];
-        let cie_id = u32::from_le_bytes(entry[0..4].try_into().unwrap());
-        if cie_id != 0 {
-            // FDE: pc_begin is a 4-byte pcrel sdata4 right after the id,
-            // pc_range the 4 bytes after it. The pcrel base is the file
-            // offset of the pc_begin field itself.
-            if entry.len() >= 12 {
-                let off = i32::from_le_bytes(entry[4..8].try_into().unwrap());
-                let range = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as u64;
-                let field_pos = (i + 4 + 4) as i64;
-                let pc_begin = field_pos.wrapping_add(off as i64);
-                if pc_begin >= 0 && range > 0 {
-                    out.push((pc_begin as u64, range));
+        // Zero for a CIE, else the distance back to the entry's CIE.
+        let id = u32::from_le_bytes(entry[0..4].try_into().unwrap()) as usize;
+        if let Some(cie) = (id != 0).then(|| start.checked_sub(id)).flatten() {
+            let encoding = *encodings
+                .entry(cie)
+                .or_insert_with(|| cie_pointer_encoding(data, cie));
+            let field = base.wrapping_add(start as u64 + 4);
+            let found =
+                encoding.and_then(|encoding| read_fde_bounds(encoding, width, &entry[4..], field));
+            if let Some((begin, size)) = found {
+                if begin != 0 && size > 0 {
+                    out.push((begin, size));
                 }
             }
         }
-        i += 4 + entry_len;
+        i = start + length;
     }
     out
+}
+
+/// The FDE pointer encoding (`DW_EH_PE_*`) the CIE at `at` declares.
+fn cie_pointer_encoding(data: &[u8], at: usize) -> Option<u8> {
+    let length = u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?) as usize;
+    let entry = data.get(at + 4..(at + 4).checked_add(length)?)?;
+    if entry.get(0..4)? != [0; 4] {
+        return None;
+    }
+    let version = *entry.get(4)?;
+    let text = entry.get(5..)?;
+    let len = text.iter().position(|&byte| byte == 0)?;
+    let augmentation = &text[..len];
+    if !augmentation.starts_with(b"z") {
+        return augmentation.is_empty().then_some(0);
+    }
+    let mut at = 5 + len + 1;
+    let skip_leb = |at: &mut usize| -> Option<()> {
+        while entry.get(*at)? & 0x80 != 0 {
+            *at += 1;
+        }
+        *at += 1;
+        Some(())
+    };
+    skip_leb(&mut at)?; // code alignment
+    skip_leb(&mut at)?; // data alignment
+    if version == 1 {
+        at += 1; // return address register
+    } else {
+        skip_leb(&mut at)?;
+    }
+    skip_leb(&mut at)?; // augmentation length
+    for item in &augmentation[1..] {
+        match item {
+            b'R' => return entry.get(at).copied(),
+            b'L' => at += 1,
+            b'P' => {
+                at += 1 + match entry.get(at)? & 0x0f {
+                    0x02 | 0x0a => 2,
+                    0x03 | 0x0b => 4,
+                    0x04 | 0x0c => 8,
+                    _ => return None,
+                }
+            }
+            b'S' | b'B' | b'G' => {}
+            _ => return None,
+        }
+    }
+    Some(0)
+}
+
+/// `(start, size)` from the two pointers that open an FDE at address `field`.
+fn read_fde_bounds(encoding: u8, width: usize, bytes: &[u8], field: u64) -> Option<(u64, u64)> {
+    let size = match encoding & 0x0f {
+        0x00 => width,
+        0x03 | 0x0b => 4,
+        0x04 | 0x0c => 8,
+        _ => return None,
+    };
+    let read = |at: usize| -> Option<u64> {
+        let mut value = [0u8; 8];
+        value[..size].copy_from_slice(bytes.get(at..at + size)?);
+        Some(u64::from_le_bytes(value))
+    };
+    let first = read(0)?;
+    let first = if encoding & 0x0f == 0x0b {
+        first as u32 as i32 as i64 as u64
+    } else {
+        first
+    };
+    let begin = match encoding & 0xf0 {
+        0x00 => first,
+        0x10 => field.wrapping_add(first),
+        _ => return None,
+    };
+    let begin = if width == 4 {
+        begin & 0xffff_ffff
+    } else {
+        begin
+    };
+    Some((begin, read(size)?))
 }
 
 /// Bounds of the `.eh_frame` FDE that covers `address`, as `(start, size)`.
@@ -573,8 +656,9 @@ pub fn fde_bounds_for(ctx: &ElfContext, address: u64) -> Option<(u64, u64)> {
     let obj_file = object::File::parse(&*ctx.raw).ok()?;
     let sec = obj_file.section_by_name(".eh_frame")?;
     let data = sec.data().ok()?;
+    let width = if obj_file.is_64() { 8 } else { 4 };
     let mut best: Option<(u64, u64)> = None;
-    for (start, size) in scan_eh_frame(data) {
+    for (start, size) in scan_eh_frame(sec.address(), data, width) {
         if address >= start && address < start.saturating_add(size) {
             // Nested/duplicate FDEs: keep the innermost, i.e. the latest start.
             if best.is_none_or(|(prev, _)| start >= prev) {
@@ -639,11 +723,12 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
 
     // `.eh_frame` FDEs: exact function starts and sizes, no heuristics. These
     // are trusted over anything the call scan infers.
+    let width = if obj_file.is_64() { 8 } else { 4 };
     let mut fde_sizes: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
     for sec in obj_file.sections() {
         if sec.name().unwrap_or("") == ".eh_frame" {
             if let Ok(data) = sec.data() {
-                for (start, size) in scan_eh_frame(data) {
+                for (start, size) in scan_eh_frame(sec.address(), data, width) {
                     if in_exec_regions(&regions, start) {
                         fde_sizes.insert(align(start), size);
                     }
@@ -651,10 +736,6 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
             }
         }
     }
-    for &start in fde_sizes.keys() {
-        seeds.insert(start);
-    }
-    report.known = seeds.len();
 
     // Sweep for call targets.
     let mut targets: HashSet<u64> = HashSet::new();
@@ -683,7 +764,13 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
         }
     }
 
-    let mut new_starts: std::collections::HashMap<u64, bool> = std::collections::HashMap::new();
+    // Only on ARM32 can a target be Thumb, and that has no `.eh_frame`.
+    let mut new_starts: HashMap<u64, bool> = fde_sizes
+        .keys()
+        .filter(|start| !seeds.contains(start))
+        .take(MAX_FUNCTIONS)
+        .map(|start| (*start, false))
+        .collect();
     for t in targets {
         let a = align(t);
         if a == 0 || seeds.contains(&a) || !in_exec_regions(&regions, a) {
@@ -728,17 +815,19 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
                 .get(&addr)
                 .copied()
                 .or_else(|| {
-                    next_start(addr).and_then(|next| {
-                        let region = regions
-                            .iter()
-                            .find(|(b, d)| addr >= *b && addr < b.saturating_add(d.len() as u64));
-                        region
-                            .and_then(|(b, d)| {
-                                scan_for_function_end_aarch64(*b, d, addr, Some(next))
-                            })
-                            .filter(|end| end > &addr)
-                            .map(|end| end - addr)
-                    })
+                    next_start(addr)
+                        .filter(|_| e_machine == 183)
+                        .and_then(|next| {
+                            let region = regions.iter().find(|(b, d)| {
+                                addr >= *b && addr < b.saturating_add(d.len() as u64)
+                            });
+                            region
+                                .and_then(|(b, d)| {
+                                    scan_for_function_end_aarch64(*b, d, addr, Some(next))
+                                })
+                                .filter(|end| end > &addr)
+                                .map(|end| end - addr)
+                        })
                 })
                 .or_else(|| {
                     next_start(addr)
@@ -809,8 +898,8 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
     };
     let mut string_refs = Vec::new();
     'refs: for (base, data) in &regions {
-        if *base as usize + data.len() > u32::MAX as usize {
-            continue; // bound 32-bit decoding to 32-bit address spaces
+        if e_machine != 183 {
+            break; // the scan decodes AArch64 only
         }
         for r in scan_string_refs_aarch64(
             *base,
@@ -833,37 +922,17 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
     string_refs.sort();
     string_refs.dedup();
     report.string_refs = string_refs;
-    // Vtables: `.data.rel.ro` + `.rodata` for the _ZTS type strings.
-    if let (Some(drr), Some(ro)) = (
-        obj_file
-            .sections()
-            .find(|s| s.name().unwrap_or("") == ".data.rel.ro")
-            .and_then(|s| s.data().ok().map(|d| (s.address(), d))),
-        obj_file
-            .sections()
-            .find(|s| s.name().unwrap_or("") == ".rodata")
-            .and_then(|s| s.data().ok().map(|d| (s.address(), d))),
-    ) {
-        let exec: Vec<(u64, u64)> = regions.iter().map(|(b, d)| (*b, d.len() as u64)).collect();
-        // RELATIVE relocation addends: in the file image .data.rel.ro pointers
-        // are zero; the loader fills them from these addends at load time.
-        let mut relocs: HashMap<u64, u64> = HashMap::new();
-        for sec in obj_file.sections() {
-            if sec.name().unwrap_or("") == ".rela.dyn" {
-                if let Ok(data) = sec.data() {
-                    for chunk in data.chunks_exact(24) {
-                        let r_off = u64::from_le_bytes(chunk[0..8].try_into().unwrap());
-                        let r_info = u64::from_le_bytes(chunk[8..16].try_into().unwrap());
-                        let r_add = i64::from_le_bytes(chunk[16..24].try_into().unwrap());
-                        // R_AARCH64_RELATIVE = 1027; addend-based, type must be RELATIVE
-                        if r_info & 0xffffffff == 1027 && r_add > 0 {
-                            relocs.insert(r_off, r_add as u64);
-                        }
-                    }
-                }
-            }
-        }
-        report.vtables = scan_vtables(drr, &exec, ro, &relocs);
+    let mut relocated: Vec<(u64, Vec<u8>)> = obj_file
+        .sections()
+        .filter(|section| section.name() == Ok(".data.rel.ro"))
+        .filter_map(|section| Some((section.address(), section.data().ok()?.to_vec())))
+        .collect();
+    crate::elf_parser::relocate(&obj_file, &mut relocated);
+    let exec: Vec<(u64, u64)> = regions.iter().map(|(b, d)| (*b, d.len() as u64)).collect();
+    for (base, data) in &relocated {
+        report
+            .vtables
+            .extend(scan_vtables((*base, data), &exec, &ro_sections, width));
     }
     report
 }

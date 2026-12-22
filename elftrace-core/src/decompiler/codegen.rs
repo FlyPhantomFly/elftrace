@@ -383,7 +383,7 @@ impl<'a> CodeGenerator<'a> {
         if has_stack_mem {
             out.push_str("    uint8_t __stack_mem[512] = {0};\n");
             for ptr in stack_ptrs {
-                out.push_str(&format!("    uint8_t* {} = __stack_mem + 256;\n", ptr));
+                out.push_str(&declare_frame_register(&func, &ptr));
             }
             out.push('\n');
         }
@@ -476,8 +476,8 @@ impl<'a> CodeGenerator<'a> {
                                     func.inferred_params.len(),
                                 );
                                 out.push_str(&format!(
-                                    "    {} = (uint64_t)(uint32_t)({});\n",
-                                    parent_name, src_str
+                                    "    {};\n",
+                                    sub_register_write(&dst_lower, &parent_name, &src_str)
                                 ));
                                 continue;
                             }
@@ -505,26 +505,16 @@ impl<'a> CodeGenerator<'a> {
                                     src_str = format!("({}*){}", p.ty.to_c_type(), src_str);
                                 }
                             }
-                            // Frame/stack pointer registers are declared as
-                            // `uint8_t*` in the emitted C. When the source
-                            // mentions a frame register, cast to uint8_t* so the
-                            // assignment type-checks against the pointer-typed
-                            // destination. For scalar destinations, cast to
-                            // int64_t as before.
-                            let dst_lower = dst_str.to_lowercase();
-                            let dst_is_frame = matches!(
-                                dst_lower.as_str(),
-                                "sp" | "x29" | "rbp" | "rsp" | "ebp" | "esp"
-                            );
+                            // Frame and stack pointers are `uint8_t*` in the
+                            // emitted C unless the function writes them, so the
+                            // destination is always an integer here.
                             let src_mentions_frame = src_str.contains("sp")
                                 || src_str.contains("x29")
                                 || src_str.contains("esp")
                                 || src_str.contains("ebp")
                                 || src_str.contains("rsp")
                                 || src_str.contains("rbp");
-                            if src_mentions_frame && dst_is_frame {
-                                src_str = format!("(uint8_t*)(uintptr_t)({})", src_str);
-                            } else if src_mentions_frame && !dst_str.contains('*') {
+                            if src_mentions_frame && !dst_str.contains('*') {
                                 src_str = format!("(int64_t)(uintptr_t)({})", src_str);
                             }
                             // String literals assigned to an integer destination
@@ -533,6 +523,15 @@ impl<'a> CodeGenerator<'a> {
                             // rejects `a3 = "...";` as char* -> int64_t.
                             if matches!(src, IrExpr::StringLit(_)) && !dst_str.contains('*') {
                                 src_str = format!("(int64_t)(uintptr_t)({})", src_str);
+                            }
+                            // A pointer parameter copied to an integer local.
+                            if !dst_str.contains('*')
+                                && func
+                                    .inferred_params
+                                    .iter()
+                                    .any(|p| p.name == src_str && p.is_ptr)
+                            {
+                                src_str = format!("(int64_t)(uintptr_t){src_str}");
                             }
                             out.push_str(&format!("    {} = {};\n", dst_str, src_str));
                         }
@@ -592,18 +591,14 @@ impl<'a> CodeGenerator<'a> {
                         is_signed,
                         ty: _,
                     } => {
-                        let q_str = self.format_expr(
-                            quot_dst,
-                            &param_reg_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-                        let r_str = self.format_expr(
-                            rem_dst,
-                            &param_reg_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
+                        let write = |dst: &IrExpr, value: String| {
+                            let IrExpr::Reg(r, _) = dst else {
+                                return String::new();
+                            };
+                            let parent = sub_register_info(r).map_or(r.clone(), |(p, _)| p);
+                            let parent = param_reg_map.get(&parent).cloned().unwrap_or(parent);
+                            sub_register_write(r, &parent, &value)
+                        };
                         let dh_str = self.format_expr(
                             dividend_high,
                             &param_reg_map,
@@ -623,19 +618,20 @@ impl<'a> CodeGenerator<'a> {
                             func.inferred_params.len(),
                         );
 
-                        let cast_high = if *is_signed {
-                            "(int64_t)"
-                        } else {
-                            "(uint64_t)"
-                        };
                         let cast_ret = if *is_signed { "int32_t" } else { "uint32_t" };
+                        // An unsigned divisor would turn a negative one into a
+                        // large positive number.
+                        let div_str = if *is_signed {
+                            format!("(int32_t){}", div_str.trim_start_matches("(uint32_t)"))
+                        } else {
+                            format!("(uint32_t){}", div_str.trim_start_matches("(uint32_t)"))
+                        };
+                        let dividend = if *is_signed { "int64_t" } else { "uint64_t" };
                         out.push_str(&format!(
-                            "    int64_t dividend_64 = ({})(((uint64_t)(uint32_t){} << 32) | (uint32_t){});\n\
-                                 {} = ({})dividend_64 / {};\n\
-                                 {} = ({})dividend_64 % {};\n",
-                            cast_high, dh_str, dl_str,
-                            q_str, cast_ret, div_str,
-                            r_str, cast_ret, div_str
+                            "    {{\n        {dividend} dividend_64 = ({dividend})(((uint64_t)(uint32_t){dh_str} << 32) | (uint32_t){dl_str});\n        \
+                             {dividend} divisor_64 = {div_str};\n        {};\n        {};\n    }}\n",
+                            write(quot_dst, format!("({cast_ret})(dividend_64 / divisor_64)")),
+                            write(rem_dst, format!("({cast_ret})(dividend_64 % divisor_64)")),
                         ));
                     }
                     IrStmt::Call {
@@ -698,7 +694,9 @@ impl<'a> CodeGenerator<'a> {
                         // that don't match `(uint64_t)(uintptr_t)` wraps. Emit a
                         // function-pointer cast against a `uint64_t`-arg prototype
                         // so the call is well-typed without changing the values.
-                        // Result: `((int64_t(*)(uint64_t,...))pthread_create)(...)`.
+                        // Result: `((int64_t(*)(uint64_t,...))(uintptr_t)pthread_create)(...)`.
+                        // Going through an integer keeps the compiler from comparing
+                        // the two function types.
                         let is_pthread = name.as_deref().map(is_pthread_fn).unwrap_or(false);
                         // `is_libc_mem` is only true when the recovered arg
                         // count EXACTLY matches the canonical libc prototype, so
@@ -770,7 +768,7 @@ impl<'a> CodeGenerator<'a> {
                                 format!("((int64_t)(uintptr_t){}({}))", call_name, formatted_args)
                             } else if is_pthread {
                                 format!(
-                                    "((int64_t(*)({})){})({})",
+                                    "((int64_t(*)({}))(uintptr_t){})({})",
                                     proto_args, call_name, formatted_args
                                 )
                             } else {
@@ -946,10 +944,11 @@ impl<'a> CodeGenerator<'a> {
                 // Parent locals are always declared; sub-registers are never
                 // declared as separate variables (see collect_expr_regs).
                 if let Some((parent, cast)) = sub_register_info(&r_lower) {
-                    if let Some(p) = param_map.get(&parent) {
-                        return format!("{}{}", cast, p);
+                    let name = param_map.get(&parent).cloned().unwrap_or(parent);
+                    if high_byte(&r_lower) {
+                        return format!("{cast}((uint64_t){name} >> 8)");
                     }
-                    return format!("{}{}", cast, parent);
+                    return format!("{cast}{name}");
                 }
                 r.clone()
             }
@@ -960,9 +959,11 @@ impl<'a> CodeGenerator<'a> {
                     format!("arg_{:x}", offset)
                 }
             }
-            IrExpr::Unary(op, inner, _) => {
+            IrExpr::Unary(op, inner, ty) => {
                 let op_str = match op {
                     UnaryOp::Neg => "-",
+                    // A negated condition, not a bit pattern.
+                    UnaryOp::Not if *ty == IrType::Int8 && is_condition(inner) => "!",
                     UnaryOp::Not => "~",
                 };
                 let mut inner_str = self.format_expr(inner, param_map, base_offset, param_count);
@@ -975,7 +976,7 @@ impl<'a> CodeGenerator<'a> {
                 }
                 format!("{}{}", op_str, inner_str)
             }
-            IrExpr::Binary(op, lhs, rhs, _) => {
+            IrExpr::Binary(op, lhs, rhs, node_ty) => {
                 let is_unsigned = matches!(
                     op,
                     BinaryOp::LtU
@@ -1039,7 +1040,90 @@ impl<'a> CodeGenerator<'a> {
                         }
                     }
                 }
-                if matches!(op, BinaryOp::Shl | BinaryOp::ShrU | BinaryOp::ShrS) {
+                // The narrow registers are read as unsigned. An operation that
+                // depends on the sign, or a value that outgrows its register,
+                // needs the operand at the right type.
+                let (l_bits, r_bits) = (self.width(lhs), self.width(rhs));
+                let whole = |text: &str, expr: &IrExpr| {
+                    if matches!(expr, IrExpr::Binary(..) | IrExpr::Ternary { .. })
+                        && !(text.starts_with('(') && matching_end(text))
+                    {
+                        format!("({text})")
+                    } else {
+                        text.to_string()
+                    }
+                };
+                let signed_at = |text: &str, expr: &IrExpr, bits: u32| match expr {
+                    IrExpr::Const(c) => {
+                        let value = (*c as i64) << (64 - bits) >> (64 - bits);
+                        if value < 0 {
+                            value.to_string()
+                        } else {
+                            text.to_string()
+                        }
+                    }
+                    _ => {
+                        let text = match expr {
+                            IrExpr::Reg(..) => text.strip_prefix("(uint32_t)").unwrap_or(text),
+                            _ => text,
+                        };
+                        format!("(int{bits}_t){}", whole(text, expr))
+                    }
+                };
+                if matches!(
+                    op,
+                    BinaryOp::LtS | BinaryOp::LeS | BinaryOp::GtS | BinaryOp::GeS | BinaryOp::DivS
+                ) {
+                    let bits = l_bits.max(r_bits);
+                    if matches!(bits, 8 | 16 | 32) {
+                        if !l_str.starts_with("(int32_t)") {
+                            l_str = signed_at(&l_str, lhs, bits);
+                        }
+                        r_str = signed_at(&r_str, rhs, bits);
+                    } else if let IrExpr::Const(c) = **rhs {
+                        // A hex literal that large is unsigned in C and would
+                        // make the whole comparison unsigned.
+                        if c > i64::MAX as u64 {
+                            r_str = format!("(int64_t){r_str}");
+                        } else if self.arch.pointer_size() == 4
+                            && c > i32::MAX as u64
+                            && c <= u32::MAX as u64
+                        {
+                            r_str = (c as u32 as i32).to_string();
+                        }
+                    }
+                }
+                let shift = matches!(op, BinaryOp::Shl | BinaryOp::ShrU | BinaryOp::ShrS);
+                let count = match **rhs {
+                    IrExpr::Const(c) => Some(c),
+                    _ => None,
+                };
+                if *op == BinaryOp::ShrS && l_bits == 32 && count.is_none_or(|c| c < 32) {
+                    l_str = signed_at(&l_str, lhs, 32);
+                } else {
+                    // The result outgrows the operand's own width.
+                    let far = shift && count.is_some_and(|c| c >= 32);
+                    let wide =
+                        matches!(op, BinaryOp::Shl | BinaryOp::Mul) && *node_ty == IrType::Int64;
+                    let near = l_bits == 32 && count.is_none_or(|c| c < 32);
+                    let cast_already = l_str.starts_with("(uint32_t)");
+                    if matches!(l_bits, 8 | 16 | 32) && !cast_already && (far || wide)
+                        || wide && near
+                    {
+                        l_str = format!("(uint64_t){}", whole(&l_str, lhs));
+                    }
+                }
+                if is_unsigned && l_bits == 32 && !l_str.starts_with("(uint32_t)") {
+                    l_str = format!("(uint32_t){}", whole(&l_str, lhs));
+                } else if is_unsigned {
+                    l_str = whole(&l_str, lhs);
+                }
+                if is_unsigned && r_bits == 32 && !r_str.starts_with("(uint32_t)") {
+                    r_str = format!("(uint32_t){}", whole(&r_str, rhs));
+                } else if is_unsigned {
+                    r_str = whole(&r_str, rhs);
+                }
+                if shift {
                     let narrow_operand = l_str.starts_with("(uint32_t)")
                         || l_str.starts_with("(uint16_t)")
                         || l_str.starts_with("(uint8_t)");
@@ -1133,7 +1217,7 @@ impl<'a> CodeGenerator<'a> {
                 cond,
                 true_val,
                 false_val,
-                ..
+                ty,
             } => {
                 let c_str = self.format_expr(cond, param_map, base_offset, param_count);
                 let mut t_str = self.format_expr(true_val, param_map, base_offset, param_count);
@@ -1146,10 +1230,25 @@ impl<'a> CodeGenerator<'a> {
                 // exactly this pattern.
                 let t_unsigned = t_str.contains("(uint32_t)") || t_str.contains("(uint64_t)");
                 let f_unsigned = f_str.contains("(uint32_t)") || f_str.contains("(uint64_t)");
-                if t_unsigned && !f_unsigned {
-                    f_str = format!("(uint32_t){}", f_str);
+                // At the width of the result: a 64-bit side must not be cut.
+                let cast = if ty.size_bytes() == 8 {
+                    "(uint64_t)"
+                } else {
+                    "(uint32_t)"
+                };
+                let whole = |text: &str| {
+                    if text.contains(' ') {
+                        format!("({text})")
+                    } else {
+                        text.to_string()
+                    }
+                };
+                if *ty == IrType::Int8 {
+                    // Conditions: both sides are 0 or 1.
+                } else if t_unsigned && !f_unsigned {
+                    f_str = format!("{cast}{}", whole(&f_str));
                 } else if f_unsigned && !t_unsigned {
-                    t_str = format!("(uint32_t){}", t_str);
+                    t_str = format!("{cast}{}", whole(&t_str));
                 }
                 format!("({}) ? {} : {}", c_str, t_str, f_str)
             }
@@ -1166,6 +1265,51 @@ impl<'a> CodeGenerator<'a> {
                     .join(", ");
                 format!("{}({})", call_name, formatted_args)
             }
+        }
+    }
+
+    /// Bits of the value `expr` stands for in the emitted C: 8, 16 or 32 for
+    /// the parts of a wider register, 64 for a full one, 0 for a constant, which
+    /// takes the width of the other side.
+    fn width(&self, expr: &IrExpr) -> u32 {
+        use crate::decompiler::lifters::flags::saved_name;
+        match expr {
+            IrExpr::Const(_) => 0,
+            IrExpr::Reg(r, _) => {
+                let name = saved_name(r).unwrap_or(r);
+                if let Some(bits) = name.strip_prefix("mem").and_then(|b| b.parse().ok()) {
+                    return bits;
+                }
+                match sub_register_info(name) {
+                    Some((_, "(uint8_t)")) => 8,
+                    Some((_, "(uint16_t)")) => 16,
+                    Some(_) => 32,
+                    None => 64,
+                }
+            }
+            IrExpr::Load { ty, .. } => match ty {
+                IrType::Int8 => 8,
+                IrType::Int16 => 16,
+                IrType::Int32 => 32,
+                _ => 64,
+            },
+            IrExpr::Unary(_, e, _) => self.width(e),
+            IrExpr::Binary(BinaryOp::Shl | BinaryOp::ShrU | BinaryOp::ShrS, l, r, ty) => {
+                let wide = matches!(**r, IrExpr::Const(c) if c >= 32)
+                    || *ty == IrType::Int64 && !matches!(**l, IrExpr::Reg(..));
+                if wide {
+                    64
+                } else {
+                    self.width(l)
+                }
+            }
+            IrExpr::Binary(_, l, r, _) => self.width(l).max(self.width(r)),
+            IrExpr::Ternary {
+                true_val,
+                false_val,
+                ..
+            } => self.width(true_val).max(self.width(false_val)),
+            _ => 64,
         }
     }
 
@@ -1332,6 +1476,70 @@ fn is_unencoded_branch(asm: &str) -> bool {
     ops.split(|c: char| c == ',' || c.is_whitespace())
         .map(|tok| tok.trim_start_matches('#'))
         .any(|tok| tok.starts_with("0x") || tok.starts_with("0X"))
+}
+
+/// A comparison or a combination of them, as opposed to a bit pattern.
+fn is_condition(expr: &IrExpr) -> bool {
+    match expr {
+        IrExpr::Binary(op, ..) => matches!(
+            op,
+            BinaryOp::Eq
+                | BinaryOp::Ne
+                | BinaryOp::LtS
+                | BinaryOp::LtU
+                | BinaryOp::LeS
+                | BinaryOp::LeU
+                | BinaryOp::GtS
+                | BinaryOp::GtU
+                | BinaryOp::GeS
+                | BinaryOp::GeU
+        ),
+        IrExpr::Ternary { ty, .. } => *ty == IrType::Int8,
+        IrExpr::Unary(UnaryOp::Not, _, ty) => *ty == IrType::Int8,
+        IrExpr::Reg(r, _) => r == "flags_cond",
+        _ => false,
+    }
+}
+
+/// True when the function assigns `reg`: a frame pointer used as an ordinary
+/// register, or a stack pointer moved by a computed amount.
+pub(crate) fn writes_register(func: &IrFunction, reg: &str) -> bool {
+    let full = |r: &str| {
+        let r = r.to_lowercase();
+        sub_register_info(&r).map_or(r, |(parent, _)| parent)
+    };
+    func.blocks.iter().flat_map(|b| &b.stmts).any(|s| {
+        matches!(s, IrStmt::Assign { dst: IrExpr::Reg(r, _), .. }
+            if full(r) == full(reg))
+    })
+}
+
+/// Declare a stack or frame pointer. Written ones are integers, as every other
+/// register is.
+pub(crate) fn declare_frame_register(func: &IrFunction, reg: &str) -> String {
+    if writes_register(func, reg) {
+        format!("    int64_t {reg} = (int64_t)(uintptr_t)(__stack_mem + 256);\n")
+    } else {
+        format!("    uint8_t* {reg} = __stack_mem + 256;\n")
+    }
+}
+
+/// True when the parenthesis `text` opens with closes at its end.
+fn matching_end(text: &str) -> bool {
+    let mut depth = 0i32;
+    for (i, b) in text.bytes().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1 == text.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn child_needs_paren(child: &IrExpr, parent_op: BinaryOp, is_right: bool) -> bool {
@@ -1565,16 +1773,6 @@ fn libc_arg_cast(name: &str, position: usize) -> &'static str {
     }
 }
 
-/// If `r` is a sub-register of a wider parent register, return the parent name
-/// and the C cast that narrows the parent to this sub-register's width.
-///
-/// AArch64: w0..w30 → x0..x30 truncated to uint32_t
-/// x86_64:  eax/ebx/ecx/edx/esi/edi/ebp/esp → rax/rbx/rcx/rdx/rsi/rdi/rbp/rsp
-///          r8d..r15d → r8..r15 (all truncate to uint32_t)
-///
-/// Byte/word-level x86 partial updates (ax, al, ah, sil, dil, etc.) are NOT
-/// tracked — those require bitfield-aware partial writes and are deferred to a
-/// separate work order.
 /// Inline comment naming a JNI version constant.
 fn jni_version_comment(val: u64) -> Option<&'static str> {
     match val {
@@ -1596,6 +1794,13 @@ fn jni_slot_comment(offset: u64, ctx: JniCtx, is_64: bool) -> Option<String> {
     }
 }
 
+/// If `r` is a sub-register of a wider parent register, return the parent name
+/// and the C cast that narrows the parent to this sub-register's width.
+///
+/// AArch64: w0..w30 → x0..x30 truncated to uint32_t
+/// x86_64:  eax/ebx/ecx/edx/esi/edi/ebp/esp → rax/rbx/rcx/rdx/rsi/rdi/rbp/rsp
+///          r8d..r15d → r8..r15 (all truncate to uint32_t)
+///          and their 16- and 8-bit parts
 pub(crate) fn sub_register_info(r: &str) -> Option<(String, &'static str)> {
     let r_lower = r.to_lowercase();
 
@@ -1636,7 +1841,66 @@ pub(crate) fn sub_register_info(r: &str) -> Option<(String, &'static str)> {
         }
     }
 
-    None
+    // x86 16-bit and low 8-bit parts. `sp` and `bp` are left out: `sp` is also
+    // the ARM stack pointer.
+    let part = match r_lower.as_str() {
+        "ax" => ("rax", "(uint16_t)"),
+        "bx" => ("rbx", "(uint16_t)"),
+        "cx" => ("rcx", "(uint16_t)"),
+        "dx" => ("rdx", "(uint16_t)"),
+        "si" => ("rsi", "(uint16_t)"),
+        "di" => ("rdi", "(uint16_t)"),
+        "al" => ("rax", "(uint8_t)"),
+        "bl" => ("rbx", "(uint8_t)"),
+        "cl" => ("rcx", "(uint8_t)"),
+        "dl" => ("rdx", "(uint8_t)"),
+        "sil" => ("rsi", "(uint8_t)"),
+        "dil" => ("rdi", "(uint8_t)"),
+        // Read as `(uint8_t)(rax >> 8)`, see `high_byte`.
+        "ah" => ("rax", "(uint8_t)"),
+        "bh" => ("rbx", "(uint8_t)"),
+        "ch" => ("rcx", "(uint8_t)"),
+        "dh" => ("rdx", "(uint8_t)"),
+        other => {
+            let number = other
+                .strip_prefix('r')
+                .and_then(|t| t.strip_suffix(['b', 'w']))
+                .and_then(|n| n.parse::<u32>().ok())
+                .filter(|n| (8..16).contains(n))?;
+            let cast = if other.ends_with('b') {
+                "(uint8_t)"
+            } else {
+                "(uint16_t)"
+            };
+            return Some((format!("r{number}"), cast));
+        }
+    };
+    Some((part.0.to_string(), part.1))
+}
+
+fn high_byte(r: &str) -> bool {
+    matches!(r, "ah" | "bh" | "ch" | "dh")
+}
+
+/// The assignment `sub = value` written on the full register `parent`. A 32-bit
+/// write clears the upper half; an 8- or 16-bit write keeps the other bits.
+pub(crate) fn sub_register_write(sub: &str, parent: &str, value: &str) -> String {
+    let sub = sub.to_lowercase();
+    match sub_register_info(&sub) {
+        Some((_, "(uint32_t)")) => format!("{parent} = (uint64_t)(uint32_t)({value})"),
+        Some(_) if high_byte(&sub) => {
+            format!("{parent} = ({parent} & ~0xff00LL) | ((int64_t)(uint8_t)({value}) << 8)")
+        }
+        Some((_, cast)) => {
+            let mask = if cast == "(uint8_t)" {
+                "0xffLL"
+            } else {
+                "0xffffLL"
+            };
+            format!("{parent} = ({parent} & ~{mask}) | {cast}({value})")
+        }
+        None => format!("{parent} = {value}"),
+    }
 }
 
 // Returns true for POSIX thread functions. Their canonical prototypes take
@@ -1645,7 +1909,7 @@ pub(crate) fn sub_register_info(r: &str) -> Option<(String, &'static str)> {
 // emitter applies to unresolved calls. For the pthread family we instead
 // emit a function-pointer cast against a `uint64_t`-arg prototype:
 //
-//     ((int64_t(*)(uint64_t, ...))pthread_create)(a0, a1, a2, x3)
+//     ((int64_t(*)(uint64_t, ...))(uintptr_t)pthread_create)(a0, a1, a2, x3)
 //
 // This preserves the exact argument values and compiles cleanly under
 // -Werror without changing the observable call semantics.

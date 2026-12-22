@@ -58,6 +58,36 @@ pub fn quick_patch_bytes(
     }
 }
 
+/// Length of the instruction at `address`, on any architecture.
+pub fn instruction_length(ctx: &ElfContext, address: u64, is_thumb: bool) -> Option<usize> {
+    let e_machine = ctx.get_info().ok()?.e_machine;
+    let offset = usize::try_from(ctx.vaddr_to_offset(address)?).ok()?;
+    let code = ctx.raw.get(offset..)?;
+    match e_machine {
+        40 if is_thumb => {
+            let half = u16::from_le_bytes(code.get(..2)?.try_into().ok()?);
+            Some(if half >> 11 >= 0b11101 { 4 } else { 2 })
+        }
+        40 | 183 => Some(4),
+        3 | 62 => {
+            let code = &code[..code.len().min(16)];
+            let decoded = crate::disasm::disassemble(code, address, 16, e_machine, false).ok()?;
+            decoded.data.first().map(|first| first.bytes.len())
+        }
+        _ => None,
+    }
+}
+
+/// The bytes that turn the whole instruction at `address` into no operation:
+/// one `nop` over a longer instruction (an x86 `call`, a Thumb `bl`) would leave
+/// its tail behind as code.
+pub fn nop_bytes_at(ctx: &ElfContext, address: u64, is_thumb: bool) -> Option<Vec<u8>> {
+    let e_machine = ctx.get_info().ok()?.e_machine;
+    let nop = quick_patch_bytes(e_machine, QuickPatchType::Nop, is_thumb)?;
+    let length = instruction_length(ctx, address, is_thumb).unwrap_or(nop.len());
+    Some(nop.repeat(length.div_ceil(nop.len())))
+}
+
 /// Public wrapper around the private `validate_patch_target` so the propagation
 /// engine can pre-validate candidate addresses (for an accurate review dialog)
 /// using the exact same rules as a direct patch.
@@ -93,7 +123,11 @@ pub fn apply_quick_patch(
         QuickPatchType::ReturnVoid => "Return Void (Skip)",
     };
 
-    let patch_bytes = match quick_patch_bytes(e_machine, patch_type, is_thumb) {
+    let encoded = match patch_type {
+        QuickPatchType::Nop => nop_bytes_at(ctx, address, is_thumb),
+        other => quick_patch_bytes(e_machine, other, is_thumb),
+    };
+    let patch_bytes = match encoded {
         Some(b) => b,
         None => {
             return PatchResult {
@@ -317,15 +351,7 @@ pub fn assemble_instruction_for(
         "ret" => Ok(vec![0xc0, 0x03, 0x5f, 0xd6]),
 
         "b" | "bl" => {
-            let target = parse_imm(ops)?;
-            let diff = (target as i64 - address as i64) / 4;
-            if !(-(1 << 25)..=(1 << 25) - 1).contains(&diff) {
-                return Err(format!(
-                    "Branch target 0x{:x} is out of range (+/- 128 MB max for ARM64 b/bl)",
-                    target
-                ));
-            }
-            let imm26 = (diff as u32) & 0x03FF_FFFF;
+            let imm26 = branch_words(parse_imm(ops)?, address, 26)?;
             let op_base = if mnem == "bl" {
                 0x9400_0000
             } else {
@@ -354,15 +380,7 @@ pub fn assemble_instruction_for(
                 "b.le" => 13,
                 _ => 0,
             };
-            let target = parse_imm(ops)?;
-            let diff = (target as i64 - address as i64) / 4;
-            if !(-(1 << 18)..=(1 << 18) - 1).contains(&diff) {
-                return Err(format!(
-                    "Conditional branch target 0x{:x} is out of range (+/- 1 MB max for b.cond)",
-                    target
-                ));
-            }
-            let imm19 = ((diff as u32) & 0x0007_FFFF) << 5;
+            let imm19 = branch_words(parse_imm(ops)?, address, 19)? << 5;
             let code = 0x5400_0000 | imm19 | cond_code;
             Ok(code.to_le_bytes().to_vec())
         }
@@ -373,9 +391,7 @@ pub fn assemble_instruction_for(
                 return Err("Format: cbz <reg>, <target>".to_string());
             }
             let (reg_num, is_64) = parse_reg(op_parts[0])?;
-            let target = parse_imm(op_parts[1])?;
-            let diff = (target as i64 - address as i64) / 4;
-            let imm19 = ((diff as u32) & 0x0007_FFFF) << 5;
+            let imm19 = branch_words(parse_imm(op_parts[1])?, address, 19)? << 5;
             let op_base = match (is_64, mnem.as_str()) {
                 (true, "cbz") => 0xB400_0000,
                 (true, "cbnz") => 0xB500_0000,
@@ -394,7 +410,12 @@ pub fn assemble_instruction_for(
             }
             let (reg_num, is_64) = parse_reg(op_parts[0])?;
             let imm = parse_imm(op_parts[1])?;
-            let imm16 = ((imm & 0xFFFF) as u32) << 5;
+            if imm > 0xFFFF {
+                return Err(format!(
+                    "Immediate 0x{imm:x} does not fit in the 16 bits of one mov"
+                ));
+            }
+            let imm16 = (imm as u32) << 5;
             let op_base = if is_64 { 0xD280_0000 } else { 0x5280_0000 };
             let code = op_base | imm16 | reg_num;
             Ok(code.to_le_bytes().to_vec())
@@ -405,6 +426,25 @@ pub fn assemble_instruction_for(
             mnem
         )),
     }
+}
+
+/// The distance from `address` to `target` in instructions, as the `bits`-wide
+/// field of an AArch64 branch.
+fn branch_words(target: u64, address: u64, bits: u32) -> Result<u32, String> {
+    let distance = target.wrapping_sub(address) as i64;
+    if distance % 4 != 0 {
+        return Err(format!(
+            "Branch target 0x{target:x} is not a multiple of 4 bytes away"
+        ));
+    }
+    let limit = 1i64 << (bits - 1);
+    if !(-limit..limit).contains(&(distance / 4)) {
+        return Err(format!(
+            "Branch target 0x{target:x} is out of range (+/- {} MB max for this branch)",
+            (limit * 4) >> 20
+        ));
+    }
+    Ok((distance / 4) as u32 & ((1 << bits) - 1))
 }
 
 fn parse_imm(s: &str) -> Result<u64, String> {

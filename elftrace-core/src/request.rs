@@ -52,13 +52,25 @@ pub fn cancel_token(token: u64) -> bool {
     }
 }
 
-/// Run `f` under the token's request state and drop the token afterwards.
+/// Run `f` under the token's request state and drop the token afterwards, not
+/// before: [`cancel_token`] has to find it while `f` runs.
 /// A missing token is fine: the call just runs without a request.
 pub fn with_token<R>(token: u64, f: impl FnOnce() -> R) -> R {
+    struct Forget(u64);
+    impl Drop for Forget {
+        fn drop(&mut self) {
+            TOKENS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&self.0);
+        }
+    }
+    let _forget = Forget(token);
     let state = TOKENS
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .remove(&token);
+        .get(&token)
+        .cloned();
     match state {
         Some(state) => with_request(&state, f),
         None => f(),
@@ -378,14 +390,15 @@ mod token_tests {
     #[test]
     fn a_token_is_cancellable_while_the_call_is_running() {
         let token = token("app-decompile");
-        assert!(cancel_token(token));
-        let cancelled = with_token(token, || {
-            // The token state is gone once the call ends, so a second cancel
-            // is a no-op, but the call itself saw the cancel flag.
-            cancelled()
+        with_token(token, || {
+            assert!(!cancelled());
+            // What the app's cancel button does, on another thread.
+            assert!(std::thread::spawn(move || cancel_token(token))
+                .join()
+                .unwrap());
+            assert!(cancelled());
         });
-        assert!(cancelled);
-        assert!(!cancel_token(token));
+        assert!(!cancel_token(token), "gone once the call ended");
     }
 
     #[test]

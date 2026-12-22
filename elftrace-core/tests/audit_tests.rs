@@ -300,6 +300,34 @@ fn test_decompiler_arm32_thumb_lifting() {
     assert_eq!(stmts.len(), 1);
     assert!(matches!(stmts[0], IrStmt::Assign { .. }));
 
+    // A conditional store keeps the old value, a conditional return or call
+    // keeps its condition.
+    let _ = lifter.lift(&ctx, 0x1004, "cmp", "r0, #0", &[0; 4]);
+    let stmts = lifter.lift(&ctx, 0x1006, "strne", "r1, [r2]", &[0; 4]);
+    assert!(
+        matches!(
+            &stmts[0],
+            IrStmt::Store {
+                val: elftrace::decompiler::ir::IrExpr::Ternary { .. },
+                ..
+            }
+        ),
+        "{stmts:?}"
+    );
+    for (mnemonic, operands) in [("popne", "{r4, pc}"), ("blne", "0x2000"), ("bxeq", "lr")] {
+        let stmts = lifter.lift(&ctx, 0x1006, mnemonic, operands, &[0; 4]);
+        assert!(
+            stmts.iter().all(|s| !matches!(s, IrStmt::Return { .. })),
+            "{mnemonic}: {stmts:?}"
+        );
+        assert!(
+            stmts
+                .iter()
+                .any(|s| matches!(s, IrStmt::Asm(text) if text.contains(mnemonic))),
+            "{mnemonic}: {stmts:?}"
+        );
+    }
+
     // BHI
     let _ = lifter.lift(&ctx, 0x1006, "cmp", "r0, r1", &[0; 4]);
     let stmts = lifter.lift(&ctx, 0x1008, "bhi", "0x2000", &[0; 4]);
@@ -504,4 +532,61 @@ fn test_il2cpp_metadata_honest_return() {
         Ok(0)
     );
     let _ = std::fs::remove_file(&tmp_ok);
+}
+
+#[test]
+fn an_instruction_that_cannot_hold_its_operand_is_refused() {
+    let assemble = |text: &str| assemble_instruction(text, 0x1000);
+    // 1 MB is as far as cbz reaches; a cut-off distance would jump elsewhere.
+    assert!(assemble("cbz x0, 0x200000").is_err());
+    assert!(assemble("cbz x0, 0x1002").is_err());
+    assert!(assemble("b 0x1006").is_err());
+    assert!(assemble("mov x0, #0x12345").is_err());
+    assert_eq!(
+        assemble("cbnz w3, 0xff8").unwrap(),
+        0x35ff_ffc3u32.to_le_bytes()
+    );
+    assert_eq!(
+        assemble("mov w0, #0xffff").unwrap(),
+        0x529f_ffe0u32.to_le_bytes()
+    );
+}
+
+#[test]
+fn a_plugin_patch_that_fails_half_way_changes_nothing() {
+    let path = format!(
+        "{}/tests/fixtures/jni_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut ctx = ElfContext::open(&path).unwrap();
+    let address = ctx
+        .syms_map
+        .values()
+        .find(|symbol| symbol.sym == "JNI_OnLoad")
+        .unwrap()
+        .value;
+    let before = ctx.raw.to_vec();
+    let result = elftrace::apply_plugin_patch(&mut ctx, address, "asm", "nop; frobnicate x0; ret");
+    assert!(!result.success);
+    assert!(ctx.raw[..] == before[..]);
+    assert!(ctx.undo_last().is_none(), "nothing is left to undo");
+    // One patch, one undo, however many parts it had.
+    assert!(elftrace::apply_plugin_patch(&mut ctx, address, "asm", "nop; ret").success);
+    assert_eq!(ctx.undo_len(), 1);
+    assert_eq!(ctx.undo_last(), Some(address));
+    assert!(ctx.raw[..] == before[..]);
+}
+
+#[test]
+fn untyped_data_symbols_are_not_functions() {
+    let path = format!(
+        "{}/tests/fixtures/jni_sample.so",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ctx = ElfContext::open(&path).unwrap();
+    let functions = ctx.function_addresses();
+    assert!(functions.contains(&0x10e4c), "JNI_OnLoad");
+    for address in functions {
+        assert!(ctx.is_executable_address(address), "{address:#x}");
+    }
 }

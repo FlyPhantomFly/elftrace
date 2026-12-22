@@ -22,8 +22,8 @@ pub struct Manifest {
     pub label: Option<String>,
     pub icon: Option<String>,
     /// The resource id `android:label` / `android:icon` name, when the
-    /// manifest uses a reference instead of a literal. `apk::manifest` uses
-    /// them to resolve the text through `resources.arsc`.
+    /// manifest uses a reference instead of a literal; [`parse_with`]
+    /// resolves the text through `resources.arsc`.
     pub label_ref: Option<u32>,
     pub icon_ref: Option<u32>,
     pub debuggable: Option<bool>,
@@ -38,7 +38,7 @@ pub struct Manifest {
     pub services: Vec<String>,
     pub receivers: Vec<String>,
     pub providers: Vec<String>,
-    /// The activity that owns the MAIN/LAUNCHER intent filter.
+    /// The activity (or activity-alias) that owns the MAIN/LAUNCHER filter.
     pub launcher: Option<String>,
     /// Shared native libraries the package loads (`uses-native-library`).
     pub shared_libraries: Vec<String>,
@@ -75,9 +75,14 @@ pub struct Component {
     pub exported: Option<bool>,
     /// What Android will actually treat it as: the declared value, else
     /// exported when the component carries an intent filter and not exported
-    /// otherwise.
+    /// otherwise. A provider that does not say is exported only when the app
+    /// targets Android 4.1 or older.
     pub effective_exported: bool,
     pub permission: Option<String>,
+    /// A provider's `android:readPermission` / `android:writePermission`, which
+    /// override `permission` for that direction.
+    pub read_permission: Option<String>,
+    pub write_permission: Option<String>,
     pub process: Option<String>,
     /// `android:authorities`, split on `;`, for providers.
     pub authorities: Vec<String>,
@@ -217,17 +222,27 @@ fn concerns_of(component: &Component, guard: Option<&str>) -> Vec<String> {
     if !component.effective_exported {
         return concerns;
     }
-    if guard.is_none() {
-        if component.kind == "provider" {
+    if component.kind == "provider" {
+        let reads = component.read_permission.is_none() && guard.is_none();
+        let writes = component.write_permission.is_none() && guard.is_none();
+        if reads {
             concerns.push(
-                "exported provider with no permission: any app that knows its authority can query it"
+                if writes {
+                    "exported provider with no permission: any app that knows its authority can query it"
+                } else {
+                    "exported provider with no read permission: any app that knows its authority can query it"
+                }
+                .to_string(),
+            );
+        } else if writes {
+            concerns.push(
+                "exported provider with no write permission: any app that knows its authority can change its data"
                     .to_string(),
             );
-        } else {
-            concerns.push(
-                "exported with no permission: any app on the device can start it".to_string(),
-            );
         }
+    } else if guard.is_none() {
+        concerns
+            .push("exported with no permission: any app on the device can start it".to_string());
     }
     if !component.deep_links.is_empty() {
         concerns.push(format!(
@@ -252,6 +267,7 @@ fn component_record(
     element: &Element,
     package: Option<&str>,
     app_permission: Option<&str>,
+    target_sdk: Option<i64>,
 ) -> Component {
     let intent_filters = filters_of(element);
     let deep_links: Vec<String> = intent_filters
@@ -268,8 +284,14 @@ fn component_record(
             .map(|name| component_name(&name, package))
             .unwrap_or_default(),
         exported,
-        effective_exported: exported.unwrap_or(!intent_filters.is_empty()),
+        effective_exported: exported.unwrap_or(if kind == "provider" {
+            target_sdk.is_some_and(|sdk| sdk <= 16)
+        } else {
+            !intent_filters.is_empty()
+        }),
         permission: element.text("permission"),
+        read_permission: element.text("readPermission"),
+        write_permission: element.text("writePermission"),
         process: element.text("process"),
         authorities: element
             .text("authorities")
@@ -369,6 +391,7 @@ pub fn from_element(root: &Element) -> Manifest {
     manifest.providers = components(application, "provider", package);
     manifest.launcher = application
         .children_named("activity")
+        .chain(application.children_named("activity-alias"))
         .find(|activity| collects_launcher(activity))
         .and_then(|activity| activity.text("name"))
         .map(|name| component_name(&name, package));
@@ -388,7 +411,15 @@ pub fn from_element(root: &Element) -> Manifest {
         manifest.components.extend(
             application
                 .children_named(kind)
-                .map(|element| component_record(kind, element, package, app_permission.as_deref()))
+                .map(|element| {
+                    component_record(
+                        kind,
+                        element,
+                        package,
+                        app_permission.as_deref(),
+                        manifest.target_sdk.or(manifest.min_sdk),
+                    )
+                })
                 .filter(|component| !component.name.is_empty()),
         );
     }
@@ -399,12 +430,52 @@ pub fn from_element(root: &Element) -> Manifest {
 
 /// Parse AndroidManifest.xml bytes (binary XML, as every built APK stores it).
 pub fn parse(bytes: &[u8]) -> Result<Manifest, String> {
+    parse_with(bytes, None)
+}
+
+/// [`parse`], reading every `@0x7f…` attribute through the package's resource
+/// table: `android:exported="@bool/x"`, an authority, a version name or a deep
+/// link host can all live there. A reference the table does not hold stays as
+/// it is, except for the label and icon, which are then unknown.
+pub fn parse_with(
+    bytes: &[u8],
+    table: Option<&crate::resources::Table>,
+) -> Result<Manifest, String> {
     if !axml::looks_binary(bytes) {
         return Err(
             "AndroidManifest.xml is not binary XML (a plain-text manifest is not supported)"
                 .to_string(),
         );
     }
-    let root = axml::parse(bytes)?;
-    Ok(from_element(&root))
+    let mut root = axml::parse(bytes)?;
+    let Some(table) = table else {
+        return Ok(from_element(&root));
+    };
+    let (label_ref, icon_ref) = match root.children_named("application").next() {
+        Some(application) => (
+            reference(application.attribute("label")),
+            reference(application.attribute("icon")),
+        ),
+        None => (None, None),
+    };
+    root.resolve(&|id| {
+        use crate::resources::Value as Resource;
+        match table.get(id)? {
+            Resource::Str(text) => Some(Value::Str(text)),
+            Resource::Int(value) => Some(Value::Int(value)),
+            Resource::Bool(value) => Some(Value::Bool(value)),
+            Resource::Float(value) => Some(Value::Float(value as f64)),
+            Resource::Ref(_) | Resource::Unknown { .. } => None,
+        }
+    });
+    let mut facts = from_element(&root);
+    if label_ref.is_some() {
+        facts.label = label_ref.and_then(|id| table.text(id));
+    }
+    if icon_ref.is_some() {
+        facts.icon = icon_ref.and_then(|id| table.text(id));
+    }
+    facts.label_ref = label_ref;
+    facts.icon_ref = icon_ref;
+    Ok(facts)
 }

@@ -145,6 +145,15 @@ class BuildDiffSheetTest {
     }
 
     @Test
+    fun functions_that_share_a_name_are_separate_rows() {
+        val twin = added.copy(new = added.new?.copy(address = "0x5"))
+        content(report.copy(functions = listOf(added, twin)))
+
+        compose.onNodeWithText("new · 0x3").assertIsDisplayed()
+        compose.onNodeWithText("new · 0x5").assertIsDisplayed()
+    }
+
+    @Test
     fun a_changed_row_opens_its_side_by_side_listing() {
         content()
 

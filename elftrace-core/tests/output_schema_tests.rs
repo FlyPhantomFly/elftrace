@@ -329,6 +329,20 @@ fn every_tool_reply_matches_its_schema_strictly() {
         ("apk_components", json!({"path": apk})),
         ("apk_icon", json!({"path": apk})),
         ("apk_batch", json!({"directory": batch_dir})),
+        ("dex_classes", json!({"path": apk})),
+        (
+            "dex_classes",
+            json!({"path": apk, "class": "io.elftrace.app.ui.WindowLayout"}),
+        ),
+        ("dex_strings", json!({"path": apk, "limit": 5})),
+        (
+            "dex_disasm",
+            json!({"path": apk, "class": "io.elftrace.app.ui.WindowLayout", "method": "copy$default"}),
+        ),
+        (
+            "dex_xrefs",
+            json!({"path": apk, "kind": "field", "target": "widthDp"}),
+        ),
         ("hbc_info", json!({"path": hbc})),
         ("hbc_functions", json!({"path": hbc, "limit": 5})),
         ("hbc_strings", json!({"path": hbc, "limit": 5})),

@@ -349,7 +349,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        54
+        58
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -1464,4 +1464,32 @@ fn trace_value_errors_are_call_errors_not_soft_results() {
         is_error,
         "trace_value on a refused address must report isError like the other tools"
     );
+}
+
+/// The numbers and links in the documents are checked, not remembered.
+#[test]
+fn the_documents_name_the_real_tool_count_and_existing_files() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+    let count = format!("{} tools", elftrace::mcp::TOOL_NAMES.len());
+    assert!(readme.contains(&count), "README.md must say '{count}'");
+    for file in [
+        "README.md",
+        "ROADMAP.md",
+        "docs/TESTING.md",
+        "docs/PLUGINS.md",
+    ] {
+        let path = root.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        for link in text.split("](").skip(1) {
+            let target = link.split([')', '#']).next().unwrap();
+            if target.is_empty() || target.contains("://") {
+                continue;
+            }
+            assert!(
+                path.parent().unwrap().join(target).exists(),
+                "{file} links to {target}, which does not exist"
+            );
+        }
+    }
 }
