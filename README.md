@@ -105,16 +105,13 @@ confined to the ELFTrace home folder (`/storage/emulated/0/ELFTrace`), apart
 from the file the user has open in the app; a desktop build with no home
 folder has no such restriction.
 
-For a desktop-only host, build and run the standalone server:
-
-```sh
-cd elftrace-core
-cargo run --bin elftrace-mcp                 # MCP on stdin/stdout
-cargo run --bin elftrace-mcp -- --http        # Streamable HTTP on 127.0.0.1:8765
-```
+Without a phone, use the desktop server: releases have `elftrace-mcp` for Linux
+(x86-64, arm64) and macOS (Apple silicon), with the decompiler, plugins and
+signature libraries. [Desktop](docs/DESKTOP.md) says how to connect a client.
 
 ## Documentation
 
+- [Desktop server](docs/DESKTOP.md)
 - [Building and testing](docs/TESTING.md)
 - [Writing plugins](docs/PLUGINS.md)
 - [Changelog](CHANGELOG.md)

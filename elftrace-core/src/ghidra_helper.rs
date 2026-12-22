@@ -33,6 +33,13 @@ use std::time::{Duration, Instant};
 /// extracts it with the other native libraries.
 pub const HELPER_NAME: &str = "libelftrace_decomp.so";
 const LIB_NAME: &str = "libnative_rt.so";
+/// The same two beside a desktop `elftrace-mcp`.
+const DESKTOP_HELPER_NAME: &str = "elftrace_decomp";
+const DESKTOP_LIB_NAME: &str = if cfg!(target_os = "macos") {
+    "libnative_rt.dylib"
+} else {
+    LIB_NAME
+};
 
 /// Loading an image builds the architecture from the sleigh spec, which takes
 /// a while on a phone the first time.
@@ -147,8 +154,16 @@ impl Helper {
                 (exe, lib)
             }
             None => {
-                let dir = own_library_dir()?;
-                (dir.join(HELPER_NAME), dir.join(LIB_NAME))
+                let packaged = own_library_dir()
+                    .map(|dir| (dir.join(HELPER_NAME), dir.join(LIB_NAME)))
+                    .filter(|(exe, _)| exe.is_file());
+                match packaged {
+                    Some(files) => files,
+                    None => {
+                        let dir = crate::install::dir()?;
+                        (dir.join(DESKTOP_HELPER_NAME), dir.join(DESKTOP_LIB_NAME))
+                    }
+                }
             }
         };
         if !exe.is_file() || !lib.is_file() {

@@ -41,13 +41,6 @@ Nothing at the moment.
 
 ### Medium
 
-43. **Publish the desktop MCP server too.** The same engine builds an
-    `elftrace-mcp` binary with stdio and HTTP transports; build Linux and
-    macOS (and optionally Windows) binaries in the release job, document how
-    to connect a desktop client, and keep the APK and desktop binaries on one
-    version tag (`tools/check_version.py` already gates the tag). Touch
-    `.github/workflows/build.yml`, `elftrace-core/src/bin/elftrace-mcp.rs`,
-    `README.md`.
 42. **Lint and documentation gates.** Add `ktlint` or Detekt for the app
     Kotlin, ShellCheck for `tools/*.sh`, and a dependency update bot for
     Cargo/Gradle/GitHub Actions. (`tests/mcp_tests.rs` already checks the
@@ -99,6 +92,13 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+43. **Publish the desktop MCP server too.** The `desktop` job of `build.yml`
+    packs `elftrace-mcp` with Ghidra's decompiler (built from the tagged
+    source), plugins and signatures for Linux and macOS
+    (`tools/build_desktop.sh`), tests each archive as unpacked
+    (`tools/desktop_smoke.py`), and the release attaches them with checksums.
+    The engine finds its files beside itself (`src/install.rs`). No Windows
+    build: the helper processes and the library loading are POSIX.
 10. **More signature libraries.** OpenSSL, BoringSSL and the Flutter engine,
     from `tools/build_signature_libs.sh` with pinned references, matched by
     whole bodies and by callers (`src/signatures.rs`) and named from the app

@@ -4435,6 +4435,9 @@ fn default_plugins_dir() -> Result<std::path::PathBuf, String> {
     {
         return Ok(std::path::PathBuf::from(dir));
     }
+    if let Some(dir) = crate::install::share("plugins") {
+        return Ok(dir);
+    }
     const CANDIDATES: [&str; 4] = [
         "app/src/main/assets/plugins",
         "../app/src/main/assets/plugins",

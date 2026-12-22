@@ -86,6 +86,13 @@
 - arm64 syscall 65 is labelled `readv` and 57 `close`; 65 was called `close`.
   About 30 more syscalls have a name.
 
+### Desktop
+
+- Releases include `elftrace-mcp` for Linux (x86-64 and arm64) and macOS (Apple
+  silicon): the MCP server with Ghidra's decompiler, the plugins and the
+  signature libraries in one folder, which it finds from its own place. See
+  `docs/DESKTOP.md`.
+
 ### Library functions
 
 - Signature libraries for OpenSSL (1.1.1 to 3.6), BoringSSL and the Flutter

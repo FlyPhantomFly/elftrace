@@ -369,9 +369,56 @@ jobs:
 
   # Publishes the APK on a tag, after the emulator smoke test has passed, and
   # only when it was signed with the stable key (see "Restore the signing key").
+  # The same engine as an MCP server for desktops, packed with the decompiler
+  # and data it needs and tested as unpacked. The oldest runner images, so the
+  # programs start on older systems too.
+  desktop:
+    name: Desktop server (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, runner: ubuntu-22.04 }
+          - { name: linux-arm64, runner: ubuntu-22.04-arm }
+          - { name: macos-arm64, runner: macos-14 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.93.1
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: elftrace-core
+          shared-key: "elftrace-desktop-${{ matrix.name }}"
+
+      - name: Install libclang and zlib
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev zlib1g-dev
+
+      - name: Build and pack
+        run: tools/build_desktop.sh "$RUNNER_TEMP/desktop"
+
+      - name: Test the archive
+        run: python3 tools/desktop_smoke.py "$RUNNER_TEMP"/desktop/elftrace-mcp-*-${{ matrix.name }}.tar.gz
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.name }}
+          path: ${{ runner.temp }}/desktop/*.tar.gz
+          if-no-files-found: error
+
   release:
     name: GitHub release (tags only)
-    needs: [build, device-test]
+    needs: [build, device-test, desktop]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -398,6 +445,13 @@ jobs:
           name: device-smoke
           path: device
 
+      - name: Download the desktop servers
+        uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          path: desktop
+          merge-multiple: true
+
       - name: Prepare release metadata
         id: meta
         run: |
@@ -409,10 +463,13 @@ jobs:
           # file and repeated in the release body.
           cp device/device_smoke.json "apk/device_smoke_${VERSION}.json"
           cp device/device_ui.json "apk/device_ui_${VERSION}.json"
+          for name in linux-x86_64 linux-arm64 macos-arm64; do
+            mv "desktop/elftrace-mcp-${VERSION}-${name}.tar.gz" apk/
+          done
           mkdir -p native
           unzip -q -j -o "apk/ELFTrace_${VERSION}.apk" 'lib/arm64-v8a/*.so' -d native
           (
-            cd apk && sha256sum "ELFTrace_${VERSION}.apk"
+            cd apk && sha256sum "ELFTrace_${VERSION}.apk" elftrace-mcp-*.tar.gz
             cd ../native && for lib in *.so; do sha256sum "$lib" | sed "s|  |  lib/arm64-v8a/|"; done
           ) > "apk/SHA256SUMS"
           cat apk/SHA256SUMS
@@ -432,6 +489,8 @@ jobs:
             echo
             echo "The attached APK (\`ELFTrace_${VERSION}.apk\`) was built and signed from tag \`${GITHUB_REF_NAME}\` by the release workflow after the emulator smoke test passed."
             echo
+            echo "\`elftrace-mcp-${VERSION}-*.tar.gz\` is the same engine as an MCP server for Linux and macOS; see [Desktop](https://github.com/FlyPhantomFly/elftrace/blob/${GITHUB_REF_NAME}/docs/DESKTOP.md)."
+            echo
             echo "SHA-256 (also attached as \`SHA256SUMS\`):"
             echo
             echo '```'
@@ -447,6 +506,7 @@ jobs:
           name: ELFTrace ${{ steps.meta.outputs.version }}
           files: |
             apk/ELFTrace_${{ steps.meta.outputs.version }}.apk
+            apk/elftrace-mcp-*.tar.gz
             apk/SHA256SUMS
             apk/device_smoke_${{ steps.meta.outputs.version }}.json
             apk/device_ui_${{ steps.meta.outputs.version }}.json

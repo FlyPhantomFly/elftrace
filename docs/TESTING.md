@@ -89,6 +89,18 @@ manifest or resources there change. `tests/fixtures_src/build-natives.sh`
 (NDK) builds the `natives_table*`, `cpp_classes*`, `conditions_*`,
 `roundtrip_*` and `emu_loader*` libraries from the sources beside it.
 
+## Desktop server
+
+```sh
+tools/build_desktop.sh                       # elftrace-core/target/desktop/*.tar.gz
+python3 tools/desktop_smoke.py elftrace-core/target/desktop/elftrace-mcp-*.tar.gz
+```
+
+The test unpacks the archive into an empty folder and starts it through a
+symlink with an environment that names nothing of ELFTrace: Ghidra, plugins,
+signatures, the Hermes worker, HTTP and the license list. The `desktop` job of
+CI does both on Linux x86-64, Linux arm64 and macOS arm64.
+
 ## Fuzzing
 
 `elftrace-core/fuzz/` holds one `cargo-fuzz` target per parser: `elf`, `apk`,

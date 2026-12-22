@@ -30,6 +30,7 @@ pub mod ghidra_helper;
 pub mod hermes;
 pub mod hermes_worker;
 pub mod il2cpp;
+pub mod install;
 pub mod jni_bridge;
 pub mod jni_resolver;
 pub mod link;

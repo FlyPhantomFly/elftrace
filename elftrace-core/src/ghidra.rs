@@ -9,7 +9,7 @@
 //!
 //! Environment:
 //! - `ELFTRACE_SLEIGH_HOME` — directory holding the Sleigh specs, `AARCH64.sla`
-//!   among them (required).
+//!   among them (default: `share/sleigh` beside `elftrace-mcp`).
 //! - `ELFTRACE_CACHE_DIR` — writable directory for the generated XML
 //!   (defaults to the process temp dir).
 //!
@@ -415,7 +415,10 @@ fn sleigh_home() -> Option<String> {
             return Some(home);
         }
     }
-    std::env::var("ELFTRACE_SLEIGH_HOME").ok()
+    std::env::var("ELFTRACE_SLEIGH_HOME").ok().or_else(|| {
+        let dir = crate::install::share("sleigh")?;
+        Some(dir.to_string_lossy().into_owned())
+    })
 }
 
 fn path_cache_dir() -> Option<String> {
