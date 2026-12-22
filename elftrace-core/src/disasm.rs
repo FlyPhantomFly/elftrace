@@ -18,7 +18,7 @@ pub fn resolve_aarch64_syscall(num: u64) -> Option<&'static str> {
         56 => Some("openat"),
         63 => Some("read"),
         64 => Some("write"),
-        65 => Some("close"),
+        57 => Some("close"),
         78 => Some("readlinkat"),
         79 => Some("newfstatat"),
         93 => Some("exit"),
@@ -36,7 +36,7 @@ pub fn resolve_aarch64_syscall(num: u64) -> Option<&'static str> {
         226 => Some("mprotect [Memory Hook/Unpack]"),
         260 => Some("wait4"),
         29 => Some("ioctl"),
-        _ => None,
+        _ => crate::emulator::syscall_name(183, num),
     }
 }
 

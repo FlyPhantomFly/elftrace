@@ -23,6 +23,33 @@
   takes it as `workspace`. Clients without a session used to share one set of
   patches and renames. `close_workspace` ends it.
 
+### Emulator
+
+- Raw syscalls are answered instead of ending the run, on all four
+  architectures, and so are the libc calls a packed library makes: `mmap` and
+  the rest of memory mapping, threads and locks, time, `ptrace`, signals and
+  more string functions. There are no files, network or other processes, so
+  such a call fails with the error code a device would give; it used to return
+  0, which reads as a valid descriptor or pointer. `warnings` names every value
+  that was assumed, and time does not depend on the host.
+- Static locals are initialised. `__cxa_guard_acquire` returned 0, which means
+  that another thread had done it, and `pthread_once` never ran its routine.
+- Java fields written through JNI can be read back.
+- JNI calls from 32-bit Thumb code work. The table led to Thumb stubs that ran
+  as ARM code, so one call was answered four times and changed its arguments.
+- `instruction_trace` returns the last instructions of a run with the registers
+  each one changed, and `memory_diff` returns what is different in memory
+  afterwards, before and after. Both are new arguments of `emulate_function`;
+  the raw syscalls are in `syscalls`.
+- Code that was unpacked to new memory is part of the trace, and a cancel stops
+  it there.
+- A failure while answering a call ends the run instead of the whole app.
+
+### Disassembler
+
+- arm64 syscall 65 is labelled `readv` and 57 `close`; 65 was called `close`.
+  About 30 more syscalls have a name.
+
 ### Hermes
 
 - Cancelling a Hermes decompile now stops it. hermes-decomp cannot be
@@ -33,6 +60,8 @@
 
 ### App
 
+- The emulation result lists the memory a run changed, as text where it reads
+  as text. A change inside the library opens in Disasm.
 - Export code from the Code tab: this function, what it calls, or the whole
   library, as a C listing or a JSON project in Downloads. The sheet counts the
   functions first and shows progress, and the export goes on while you hide it,

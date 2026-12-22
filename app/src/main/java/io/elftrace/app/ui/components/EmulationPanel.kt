@@ -20,12 +20,14 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.EmuArch
+import io.elftrace.app.core.models.EmuMemoryChange
 import io.elftrace.app.core.models.EmuTraceStep
 import io.elftrace.app.core.models.PathDecisionPoint
 import io.elftrace.app.core.models.PathToOffsetReport
@@ -35,6 +37,9 @@ import io.elftrace.app.ui.theme.LocalELFTraceColors
 
 /** Trace rows shown before `Show all`; the full trace is capped at 200 anyway. */
 private const val TRACE_PREVIEW_ROWS = 8
+
+/** Memory changes shown before "Show All". */
+private const val MEMORY_PREVIEW_ROWS = 3
 
 /** Notes shown before `Show all`; past four the list reads as a wall of grey. */
 private const val NOTES_PREVIEW_ROWS = 4
@@ -518,6 +523,9 @@ private fun EmuResultBody(
                 showLabel = false
             )
         }
+        if (current.memory_changes.isNotEmpty()) {
+            EmuMemorySection(current, colors, onOpenTrace)
+        }
         if (current.trace.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = colors.border)
@@ -582,6 +590,93 @@ private fun EmuResultBody(
                 )
             }
         }
+    }
+}
+
+/**
+ * What the run left different in memory: decrypted strings, unpacked code,
+ * filled tables. A change inside the library opens at its address.
+ */
+@Composable
+private fun EmuMemorySection(
+    report: EmulationReport,
+    colors: ELFTraceColors,
+    onOpen: ((Long, String?) -> Unit)?
+) {
+    val changes = report.memory_changes
+    var expanded by remember(report) { mutableStateOf(false) }
+    Spacer(Modifier.height(10.dp))
+    HorizontalDivider(color = colors.border)
+    Spacer(Modifier.height(8.dp))
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        PanelLabel("MEMORY CHANGES", colors)
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = plural(changes.size + report.memory_dropped, "range"),
+            color = colors.textSecondary,
+            fontSize = 10.sp
+        )
+    }
+    val shown = if (expanded) changes else changes.take(MEMORY_PREVIEW_ROWS)
+    shown.forEach { change ->
+        val open = onOpen.takeIf { change.inLibrary }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (open != null) Modifier.clickable { open(change.address, null) } else Modifier)
+                .padding(vertical = 5.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "0x" + "%08X".format(change.address),
+                    color = if (open != null) colors.address else colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = "${change.place} · ${plural(change.size, "byte")}",
+                    color = colors.textSecondary,
+                    fontSize = 10.sp,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp)
+                )
+            }
+            Text(
+                text = EmuMemoryChange.preview(change.after),
+                color = colors.textPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "was ${EmuMemoryChange.preview(change.before)}",
+                color = colors.textSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+    if (changes.size > MEMORY_PREVIEW_ROWS) {
+        Text(
+            text = if (expanded) "Show Less" else "Show All ${changes.size}",
+            color = colors.primary,
+            fontSize = 11.sp,
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .clickable { expanded = !expanded }
+        )
+    }
+    if (report.memory_dropped > 0) {
+        Text(
+            text = "${report.memory_dropped} more not shown (64-range cap)",
+            color = colors.textSecondary,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(top = 6.dp)
+        )
     }
 }
 

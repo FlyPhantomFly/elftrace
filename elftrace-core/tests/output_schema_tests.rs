@@ -306,7 +306,8 @@ fn every_tool_reply_matches_its_schema_strictly() {
         ("list_patches", json!({"path": emu})),
         (
             "emulate_function",
-            json!({"path": emu, "address": "0x1061c", "args": [1, 2]}),
+            json!({"path": emu, "address": "0x1061c", "args": [1, 2],
+                "instruction_trace": 10, "memory_diff": true}),
         ),
         (
             "triage_constant",

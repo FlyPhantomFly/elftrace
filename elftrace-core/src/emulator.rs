@@ -22,9 +22,14 @@ use object::{
     RelocationTarget,
 };
 use unicorn_engine::unicorn_const::{
-    Arch, HookType, MemType, Mode, Prot, Query, MILLISECOND_SCALE,
+    Arch, HookType, MemType, Mode, Prot, Query, X86Insn, MILLISECOND_SCALE,
 };
 use unicorn_engine::{RegisterARM, RegisterARM64, RegisterX86, Unicorn};
+
+mod fields;
+mod system;
+pub use system::syscall_name;
+use system::{Recorder, Snapshot, System};
 
 const PAGE: u64 = 0x1000;
 /// Load bias for position-independent images; keeps the guest far away from
@@ -65,10 +70,8 @@ const MAX_EMULATED_SPAN: u64 = 1 << 30;
 const RET_ARM64: [u8; 4] = [0xc0, 0x03, 0x5f, 0xd6];
 /// `brk #0`; never executed, the run stops when PC reaches it.
 const BRK_ARM64: [u8; 4] = [0x00, 0x00, 0x20, 0xd4];
-/// `mov pc, lr` (ARM32, ARM mode).
-const RET_ARM: [u8; 4] = [0x0e, 0xf0, 0xa0, 0xe1];
-/// `bx lr` (ARM32, Thumb mode).
-const RET_THUMB: [u8; 2] = [0x70, 0x47];
+/// `bx lr` (ARM32, ARM mode).
+const RET_ARM: [u8; 4] = [0x1e, 0xff, 0x2f, 0xe1];
 /// `bkpt #0` (ARM32, ARM mode).
 const BKPT_ARM: [u8; 4] = [0x70, 0x00, 0x20, 0xe1];
 /// `bkpt #0` (ARM32, Thumb mode).
@@ -104,6 +107,8 @@ pub const DEFAULT_MAX_INSTRUCTIONS: u64 = 1_000_000;
 pub const MAX_INSTRUCTIONS_LIMIT: u64 = 20_000_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 2_000;
 pub const MAX_TIMEOUT_MS: u64 = 10_000;
+/// Most instructions `instruction_trace` keeps.
+pub const MAX_INSTRUCTION_TRACE: usize = 2_000;
 
 /// Unicorn instances cannot run concurrently inside one process: a second
 /// `emu_start` while another is executing returns at once without executing a
@@ -147,6 +152,15 @@ enum ArchKind {
 }
 
 impl ArchKind {
+    fn e_machine(self) -> u32 {
+        match self {
+            ArchKind::Arm64 => 183,
+            ArchKind::Arm32 => 40,
+            ArchKind::X86_64 => 62,
+            ArchKind::X86_32 => 3,
+        }
+    }
+
     fn is_32bit(self) -> bool {
         matches!(self, ArchKind::Arm32 | ArchKind::X86_32)
     }
@@ -179,8 +193,10 @@ impl Guest {
     fn ret_bytes(self) -> &'static [u8] {
         match self {
             Guest::Arm64 => &RET_ARM64,
-            Guest::Arm32 { thumb: false } => &RET_ARM,
-            Guest::Arm32 { thumb: true } => &RET_THUMB,
+            // Called from both states: the address is even, so an
+            // interworking call enters it in ARM state, and `bx lr` returns
+            // to the state of the caller.
+            Guest::Arm32 { .. } => &RET_ARM,
             Guest::X86_64 | Guest::X86_32 => &RET_X86,
         }
     }
@@ -279,6 +295,11 @@ pub struct EmulationOptions {
     /// a `JNIEnv*`, `vm` a `JavaVM*`. Needed for an entry point reached through
     /// `RegisterNatives`, which has no symbol saying it is a JNI function.
     pub jni: Option<String>,
+    /// Keep the last this many instructions with the registers each changed;
+    /// 0 keeps none. Reading the registers makes the run several times slower.
+    pub instruction_trace: usize,
+    /// Report the memory that is different after the run, stack excluded.
+    pub memory_diff: bool,
 }
 
 /// A call made before the function under test, in the same loaded image.
@@ -310,6 +331,8 @@ impl Default for EmulationOptions {
             stop_at: None,
             setup: None,
             jni: None,
+            instruction_trace: 0,
+            memory_diff: false,
         }
     }
 }
@@ -380,6 +403,49 @@ pub struct Emulation {
     /// The JNI dispatch table handed to a JNI entry point, when the function
     /// under test is `JNI_OnLoad`/`JNI_OnUnload` or a `Java_*` native.
     pub jni: Option<JniDispatch>,
+    /// Raw syscalls the run made, by name with counts.
+    pub syscalls: Vec<(String, u64)>,
+    /// The last instructions, when `instruction_trace` asked for them.
+    pub instructions: Option<InstructionTrace>,
+    /// What is different in memory, when `memory_diff` asked for it.
+    pub memory: Option<MemoryDiff>,
+}
+
+/// The tail of a run, instruction by instruction.
+#[derive(Debug, Clone, Default)]
+pub struct InstructionTrace {
+    /// Instructions the function executed; `steps` holds the last of them.
+    pub executed: u64,
+    pub steps: Vec<TracedIns>,
+}
+
+/// One executed instruction and the registers it changed, with their new
+/// values.
+#[derive(Debug, Clone)]
+pub struct TracedIns {
+    pub address: u64,
+    pub text: String,
+    pub changed: Vec<(String, u64)>,
+}
+
+/// Memory before and after a run.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryDiff {
+    pub changes: Vec<MemoryChange>,
+    /// Changes past the limit, which `changes` does not list.
+    pub dropped: u64,
+}
+
+/// One changed range. `address` is image-relative in the `image` region, so
+/// `disassemble` takes it, and a guest address elsewhere.
+#[derive(Debug, Clone)]
+pub struct MemoryChange {
+    pub region: &'static str,
+    pub address: u64,
+    pub size: u64,
+    /// The first bytes of the range, at most 64.
+    pub before: Vec<u8>,
+    pub after: Vec<u8>,
 }
 
 /// What a JNI entry point received and what its calls did: the interface table
@@ -469,6 +535,12 @@ struct HookState {
     target_hit: Option<u64>,
     /// Set by the cancel hook when the caller asks the run to stop early.
     canceled: bool,
+    /// Raw syscalls by name.
+    syscalls: BTreeMap<String, u64>,
+    /// A processor exception that is not a syscall, such as a breakpoint.
+    exception: Option<u32>,
+    /// The host's own service code failed.
+    failed: bool,
 }
 
 impl HookState {
@@ -479,6 +551,8 @@ impl HookState {
         self.bad_branch = None;
         self.aborted = None;
         self.target_hit = None;
+        self.exception = None;
+        self.failed = false;
     }
 }
 
@@ -784,8 +858,16 @@ impl Heap {
     }
 
     fn alloc(&mut self, size: u64) -> u64 {
+        self.alloc_aligned(size, HEAP_ALIGN)
+    }
+
+    fn alloc_aligned(&mut self, size: u64, align: u64) -> u64 {
         let size = size.max(1);
-        let start = self.next.saturating_add(HEAP_ALIGN - 1) & !(HEAP_ALIGN - 1);
+        let align = align.max(HEAP_ALIGN);
+        if !align.is_power_of_two() {
+            return 0;
+        }
+        let start = self.next.saturating_add(align - 1) & !(align - 1);
         let end = start.saturating_add(size);
         if end > self.end {
             return 0;
@@ -818,6 +900,25 @@ enum AllocCall {
     Strcmp,
     Strncmp,
     Strncpy,
+    /// `memset` with the ARM EABI's argument order.
+    AeabiMemset,
+    AeabiMemclr,
+    Strnlen,
+    Strcpy,
+    Strcat,
+    Strchr,
+    Strrchr,
+    Strstr,
+    Strdup,
+    Strndup,
+    /// `strtol` and its relatives, `atoi` included.
+    Number {
+        based: bool,
+        signed: bool,
+    },
+    Memalign,
+    PosixMemalign,
+    UsableSize,
     /// `__cxa_atexit` / `__cxa_finalize`: nothing is ever registered, and
     /// saying so beats pretending to run a destructor.
     Cxa,
@@ -838,25 +939,74 @@ fn is_terminating_import(name: &str) -> bool {
             | "__android_log_assert"
             | "_exit"
             | "quick_exit"
+            | "__fortify_fatal"
+            | "_ZSt9terminatev"
+            | "__cxa_pure_virtual"
     )
 }
 
 fn allocator_import(name: &str) -> Option<AllocCall> {
+    // `new` and `delete` with their size type (`j`, `m`), alignment and
+    // `nothrow` spellings; an aligned `new` gets the default alignment.
+    for (prefix, call) in [
+        ("_Znw", AllocCall::Malloc),
+        ("_Zna", AllocCall::Malloc),
+        ("_ZdlPv", AllocCall::Free),
+        ("_ZdaPv", AllocCall::Free),
+    ] {
+        if name.starts_with(prefix) {
+            return Some(call);
+        }
+    }
+    // __aeabi_memcpy, __aeabi_memcpy4 and __aeabi_memcpy8 differ only in what
+    // the caller promises about alignment.
+    if let Some(name) = name.strip_prefix("__aeabi_") {
+        return Some(match name.trim_end_matches(['4', '8']) {
+            "memcpy" => AllocCall::Memcpy,
+            "memmove" => AllocCall::Memmove,
+            "memset" => AllocCall::AeabiMemset,
+            "memclr" => AllocCall::AeabiMemclr,
+            _ => return None,
+        });
+    }
     Some(match name {
-        "malloc" | "_Znwm" | "_Znam" | "operator new" | "operator new[]" => AllocCall::Malloc,
+        "malloc" | "operator new" | "operator new[]" => AllocCall::Malloc,
         "calloc" => AllocCall::Calloc,
         "realloc" => AllocCall::Realloc,
-        "free" | "_ZdlPv" | "_ZdaPv" | "operator delete" | "operator delete[]" => AllocCall::Free,
-        "memset" => AllocCall::Memset,
+        "free" | "operator delete" | "operator delete[]" => AllocCall::Free,
+        "memset" | "__memset_chk" => AllocCall::Memset,
         "memcpy" | "__memcpy_chk" => AllocCall::Memcpy,
-        "memmove" => AllocCall::Memmove,
+        "memmove" | "__memmove_chk" => AllocCall::Memmove,
         "memcmp" => AllocCall::Memcmp,
-        "memchr" => AllocCall::Memchr,
-        "strlen" => AllocCall::Strlen,
+        "memchr" | "__memchr_chk" => AllocCall::Memchr,
+        "strlen" | "__strlen_chk" => AllocCall::Strlen,
         "strcmp" => AllocCall::Strcmp,
         "strncmp" => AllocCall::Strncmp,
         "strncpy" | "__strncpy_chk" => AllocCall::Strncpy,
-        "__cxa_atexit" | "__cxa_finalize" => AllocCall::Cxa,
+        "strnlen" => AllocCall::Strnlen,
+        "strcpy" | "__strcpy_chk" => AllocCall::Strcpy,
+        "strcat" | "__strcat_chk" => AllocCall::Strcat,
+        "strchr" | "__strchr_chk" => AllocCall::Strchr,
+        "strrchr" | "__strrchr_chk" => AllocCall::Strrchr,
+        "strstr" => AllocCall::Strstr,
+        "strdup" => AllocCall::Strdup,
+        "strndup" => AllocCall::Strndup,
+        "atoi" | "atol" | "atoll" => AllocCall::Number {
+            based: false,
+            signed: true,
+        },
+        "strtol" | "strtoll" => AllocCall::Number {
+            based: true,
+            signed: true,
+        },
+        "strtoul" | "strtoull" => AllocCall::Number {
+            based: true,
+            signed: false,
+        },
+        "memalign" | "aligned_alloc" => AllocCall::Memalign,
+        "posix_memalign" => AllocCall::PosixMemalign,
+        "malloc_usable_size" => AllocCall::UsableSize,
+        "__cxa_atexit" | "__cxa_finalize" | "atexit" => AllocCall::Cxa,
         _ => return None,
     })
 }
@@ -1748,7 +1898,10 @@ fn call_arg(uc: &Unicorn<'_, ()>, guest: Guest, index: usize) -> u64 {
                 uc.reg_read(ARGS[index])
             } else {
                 let sp = uc.reg_read(RegisterARM64::SP).unwrap_or(0);
-                Ok(read_u64(uc, sp + 8 * (index - ARGS.len()) as u64))
+                Ok(read_u64(
+                    uc,
+                    sp.wrapping_add(8 * (index - ARGS.len()) as u64),
+                ))
             }
         }
         Guest::Arm32 { .. } => {
@@ -1762,7 +1915,7 @@ fn call_arg(uc: &Unicorn<'_, ()>, guest: Guest, index: usize) -> u64 {
                 uc.reg_read(ARGS[index])
             } else {
                 let sp = uc.reg_read(RegisterARM::SP).unwrap_or(0);
-                Ok(read_u32(uc, sp + 4 * (index - ARGS.len()) as u64) as u64)
+                Ok(read_u32(uc, sp.wrapping_add(4 * (index - ARGS.len()) as u64)) as u64)
             }
         }
         Guest::X86_64 => {
@@ -1778,13 +1931,16 @@ fn call_arg(uc: &Unicorn<'_, ()>, guest: Guest, index: usize) -> u64 {
                 uc.reg_read(ARGS[index])
             } else {
                 let sp = uc.reg_read(RegisterX86::RSP).unwrap_or(0);
-                Ok(read_u64(uc, sp + 8 + 8 * (index - ARGS.len()) as u64))
+                Ok(read_u64(
+                    uc,
+                    sp.wrapping_add(8 + 8 * (index - ARGS.len()) as u64),
+                ))
             }
         }
         Guest::X86_32 => {
             // cdecl: arguments live on the stack, above the return address.
             let sp = uc.reg_read(RegisterX86::ESP).unwrap_or(0);
-            Ok(read_u32(uc, sp + 4 + 4 * index as u64) as u64)
+            Ok(read_u32(uc, sp.wrapping_add(4 + 4 * index as u64)) as u64)
         }
     };
     value.unwrap_or(0)
@@ -1934,9 +2090,149 @@ fn service_allocator(
             }
             dst
         }
+        AllocCall::AeabiMemset | AllocCall::AeabiMemclr => {
+            let dst = call_arg(uc, guest, 0);
+            let mut len = call_arg(uc, guest, 1);
+            if len > MAX_STUB_XFER {
+                len = note_capped(notes, "memset", len);
+            }
+            let value = match call {
+                AllocCall::AeabiMemset => call_arg(uc, guest, 2) as u8,
+                _ => 0,
+            };
+            fill_range(uc, dst, value, len, notes);
+            dst
+        }
+        AllocCall::Strnlen => {
+            let limit = call_arg(uc, guest, 1).min(MAX_STUB_XFER);
+            let at = call_arg(uc, guest, 0);
+            find_byte(uc, at, 0, limit).map_or(limit, |end| end - at)
+        }
+        AllocCall::Strcpy | AllocCall::Strcat => {
+            let dst = call_arg(uc, guest, 0);
+            let src = call_arg(uc, guest, 1);
+            let at = match call {
+                AllocCall::Strcat => dst.wrapping_add(c_str_len(uc, dst)),
+                _ => dst,
+            };
+            let len = c_str_len(uc, src);
+            copy_range(uc, at, src, len, notes);
+            fill_range(uc, at.wrapping_add(len), 0, 1, notes);
+            dst
+        }
+        AllocCall::Strchr | AllocCall::Strrchr => {
+            let at = call_arg(uc, guest, 0);
+            let wanted = call_arg(uc, guest, 1) as u8;
+            // The terminator counts as part of the string here.
+            let text = read_span(uc, at, c_str_len(uc, at) + 1);
+            let found = match call {
+                AllocCall::Strchr => text.iter().position(|b| *b == wanted),
+                _ => text.iter().rposition(|b| *b == wanted),
+            };
+            found.map_or(0, |offset| at + offset as u64)
+        }
+        AllocCall::Strstr => {
+            let (at, wanted) = (call_arg(uc, guest, 0), call_arg(uc, guest, 1));
+            let text = read_span(uc, at, c_str_len(uc, at));
+            let wanted = read_span(uc, wanted, c_str_len(uc, wanted));
+            if wanted.is_empty() {
+                at
+            } else {
+                memchr::memmem::find(&text, &wanted).map_or(0, |offset| at + offset as u64)
+            }
+        }
+        AllocCall::Strdup | AllocCall::Strndup => {
+            let src = call_arg(uc, guest, 0);
+            let mut len = c_str_len(uc, src);
+            if matches!(call, AllocCall::Strndup) {
+                len = len.min(call_arg(uc, guest, 1));
+            }
+            let ptr = heap.alloc(len + 1);
+            if ptr != 0 {
+                copy_range(uc, ptr, src, len, notes);
+                fill_range(uc, ptr + len, 0, 1, notes);
+            }
+            ptr
+        }
+        AllocCall::Number { based, signed } => {
+            let at = call_arg(uc, guest, 0);
+            let text = read_span(uc, at, c_str_len(uc, at).min(256));
+            let base = if based {
+                call_arg(uc, guest, 2) as u32
+            } else {
+                10
+            };
+            let bits = if guest.kind().is_32bit() { 32 } else { 64 };
+            let (value, used) = parse_number(&text, base, signed, bits);
+            let end = if based { call_arg(uc, guest, 1) } else { 0 };
+            if end != 0 {
+                let bytes = (at + used as u64).to_le_bytes();
+                write_span(uc, end, &bytes[..bits as usize / 8]);
+            }
+            value
+        }
+        AllocCall::Memalign => {
+            let align = call_arg(uc, guest, 0);
+            heap.alloc_aligned(call_arg(uc, guest, 1), align)
+        }
+        AllocCall::PosixMemalign => {
+            let align = call_arg(uc, guest, 1);
+            let ptr = heap.alloc_aligned(call_arg(uc, guest, 2), align);
+            if ptr == 0 {
+                12 // ENOMEM; this function returns the error itself
+            } else {
+                let width = if guest.kind().is_32bit() { 4 } else { 8 };
+                let at = call_arg(uc, guest, 0);
+                write_span(uc, at, &ptr.to_le_bytes()[..width]);
+                0
+            }
+        }
+        AllocCall::UsableSize => heap.size_of(call_arg(uc, guest, 0)),
         AllocCall::Cxa => 0,
     };
     set_return(uc, guest, result);
+}
+
+/// `strtol`: the value, clamped to `bits`, and how many bytes were used.
+fn parse_number(text: &[u8], base: u32, signed: bool, bits: u32) -> (u64, usize) {
+    let mut at = text
+        .iter()
+        .take_while(|b| b.is_ascii_whitespace() || **b == 0x0b)
+        .count();
+    let negative = text.get(at) == Some(&b'-');
+    if matches!(text.get(at), Some(b'-' | b'+')) {
+        at += 1;
+    }
+    let is_hex = text.get(at) == Some(&b'0')
+        && matches!(text.get(at + 1), Some(b'x' | b'X'))
+        && text.get(at + 2).is_some_and(u8::is_ascii_hexdigit);
+    let base = match base {
+        0 | 16 if is_hex => {
+            at += 2;
+            16
+        }
+        0 if text.get(at) == Some(&b'0') => 8,
+        0 => 10,
+        2..=36 => base,
+        _ => return (0, 0),
+    };
+    let first = at;
+    let mut value = 0u128;
+    while let Some(digit) = text.get(at).and_then(|b| (*b as char).to_digit(base)) {
+        value = (value * u128::from(base) + u128::from(digit)).min(1 << 65);
+        at += 1;
+    }
+    if at == first {
+        return (0, 0);
+    }
+    let value = match (signed, negative) {
+        (true, false) => value.min((1 << (bits - 1)) - 1) as u64,
+        (true, true) => (value.min(1 << (bits - 1)) as u64).wrapping_neg(),
+        (false, _) if value >> bits != 0 => u64::MAX >> (64 - bits),
+        (false, false) => value as u64,
+        (false, true) => (value as u64).wrapping_neg(),
+    };
+    (value, at)
 }
 
 fn note_capped(notes: &mut Vec<String>, what: &str, len: u64) -> u64 {
@@ -2118,6 +2414,8 @@ struct JniCalls {
     objects: Vec<String>,
     /// The app the native belongs to, when the caller supplied one.
     java_env: Option<JavaEnv>,
+    /// Field values the run stored, by holder and field.
+    fields: BTreeMap<(String, String), u64>,
     /// Bump allocator for array elements inside the arena mapped at load.
     array_next: u64,
     array_end: u64,
@@ -2271,6 +2569,9 @@ fn dynamic_symbol_name(raw: &[u8], address: u64) -> Option<String> {
 /// the emulator could not make honestly.
 fn jni_slot_name(table: JniTable, slot: u64) -> String {
     if table == JniTable::Env {
+        if let Some(field) = fields::FieldCall::from_slot(slot) {
+            return format!("{} (slot {})", field.name(), slot);
+        }
         if let Some(name) = jni_array_slot_name(slot) {
             return name;
         }
@@ -2373,6 +2674,22 @@ fn service_jni(
     vm_handle: u64,
     calls: &mut JniCalls,
 ) -> Result<(), String> {
+    let field = match table {
+        JniTable::Env => fields::FieldCall::from_slot(slot),
+        JniTable::Vm => None,
+    };
+    if let Some(call) = field {
+        let name = match fields::serve(uc, guest, call, calls)? {
+            Some(name) => Some(name),
+            // `Build` strings and SDK_INT have a documented value below.
+            None if matches!(slot, 145 | 150) => None,
+            None => Some(fields::default(uc, guest, call, calls)?),
+        };
+        if let Some(name) = name {
+            *calls.served.entry(name).or_insert(0) += 1;
+            return Ok(());
+        }
+    }
     let (name, value) = match (table, slot) {
         (JniTable::Env, 4) => ("GetVersion".to_string(), JNI_VERSION_1_6),
         (JniTable::Env, 15) => ("ExceptionOccurred".to_string(), 0),
@@ -2550,6 +2867,19 @@ fn service_jni(
             (format!("NewLocalRef ({:#x})", handle), handle)
         }
         (JniTable::Env, 26) => ("EnsureLocalCapacity".to_string(), 0),
+        (JniTable::Env, 19) => ("PushLocalFrame".to_string(), 0),
+        // The result survives the frame, and no frame is kept here.
+        (JniTable::Env, 20) => ("PopLocalFrame".to_string(), call_arg(uc, guest, 1)),
+        (JniTable::Env, 217) => ("MonitorEnter".to_string(), 0),
+        (JniTable::Env, 218) => ("MonitorExit".to_string(), 0),
+        (JniTable::Env, 222) => {
+            let data = jni_array(calls, call_arg(uc, guest, 1))?.data;
+            if call_arg(uc, guest, 2) != 0 {
+                write_bool_arg(uc, guest, 2, false)?;
+            }
+            ("GetPrimitiveArrayCritical".to_string(), data)
+        }
+        (JniTable::Env, 223) => ("ReleasePrimitiveArrayCritical".to_string(), 0),
         // A class handle is a name in a registry, not an object: nothing is
         // read through it, so handing one out cannot invent state.
         (JniTable::Env, 6) => {
@@ -3549,28 +3879,6 @@ fn service_linker(
         "__errno" | "__errno_location" => {
             set_return(uc, guest, tls_base + 8);
         }
-        "mprotect" => {
-            let at = call_arg(uc, guest, 0);
-            let len = call_arg(uc, guest, 1);
-            let flags = call_arg(uc, guest, 2);
-            let mut prot = Prot::NONE;
-            if flags & 1 != 0 {
-                prot |= Prot::READ;
-            }
-            if flags & 2 != 0 {
-                prot |= Prot::WRITE;
-            }
-            if flags & 4 != 0 {
-                prot |= Prot::EXEC;
-            }
-            let start = at & !0xfff;
-            let end = at.saturating_add(len).saturating_add(0xfff) & !0xfff;
-            match uc.mem_protect(start, end.saturating_sub(start).max(1), prot) {
-                Ok(()) => notes.push(format!("mprotect {:#x}+{:#x} -> {}", at, len, flags)),
-                Err(e) => notes.push(format!("mprotect {:#x}+{:#x} failed: {}", at, len, e)),
-            }
-            set_return(uc, guest, 0);
-        }
         _ => {}
     }
 }
@@ -3614,7 +3922,6 @@ fn apply_relocations(
                 }
             }
         }
-        let mut from_stub = false;
         let value = match (guest.kind(), r_type) {
             (ArchKind::Arm64, R_AARCH64_RELATIVE)
             | (ArchKind::Arm32, R_ARM_RELATIVE)
@@ -3688,7 +3995,6 @@ fn apply_relocations(
                                         stubs.by_name.insert(name, addr);
                                         addr
                                     };
-                                    from_stub = true;
                                     slot
                                 }
                             }
@@ -3706,14 +4012,6 @@ fn apply_relocations(
                 skipped += 1;
                 continue;
             }
-        };
-        // A Thumb stub is reached from ARM code: the PLT loads the GOT word
-        // straight into `pc`, so the low bit is what switches the CPU back to
-        // Thumb. Without it the Thumb `bx lr` runs as ARM and walks the zeros.
-        let value = if from_stub && matches!(guest, Guest::Arm32 { thumb: true }) {
-            value | 1
-        } else {
-            value
         };
         if guest.kind().is_32bit() {
             emu.mem_write(target, &value.to_le_bytes()[..4])
@@ -4124,6 +4422,11 @@ pub fn emulate_function(
     let array_base = align_up(tls_base + PAGE);
     emu.mem_map(array_base, JNI_ARRAY_ARENA, Prot::READ | Prot::WRITE)
         .map_err(|e| format!("Failed to map the JNI array arena: {}", e))?;
+    // `mmap` hands out memory from here on; nothing is mapped before it does.
+    let system = Rc::new(RefCell::new(System::new(
+        align_up(array_base + JNI_ARRAY_ARENA + PAGE),
+        tls_base + 8,
+    )));
     emu.mem_map(tls_base, PAGE, Prot::READ | Prot::WRITE)
         .map_err(|e| format!("Failed to map the thread-local block: {}", e))?;
     let tls = match guest {
@@ -4427,7 +4730,9 @@ pub fn emulate_function(
     if !stubs.borrow().names.is_empty() {
         let heap = Rc::clone(&heap);
         let stubs = Rc::clone(&stubs);
-        emu.add_code_hook(stub_base, stub_end, move |uc, addr, _size| {
+        let system = Rc::clone(&system);
+        let guard = Rc::clone(&state);
+        let serve_import = move |uc: &mut Unicorn<'_, ()>, addr: u64| {
             let slot = (addr - stub_base) / STUB_STRIDE;
             let name = stubs.borrow().names.get(slot as usize).cloned();
             let Some(name) = name else {
@@ -4466,7 +4771,7 @@ pub fn emulate_function(
                 service_print(uc, guest, &call, &mut st.notes);
             } else if matches!(
                 name.as_str(),
-                "dlopen" | "dlsym" | "mprotect" | "__errno" | "__errno_location"
+                "dlopen" | "dlsym" | "__errno" | "__errno_location"
             ) {
                 service_linker(
                     uc,
@@ -4478,6 +4783,27 @@ pub fn emulate_function(
                     tls_base,
                     &mut st.notes,
                 );
+            } else if let Some((answer, called)) = {
+                let mut system = system.borrow_mut();
+                if name == "syscall" {
+                    let (known, number, args) = system::indirect_syscall(uc, guest);
+                    let called = known.map_or_else(|| format!("syscall {number}"), str::to_string);
+                    system::serve(uc, guest, &mut system, &called, &args, &mut st.notes)
+                        .map(|answer| (answer, called))
+                } else {
+                    let args = std::array::from_fn(|index| call_arg(uc, guest, index));
+                    system::serve(uc, guest, &mut system, &name, &args, &mut st.notes)
+                        .map(|answer| (answer, name.clone()))
+                }
+            } {
+                if system::return_libc(uc, guest, &system.borrow(), answer) {
+                    system::note(
+                        &mut st.notes,
+                        format!("the guest called {called}; on a device the process would have ended here"),
+                    );
+                    st.aborted = Some(called);
+                    let _ = uc.emu_stop();
+                }
             } else {
                 // Not modelled. Leaving x0 as its first argument reads as
                 // success — `fgets` then looks like it filled the buffer, and a
@@ -4490,8 +4816,59 @@ pub fn emulate_function(
                 }
                 set_return(uc, guest, 0);
             }
+        };
+        emu.add_code_hook(stub_base, stub_end, move |uc, addr, _size| {
+            system::guarded(uc, &guard, |uc| serve_import(uc, addr));
         })
         .map_err(|e| format!("Failed to hook import stubs: {}", e))?;
+    }
+
+    // Raw syscalls. x86-64 has an instruction hook of its own for them; the
+    // others raise an exception, as a breakpoint does, which still ends the run.
+    let on_syscall = {
+        let state = Rc::clone(&state);
+        let system = Rc::clone(&system);
+        move |uc: &mut Unicorn<'_, ()>| {
+            let mut st = state.borrow_mut();
+            let (name, ended) =
+                system::serve_syscall(uc, guest, &mut system.borrow_mut(), &mut st.notes);
+            *st.syscalls.entry(name.clone()).or_insert(0) += 1;
+            let caller = st.last_block;
+            record_trace(&mut st, "call", caller, Some(format!("{name} (syscall)")));
+            if ended {
+                system::note(
+                    &mut st.notes,
+                    format!("the guest made the {name} syscall; on a device the process would have ended here"),
+                );
+                st.aborted = Some(name);
+                let _ = uc.emu_stop();
+            }
+        }
+    };
+    if matches!(guest, Guest::X86_64) {
+        let hook = on_syscall.clone();
+        let guard = Rc::clone(&state);
+        emu.add_insn_sys_hook(X86Insn::SYSCALL, 1, 0, move |uc| {
+            system::guarded(uc, &guard, &hook);
+        })
+        .map_err(|e| format!("Failed to hook syscalls: {}", e))?;
+    }
+    {
+        let state = Rc::clone(&state);
+        emu.add_intr_hook(move |uc, number| {
+            let is_syscall = match guest {
+                Guest::Arm64 | Guest::Arm32 { .. } => number == 2,
+                Guest::X86_32 => number == 0x80,
+                Guest::X86_64 => false,
+            };
+            if is_syscall {
+                system::guarded(uc, &state, &on_syscall);
+            } else {
+                state.borrow_mut().exception = Some(number);
+                let _ = uc.emu_stop();
+            }
+        })
+        .map_err(|e| format!("Failed to hook exceptions: {}", e))?;
     }
 
     // Answer calls into the JNI dispatch tables: the `JavaVM` a `JNI_OnLoad`
@@ -4508,7 +4885,8 @@ pub fn emulate_function(
     {
         let jni_calls = Rc::clone(&jni_calls);
         let jni_state = Rc::clone(&state);
-        emu.add_code_hook(jni_stub_base, jni_end, move |uc, addr, _size| {
+        let guard = Rc::clone(&state);
+        let serve_table = move |uc: &mut Unicorn<'_, ()>, addr: u64| {
             let (table, slot) = match (addr - jni_stub_base) / STUB_STRIDE {
                 slot if slot < JNI_ENV_SLOTS => (JniTable::Env, slot),
                 slot => (JniTable::Vm, slot - JNI_ENV_SLOTS),
@@ -4530,6 +4908,9 @@ pub fn emulate_function(
                 calls.refused = Some(reason);
                 let _ = uc.emu_stop();
             }
+        };
+        emu.add_code_hook(jni_stub_base, jni_end, move |uc, addr, _size| {
+            system::guarded(uc, &guard, |uc| serve_table(uc, addr));
         })
         .map_err(|e| format!("Failed to hook the JNI tables: {}", e))?;
     }
@@ -4592,19 +4973,21 @@ pub fn emulate_function(
     .map_err(|e| format!("Failed to hook unmapped memory: {}", e))?;
 
     // Control-flow trace: one row per basic block the guest enters, named from
-    // the symbol table. Only the image's code is traced — the stub and JNI pages
-    // are synthetic, and their calls are recorded by their own hooks above.
-    let trace_syms = Rc::new(trace_symbols(raw));
-    for (start, end, prot) in &runs {
-        if prot.0 & PF_X == 0 {
-            continue;
-        }
+    // the symbol table. Code the guest unpacked to other memory counts too;
+    // only the stub and JNI pages are synthetic, and their calls are recorded
+    // by their own hooks above.
+    let trace_syms = trace_symbols(raw);
+    let synthetic_code = move |addr: u64| {
+        (stub_base..stub_end).contains(&addr) || (jni_base..jni_end).contains(&addr)
+    };
+    {
         let traced = Rc::clone(&state);
-        let syms = Rc::clone(&trace_syms);
-        let at_bias = bias;
-        emu.add_block_hook(*start, *end, move |_uc, addr, _size| {
-            let at = addr.wrapping_sub(at_bias);
-            let symbol = trace_symbol_at(&syms, at);
+        emu.add_block_hook(1, 0, move |_uc, addr, _size| {
+            if synthetic_code(addr) {
+                return;
+            }
+            let at = addr.wrapping_sub(bias);
+            let symbol = trace_symbol_at(&trace_syms, at);
             let mut st = traced.borrow_mut();
             st.last_block = at;
             record_trace(&mut st, "block", at, symbol);
@@ -4614,7 +4997,7 @@ pub fn emulate_function(
         // own state: stopping the run from inside the same hook would drop the
         // trace rows for the block that is about to execute.
         let canceled = Rc::clone(&state);
-        emu.add_block_hook(*start, *end, move |uc, _addr, _size| {
+        emu.add_block_hook(1, 0, move |uc, _addr, _size| {
             if crate::request::stopped() {
                 canceled.borrow_mut().canceled = true;
                 let _ = uc.emu_stop();
@@ -4708,6 +5091,7 @@ pub fn emulate_function(
             st.writes.clear();
             st.write_bytes = 0;
             st.by_slot.clear();
+            st.syscalls.clear();
             st.notes.clear();
             st.trace.clear();
             st.trace_seen.clear();
@@ -4848,6 +5232,7 @@ pub fn emulate_function(
         st.writes.clear();
         st.write_bytes = 0;
         st.by_slot.clear();
+        st.syscalls.clear();
         st.notes.clear();
         st.trace.clear();
         st.trace_seen.clear();
@@ -4889,6 +5274,43 @@ pub fn emulate_function(
     }
 
     set_up(&mut emu, guest, &registers, sp)?;
+
+    // Both describe the function under test, so they start after a constructor
+    // and a setup call have run.
+    let recorder = (opts.instruction_trace > 0).then(|| {
+        let limit = opts.instruction_trace.min(MAX_INSTRUCTION_TRACE);
+        Rc::new(RefCell::new(Recorder::new(guest, limit)))
+    });
+    if let Some(recorder) = &recorder {
+        let recorder = Rc::clone(recorder);
+        emu.add_code_hook(1, 0, move |uc, addr, size| {
+            if !synthetic_code(addr) {
+                recorder.borrow_mut().record(uc, addr, size);
+            }
+        })
+        .map_err(|e| format!("Failed to hook the instruction trace: {}", e))?;
+    }
+    let region_ends = || {
+        BTreeMap::from([
+            ("heap", heap.borrow().next),
+            ("java", jni_calls.borrow().array_next),
+            ("mmap", system.borrow().mapped().1),
+        ])
+    };
+    let snapshot = opts.memory_diff.then(|| {
+        let ends = region_ends();
+        let image = runs.iter().map(|(start, end, _)| ("image", *start, *end));
+        Snapshot::take(
+            &emu,
+            image.chain([
+                ("imports", data_base, data_end),
+                ("heap", heap_base, ends["heap"]),
+                ("buffer", buffer_base, buffer_base + buffer_size),
+                ("java", array_base, ends["java"]),
+                ("mmap", system.borrow().mapped().0, ends["mmap"]),
+            ]),
+        )
+    });
 
     // Bit 0 tells Unicorn to start in Thumb state; PC itself stays even.
     let start = bias + target + u64::from(matches!(guest, Guest::Arm32 { thumb: true }));
@@ -5077,7 +5499,29 @@ pub fn emulate_function(
             }
         }
     };
+    let (stop_reason, returned) = match state.borrow().exception {
+        _ if state.borrow().failed => ("error: internal failure".to_string(), false),
+        // Not a syscall: a breakpoint or a trap ends the run where it is.
+        Some(number) => (format!("error: EXCEPTION ({number})"), false),
+        None => (stop_reason, returned),
+    };
+    let syscalls = state.borrow().syscalls.clone().into_iter().collect();
     let mut st_notes = st_notes;
+    let memory = snapshot.map(|before| {
+        if before.skipped {
+            st_notes.push("memory_diff leaves out regions past its 64 MiB limit".to_string());
+        }
+        let (changes, dropped) = before.diff(&emu, &region_ends(), bias);
+        MemoryDiff { changes, dropped }
+    });
+    let instructions = recorder.map(|recorder| {
+        // The hook in `emu` keeps its own handle, so take the contents.
+        let recorder = recorder.replace(Recorder::new(guest, 1));
+        InstructionTrace {
+            executed: recorder.executed,
+            steps: recorder.finish(&emu, guest, bias),
+        }
+    });
     for note in jni_notes {
         if !st_notes.contains(&note) {
             st_notes.push(note);
@@ -5128,6 +5572,9 @@ pub fn emulate_function(
         lock_note: waited_for_lock
             .then(|| "waited for the emulation lock; wait time excluded".to_string()),
         jni,
+        syscalls,
+        instructions,
+        memory,
     })
 }
 

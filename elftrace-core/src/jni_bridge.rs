@@ -860,6 +860,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             options.stop_at = args_json.get("stop_at").and_then(&arg_u64);
+            options.memory_diff = true;
             let json = match crate::emulator::emulate_function(
                 &ctx.raw[..],
                 address as u64,
@@ -924,6 +925,16 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                             }))
                             .collect::<Vec<_>>(),
                         "trace_dropped": run.trace_dropped,
+                        "memory_changes": run.memory.iter().flat_map(|memory| &memory.changes)
+                            .map(|change| serde_json::json!({
+                                "region": change.region,
+                                "address": change.address,
+                                "size": change.size,
+                                "before": change.before,
+                                "after": change.after,
+                            }))
+                            .collect::<Vec<_>>(),
+                        "memory_dropped": run.memory.as_ref().map_or(0, |memory| memory.dropped),
                         "strings": run.strings,
                         "return_string": run.return_string,
                         "constructed": run.constructed,

@@ -56,6 +56,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/axml_tests.rs`, `tests/resources_tests.rs` | binary XML, manifest facts and `resources.arsc` lookups, including hostile counts |
 | `tests/link_tests.rs`, `tests/cross_tests.rs` | DEX `native` methods joined to library exports and `RegisterNatives`, and strings shared across layers |
 | `tests/emulator_tests.rs`, `tests/buffer_triage_tests.rs` | real Unicorn runs of the committed fixtures: loader, import stubs, reports, buffers in and out |
+| `tests/emulator_system_tests.rs` | the simulated system on every architecture (`build-system.sh`): syscalls, mappings, threads, time, Java fields, hostile arguments, instruction trace and memory diff |
 | `tests/accuracy_tests.rs`, `tests/audit_tests.rs`, `tests/decompiler_readability_tests.rs` | lifter and code generation accuracy, malformed ELF input, and the readability of the emitted C |
 | `tests/structuring_tests.rs`, `tests/jumptable_tests.rs`, `tests/ladder_tests.rs` | loops, conditions and early exits, and `br xN` jump tables |
 | `src/decompiler/structuring/place.rs` | a proof that the structured form takes the same steps as the control-flow graph, on random graphs and on every function of the fixtures |

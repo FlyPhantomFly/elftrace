@@ -20,7 +20,8 @@ newer).
   costs one call, with an in-process fallback when the helper is unavailable;
   the app shows elapsed time and a Cancel button while a run is in flight.
 - **Emulation** — run a function under Unicorn with argument and memory
-  setup, results and fault reporting; a run can be cancelled from the app.
+  setup against a small simulated system (syscalls, memory mapping, threads,
+  time, JNI), and see what it returned, called and changed in memory.
 - **Hermes / HBC** — bundle info, functions, strings, HASM disassembly,
   JavaScript decompilation, string/function xrefs and calls, and patching
   and saving of a bundle.

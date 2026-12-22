@@ -182,7 +182,10 @@ const SHAPES: &[(&str, &str)] = &[
         "{path: str, function: str, symbol: str?, returned: bool, stop_reason: str, \
           return_value: int, return_value_hex: str, return_string: str?, return_jstring: str?, \
           arg_registers: [str], stack_pointer: str, \
-          imports_called: [{name: str, calls: int}], \
+          imports_called: [{name: str, calls: int}], syscalls: [{name: str, calls: int}], \
+          instructions?: {executed: int, steps: [{address: str, text: str, changed: str}]}, \
+          memory_changes?: {changes: [{region: str, address: str, size: int, before: str, \
+          after: str}], dropped: int}, \
           writes: [{address: str, size: int}], write_bytes: int, \
           trace: [{address: str, symbol: str?, kind: str, count: int}], trace_dropped: int, \
           strings: [str], buffer_address: str?, output_address: str?, output: str?, \

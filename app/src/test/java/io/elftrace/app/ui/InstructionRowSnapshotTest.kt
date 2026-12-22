@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import io.elftrace.app.core.models.EmuMemoryChange
 import io.elftrace.app.core.models.EmuTraceStep
 import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.Instruction
@@ -342,6 +343,63 @@ class InstructionRowSnapshotTest {
         assertEquals(0x3c0L to "memcpy", opened)
         compose.onNodeWithText("3 more not shown (200-entry cap)").assertIsDisplayed()
         snapshot("emulation-trace-phone")
+    }
+
+    /** Memory a run changed: text where it reads as text, and a tap into the library. */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun memoryChangesAreReadableAndOpenInTheLibrary() = memoryChanges(dark = true, "emulation-memory")
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi", fontScale = 2f)
+    fun memoryChangesFitLargeText() = memoryChanges(dark = false, "emulation-memory-large-light")
+
+    private fun memoryChanges(dark: Boolean, picture: String) {
+        fun bytes(text: String) = text.map { it.code }
+        val changes = listOf(
+            EmuMemoryChange("image", 0x4a10, 26, List(26) { 0x5a + it }, bytes("https://example.com/check\u0000")),
+            EmuMemoryChange("mmap", 0x201100000, 4096, List(64) { 0 }, List(64) { it * 3 and 0xff }),
+            EmuMemoryChange("heap", 0x700041010, 5, List(5) { 0 }, bytes("end:z")),
+            EmuMemoryChange("image", 0x5000, 1, listOf(0), listOf(1))
+        )
+        var opened: Long? = null
+        compose.setContent {
+            ELFTraceTheme(darkTheme = dark) {
+                Surface(color = if (dark) DarkThemeColors.bg else LightThemeColors.bg) {
+                    EmulationPanel(
+                        address = 0x1000,
+                        name = "decrypt",
+                        emulate = { _, _, done ->
+                            done(
+                                EmulationReport(
+                                    function = 0x1000,
+                                    returned = true,
+                                    stop_reason = "returned",
+                                    memory_changes = changes,
+                                    memory_dropped = 2
+                                )
+                            )
+                        },
+                        showContext = false,
+                        onOpenTrace = { address, _ -> opened = address },
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Run").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("6 ranges").assertExists()
+        compose.onNodeWithText("\"end:z\"").assertExists()
+        compose.onNodeWithText("new memory · 4,096 bytes").assertExists()
+        snapshot(picture)
+        compose.onNodeWithText("0x00004A10").performClick()
+        assertEquals(0x4a10L, opened)
+        opened = null
+        compose.onNodeWithText("0x700041010").performClick()
+        assertEquals("memory outside the library has no code to open", null, opened)
+        compose.onNodeWithText("Show All 4").performClick()
+        compose.onNodeWithText("0x00005000").assertExists()
     }
 
     /**

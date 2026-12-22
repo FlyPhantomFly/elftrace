@@ -1560,7 +1560,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "emulate_function",
-            "description": "Run one function in a sandboxed CPU emulator and report what it actually does: the return value, the string the return register points at, which imported functions it called, and the memory it wrote. Runs AArch64, ARM32 (ARM and Thumb), x86-64 and i386 images. Takes the file's exported symbols and imports from the same image; imported calls land on a stub that just returns, so a result that depends on real libc data will be approximate. Bounded by max_instructions and timeout_ms. Addresses are image-relative, the same values disassemble and xrefs report.",
+            "description": "Run one function in a sandboxed CPU emulator and report what it actually does: the return value, the string the return register points at, which imported functions it called, and the memory it wrote. Runs AArch64, ARM32 (ARM and Thumb), x86-64 and i386 images. Takes the file's exported symbols and imports from the same image; common libc calls (memory, strings, printf, threads, time) and raw syscalls are answered by a small simulated system without files, network or other processes, and any other import returns 0; 'warnings' names every value that was assumed. 'syscalls' lists the raw ones. Bounded by max_instructions and timeout_ms. Addresses are image-relative, the same values disassemble and xrefs report.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Function address to run (hex or decimal). Give this or 'symbol'."),
@@ -1574,6 +1574,8 @@ fn tool_definitions() -> Value {
                 "max_instructions": int_prop("Instruction budget, default 1000000, at most 20000000"),
                 "timeout_ms": int_prop("Wall-clock budget in milliseconds, default 2000, at most 10000"),
                 "capture_writes": bool_prop("Record the memory the function writes (default true)"),
+                "instruction_trace": int_prop("Also return the last this many executed instructions (at most 2000) with the registers each one changed, as 'instructions'. Combine with stop_at to see what led to an address. Slows the run down several times"),
+                "memory_diff": bool_prop("Also return what is different in memory after the run, before and after, as 'memory_changes' (default false). Finds decrypted strings and self-modified code; addresses in the 'image' region are image-relative, so disassemble takes them. The stack is left out"),
                 "construct_this": bool_prop("Build the receiver first: run the class's argument-less C++ constructor in the same emulator and pass the object it returns as this/self (default false; ignored when args or stack_string are given)"),
                 "synthetic_this": bool_prop("Pass a zeroed 4 KiB block as this/self when no arguments are given, so a method runs past its first field load; the report marks the object as synthetic and says field reads return 0 (default false)"),
                 "input_bytes": string_prop("Data placed in guest memory and passed as the first argument, as hex ('41 42' or '4142') or 'text:hello'. Use it for in-place routines like decrypt(buf)"),
@@ -3460,6 +3462,16 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
             _ => Some(address_arg(args, "stop_at")?),
         },
         jni: optional_string(args, "jni").filter(|s| !s.trim().is_empty()),
+        instruction_trace: match optional_usize(args, "instruction_trace", 0)? {
+            steps if steps > emulator::MAX_INSTRUCTION_TRACE => {
+                return Err(format!(
+                    "instruction_trace must be at most {}",
+                    emulator::MAX_INSTRUCTION_TRACE
+                ))
+            }
+            steps => steps,
+        },
+        memory_diff: optional_bool(args, "memory_diff", false),
         setup: match args.get("setup") {
             None | Some(Value::Null) => None,
             Some(Value::Object(map)) => Some(emulator::SetupCall {
@@ -3592,6 +3604,11 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
             .iter()
             .map(|(name, calls)| json!({"name": name, "calls": calls}))
             .collect::<Vec<_>>(),
+        "syscalls": run
+            .syscalls
+            .iter()
+            .map(|(name, calls)| json!({"name": name, "calls": calls}))
+            .collect::<Vec<_>>(),
         "writes": run
             .writes
             .iter()
@@ -3635,6 +3652,34 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
         "warnings": warnings,
         "summary": run.summary(),
     });
+    if let Some(trace) = &run.instructions {
+        reply["instructions"] = json!({
+            "executed": trace.executed,
+            "steps": trace.steps.iter().map(|step| json!({
+                "address": hex(step.address),
+                "text": step.text,
+                "changed": step
+                    .changed
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value:#x}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            })).collect::<Vec<_>>(),
+        });
+    }
+    if let Some(memory) = &run.memory {
+        let bytes = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        reply["memory_changes"] = json!({
+            "changes": memory.changes.iter().map(|change| json!({
+                "region": change.region,
+                "address": hex(change.address),
+                "size": change.size,
+                "before": bytes(&change.before),
+                "after": bytes(&change.after),
+            })).collect::<Vec<_>>(),
+            "dropped": memory.dropped,
+        });
+    }
     if let (Some(map), Some(extra)) = (reply.as_object_mut(), file_note.as_object()) {
         for (key, value) in extra {
             map.insert(key.clone(), value.clone());

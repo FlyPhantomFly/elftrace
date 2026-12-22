@@ -1607,7 +1607,7 @@ fn dlsym_resolves_names_the_image_never_imported() {
         EmulationOptions::default(),
     );
     assert!(run.returned, "stop: {} ({:?})", run.stop_reason, run.fault);
-    assert_eq!(run.return_value, 0, "the unmodelled import answers 0");
+    assert_eq!(run.return_value as i32, -1, "no such process to trace");
     assert!(
         run.stub_notes
             .iter()
@@ -1618,7 +1618,7 @@ fn dlsym_resolves_names_the_image_never_imported() {
     assert!(
         run.stub_notes
             .iter()
-            .any(|note| note.contains("ptrace") && note.contains("returns 0")),
+            .any(|note| note.contains("ptrace request")),
         "the new stub reaches the serviced import path: {:?}",
         run.stub_notes
     );

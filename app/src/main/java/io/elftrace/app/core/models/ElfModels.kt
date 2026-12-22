@@ -389,6 +389,43 @@ data class EmuTraceStep(
     val count: Long = 1
 )
 
+/**
+ * One range of memory a run left different. [address] is image-relative (and
+ * jumpable) in the `image` region and a guest address elsewhere; [before] and
+ * [after] hold at most the first 64 bytes of [size].
+ */
+data class EmuMemoryChange(
+    val region: String = "",
+    val address: Long = 0,
+    val size: Long = 0,
+    val before: List<Int> = emptyList(),
+    val after: List<Int> = emptyList()
+) {
+    val inLibrary: Boolean get() = region == "image"
+
+    /** Where it is, in the words of the panel. */
+    val place: String
+        get() = when (region) {
+            "image" -> "library"
+            "mmap" -> "new memory"
+            "java" -> "Java array"
+            else -> region
+        }
+
+    companion object {
+        /** The bytes as text when they read as text, otherwise as hex. */
+        fun preview(bytes: List<Int>): String {
+            val text = bytes.dropLastWhile { it == 0 }
+            return when {
+                bytes.all { it == 0 } -> "zeros"
+                text.size >= 4 && text.all { it in 0x20..0x7e } ->
+                    text.joinToString("", "\"", "\"") { it.toChar().toString() }
+                else -> bytes.joinToString(" ") { "%02x".format(it) }
+            }
+        }
+    }
+}
+
 data class EmulationReport(
     val function: Long = 0,
     val returned: Boolean = false,
@@ -402,6 +439,9 @@ data class EmulationReport(
     val trace: List<EmuTraceStep> = emptyList(),
     /** Targets that found no room left in the 200-entry trace. */
     val trace_dropped: Long = 0,
+    /** Memory that is different after the run, the stack left out. */
+    val memory_changes: List<EmuMemoryChange> = emptyList(),
+    val memory_dropped: Long = 0,
     val strings: List<String> = emptyList(),
     val return_string: String? = null,
     /** Object the class constructor built and passed as this/self, when asked for. */

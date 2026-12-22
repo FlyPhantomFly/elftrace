@@ -35,13 +35,6 @@ Nothing at the moment.
 
 ### Medium
 
-26. **Richer emulator stubs and execution traces.** Packer and decryptor
-    routines call common libc helpers and syscalls: add `malloc`/`free`/
-    `realloc`, mutex/atomic stubs, `mmap`/`mprotect`/`madvise`/`ptrace`
-    handling and more JNIEnv field/array calls; return a bounded instruction
-    trace or block coverage and per-run memory diffs. Keep undo/cancel rules
-    intact. Touch `src/emulator.rs`, `src/mcp.rs` (`emulate_function` args),
-    `tests/emulator_tests.rs`.
 24. **Structured decompilation for ARM32 and x86.** Jump-table recovery is
     AArch64-only (`recover` returns `None` for other machines; elsewhere an
     indirect jump is written as `__asm__`, see `rt_switch` in
@@ -137,6 +130,9 @@ Considered and left out, so they are not proposed again without a new reason:
     AXML, `resources.arsc`, DEX, Hermes); `.github/workflows/fuzz.yml` runs
     them nightly and keeps the corpus. Crashers become fixtures that
     `tests/hostile_input_tests.rs` replays.
+26. **Richer emulator stubs and execution traces.** Syscalls, memory mapping,
+    threads and time in `src/emulator/system.rs`, Java fields in
+    `src/emulator/fields.rs`, and `instruction_trace` and `memory_diff`.
 22. **Queue status and per-call deadlines.** `timeout_ms` on every tool that
     reads a file, and an ordered queue for the decompiler
     (`src/decompile_queue.rs`) shown in `server_status` and the activity panel.
