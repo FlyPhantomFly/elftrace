@@ -23,15 +23,22 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+mod stateless;
+
 use crate::elf_parser::{arch_name, ElfContext};
 use crate::emulator::{self, EmulationOptions, JavaEnv};
 use crate::hermes::HermesBundle;
 use crate::model::{CodeIns, SymsDTO};
 
-/// Newest protocol revision this server implements.
-pub const PROTOCOL_VERSION: &str = "2025-06-18";
+/// Newest protocol revision that opens with `initialize`. The one after it,
+/// [`STATELESS_VERSION`], has no handshake and is served by [`stateless`].
+pub const PROTOCOL_VERSION: &str = "2025-11-25";
 
-const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", PROTOCOL_VERSION];
+/// Newest protocol revision this server implements.
+pub const STATELESS_VERSION: &str = stateless::VERSION;
+
+const SUPPORTED_PROTOCOL_VERSIONS: [&str; 4] =
+    ["2024-11-05", "2025-03-26", "2025-06-18", PROTOCOL_VERSION];
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -419,6 +426,8 @@ pub struct Host {
     base: Option<Arc<BaseCache>>,
     /// Client session id; empty for the default (stdio) session.
     session: String,
+    /// The sessions this one belongs to, to reach a workspace by its handle.
+    siblings: std::sync::Weak<Sessions>,
 }
 
 impl Host {
@@ -426,12 +435,24 @@ impl Host {
         Self::default()
     }
 
-    fn session_host(session: String, base: Arc<BaseCache>) -> Self {
+    fn session_host(
+        session: String,
+        base: Arc<BaseCache>,
+        siblings: std::sync::Weak<Sessions>,
+    ) -> Self {
         Self {
             base: Some(base),
             session,
+            siblings,
             ..Self::default()
         }
+    }
+
+    fn sessions(&self) -> Result<SessionManager, String> {
+        self.siblings
+            .upgrade()
+            .map(|inner| SessionManager { inner })
+            .ok_or_else(|| "this server keeps no workspaces".to_string())
     }
 
     /// The client session id this view belongs to (empty for the default,
@@ -596,9 +617,19 @@ struct SessionEntry {
 /// namespace). An unknown id is answered with 404 so the client initializes
 /// again. The default session (`""`) serves stdio and HTTP clients that never
 /// send the header.
+///
+/// A workspace is the same thing chosen by the client: `open_workspace`
+/// returns its handle and any call that passes it as `workspace` runs there.
+/// Revision 2026-07-28 has no sessions, so this is how its clients keep their
+/// edits apart.
+#[derive(Clone)]
 pub struct SessionManager {
+    inner: Arc<Sessions>,
+}
+
+struct Sessions {
     base: Arc<BaseCache>,
-    sessions: Mutex<Vec<SessionEntry>>,
+    entries: Mutex<Vec<SessionEntry>>,
 }
 
 impl Default for SessionManager {
@@ -609,21 +640,45 @@ impl Default for SessionManager {
 
 impl SessionManager {
     pub fn new() -> Self {
+        Self::with_default(|base, siblings| {
+            Host::session_host(String::new(), Arc::clone(base), siblings)
+        })
+    }
+
+    /// For stdio, where one client owns the process: the default session
+    /// parses its files itself, so they are not held twice.
+    fn for_one_client() -> Self {
+        Self::with_default(|_, siblings| Host {
+            siblings,
+            ..Host::default()
+        })
+    }
+
+    fn with_default(host: impl FnOnce(&Arc<BaseCache>, std::sync::Weak<Sessions>) -> Host) -> Self {
         let base = Arc::new(BaseCache::default());
-        let default = SessionEntry {
-            id: String::new(),
-            host: Arc::new(Host::session_host(String::new(), Arc::clone(&base))),
-            last_used: Instant::now(),
-        };
         Self {
-            base,
-            sessions: Mutex::new(vec![default]),
+            inner: Arc::new_cyclic(|siblings| Sessions {
+                entries: Mutex::new(vec![SessionEntry {
+                    id: String::new(),
+                    host: Arc::new(host(&base, siblings.clone())),
+                    last_used: Instant::now(),
+                }]),
+                base,
+            }),
         }
+    }
+
+    fn entries(&self) -> std::sync::MutexGuard<'_, Vec<SessionEntry>> {
+        self.inner.entries.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Create a fresh client session and its id.
     pub fn create(&self) -> (String, Arc<Host>) {
-        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        self.create_named("")
+    }
+
+    fn create_named(&self, prefix: &str) -> (String, Arc<Host>) {
+        let mut sessions = self.entries();
         if sessions.len() >= MAX_SESSIONS {
             // Drop the oldest idle session that holds no unsaved edits. Past
             // the hard cap even an edited or busy session goes, with its
@@ -652,11 +707,15 @@ impl SessionManager {
                 crate::request::cancel_session(&removed.id);
             }
         }
-        let mut id = new_session_id();
+        let mut id = format!("{prefix}{}", new_session_id());
         while sessions.iter().any(|entry| entry.id == id) {
-            id = new_session_id();
+            id = format!("{prefix}{}", new_session_id());
         }
-        let host = Arc::new(Host::session_host(id.clone(), Arc::clone(&self.base)));
+        let host = Arc::new(Host::session_host(
+            id.clone(),
+            Arc::clone(&self.inner.base),
+            Arc::downgrade(&self.inner),
+        ));
         sessions.insert(
             0,
             SessionEntry {
@@ -670,10 +729,16 @@ impl SessionManager {
 
     /// The session with this id, refreshing its recency.
     pub fn get(&self, id: &str) -> Option<Arc<Host>> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        let mut sessions = self.entries();
         let entry = sessions.iter_mut().find(|entry| entry.id == id)?;
         entry.last_used = Instant::now();
         Some(Arc::clone(&entry.host))
+    }
+
+    fn workspace(&self, id: &str) -> Option<Arc<Host>> {
+        id.starts_with(WORKSPACE_PREFIX)
+            .then(|| self.get(id))
+            .flatten()
     }
 
     /// The session for requests that carry no `Mcp-Session-Id`.
@@ -688,7 +753,7 @@ impl SessionManager {
             return false;
         }
         let removed = {
-            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let mut sessions = self.entries();
             let Some(index) = sessions.iter().position(|entry| entry.id == id) else {
                 return false;
             };
@@ -702,7 +767,7 @@ impl SessionManager {
     /// once even if several sessions hold it.
     pub fn all_open_files(&self) -> Vec<Value> {
         let hosts: Vec<Arc<Host>> = {
-            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let sessions = self.entries();
             sessions
                 .iter()
                 .map(|entry| Arc::clone(&entry.host))
@@ -772,12 +837,14 @@ fn is_hermes_bundle(path: &str) -> bool {
 struct RpcError {
     code: i64,
     message: String,
+    data: Option<Value>,
 }
 
 fn rpc_error(code: i64, message: impl Into<String>) -> RpcError {
     RpcError {
         code,
         message: message.into(),
+        data: None,
     }
 }
 
@@ -787,6 +854,14 @@ fn ok_response(id: Value, result: Value) -> Value {
 
 fn err_response(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn failed(id: Value, error: RpcError) -> Value {
+    let mut response = err_response(id, error.code, &error.message);
+    if let Some(data) = error.data {
+        response["error"]["data"] = data;
+    }
+    response
 }
 
 /// Handle one transport message (a single JSON value on one line, or an HTTP
@@ -808,17 +883,21 @@ pub fn handle_message(host: &Host, raw: &str) -> Option<String> {
     if let Value::Array(items) = value {
         // MCP dropped JSON-RPC batching in 2025-06-18, but an older client may
         // still send an array; answer each element instead of failing.
-        let responses: Vec<Value> = items.iter().filter_map(|m| handle_one(host, m)).collect();
+        let responses: Vec<Value> = items
+            .iter()
+            .filter_map(|m| handle_one(host, host.session(), m))
+            .collect();
         return if responses.is_empty() {
             None
         } else {
             Some(Value::Array(responses).to_string())
         };
     }
-    handle_one(host, &value).map(|v| v.to_string())
+    handle_one(host, host.session(), &value).map(|v| v.to_string())
 }
 
-fn handle_one(host: &Host, msg: &Value) -> Option<Value> {
+/// `caller` is the namespace of the request id: who may cancel this call.
+fn handle_one(host: &Host, caller: &str, msg: &Value) -> Option<Value> {
     // A message without an id is a notification (initialized, cancelled,
     // progress): JSON-RPC forbids replying to it. "id": null is still a request.
     let Some(id) = msg.get("id").cloned() else {
@@ -826,7 +905,7 @@ fn handle_one(host: &Host, msg: &Value) -> Option<Value> {
         // running (it then returns "cancelled by the client").
         if msg.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
             if let Some(request) = msg.pointer("/params/requestId") {
-                crate::request::cancel_in(host.session(), request);
+                crate::request::cancel_in(caller, request);
             }
         }
         return None;
@@ -838,9 +917,22 @@ fn handle_one(host: &Host, msg: &Value) -> Option<Value> {
         }
     };
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
-    let run = || match dispatch(host, method, &params) {
-        Ok(result) => ok_response(id.clone(), result),
-        Err(e) => err_response(id.clone(), e.code, &e.message),
+    let stateless = stateless::is_stateless(msg);
+    if stateless {
+        if let Err(error) = stateless::check(msg) {
+            return Some(failed(id, error));
+        }
+    }
+    let run = || {
+        let answer = if stateless {
+            stateless::dispatch(host, method, &params)
+        } else {
+            dispatch(host, method, &params)
+        };
+        match answer {
+            Ok(result) => ok_response(id.clone(), result),
+            Err(error) => failed(id.clone(), error),
+        }
     };
     if method != "tools/call" {
         return Some(run());
@@ -853,7 +945,12 @@ fn handle_one(host: &Host, msg: &Value) -> Option<Value> {
         .unwrap_or_default();
     let state =
         crate::request::current().unwrap_or_else(|| crate::request::RequestState::new(tool));
-    let _registered = crate::request::register_in(host.session(), &id, &state);
+    let workspace = params
+        .pointer("/arguments/workspace")
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or(host.session());
+    let _registered = crate::request::register_for(caller, workspace, &id, &state);
     Some(crate::request::with_request(&state, run))
 }
 
@@ -881,24 +978,34 @@ fn initialize_result(params: &Value) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": false}},
-        "serverInfo": {"name": "elftrace-mcp", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": "Static analysis for Android native libraries (.so), APKs and their DEX \
-    bytecode, and React Native Hermes bytecode bundles (.hbc, index.android.bundle). \
-    Call current_file first: its 'kind' says which tool set applies, and its 'path' \
-    lets every other tool work without one. For an ELF call elf_info, then \
-    list_symbols, then decompile or disassemble a specific address. For a bundle call \
-    hbc_info, then hbc_functions or hbc_strings, then hbc_decompile, hbc_disasm, \
-    hbc_string_xrefs or hbc_function_calls on an id. For an APK or split bundle call \
-    apk_info, then dex_classes, dex_xrefs and dex_disasm for its Java code, or \
-    apk_native_links and apk_extract for its libraries. Tools marked readOnlyHint false \
-    in tools/list change a session or write files: patch, undo and hbc_patch_* edit \
-    the in-memory image (an HBC patch is reassembled and re-parsed before it is \
-    accepted), rename_function and identify_functions(apply) rename functions, \
-    close_file discards a cached session, save / hbc_save / apk_extract / \
-    build_signatures / emulate_function(output_out) write a file. The input file \
-    is never overwritten.",
+        "serverInfo": server_info(),
+        "instructions": INSTRUCTIONS,
     })
 }
+
+fn server_info() -> Value {
+    json!({"name": "elftrace-mcp", "version": env!("CARGO_PKG_VERSION")})
+}
+
+/// What a client tells its model about this server.
+const INSTRUCTIONS: &str =
+    "Static analysis for Android native libraries (.so), APKs and their DEX \
+     bytecode, and React Native Hermes bytecode bundles (.hbc, index.android.bundle). \
+     Call current_file first: its 'kind' says which tool set applies, and its 'path' \
+     lets every other tool work without one. For an ELF call elf_info, then \
+     list_symbols, then decompile or disassemble a specific address. For a bundle call \
+     hbc_info, then hbc_functions or hbc_strings, then hbc_decompile, hbc_disasm, \
+     hbc_string_xrefs or hbc_function_calls on an id. For an APK or split bundle call \
+     apk_info, then dex_classes, dex_xrefs and dex_disasm for its Java code, or \
+     apk_native_links and apk_extract for its libraries. Tools marked readOnlyHint false \
+     in tools/list change a session or write files: patch, undo and hbc_patch_* edit \
+     the in-memory image (an HBC patch is reassembled and re-parsed before it is \
+     accepted), rename_function and identify_functions(apply) rename functions, \
+     close_file discards a cached session, open_workspace and close_workspace manage \
+     separate sets of edits, save / hbc_save / apk_extract / \
+     build_signatures / emulate_function(output_out) write a file. The input file \
+     is never overwritten. Before editing over a connection that others may share, call \
+     open_workspace and pass the 'workspace' it returns to every later call.";
 
 fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
     let name = params
@@ -916,7 +1023,12 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
     // The parsers are hardened but operate on hostile input; a panic must not
     // take the server down (same reasoning as the JNI bridge's guard).
     CURRENT_TOOL.with(|tool| *tool.borrow_mut() = name.to_string());
-    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| call_tool(host, name, &args)));
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        match workspace_host(host, name, &args)? {
+            Some(workspace) => call_tool(&workspace, name, &args),
+            None => call_tool(host, name, &args),
+        }
+    }));
     CURRENT_TOOL.with(|tool| tool.borrow_mut().clear());
     Ok(match outcome {
         Ok(Ok(text)) => with_structured_content(tool_result(&text, false), name, &text),
@@ -927,6 +1039,30 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
         ),
     })
 }
+
+/// The session a call names with `workspace`, or `None` to stay in the
+/// caller's own. The tools that manage workspaces always stay.
+fn workspace_host(host: &Host, tool: &str, args: &Value) -> Result<Option<Arc<Host>>, String> {
+    if matches!(tool, "open_workspace" | "close_workspace") {
+        return Ok(None);
+    }
+    match args.get("workspace") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) if id.trim().is_empty() => Ok(None),
+        Some(Value::String(id)) => host
+            .sessions()?
+            .workspace(id.trim())
+            .map(Some)
+            .ok_or_else(|| NO_WORKSPACE.to_string()),
+        Some(_) => Err("'workspace' must be the string open_workspace returned".to_string()),
+    }
+}
+
+const NO_WORKSPACE: &str = "unknown workspace: it was closed, dropped after long disuse, or \
+     belongs to an earlier run of the server; call open_workspace for a new one";
+
+/// Handles start with this, so a session id does not pass for one.
+const WORKSPACE_PREFIX: &str = "ws_";
 
 fn tool_result(text: &str, is_error: bool) -> Value {
     // A cut reply is flagged as an error: its text is no longer the JSON the
@@ -1054,13 +1190,17 @@ pub const TOOL_NAMES: &[&str] = &[
     "hbc_save",
     "close_file",
     "server_status",
+    "open_workspace",
+    "close_workspace",
     "list_signatures",
 ];
 
 /// Tools that change a session or write files: memory edits, renames,
 /// discarding a cached file, and tools that write an output file. Everything
 /// else is read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 12] = [
+pub const WRITE_TOOLS: [&str; 14] = [
+    "open_workspace",
+    "close_workspace",
     "close_file",
     "rename_function",
     "patch",
@@ -1265,6 +1405,18 @@ fn tool_definitions() -> Value {
             "name": "list_signatures",
             "description": "Signature libraries identify_functions can use by name: the ones the app ships (libc++/libc++abi/libunwind from several NDK releases, arm64) and any *.sig.json in <home>/signatures (same name wins). Make your own with build_signatures from a build of the library that still has symbols.",
             "inputSchema": object_schema(json!({}), &[])
+        },
+        {
+            "name": "open_workspace",
+            "description": "Start a separate set of edits: {workspace}. Pass that handle as 'workspace' to any other tool and its patches, renames and open files stay apart from every other client's. Without a handle a call uses the connection's own set, which clients without a session share. At most a few dozen are kept; an unused one without unsaved edits goes first.",
+            "inputSchema": object_schema(json!({}), &[])
+        },
+        {
+            "name": "close_workspace",
+            "description": "End a workspace, cancel its running calls and discard its unsaved edits: {workspace, closed, had_unsaved_edits}. Save first what should be kept.",
+            "inputSchema": object_schema(json!({
+                "workspace": string_prop("Handle from open_workspace")
+            }), &["workspace"])
         },
         {
             "name": "server_status",
@@ -1675,6 +1827,13 @@ fn with_annotations(list: Value) -> Value {
                 if let Some(required) = tool["inputSchema"]["required"].as_array_mut() {
                     required.retain(|name| name.as_str() != Some("path"));
                 }
+                if !matches!(
+                    tool["name"].as_str(),
+                    Some("open_workspace" | "close_workspace")
+                ) {
+                    tool["inputSchema"]["properties"]["workspace"] =
+                        string_prop("Optional handle from open_workspace");
+                }
                 let write = tool["name"]
                     .as_str()
                     .is_some_and(|name| WRITE_TOOLS.contains(&name));
@@ -2061,6 +2220,28 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
             },
         })
         .to_string()),
+        "open_workspace" => {
+            let (id, _) = host.sessions()?.create_named(WORKSPACE_PREFIX);
+            Ok(json!({ "workspace": id }).to_string())
+        }
+        "close_workspace" => {
+            let id = args
+                .get("workspace")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .ok_or("missing 'workspace': the handle open_workspace returned")?;
+            let sessions = host.sessions()?;
+            let edited = sessions
+                .workspace(id)
+                .ok_or(NO_WORKSPACE)?
+                .has_unsaved_edits();
+            Ok(json!({
+                "workspace": id,
+                "closed": sessions.remove(id),
+                "had_unsaved_edits": edited,
+            })
+            .to_string())
+        }
         "close_file" => {
             let path = file_arg(args)?;
             host.close(&path).map(|value| value.to_string())
@@ -4779,7 +4960,8 @@ pub fn serve_lines(
     mut input: impl BufRead + Send + 'static,
     output: &mut impl Write,
 ) -> std::io::Result<()> {
-    let host = Arc::new(Host::new());
+    let sessions = SessionManager::for_one_client();
+    let host = sessions.default_host();
     let (sender, lines) = std::sync::mpsc::channel::<std::io::Result<String>>();
     // Requests cancelled before their turn came.
     let dropped: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -4857,7 +5039,8 @@ fn cancelled_id(line: &str) -> Option<Value> {
 /// session's own cache view (the parse is shared, patches and renames are
 /// not), an unknown id gets 404 so the client initializes again, and
 /// `DELETE /mcp` ends the session. Requests without the header keep using
-/// the default session, as does stdio. Bodies come with `Content-Length` or
+/// the default session, as does stdio. A request that names revision
+/// 2026-07-28 in its `_meta` has no session at all ([`stateless`]). Bodies come with `Content-Length` or
 /// `Transfer-Encoding: chunked` (16 MiB either way); compressed bodies get
 /// 415, other transfer codings 501. At most [`MAX_HTTP_CONNECTIONS`]
 /// connections and [`MAX_SSE_STREAMS`] idle event streams are served at once;
@@ -5452,6 +5635,23 @@ fn handle_connection(
         }
     }
 
+    if request.method == "POST" && matches!(request.path.as_str(), "/mcp" | "/") {
+        let body = serde_json::from_str::<Value>(request.body.trim());
+        let asked = stateless::header_is_stateless(request.header("mcp-protocol-version"));
+        // A client that opens with `initialize` wants an earlier revision,
+        // whatever version its transport puts in the header.
+        let stateless = match &body {
+            Ok(body) => {
+                stateless::is_stateless(body)
+                    || (asked && body.get("method").and_then(Value::as_str) != Some("initialize"))
+            }
+            Err(_) => false,
+        };
+        if let (true, Ok(body)) = (stateless, body) {
+            return serve_stateless(&mut stream, sessions, &request, &body);
+        }
+    }
+
     // `Mcp-Session-Id` selects the client session whose cache view and
     // request-id namespace this request uses. An unknown id gets 404 so the
     // client initializes again instead of silently sharing another client's
@@ -5491,7 +5691,13 @@ fn handle_connection(
                 None => (None, sessions.default_host()),
             };
             if let Some((token, tool)) = progress_request(&request) {
-                return serve_with_progress(&mut stream, &host, &request.body, token, &tool);
+                return serve_with_progress(
+                    &mut stream,
+                    || handle_message(&host, &request.body),
+                    Some(token),
+                    &tool,
+                    false,
+                );
             }
             let response = handle_message(&host, &request.body);
             match response {
@@ -5518,6 +5724,51 @@ fn handle_connection(
             write_response(&mut stream, 204, "")
         }
         _ => write_response(&mut stream, 404, "not found"),
+    }
+}
+
+/// Answer a request of revision 2026-07-28. No session is read or issued; the
+/// request id belongs to this connection alone, because closing it is how
+/// such a client cancels.
+fn serve_stateless(
+    stream: &mut TcpStream,
+    sessions: &SessionManager,
+    request: &HttpRequest,
+    message: &Value,
+) -> std::io::Result<()> {
+    if message.is_object() && message.get("id").is_none() {
+        return write_response(stream, 202, "");
+    }
+    if let Err(error) = stateless::check_http(message, |name| request.header(name)) {
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        return write_json(stream, 400, &failed(id, error).to_string());
+    }
+    static CONNECTION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let caller = format!("http-{}", CONNECTION.fetch_add(1, Ordering::Relaxed));
+    let host = sessions.default_host();
+    let answer = || handle_one(&host, &caller, message);
+    let streams = request
+        .header("accept")
+        .is_some_and(|accept| accept.contains("text/event-stream"));
+    if streams && message.get("method").and_then(Value::as_str) == Some("tools/call") {
+        return serve_with_progress(
+            stream,
+            || answer().map(|response| response.to_string()),
+            message.pointer("/params/_meta/progressToken").cloned(),
+            message
+                .pointer("/params/name")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            true,
+        );
+    }
+    match answer() {
+        Some(response) => write_json(
+            stream,
+            stateless::http_status(&response),
+            &response.to_string(),
+        ),
+        None => write_response(stream, 202, ""),
     }
 }
 
@@ -5907,17 +6158,20 @@ fn progress_request(request: &HttpRequest) -> Option<(Value, String)> {
 /// second while the tool runs (work done and total when the tool reports
 /// them, else seconds elapsed), then the response. Clients that reset their
 /// timeout on progress therefore keep waiting for a long decompile instead of
-/// giving up. If the client hangs up, the request is cancelled.
+/// giving up. If the client hangs up, the request is cancelled. Without a
+/// `token` the stream carries only comments, which still notice that. With
+/// `quick`, an answer that is ready within a second is sent as plain JSON.
 fn serve_with_progress(
     stream: &mut TcpStream,
-    host: &Host,
-    body: &str,
-    token: Value,
+    answer: impl FnOnce() -> Option<String> + Send,
+    token: Option<Value>,
     tool: &str,
+    quick: bool,
 ) -> std::io::Result<()> {
     let header = "HTTP/1.1 200 OK\r\n\
          Content-Type: text/event-stream\r\n\
          Cache-Control: no-cache\r\n\
+         X-Accel-Buffering: no\r\n\
          Access-Control-Allow-Origin: *\r\n\
          Connection: close\r\n\r\n";
     let state = crate::request::RequestState::new(tool);
@@ -5925,10 +6179,14 @@ fn serve_with_progress(
     std::thread::scope(|scope| {
         let worker_state = std::sync::Arc::clone(&state);
         scope.spawn(move || {
-            let response =
-                crate::request::with_request(&worker_state, || handle_message(host, body));
+            let response = crate::request::with_request(&worker_state, answer);
             let _ = tx.send(response);
         });
+        if quick {
+            if let Ok(Some(response)) = rx.recv_timeout(Duration::from_secs(1)) {
+                return write_json(stream, 200, &response);
+            }
+        }
         let mut connected = stream
             .write_all(header.as_bytes())
             .and_then(|_| stream.flush())
@@ -5948,6 +6206,17 @@ fn serve_with_progress(
                     // otherwise seconds elapsed.
                     let value = if total > 0 { done } else { elapsed }.max(last_sent);
                     last_sent = value;
+                    let Some(token) = &token else {
+                        if stream
+                            .write_all(b": working\n\n")
+                            .and_then(|_| stream.flush())
+                            .is_err()
+                        {
+                            connected = false;
+                            state.cancel();
+                        }
+                        continue;
+                    };
                     let mut params = json!({
                         "progressToken": token,
                         "progress": value,
@@ -5987,11 +6256,32 @@ fn write_response(stream: &mut TcpStream, status: u16, body: &str) -> std::io::R
     write_response_with_session(stream, status, body, None)
 }
 
+/// A JSON-RPC answer with a status of its own.
+fn write_json(stream: &mut TcpStream, status: u16, body: &str) -> std::io::Result<()> {
+    write_http(stream, status, "application/json", body, None)
+}
+
 /// Like [`write_response`], adding the `Mcp-Session-Id` header when the
 /// response belongs to a client session.
 fn write_response_with_session(
     stream: &mut TcpStream,
     status: u16,
+    body: &str,
+    session: Option<&str>,
+) -> std::io::Result<()> {
+    // A JSON-RPC answer is JSON; an error status carries a plain message.
+    let content_type = if status == 200 {
+        "application/json"
+    } else {
+        "text/plain; charset=utf-8"
+    };
+    write_http(stream, status, content_type, body, session)
+}
+
+fn write_http(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
     body: &str,
     session: Option<&str>,
 ) -> std::io::Result<()> {
@@ -6007,17 +6297,11 @@ fn write_response_with_session(
          Content-Length: {}\r\n\
          Access-Control-Allow-Origin: *\r\n\
          Access-Control-Allow-Methods: POST, GET, DELETE, OPTIONS\r\n\
-         Access-Control-Allow-Headers: content-type, authorization, x-mcp-token, mcp-session-id, mcp-protocol-version\r\n\
+         Access-Control-Allow-Headers: content-type, authorization, x-mcp-token, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name\r\n\
          Access-Control-Expose-Headers: mcp-session-id\r\n\
          Connection: close\r\n\r\n",
         body.len(),
         reason = status_reason(status),
-        // A JSON-RPC answer is JSON; an error status carries a plain message.
-        content_type = if status == 200 {
-            "application/json"
-        } else {
-            "text/plain; charset=utf-8"
-        },
         retry = if status == 503 { "Retry-After: 1\r\n" } else { "" },
     );
     stream.write_all(header.as_bytes())?;

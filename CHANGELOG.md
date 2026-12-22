@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### MCP
+
+- The server speaks protocol revisions 2025-11-25 and 2026-07-28 as well. The
+  latter has no `initialize` and no sessions: each request carries its version
+  in `_meta` and repeats it in HTTP headers, `server/discover` describes the
+  server, and closing the connection cancels a call. Both kinds of client use
+  the same address at the same time.
+- `open_workspace` returns a handle for a separate set of edits, and every tool
+  takes it as `workspace`. Clients without a session used to share one set of
+  patches and renames. `close_workspace` ends it. 60 tools now.
+
 ### Hermes
 
 - Cancelling a Hermes decompile now stops it. hermes-decomp cannot be

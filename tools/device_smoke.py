@@ -35,12 +35,14 @@ class Mcp:
         self.next_id = 0
         self.lock = threading.Lock()
 
-    def post(self, body, accept="application/json", timeout=600):
+    def post(self, body, accept="application/json", timeout=600, headers=()):
         req = urllib.request.Request(self.url, data=json.dumps(body).encode(), method="POST")
         req.add_header("Content-Type", "application/json")
         req.add_header("Accept", accept)
         if self.token:
             req.add_header("Authorization", "Bearer " + self.token)
+        for name, value in dict(headers).items():
+            req.add_header(name, value)
         return urllib.request.urlopen(req, timeout=timeout)
 
     def new_id(self):
@@ -91,6 +93,40 @@ def t_tools(m, lib):
     missing = want - tools
     assert not missing, f"missing {sorted(missing)}"
     return f"{len(tools)} tools"
+
+
+@check("protocol 2026-07-28 works without a session")
+def t_stateless(m, lib):
+    def ask(method, params, name=None):
+        prefix = "io.modelcontextprotocol/"
+        params = dict(params, _meta={prefix + "protocolVersion": "2026-07-28",
+                                     prefix + "clientCapabilities": {}})
+        headers = {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method}
+        if name:
+            headers["Mcp-Name"] = name
+        with m.post({"jsonrpc": "2.0", "id": m.new_id(), "method": method,
+                     "params": params}, headers=headers) as resp:
+            assert "mcp-session-id" not in {k.lower() for k in resp.headers}, "a session"
+            result = json.loads(resp.read())["result"]
+        assert result["resultType"] == "complete", result
+        return result
+
+    found = ask("server/discover", {})
+    assert "2026-07-28" in found["supportedVersions"], found["supportedVersions"]
+
+    def tool(name, args):
+        return ask("tools/call", {"name": name, "arguments": args}, name)["structuredContent"]
+
+    handle = tool("open_workspace", {})["workspace"]
+    path = f"{lib}/libelftrace.so"
+    tool("patch", {"path": path, "address": jni_onload(m, lib), "kind": "nop",
+                   "workspace": handle})
+    own = tool("list_patches", {"path": path, "workspace": handle})["count"]
+    shared = tool("list_patches", {"path": path})["count"]
+    closed = tool("close_workspace", {"workspace": handle})
+    assert (own, shared) == (1, 0), f"patches {own} and {shared}"
+    assert closed["had_unsaved_edits"], closed
+    return "discover, and a patch kept to its workspace"
 
 
 @check("elf_info on the engine library")
@@ -354,8 +390,8 @@ def main():
     ap.add_argument("--json")
     a = ap.parse_args()
     m = Mcp(a.url, a.token)
-    checks = [t_tools, t_info, t_decompile, t_close, t_signatures, t_plugins, t_schemas, t_status,
-              t_dex, t_hermes, t_home_plugin, t_confined, t_progress]
+    checks = [t_tools, t_stateless, t_info, t_decompile, t_close, t_signatures, t_plugins, t_schemas,
+              t_status, t_dex, t_hermes, t_home_plugin, t_confined, t_progress]
     if a.cancel:
         checks.append(t_cancel)
     for c in checks:

@@ -563,7 +563,7 @@ fn der_wrap(tag: u8, content: &[u8]) -> Vec<u8> {
 }
 
 /// Standard base64, padding and line breaks tolerated.
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut value = 0u32;
     let mut bits = 0u32;

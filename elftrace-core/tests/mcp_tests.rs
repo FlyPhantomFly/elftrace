@@ -98,6 +98,8 @@ fn tools_list_is_well_formed_and_read_only() {
         // Write tools are exposed on purpose: they must say so in their
         // annotations instead of pretending to be read-only.
         if [
+            "open_workspace",
+            "close_workspace",
             "close_file",
             "rename_function",
             "patch",
@@ -343,7 +345,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        58
+        60
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -527,6 +529,8 @@ fn every_advertised_tool_dispatches_and_declares_annotations() {
     );
     let tools = response["result"]["tools"].as_array().expect("tools array");
     let write_tools = [
+        "open_workspace",
+        "close_workspace",
         "close_file",
         "rename_function",
         "patch",

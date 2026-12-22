@@ -49,6 +49,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/symtab_discovery_tests.rs` | function discovery, virtual tables, unwind entries, `RegisterNatives` tables and string references |
 | `tests/diff_tests.rs` | build diffing: identical builds, changed/added/removed functions and paging (fixtures `diff_v1.so` / `diff_v2.so`) |
 | `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
+| `tests/stateless_mcp_tests.rs` | MCP revision 2026-07-28: discovery, required `_meta` and headers with every refusal, workspaces beside sessions, cancel by hanging up, both revisions on one stdio stream |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
 | `tests/apk_tests.rs`, `tests/batch_tests.rs` | the ZIP and split-bundle reader, extraction limits, ABI choice, and folder triage |
 | `tests/axml_tests.rs`, `tests/resources_tests.rs` | binary XML, manifest facts and `resources.arsc` lookups, including hostile counts |
@@ -110,7 +111,7 @@ ANDROID_SERIAL=<serial> tools/ci_device_smoke.sh app/build/outputs/apk/release/a
 The script installs the APK and starts the service from a root shell. It
 copies the app's own libraries and three fixtures into `<home>/ci-smoke`, the
 scratch folder the tests read from, and a plugin into `<home>/plugins`. Then
-`tools/device_smoke.py` checks the server (14 checks with `--cancel`) and
+`tools/device_smoke.py` checks the server (15 checks with `--cancel`) and
 `tools/device_ui.py` drives the app: an APK opened from another app, the
 package screen, and the Plugins tab. `UI_DISPLAY=none` skips the screens, and
 `UI_DISPLAY=<id>` runs them on a second display (`scrcpy --new-display`) while

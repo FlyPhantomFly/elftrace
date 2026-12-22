@@ -35,12 +35,6 @@ Nothing at the moment.
 
 ### Medium
 
-47. **Newer MCP revisions.** The server speaks up to 2025-06-18. Revision
-    2026-07-28 drops the `initialize` handshake and sessions, puts the protocol
-    version in each request's `_meta`, and adds `server/discover`. Serve it
-    beside the current one, chosen by how the client opens, and map
-    `Mcp-Session-Id` state (patches, renames) to something explicit. Touch
-    `src/mcp.rs`, `tests/transport_session_tests.rs`.
 25. **Batch decompile, export and a function list project.** Decompile every
     named function in one helper session and export a text/JSON project (or
     the current function plus its callees), with cancellation and progress.
@@ -155,6 +149,9 @@ Considered and left out, so they are not proposed again without a new reason:
     AXML, `resources.arsc`, DEX, Hermes); `.github/workflows/fuzz.yml` runs
     them nightly and keeps the corpus. Crashers become fixtures that
     `tests/hostile_input_tests.rs` replays.
+47. **Newer MCP revisions.** 2025-11-25, and 2026-07-28 without handshake or
+    sessions (`src/mcp/stateless.rs`), beside the older ones on one endpoint.
+    Edits are kept apart by a `workspace` handle where there is no session.
 46. **Tests that skip must say so.** Every fixture is committed with its source,
     CI sets `ELFTRACE_NO_SKIP=1`, and the round-trip tests run the structured
     form too. What the tests found in the structurer is fixed: blocks are placed

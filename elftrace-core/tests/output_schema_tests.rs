@@ -199,7 +199,10 @@ fn described_keys_reads_nested_shapes() {
 
 #[test]
 fn every_tool_reply_matches_its_schema_strictly() {
-    let host = Host::new();
+    let sessions = elftrace::mcp::SessionManager::new();
+    let host = sessions.default_host();
+    let workspace =
+        call(&host, "open_workspace", json!({}))["structuredContent"]["workspace"].clone();
     let advertised = tools(&host);
     let schema_of = |name: &str| -> Value {
         advertised
@@ -280,6 +283,8 @@ fn every_tool_reply_matches_its_schema_strictly() {
         ("path_to_offset", json!({"path": print, "address": "0x6b0"})),
         ("list_signatures", json!({})),
         ("server_status", json!({})),
+        ("open_workspace", json!({})),
+        ("close_workspace", json!({"workspace": workspace})),
         (
             "rename_function",
             json!({"path": emu, "address": "0x1061c", "name": "add2"}),

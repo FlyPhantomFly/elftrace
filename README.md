@@ -41,9 +41,10 @@ newer).
   also be shared back through the app's `FileProvider`.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
-- **MCP server** — 58 tools over the Streamable HTTP endpoint `/mcp`
+- **MCP server** — 60 tools over the Streamable HTTP endpoint `/mcp`
   (default `http://127.0.0.1:8765/mcp`), with per-client sessions
-  (`Mcp-Session-Id`), cancellation, progress notifications, paged replies and
+  (`Mcp-Session-Id`, or a `workspace` handle under the session-less protocol
+  revision 2026-07-28), cancellation, progress notifications, paged replies and
   output schemas for every JSON reply. The same engine ships as a standalone
   `elftrace-mcp` binary for desktop clients (stdio or `--http`).
 

@@ -154,9 +154,18 @@ std::thread_local! {
 }
 
 struct Entry {
+    /// Who asked, and so who may cancel by id.
     session: String,
+    /// Whose files the call uses; mostly the same.
+    workspace: String,
     key: String,
     state: Arc<RequestState>,
+}
+
+impl Entry {
+    fn is_in(&self, session: &str) -> bool {
+        self.session == session || self.workspace == session
+    }
 }
 
 static REGISTRY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
@@ -268,12 +277,25 @@ pub fn key(id: &serde_json::Value) -> String {
 /// clients both number their requests from 1, and a cancel from one must not
 /// stop the other's call with the same id.
 pub fn register_in(session: &str, id: &serde_json::Value, state: &Arc<RequestState>) -> Registered {
+    register_for(session, session, id, state)
+}
+
+/// Like [`register_in`], for a call that `session` makes in another session's
+/// files (a workspace). Only `session` can cancel it by id, but it counts as
+/// running in both.
+pub fn register_for(
+    session: &str,
+    workspace: &str,
+    id: &serde_json::Value,
+    state: &Arc<RequestState>,
+) -> Registered {
     let key = key(id);
     REGISTRY
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .push(Entry {
             session: session.to_string(),
+            workspace: workspace.to_string(),
             key: key.clone(),
             state: Arc::clone(state),
         });
@@ -329,7 +351,7 @@ pub fn cancel_in(session: &str, id: &serde_json::Value) -> usize {
 pub fn cancel_session(session: &str) -> usize {
     let registry = REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     let mut found = 0;
-    for entry in registry.iter().filter(|entry| entry.session == session) {
+    for entry in registry.iter().filter(|entry| entry.is_in(session)) {
         entry.state.cancel();
         found += 1;
     }
@@ -344,7 +366,7 @@ pub fn cancel(id: &serde_json::Value) -> usize {
 /// Snapshot of one session's running requests:
 /// `(id, tool, seconds, done, total)`.
 pub fn running_in(session: &str) -> Vec<(String, String, u64, u64, u64)> {
-    snapshot(|entry| entry.session == session)
+    snapshot(|entry| entry.is_in(session))
 }
 
 /// Snapshot of every running request in the process (the app's activity
