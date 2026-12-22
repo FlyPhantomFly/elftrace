@@ -65,7 +65,7 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
-### Unreleased
+### 3.5.0
 
 15. **Text fields on `TextFieldState`.** Every `BasicTextField` uses it. The
     eight search and filter fields are one, `FilterField` in
