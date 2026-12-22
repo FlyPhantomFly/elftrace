@@ -479,3 +479,55 @@ fn tool_errors_and_text_replies_carry_no_structured_content() {
         .unwrap()
         .contains("emu_add"));
 }
+
+#[test]
+fn an_unknown_argument_is_refused() {
+    let host = Host::new();
+    let path = fixture("jni_sample.so");
+    let ask = |name: &str, arguments: Value| {
+        rpc(
+            &host,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": name, "arguments": arguments}}),
+        )["result"]
+            .clone()
+    };
+    let result = ask("list_symbols", json!({"path": path, "query": "JNI"}));
+    assert_eq!(result["isError"], true);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("'query'") && text.contains("filter"),
+        "{text}"
+    );
+    assert_eq!(ask("list_symbols", json!([1]))["isError"], true);
+    assert_eq!(ask("server_status", Value::Null)["isError"], false);
+    for tool in tools(&host) {
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{tool}");
+        assert!(tool["title"].is_string(), "{tool}");
+    }
+}
+
+#[test]
+fn the_schemas_for_generators_are_closed() {
+    fn objects(schema: &Value, closed: &mut usize) {
+        match schema {
+            Value::Object(map) => {
+                if map.contains_key("properties") {
+                    assert_eq!(schema["additionalProperties"], false, "{schema}");
+                    *closed += 1;
+                }
+                map.values().for_each(|value| objects(value, closed));
+            }
+            Value::Array(items) => items.iter().for_each(|item| objects(item, closed)),
+            _ => {}
+        }
+    }
+    let strict = mcp::strict_tools();
+    let mut closed = 0;
+    for tool in strict.as_array().unwrap() {
+        objects(&tool["outputSchema"], &mut closed);
+    }
+    assert!(closed > 100, "{closed}");
+    let open = &tools(&Host::new())[0]["outputSchema"];
+    assert!(open["additionalProperties"].is_null(), "{open}");
+}

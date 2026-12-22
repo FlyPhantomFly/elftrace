@@ -23,8 +23,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+mod contracts;
 mod offer;
 mod stateless;
+
+pub use contracts::strict_tools;
 
 use crate::elf_parser::{arch_name, ElfContext};
 use crate::emulator::{self, EmulationOptions, JavaEnv};
@@ -1052,6 +1055,7 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
     CURRENT_TOOL.with(|tool| *tool.borrow_mut() = name.to_string());
     PATIENCE.with(|patience| patience.set(None));
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
+        contracts::check_arguments(name, &args)?;
         set_common_deadline(name, &args)?;
         let text = match workspace_host(host, name, &args)? {
             Some(workspace) => call_tool(&workspace, name, &args),
@@ -1958,6 +1962,7 @@ fn with_annotations(list: Value) -> Value {
                 {
                     tool["outputSchema"] = schema;
                 }
+                contracts::describe(&mut tool);
                 tool["annotations"] = if write {
                     json!({
                         "readOnlyHint": false,

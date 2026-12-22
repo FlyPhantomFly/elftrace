@@ -48,11 +48,6 @@ Nothing at the moment.
 
 ### Low
 
-23. **Richer tool contracts.** `output_schema.rs` deliberately publishes open
-    objects; add `title`, per-tool `examples` and accept a strict mode
-    (`additionalProperties: false` for stable shapes) generated from the same
-    compact table, so clients can generate typed callers. Touch
-    `src/output_schema.rs`, `tests/output_schema_tests.rs`.
 37. **Workspace and recent-file management.** `InputCache` keeps five files
     and `WorkspaceStore` trims rows silently; add a screen to pin/rename/open
     recent files, clear/export renames, bookmarks and the patch journal, and
@@ -88,6 +83,10 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+23. **Richer tool contracts.** Titles, fixed values and examples in
+    `tools/list` (`src/mcp/contracts.rs`), an error for an argument a tool does
+    not have, and `elftrace-mcp --schemas`, which prints the tools with closed
+    reply schemas for client generators. `tools/list` keeps them open.
 4. **MCP resources and prompts.** Resources for the open file, the unsaved
    patches of a session or workspace and every plugin manifest, and five
    prompts: triage of an app, a library and a bundle, one function, and two

@@ -13,6 +13,7 @@
 //! false`), so a client written against them keeps working when a key is
 //! added. `tests/output_schema_tests.rs` is stricter: it fails on any key a
 //! schema does not declare, which keeps this table and the replies in step.
+//! `elftrace-mcp --schemas` prints them closed ([`close`]) for code generators.
 
 use serde_json::{json, Map, Value};
 
@@ -390,6 +391,21 @@ pub fn for_tool(name: &str) -> Option<Value> {
 /// Every tool with a schema, for the tests.
 pub fn tools() -> impl Iterator<Item = &'static str> {
     SHAPES.iter().map(|(tool, _)| *tool)
+}
+
+/// Forbids keys the schema does not declare, in every object of it.
+pub fn close(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            map.values_mut().for_each(close);
+            if map.get("properties").is_some_and(Value::is_object) {
+                map.entry("additionalProperties")
+                    .or_insert(Value::Bool(false));
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(close),
+        _ => {}
+    }
 }
 
 /// Parse one shape into a JSON Schema.

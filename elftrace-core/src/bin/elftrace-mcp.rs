@@ -30,6 +30,10 @@ fn main() {
             }
             return;
         }
+        if arg == "--schemas" {
+            println!("{:#}", mcp::strict_tools());
+            return;
+        }
         if let Some(addr) = arg.strip_prefix("--http=") {
             http = Some(addr.to_string());
             continue;
@@ -62,11 +66,14 @@ USAGE:
     elftrace-mcp                 serve MCP on stdin/stdout (what desktop clients spawn)
     elftrace-mcp --http [ADDR]   serve Streamable HTTP at http://ADDR/mcp
                                  (ADDR defaults to {DEFAULT_HTTP_ADDR})
+    elftrace-mcp --schemas       print every tool with closed reply schemas, to
+                                 generate a typed client for this version
 
 Tools ({}): {}
 Write tools ({}): patch, undo and hbc_patch_* edit the in-memory session,
 rename_function / identify_functions can rename symbols, close_file discards a
-cached session, open_workspace / close_workspace manage separate sets of edits, and save / hbc_save / apk_extract / export_code / build_signatures /
+cached session, open_workspace / close_workspace manage separate sets of edits,
+and save / hbc_save / apk_extract / export_code / build_signatures /
 emulate_function(output_out) write a file. Read-only tools never change a
 session or write files; tools/list marks every write tool with
 readOnlyHint false.",

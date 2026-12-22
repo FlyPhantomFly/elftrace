@@ -48,6 +48,8 @@ elftrace-mcp --http                  # or --http 127.0.0.1:9000
 - `ELFTRACE_PLUGINS_DIR` and `ELFTRACE_SIGNATURES_DIR` replace the plugins and
   signature libraries of the archive with your own folder.
 - `THIRD-PARTY-LICENSES.txt` lists the components and their licenses.
+- `elftrace-mcp --schemas` prints every tool with its argument and reply
+  schemas as JSON, to generate a typed client from.
 
 ## Build it
 

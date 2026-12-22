@@ -25,6 +25,13 @@
 - Clients can attach the open file, the unsaved patches and any plugin manifest
   as resources, and offer five recipes as prompts: triage an app, a library or
   a React Native bundle, explain a function, compare two builds.
+- An argument a tool does not have is an error that lists the ones it takes. It
+  was ignored, so `list_symbols` with `query` instead of `filter` returned
+  every symbol as if all had matched.
+- Tools have titles, the allowed values of an argument are in its schema, and
+  the tools that are easy to call wrongly carry examples. `elftrace-mcp
+  --schemas` prints the tools with closed reply schemas, to generate a typed
+  client.
 
 ### Patching
 
