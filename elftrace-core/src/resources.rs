@@ -23,16 +23,25 @@ const ENTRY_FLAG_COMPACT: u16 = 0x0008;
 
 const TYPE_NULL: u8 = 0x00;
 const TYPE_REFERENCE: u8 = 0x01;
+const TYPE_ATTRIBUTE: u8 = 0x02;
+const TYPE_DIMENSION: u8 = 0x05;
+const TYPE_FRACTION: u8 = 0x06;
 const TYPE_DYNAMIC_REFERENCE: u8 = 0x07;
+const TYPE_DYNAMIC_ATTRIBUTE: u8 = 0x08;
 const TYPE_STRING: u8 = 0x03;
 const TYPE_FLOAT: u8 = 0x04;
 const TYPE_INT_DEC: u8 = 0x10;
 const TYPE_INT_HEX: u8 = 0x11;
 const TYPE_INT_BOOLEAN: u8 = 0x12;
+const TYPE_FIRST_COLOR: u8 = 0x1c;
+const TYPE_LAST_COLOR: u8 = 0x1f;
+
+/// Bag items kept per table. Entries can overlap in a hostile file, so without
+/// a budget a small table could name the same large bag 65 536 times.
+const MAX_BAG_ITEMS: usize = 1_000_000;
 
 /// A resolved resource value. `Unknown` keeps the raw type and data for the
-/// value kinds (dimensions, colours, complex styles) this module does not
-/// interpret.
+/// value kinds this module does not interpret.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "lowercase")]
 pub enum Value {
@@ -41,7 +50,36 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     Float(f32),
-    Unknown { kind: u8, data: u32 },
+    /// `#aarrggbb`.
+    Color(String),
+    /// With its unit, e.g. `16dp`.
+    Dimension(String),
+    /// `50%`, or `50%p` when it is a fraction of the parent.
+    Fraction(String),
+    /// A theme attribute (`?attr/…`) that only the running theme resolves.
+    Attribute(u32),
+    /// A style, array, plural or attribute definition.
+    Bag(Bag),
+    Unknown {
+        kind: u8,
+        data: u32,
+    },
+}
+
+/// A resource made of several values.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Bag {
+    /// The style this one inherits from.
+    pub parent: Option<u32>,
+    pub items: Vec<BagItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct BagItem {
+    /// The raw key: an attribute id in a style, a position in an array, a
+    /// quantity in a plural. [`Table::item_name`] puts it in words.
+    pub key: u32,
+    pub value: Value,
 }
 
 /// A resource's name, as `type/entry` under its package.
@@ -63,6 +101,9 @@ impl Value {
             Value::Int(value) => value.to_string(),
             Value::Bool(value) => value.to_string(),
             Value::Float(value) => value.to_string(),
+            Value::Color(text) | Value::Dimension(text) | Value::Fraction(text) => text.clone(),
+            Value::Attribute(id) => format!("?0x{id:08x}"),
+            Value::Bag(bag) => format!("{} items", bag.items.len()),
             Value::Unknown { kind, data } => format!("type 0x{kind:02x} data 0x{data:08x}"),
         }
     }
@@ -88,9 +129,29 @@ pub struct Table {
     /// Full resource id -> its `type/entry` name, when the package carries the
     /// type and key string pools that name it.
     names: BTreeMap<u32, Name>,
+    bag_items: usize,
 }
 
 impl Table {
+    /// What a bag item's key stands for: the position in an array, the
+    /// quantity of a plural, `^…` for the limits of an attribute definition,
+    /// otherwise the `type/name` of the attribute or id. An id the table does
+    /// not name (a framework attribute) stays `0x01010098`.
+    pub fn item_name(&self, key: u32) -> String {
+        const INTERNAL: [&str; 10] = [
+            "^type", "^min", "^max", "^l10n", "other", "zero", "one", "two", "few", "many",
+        ];
+        match key {
+            0x0100_0000..=0x0100_0009 => INTERNAL[(key & 0xF) as usize].to_string(),
+            0x0200_0000..=0x0200_FFFF => (key & 0xFFFF).to_string(),
+            _ => match (self.names.get(&key), crate::axml::framework_name(key)) {
+                (Some(name), _) => format!("{}/{}", name.type_name, name.name),
+                (None, Some(name)) => format!("android:{name}"),
+                (None, None) => format!("0x{key:08x}"),
+            },
+        }
+    }
+
     /// The value of a resource id, following references (at most eight hops so
     /// a cyclic table cannot loop). The default configuration wins when a
     /// resource has several.
@@ -341,8 +402,14 @@ fn type_chunk(
                 );
             }
         }
-        let value = entry_value(bytes, entries_base, offset, end, table);
+        // Only the first value of a resource is ever answered, so a bag of
+        // another configuration is not worth its memory.
+        let bag_wanted = is_default || !table.entries.contains_key(&id);
+        let value = entry_value(bytes, entries_base, offset, end, table, bag_wanted);
         let Some(value) = value else { return };
+        if let Value::Bag(bag) = &value {
+            table.bag_items += bag.items.len();
+        }
         if matches!(
             value,
             Value::Unknown {
@@ -411,14 +478,15 @@ fn entry_key(bytes: &[u8], entries_base: usize, offset: usize) -> Option<u32> {
     u32_at(bytes, entry_at + 4)
 }
 
-/// The simple value of one entry, or `None` for a complex entry (bags, styles)
-/// and for anything whose offsets point outside the chunk.
+/// The value of one entry, or `None` for a bag the caller has no use for and
+/// for anything whose offsets point outside the chunk.
 fn entry_value(
     bytes: &[u8],
     entries_base: usize,
     offset: usize,
     end: usize,
     table: &Table,
+    bag_wanted: bool,
 ) -> Option<Value> {
     let entry_at = entries_base.checked_add(offset)?;
     if entry_at.checked_add(8)? > end {
@@ -426,29 +494,82 @@ fn entry_value(
     }
     let entry_size = u16_at(bytes, entry_at)? as usize;
     let entry_flags = u16_at(bytes, entry_at + 2)?;
-    let (kind, data) = if entry_flags & ENTRY_FLAG_COMPACT != 0 {
-        ((entry_flags >> 8) as u8, u32_at(bytes, entry_at + 4)?)
-    } else {
-        if entry_flags & ENTRY_FLAG_COMPLEX != 0 || entry_size < 8 {
+    if entry_flags & ENTRY_FLAG_COMPACT != 0 {
+        let kind = (entry_flags >> 8) as u8;
+        return Some(simple_value(kind, u32_at(bytes, entry_at + 4)?, table));
+    }
+    if entry_flags & ENTRY_FLAG_COMPLEX != 0 {
+        if !bag_wanted {
             return None;
         }
-        let value_at = entry_at + entry_size;
-        if value_at + 8 > end {
-            return None;
-        }
-        (*bytes.get(value_at + 3)?, u32_at(bytes, value_at + 4)?)
-    };
-    Some(match kind {
+        return bag(bytes, entry_at, entry_size, end, table).map(Value::Bag);
+    }
+    let value_at = entry_at + entry_size;
+    if entry_size < 8 || value_at + 8 > end {
+        return None;
+    }
+    let kind = *bytes.get(value_at + 3)?;
+    Some(simple_value(kind, u32_at(bytes, value_at + 4)?, table))
+}
+
+/// A `ResTable_map_entry`: the parent and the item count follow the plain
+/// entry, and every item is a key and a `Res_value`.
+fn bag(bytes: &[u8], at: usize, size: usize, end: usize, table: &Table) -> Option<Bag> {
+    if size < 16 || at.checked_add(size)? > end {
+        return None;
+    }
+    let parent = u32_at(bytes, at + 8)?;
+    let count = u32_at(bytes, at + 12)? as usize;
+    let first = at + size;
+    if count > (end - first) / 12 || table.bag_items + count > MAX_BAG_ITEMS {
+        return None;
+    }
+    let items = (0..count)
+        .map(|index| {
+            let at = first + index * 12;
+            Some(BagItem {
+                key: u32_at(bytes, at)?,
+                value: simple_value(*bytes.get(at + 7)?, u32_at(bytes, at + 8)?, table),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Bag {
+        parent: (parent != 0).then_some(parent),
+        items,
+    })
+}
+
+/// A `Res_value` by its type byte and data word.
+fn simple_value(kind: u8, data: u32, table: &Table) -> Value {
+    match kind {
         TYPE_STRING => match table.strings.get(data as usize) {
             Some(text) => Value::Str(text.clone()),
             None => Value::Unknown { kind, data },
         },
         TYPE_REFERENCE | TYPE_DYNAMIC_REFERENCE => Value::Ref(data),
+        TYPE_ATTRIBUTE | TYPE_DYNAMIC_ATTRIBUTE => Value::Attribute(data),
         TYPE_INT_DEC | TYPE_INT_HEX => Value::Int(data as i32 as i64),
         TYPE_INT_BOOLEAN => Value::Bool(data != 0),
         TYPE_FLOAT => Value::Float(f32::from_bits(data)),
+        TYPE_FIRST_COLOR..=TYPE_LAST_COLOR => Value::Color(format!("#{data:08x}")),
+        TYPE_DIMENSION => match ["px", "dp", "sp", "pt", "in", "mm"].get((data & 0xF) as usize) {
+            Some(unit) => Value::Dimension(format!("{}{unit}", complex(data))),
+            None => Value::Unknown { kind, data },
+        },
+        TYPE_FRACTION => match data & 0xF {
+            0 => Value::Fraction(format!("{}%", complex(data) * 100.0)),
+            1 => Value::Fraction(format!("{}%p", complex(data) * 100.0)),
+            _ => Value::Unknown { kind, data },
+        },
         other => Value::Unknown { kind: other, data },
-    })
+    }
+}
+
+/// The number in a dimension or fraction: a signed 24-bit mantissa whose
+/// binary point the radix field places.
+fn complex(data: u32) -> f32 {
+    let scale = [1.0, 1.0 / 128.0, 1.0 / 32768.0, 1.0 / 8_388_608.0][(data >> 4 & 3) as usize];
+    ((data as i32) >> 8) as f32 * scale
 }
 
 /// Decode a `ResStringPool`. Both encodings Android writes are handled: UTF-16

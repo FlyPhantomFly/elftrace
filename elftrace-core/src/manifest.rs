@@ -465,7 +465,7 @@ pub fn parse_with(
             Resource::Int(value) => Some(Value::Int(value)),
             Resource::Bool(value) => Some(Value::Bool(value)),
             Resource::Float(value) => Some(Value::Float(value as f64)),
-            Resource::Ref(_) | Resource::Unknown { .. } => None,
+            _ => None,
         }
     });
     let mut facts = from_element(&root);

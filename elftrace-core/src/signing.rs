@@ -20,6 +20,9 @@ pub struct Signing {
     /// Lowercase hex SHA-256 over the first signer certificate's DER encoding.
     /// Proven to be the signer only when `verified` is true.
     pub signer_sha256: Option<String>,
+    /// Certificates of a rotated key, oldest first and the current one last;
+    /// each is signed by the key before it. Empty without a proven rotation.
+    pub lineage: Vec<LineageSigner>,
     /// True only when the content digests match the file's bytes *and* every
     /// signature verifies with the key inside its certificate.
     pub verified: bool,
@@ -30,6 +33,15 @@ pub struct Signing {
     pub error: Option<String>,
 }
 
+/// One certificate of a signing key rotation.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LineageSigner {
+    pub sha256: String,
+    /// What Android still grants an app signed with this certificate:
+    /// `installed_data`, `shared_uid`, `permission`, `rollback`, `auth`.
+    pub capabilities: Vec<&'static str>,
+}
+
 const APK_SIG_MAGIC: &[u8; 16] = b"APK Sig Block 42";
 const SIG_V2: u32 = 0x7109_871a;
 const SIG_V3: u32 = 0xf053_68c0;
@@ -37,6 +49,8 @@ const SIG_V3_1: u32 = 0x1b93_ad61;
 /// v2 attribute naming the newer scheme the package was also signed with, so
 /// removing that scheme's block is detectable.
 const STRIPPING_PROTECTION: u32 = 0xbeef_f00d;
+/// v3 attribute carrying the proof that an older key handed over to this one.
+const PROOF_OF_ROTATION: u32 = 0x3ba0_6f8c;
 
 fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
     let slice = bytes.get(at..at.checked_add(8)?)?;
@@ -315,6 +329,104 @@ fn stripping_protection(signed_data: &[u8]) -> Option<u32> {
         .into_iter()
         .find(|record| read_u32(record, 0) == Some(STRIPPING_PROTECTION))
         .and_then(|record| read_u32(record, 4))
+}
+
+fn sha256_hex(der: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(der)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The rotation proof in a v3 signer's attributes, when it has one.
+fn proof_of_rotation(signed_data: &[u8]) -> Result<Option<&[u8]>, String> {
+    let find = || {
+        let (_, at) = lp(signed_data, 0)?;
+        let (_, at) = lp(signed_data, at)?;
+        // The SDK range sits between the certificates and the attributes.
+        let (attributes, _) = lp(signed_data, at.checked_add(8)?)?;
+        records(attributes)
+    };
+    Ok(find()
+        .ok_or("signed data has no readable attributes")?
+        .into_iter()
+        .find(|record| read_u32(record, 0) == Some(PROOF_OF_ROTATION))
+        .and_then(|record| record.get(4..)))
+}
+
+/// Read and check a proof of rotation: a version word, then one node per
+/// certificate, oldest first. Every certificate after the first is signed by
+/// the key of the one before it. Also returns the last certificate, which has
+/// to be the one the package is signed with.
+pub fn lineage(proof: &[u8]) -> Result<(Vec<LineageSigner>, &[u8]), String> {
+    const TRUNCATED: &str = "the key rotation proof is truncated";
+    if read_u32(proof, 0) != Some(1) {
+        return Err("the key rotation proof has an unknown version".to_string());
+    }
+    let mut signers: Vec<LineageSigner> = Vec::new();
+    // The certificate before the current node and the algorithm it signs with.
+    let mut parent: Option<(&[u8], u32)> = None;
+    for node in records(&proof[4..]).ok_or(TRUNCATED)? {
+        crate::request::check()?;
+        let fields = || {
+            let (signed_data, at) = lp(node, 0)?;
+            let (certificate, after) = lp(signed_data, 0)?;
+            let (signature, _) = lp(node, at + 8)?;
+            Some((
+                signed_data,
+                certificate,
+                read_u32(signed_data, after)?,
+                read_u32(node, at)?,
+                read_u32(node, at + 4)?,
+                signature,
+            ))
+        };
+        let (signed_data, certificate, signed_algorithm, flags, algorithm, signature) =
+            fields().ok_or(TRUNCATED)?;
+        if let Some((parent, algorithm)) = parent {
+            if signed_algorithm != algorithm {
+                return Err("the key rotation proof names two algorithms for one key".to_string());
+            }
+            let key = public_key_from_certificate(parent)
+                .ok_or("a certificate in the key rotation proof has no readable public key")?;
+            verify_signature(key, algorithm, signed_data, signature)
+                .map_err(|error| format!("the key rotation proof is not valid: {error}"))?;
+        }
+        let sha256 = sha256_hex(certificate);
+        if signers.iter().any(|known| known.sha256 == sha256) {
+            return Err("the key rotation proof names a certificate twice".to_string());
+        }
+        signers.push(LineageSigner {
+            sha256,
+            capabilities: [
+                (1, "installed_data"),
+                (2, "shared_uid"),
+                (4, "permission"),
+                (8, "rollback"),
+                (16, "auth"),
+            ]
+            .into_iter()
+            .filter(|(bit, _)| flags & bit != 0)
+            .map(|(_, name)| name)
+            .collect(),
+        });
+        parent = Some((certificate, algorithm));
+    }
+    let (last, _) = parent.ok_or("the key rotation proof names no certificate")?;
+    Ok((signers, last))
+}
+
+/// The lineage of one v3 signer; empty when its key was never rotated.
+fn signer_lineage(signer: &Signer) -> Result<Vec<LineageSigner>, String> {
+    let Some(proof) = proof_of_rotation(signer.signed_data)? else {
+        return Ok(Vec::new());
+    };
+    let (signers, last) = lineage(proof)?;
+    if first_certificate_of(signer.signed_data) != Some(last) {
+        return Err("the key rotation proof ends in a different certificate".to_string());
+    }
+    Ok(signers)
 }
 
 /// One DER element: its tag, its whole encoding and its content bytes.
@@ -806,6 +918,7 @@ pub fn signing(bytes: &[u8], package: &Package) -> Signing {
             result.verdict = "unverified".to_string();
         }
         result.verified = false;
+        result.lineage.clear();
         result.verification_error = Some(problem);
     }
     result
@@ -890,7 +1003,15 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
                         )
                     } else {
                         list.iter().try_for_each(|signer| {
-                            verify_signer(bytes, block_start, cd, eocd_at, signer)
+                            verify_signer(bytes, block_start, cd, eocd_at, signer)?;
+                            if *id != SIG_V2 {
+                                let found = signer_lineage(signer)?;
+                                // v3.1 comes after v3 and holds the newer key.
+                                if !found.is_empty() {
+                                    signing.lineage = found;
+                                }
+                            }
+                            Ok(())
                         })
                     }
                 }
@@ -903,6 +1024,9 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
             signing.error = Some("signing block has no readable signer certificate".to_string());
         }
         signing.verified = failure.is_none();
+        if !signing.verified {
+            signing.lineage.clear();
+        }
         signing.verdict = if signing.verified {
             "verified"
         } else {
@@ -925,12 +1049,6 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
     } else {
         signing.verdict = "unsigned".to_string();
     }
-    signing.signer_sha256 = certificate.map(|der| {
-        use sha2::{Digest, Sha256};
-        Sha256::digest(&der)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
-    });
+    signing.signer_sha256 = certificate.map(|der| sha256_hex(&der));
     signing
 }

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### APK
+
+- `apk_info` reports the signing key's rotation in `signing.lineage`: every
+  certificate, oldest first, with the capabilities Android still grants it.
+  The proof is checked (each certificate signed by the key before it, the last
+  one the package's signer), and a proof that does not hold makes the
+  signature unverified, as it does on Android.
+- `apk_resources` reads styles, arrays, plurals and attribute definitions
+  (`kind` `bag`, with the parent and the named items) instead of returning no
+  value, and gives colours, dimensions, fractions and theme attributes as text
+  instead of a raw type and data word. Checked against aapt2 on 3,844 style
+  items.
+
 ### CI
 
 - The workflow actions run on Node.js 24; the Node.js 20 versions are

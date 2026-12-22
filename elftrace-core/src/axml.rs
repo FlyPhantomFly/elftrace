@@ -72,7 +72,7 @@ const FRAMEWORK_ATTRIBUTES: &[(u32, &str)] = &[
     (0x0101_0620, "pathAdvancedPattern"),
 ];
 
-fn framework_name(id: u32) -> Option<&'static str> {
+pub(crate) fn framework_name(id: u32) -> Option<&'static str> {
     FRAMEWORK_ATTRIBUTES
         .binary_search_by_key(&id, |(known, _)| *known)
         .ok()

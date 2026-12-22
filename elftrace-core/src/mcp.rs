@@ -1424,7 +1424,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_info",
-            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex with class/method/string counts, and the signing schemes with the signer certificate SHA-256. Each DEX row says whether its own checksum and SHA-1 fit ('checksum_ok', 'signature_ok'). 'fingerprints' names packers, protections, frameworks and hooking libraries recognised by shipped file names (a lead, with the file as 'evidence'), 'splits' the APKs of a bundle and 'anomalies' zip tricks used against analysis tools. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
+            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex with class/method/string counts, and the signing schemes with the signer certificate SHA-256; after a proven key rotation 'signing.lineage' lists every certificate, oldest first, with the 'capabilities' Android still grants it. Each DEX row says whether its own checksum and SHA-1 fit ('checksum_ok', 'signature_ok'). 'fingerprints' names packers, protections, frameworks and hooking libraries recognised by shipped file names (a lead, with the file as 'evidence'), 'splits' the APKs of a bundle and 'anomalies' zip tricks used against analysis tools. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "libraries": bool_prop("Include the full native library list (default true)")
@@ -1442,7 +1442,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_resources",
-            "description": "Query an APK's compiled resource table (resources.arsc) by name instead of by id: list its named resources with the resolved default value, filtered by 'filter' (case-insensitive substring of type/entry) and 'type' (e.g. string, drawable, layout), or look one up with 'id' (0x7f010000 or decimal). Also returns how many resources of each type the table names. In a table without name pools the list is empty and the counts stay zero, but 'id' still resolves the value (package, type and name are then null). 'truncated' says 'limit' cut the list.",
+            "description": "Query an APK's compiled resource table (resources.arsc) by name instead of by id: list its named resources with the resolved default value, filtered by 'filter' (case-insensitive substring of type/entry) and 'type' (e.g. string, drawable, layout), or look one up with 'id' (0x7f010000 or decimal). Also returns how many resources of each type the table names. In a table without name pools the list is empty and the counts stay zero, but 'id' still resolves the value (package, type and name are then null). A style, array, plural or attribute definition has 'kind' bag: its 'value' holds the 'parent' style and the 'items', each with a name (attribute, position or quantity) and a value. Colours, dimensions and fractions are text (#ff112233, 16dp, 50%), and 'kind' attribute is a theme attribute id. 'truncated' says 'limit' cut the list.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "filter": string_prop("Case-insensitive substring of 'type/entry'"),
@@ -4285,6 +4285,22 @@ fn tool_apk_native_links(_host: &Host, args: &Value) -> Result<String, String> {
     serde_json::to_string(&value).map_err(|e| e.to_string())
 }
 
+/// A resource value as JSON; a bag's items carry their name instead of a key.
+fn resource_value(table: &crate::resources::Table, value: &crate::resources::Value) -> Value {
+    let crate::resources::Value::Bag(bag) = value else {
+        return json!(value);
+    };
+    let items: Vec<Value> = bag
+        .items
+        .iter()
+        .map(|item| json!({"name": table.item_name(item.key), "value": item.value}))
+        .collect();
+    json!({"kind": "bag", "value": {
+        "parent": bag.parent.map(|id| table.item_name(id)),
+        "items": items,
+    }})
+}
+
 fn tool_apk_resources(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let (package, bytes) = read_package(&path)?;
@@ -4309,7 +4325,7 @@ fn tool_apk_resources(_host: &Host, args: &Value) -> Result<String, String> {
                     "package": name.map(|name| &name.package),
                     "type": name.map(|name| &name.type_name),
                     "name": name.map(|name| &name.name),
-                    "value": value,
+                    "value": value.as_ref().map(|value| resource_value(&table, value)),
                 })],
             },
             Err(reason) => return Err(reason),
@@ -4327,7 +4343,7 @@ fn tool_apk_resources(_host: &Host, args: &Value) -> Result<String, String> {
                 "package": resource.package,
                 "type": resource.type_name,
                 "name": resource.name,
-                "value": resource.value,
+                "value": resource.value.as_ref().map(|value| resource_value(&table, value)),
             })
         })
         .collect(),

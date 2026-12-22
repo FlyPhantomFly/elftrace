@@ -465,3 +465,102 @@ fn manifest_references_resolve_through_the_table() {
     assert_eq!(element.text("authorities").as_deref(), Some("a.b;c.d"));
     assert_eq!(element.text("process").as_deref(), Some("@0x7f090000"));
 }
+
+/// A `ResTable_map_entry`: `items` are `(key, type, data)`.
+fn bag_entry(name: u32, parent: u32, items: &[(u32, u8, u32)]) -> Vec<u8> {
+    let mut out = 16u16.to_le_bytes().to_vec();
+    out.extend_from_slice(&1u16.to_le_bytes());
+    for word in [name, parent, items.len() as u32] {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    for (key, kind, data) in items {
+        out.extend_from_slice(&key.to_le_bytes());
+        out.extend_from_slice(&[8, 0, 0, *kind]);
+        out.extend_from_slice(&data.to_le_bytes());
+    }
+    out
+}
+
+fn bag_type(type_id: u8, entry: Vec<u8>, localized: bool) -> Vec<u8> {
+    type_chunk(type_id, 0, vec![0; 4], 1, entry, localized)
+}
+
+#[test]
+fn styles_arrays_and_plurals_are_read_as_bags() {
+    let style = bag_entry(
+        1,
+        0x7f03_0009,
+        &[
+            (0x7f01_0000, 0x1c, 0xff11_2233),
+            (0x0101_0098, 0x05, 16 << 8 | 1),
+            (0x7f01_0000, 0x02, 0x7f01_0000),
+            (0x7f01_0000, 0x06, 0x4000_0030),
+        ],
+    );
+    let array = bag_entry(
+        2,
+        0,
+        &[(0x0200_0000, TYPE_STRING, 0), (0x0200_0001, TYPE_STRING, 1)],
+    );
+    let plural = bag_entry(
+        3,
+        0,
+        &[(0x0100_0006, TYPE_STRING, 0), (0x0100_0004, TYPE_STRING, 1)],
+    );
+    let bytes = table(vec![
+        pool(&["one file", "many files"]),
+        package_chunk_named(
+            0x7f,
+            &["attr", "array", "style", "plurals"],
+            &["tint", "Theme", "choices", "files"],
+            vec![
+                plain_type_keyed(1, &[(TYPE_INT_DEC, 1, 0)], false),
+                bag_type(2, array, false),
+                bag_type(3, style, false),
+                bag_type(4, plural, false),
+            ],
+        ),
+    ]);
+    let parsed = resources::parse(&bytes).expect("table parses");
+    let rows = |id: u32| match parsed.get(id) {
+        Some(Value::Bag(bag)) => bag
+            .items
+            .iter()
+            .map(|item| format!("{}={}", parsed.item_name(item.key), item.value.display()))
+            .collect::<Vec<_>>(),
+        other => panic!("0x{id:08x} is {other:?}"),
+    };
+    assert_eq!(
+        rows(0x7f03_0000),
+        [
+            "attr/tint=#ff112233",
+            "0x01010098=16dp",
+            "attr/tint=?0x7f010000",
+            "attr/tint=50%"
+        ]
+    );
+    assert_eq!(rows(0x7f02_0000), ["0=one file", "1=many files"]);
+    assert_eq!(rows(0x7f04_0000), ["one=one file", "other=many files"]);
+    let Some(Value::Bag(style)) = parsed.get(0x7f03_0000) else {
+        unreachable!()
+    };
+    assert_eq!(style.parent, Some(0x7f03_0009));
+}
+
+#[test]
+fn a_bag_keeps_the_default_configuration_and_refuses_a_false_count() {
+    let bag = |data| bag_entry(0, 0, &[(0x0200_0000, TYPE_INT_DEC, data)]);
+    let bytes = table(vec![package_chunk(
+        0x7f,
+        vec![bag_type(1, bag(7), true), bag_type(1, bag(8), false)],
+    )]);
+    let Some(Value::Bag(found)) = resources::parse(&bytes).unwrap().get(0x7f01_0000) else {
+        panic!("no bag");
+    };
+    assert_eq!(found.items[0].value, Value::Int(8));
+
+    let mut hostile = bag(7);
+    hostile[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    let bytes = table(vec![package_chunk(0x7f, vec![bag_type(1, hostile, false)])]);
+    assert_eq!(resources::parse(&bytes).unwrap().get(0x7f01_0000), None);
+}

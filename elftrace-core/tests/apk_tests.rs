@@ -398,6 +398,20 @@ fn signed_apk_as(
     scheme: u32,
     attributes: &[(u32, u32)],
 ) -> Vec<u8> {
+    let attributes: Vec<(u32, Vec<u8>)> = attributes
+        .iter()
+        .map(|(id, value)| (*id, value.to_le_bytes().to_vec()))
+        .collect();
+    signed_apk_with(zip, key, cert, scheme, &attributes)
+}
+
+fn signed_apk_with(
+    zip: &[u8],
+    key: &rsa::RsaPrivateKey,
+    cert: &[u8],
+    scheme: u32,
+    attributes: &[(u32, Vec<u8>)],
+) -> Vec<u8> {
     use rsa::pkcs8::EncodePublicKey;
     use rsa::signature::{SignatureEncoding, Signer};
 
@@ -415,7 +429,7 @@ fn signed_apk_as(
     }
     let attributes: Vec<u8> = attributes
         .iter()
-        .flat_map(|(id, value)| length_prefixed(&[id.to_le_bytes(), value.to_le_bytes()].concat()))
+        .flat_map(|(id, value)| length_prefixed(&[&id.to_le_bytes()[..], value].concat()))
         .collect();
     signed_data.extend_from_slice(&length_prefixed(&attributes));
 
@@ -543,6 +557,89 @@ fn a_v2_block_that_names_a_missing_v3_signature_does_not_verify() {
     assert_eq!(signing.verdict, "unverified");
     let error = signing.verification_error.expect("says why");
     assert!(error.contains("v3"), "{error}");
+}
+
+/// A proof of rotation over `keys`, oldest first, as apksigner writes it.
+fn rotation_proof(keys: &[&rsa::RsaPrivateKey]) -> Vec<u8> {
+    use rsa::signature::{SignatureEncoding, Signer};
+    let algorithm = 0x0103u32.to_le_bytes();
+    let mut proof = 1u32.to_le_bytes().to_vec();
+    for (index, key) in keys.iter().enumerate() {
+        let mut signed = length_prefixed(&cert_of(key));
+        let mut signature = Vec::new();
+        if index == 0 {
+            signed.extend_from_slice(&0u32.to_le_bytes());
+        } else {
+            signed.extend_from_slice(&algorithm);
+            let parent = rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(keys[index - 1].clone());
+            signature = parent.sign(&signed).to_vec();
+        }
+        let mut node = length_prefixed(&signed);
+        // The older keys keep only the installed data and the permissions.
+        let flags = if index + 1 == keys.len() { 23u32 } else { 5 };
+        node.extend_from_slice(&flags.to_le_bytes());
+        node.extend_from_slice(&algorithm);
+        node.extend_from_slice(&length_prefixed(&signature));
+        proof.extend_from_slice(&length_prefixed(&node));
+    }
+    proof
+}
+
+#[test]
+fn a_rotated_key_reports_its_lineage() {
+    const PROOF: u32 = 0x3ba0_6f8c;
+    let old = &rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
+    let key = test_key();
+    let sign = |proof: Vec<u8>| {
+        signing_of(&signed_apk_with(
+            &sample(),
+            key,
+            &cert_of(key),
+            V3,
+            &[(PROOF, proof)],
+        ))
+    };
+
+    let good = sign(rotation_proof(&[old, key]));
+    assert!(good.verified, "{:?}", good.verification_error);
+    assert_eq!(good.lineage.len(), 2);
+    assert_eq!(good.signer_sha256.as_ref(), Some(&good.lineage[1].sha256));
+    assert_ne!(good.lineage[0].sha256, good.lineage[1].sha256);
+    assert_eq!(
+        good.lineage[0].capabilities,
+        ["installed_data", "permission"]
+    );
+
+    // The proof has to end in the certificate that signs the package ...
+    let other = sign(rotation_proof(&[key, old]));
+    assert!(!other.verified && other.lineage.is_empty());
+    assert!(other
+        .verification_error
+        .unwrap()
+        .contains("different certificate"));
+    // ... and every step has to be signed by the key before it.
+    let mut forged = rotation_proof(&[old, key]);
+    *forged.last_mut().unwrap() ^= 1;
+    let forged = sign(forged);
+    assert!(!forged.verified && forged.lineage.is_empty());
+    assert!(forged.verification_error.unwrap().contains("not valid"));
+    // A cut proof is an error, not a panic.
+    let whole = rotation_proof(&[old, key]);
+    for cut in (0..whole.len()).step_by(41) {
+        assert!(!sign(whole[..cut].to_vec()).verified, "cut at {cut}");
+    }
+}
+
+#[test]
+fn reads_the_lineage_apksigner_wrote_for_this_app() {
+    let file = std::fs::read("../tools/signing/elftrace-lineage.bin").unwrap();
+    // The file is the attribute value behind its own magic, version and size.
+    let (signers, _) = elftrace::signing::lineage(&file[12..]).expect("lineage verifies");
+    assert_eq!(signers.len(), 2);
+    assert_eq!(
+        signers[1].sha256,
+        "0fc9755feb9af06162bb76f23a1bea6cc977f3e2f610d70fa66edfe3b6afa0b3"
+    );
 }
 
 /// Split bundles, ZIP64 and the zip tricks packers use.

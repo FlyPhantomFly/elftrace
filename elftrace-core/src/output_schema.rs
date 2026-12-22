@@ -203,7 +203,8 @@ const SHAPES: &[(&str, &str)] = &[
           dex: [{name: str, size: int, version: str, classes: int, methods: int, strings: int, \
             checksum_ok: bool, signature_ok: bool}], \
           libraries: [{name: str, abi: str, size: int}], \
-          signing: {schemes: [str], signer_sha256: str?, verified: bool, verdict: str, \
+          signing: {schemes: [str], signer_sha256: str?, \
+            lineage: [{sha256: str, capabilities: [str]}], verified: bool, verdict: str, \
             verification_error: str?, error: str?}, \
           fingerprints: [{name: str, kind: str, evidence: str}], splits: [str], anomalies: [str], \
           manifest: {package: str?, version_name: str?, version_code: int?, min_sdk: int?, \
