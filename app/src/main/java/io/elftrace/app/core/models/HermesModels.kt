@@ -39,6 +39,28 @@ data class HermesString(
     val identifier: Boolean = false
 )
 
+/** One instruction that uses a string, now and with the new text. */
+data class HermesStringUse(
+    @SerializedName("function_id") val functionId: Int = 0,
+    val name: String = "",
+    val offset: Long = 0,
+    val before: String = "",
+    val after: String = ""
+)
+
+/** What a string edit would change; nothing is written for it. */
+data class HermesStringPreview(
+    val from: String = "",
+    val to: String = "",
+    val identifier: Boolean = false,
+    val uses: Int = 0,
+    val functions: Int = 0,
+    /** The first of the uses. */
+    val places: List<HermesStringUse> = emptyList(),
+    val notes: List<String> = emptyList(),
+    val error: String? = null
+)
+
 data class HermesStringPage(
     val total: Int = 0,
     val items: List<HermesString> = emptyList(),

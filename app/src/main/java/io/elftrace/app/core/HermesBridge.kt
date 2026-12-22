@@ -1,6 +1,7 @@
 package io.elftrace.app.core
 
 import com.google.gson.Gson
+import io.elftrace.app.core.models.BuildDiffReport
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunctionCalls
 import io.elftrace.app.core.models.HermesFunctionPage
@@ -8,6 +9,7 @@ import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.core.models.HermesJs
 import io.elftrace.app.core.models.HermesPatchReport
 import io.elftrace.app.core.models.HermesStringPage
+import io.elftrace.app.core.models.HermesStringPreview
 import io.elftrace.app.core.models.HermesStringXref
 import io.elftrace.app.core.models.HermesSummary
 import java.io.Closeable
@@ -128,6 +130,21 @@ class HermesBridge private constructor(
         JNIBridge.hbcPatchString(handle, stringId, text),
         HermesPatchReport(error = "String patch failed")
     )
+
+    /** What [patchString] would change; the bundle stays as it is. */
+    fun previewString(stringId: Int, text: String, token: Long): HermesStringPreview = parse(
+        JNIBridge.hbcPreviewString(handle, stringId, text, token),
+        HermesStringPreview(error = "Cannot check this text")
+    )
+
+    /** Compare with the older bundle at [otherPath]. */
+    fun diffBuilds(otherPath: String, limit: Int, detailLimit: Int, token: Long): BuildDiffReport = parse(
+        JNIBridge.hbcDiffBuilds(handle, otherPath, limit, detailLimit, token),
+        BuildDiffReport(error = "Cannot compare these bundles")
+    )
+
+    /** Copies the bundle as it is now, edits included, for a code export. */
+    fun exportOpen(): String = JNIBridge.hbcExportOpen(handle)
 
     /** A hex window into the bundle buffer, at most 4096 bytes. */
     fun hex(offset: Long, length: Long = 4096): HermesHexPage = parse(

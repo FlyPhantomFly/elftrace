@@ -265,6 +265,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val hermesBusy by viewModel.hermesBusy.collectAsState()
     val exportState by viewModel.codeExporter.state.collectAsState()
     val elfOpen = viewModel.bridge.collectAsState().value != null
+    val bundleFunction by viewModel.hermesSelected.collectAsState()
     CodeExportDialog(exportState, viewModel.codeExporter)
 
     val displayTitle = remember(symbolName, currentAddr) {
@@ -399,7 +400,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     )
                 }
 
-                if (elfOpen) {
+                if (elfOpen || bundleFunction != null) {
                     val exporting = exportState.phase is ExportPhase.Running
                     IconButton(onClick = { viewModel.showCodeExport() }, modifier = Modifier.size(32.dp)) {
                         if (exporting) {

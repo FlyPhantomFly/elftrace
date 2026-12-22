@@ -5,6 +5,8 @@
 //! the session ([`ElfContext::snapshot`]): it can take many minutes, and the
 //! file must stay usable, and patchable, meanwhile.
 
+pub mod bundle;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::panic::AssertUnwindSafe;
@@ -15,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::elf_parser::ElfContext;
+use crate::hermes::HermesBundle;
 
 /// Largest file written; a listing past it is not read by anyone.
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -50,7 +53,8 @@ pub enum Format {
 pub struct Options {
     pub scope: Scope,
     pub format: Format,
-    /// The function to start from, for [`Scope::Callees`].
+    /// The function to start from, for [`Scope::Callees`]. In a Hermes bundle
+    /// its id.
     pub address: u64,
     pub depth: usize,
     /// Case-insensitive part of the name, for the other scopes.
@@ -60,6 +64,8 @@ pub struct Options {
     pub limit: usize,
     /// Skip Ghidra: faster and rougher.
     pub in_house: bool,
+    /// Hermes bundles: also write a source map.
+    pub source_map: bool,
     /// The name of the library to print.
     pub title: String,
 }
@@ -244,11 +250,8 @@ impl Counted<'_> {
     }
 }
 
-/// Decompile the selected functions into `out`. A function that fails is
-/// noted in place and does not end the export; a cancel does, and a deadline
-/// leaves a complete file with the functions so far.
-pub fn write(ctx: &ElfContext, options: &Options, out: &mut dyn Write) -> Result<Summary, String> {
-    let targets = targets(ctx, options)?;
+/// The part of `targets` that `offset` and `limit` select.
+fn page<'a, T>(targets: &'a [T], options: &Options) -> Result<&'a [T], String> {
     if targets.is_empty() {
         return Err("no function matches".to_string());
     }
@@ -263,7 +266,15 @@ pub fn write(ctx: &ElfContext, options: &Options, out: &mut dyn Write) -> Result
         0 => targets.len(),
         limit => targets.len().min(options.offset.saturating_add(limit)),
     };
-    let selected = &targets[options.offset..end];
+    Ok(&targets[options.offset..end])
+}
+
+/// Decompile the selected functions into `out`. A function that fails is
+/// noted in place and does not end the export; a cancel does, and a deadline
+/// leaves a complete file with the functions so far.
+pub fn write(ctx: &ElfContext, options: &Options, out: &mut dyn Write) -> Result<Summary, String> {
+    let targets = targets(ctx, options)?;
+    let selected = page(&targets, options)?;
     let mut summary = Summary {
         total: targets.len(),
         ..Summary::default()
@@ -425,28 +436,43 @@ fn listing(
     }
 }
 
-/// Snapshots the app exports from. The app's own handle must not be held for
+/// A copy the app exports from. The app's own handle must not be held for
 /// minutes: patches need it exclusively.
-static SESSIONS: LazyLock<Mutex<HashMap<u64, Arc<ElfContext>>>> = LazyLock::new(Mutex::default);
+#[derive(Clone)]
+enum Copy {
+    Library(Arc<ElfContext>),
+    Bundle(Arc<Mutex<HermesBundle>>),
+}
+
+static SESSIONS: LazyLock<Mutex<HashMap<u64, Copy>>> = LazyLock::new(Mutex::default);
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
-fn sessions() -> std::sync::MutexGuard<'static, HashMap<u64, Arc<ElfContext>>> {
+fn sessions() -> std::sync::MutexGuard<'static, HashMap<u64, Copy>> {
     SESSIONS.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn session(id: u64) -> Result<Arc<ElfContext>, String> {
+fn session(id: u64) -> Result<Copy, String> {
     sessions()
         .get(&id)
         .cloned()
         .ok_or_else(|| "the export was closed".to_string())
 }
 
-/// Copy `ctx` for [`count`] and [`run`]; [`close`] frees it.
-pub fn open(ctx: &ElfContext) -> Result<u64, String> {
-    let copy = Arc::new(ctx.snapshot()?);
+fn keep(copy: Copy) -> u64 {
     let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     sessions().insert(id, copy);
-    Ok(id)
+    id
+}
+
+/// Copy `ctx` for [`count`] and [`run`]; [`close`] frees it.
+pub fn open(ctx: &ElfContext) -> Result<u64, String> {
+    Ok(keep(Copy::Library(Arc::new(ctx.snapshot()?))))
+}
+
+/// The same for a Hermes bundle.
+pub fn open_bundle(bundle: &HermesBundle) -> Result<u64, String> {
+    let copy = bundle.session_copy()?;
+    Ok(keep(Copy::Bundle(Arc::new(Mutex::new(copy)))))
 }
 
 pub fn close(id: u64) -> bool {
@@ -459,23 +485,47 @@ fn parse(options: &str) -> Result<Options, String> {
 
 /// How many functions `options` (JSON) selects.
 pub fn count(id: u64, options: &str) -> Result<Value, String> {
-    let ctx = session(id)?;
-    Ok(json!({"functions": targets(&ctx, &parse(options)?)?.len()}))
+    let options = parse(options)?;
+    let count = match session(id)? {
+        Copy::Library(ctx) => targets(&ctx, &options)?.len(),
+        Copy::Bundle(copy) => {
+            let bundle = copy.lock().unwrap_or_else(|p| p.into_inner());
+            bundle::targets(&bundle, &options)?.len()
+        }
+    };
+    Ok(json!({ "functions": count }))
 }
 
-/// Export into `output`, which is removed again when that fails.
+/// Export into `output`, which is removed again when that fails. A source map
+/// goes to `<output>.map`.
 pub fn run(id: u64, options: &str, output: &str) -> Result<Value, String> {
-    let ctx = session(id)?;
+    let copy = session(id)?;
     let options = parse(options)?;
     let file = std::fs::File::create(output).map_err(|e| format!("cannot write {output}: {e}"))?;
     let mut out = std::io::BufWriter::new(file);
-    let result = write(&ctx, &options, &mut out).and_then(|summary| {
-        out.flush()
-            .map_err(|e| format!("cannot write the export: {e}"))?;
+    let result = match copy {
+        Copy::Library(ctx) => write(&ctx, &options, &mut out).map(|summary| (summary, None)),
+        Copy::Bundle(copy) => {
+            let bundle = copy.lock().unwrap_or_else(|p| p.into_inner());
+            bundle::write(
+                &bundle,
+                &options,
+                &format!("{}.js", options.title),
+                &mut out,
+            )
+        }
+    }
+    .and_then(|(summary, map)| {
+        let failed = |e| format!("cannot write the export: {e}");
+        out.flush().map_err(failed)?;
+        if let Some(map) = map {
+            std::fs::write(format!("{output}.map"), map).map_err(failed)?;
+        }
         Ok(summary.to_json())
     });
     if result.is_err() {
         let _ = std::fs::remove_file(output);
+        let _ = std::fs::remove_file(format!("{output}.map"));
     }
     result
 }

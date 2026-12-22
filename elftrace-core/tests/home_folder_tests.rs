@@ -114,6 +114,15 @@ fn every_tool_that_takes_a_side_path_confines_it() {
         &lib,
     )
     .expect("copy fixture");
+    let bundle = format!("{home}/app.hbc");
+    std::fs::copy(
+        format!(
+            "{}/tests/fixtures/hermes/jsx_cycle_v96.hbc",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+        &bundle,
+    )
+    .expect("copy fixture");
     mcp::set_home_dir(Some(home.clone()));
     let host = Host::new();
 
@@ -132,6 +141,7 @@ fn every_tool_that_takes_a_side_path_confines_it() {
         json!({"path": "/etc/hostname"}),
         json!({"path": lib, "output": "/etc/elftrace.c"}),
         json!({"path": lib, "output": "../elftrace.c"}),
+        json!({"path": bundle, "output": "/etc/elftrace.js", "source_map": true}),
     ] {
         let (text, is_error) = call_tool(&host, "export_code", arguments);
         assert!(

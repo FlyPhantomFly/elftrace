@@ -217,3 +217,160 @@ fn the_app_exports_from_a_copy() {
     assert!(code_export::close(id));
     assert!(code_export::count(id, options).is_err());
 }
+
+/// Decode the `mappings` of a source map: column, then line and name if mapped.
+fn segments(map: &Value) -> Vec<(i64, Option<(i64, String)>)> {
+    const DIGITS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (mut column, mut line, mut name) = (0, 0, 0);
+    let mut out = Vec::new();
+    for segment in map["mappings"].as_str().unwrap().split(',') {
+        let (mut fields, mut value, mut shift) = (Vec::new(), 0i64, 0);
+        for c in segment.chars() {
+            let digit = DIGITS.find(c).unwrap() as i64;
+            value |= (digit & 31) << shift;
+            shift += 5;
+            if digit & 32 == 0 {
+                fields.push(if value & 1 == 1 {
+                    -(value >> 1)
+                } else {
+                    value >> 1
+                });
+                (value, shift) = (0, 0);
+            }
+        }
+        column += fields[0];
+        out.push((
+            column,
+            (fields.len() == 5).then(|| {
+                line += fields[2];
+                name += fields[4];
+                (
+                    line,
+                    map["names"][name as usize].as_str().unwrap().to_string(),
+                )
+            }),
+        ));
+    }
+    out
+}
+
+#[test]
+fn a_bundle_exports_as_javascript_with_a_map_for_stack_traces() {
+    let bundle = common::fixture("hermes/jsx_cycle_v96.hbc");
+    let bundle = elftrace::hermes::HermesBundle::open_path(&bundle, "").unwrap();
+    let functions = bundle.functions(0, 5000, "").items;
+    let run = |options: &Options| {
+        let mut out = Vec::new();
+        let (summary, map) =
+            code_export::bundle::write(&bundle, options, "app.js", &mut out).expect("exports");
+        assert_eq!(summary.bytes as usize, out.len());
+        (summary, String::from_utf8(out).unwrap(), map)
+    };
+    let options = Options {
+        source_map: true,
+        ..Options::default()
+    };
+    let (summary, text, map) = run(&options);
+    assert_eq!((summary.total, summary.failed), (functions.len(), 0));
+    let lines: Vec<&str> = text.lines().collect();
+    let map: Value = serde_json::from_str(&map.unwrap()).unwrap();
+    assert_eq!(
+        (&map["version"], &map["sources"][0]),
+        (&json!(3), &json!("app.js"))
+    );
+    let segments = segments(&map);
+    for function in &functions {
+        let place = i64::from(function.virtual_offset);
+        let found = segments
+            .iter()
+            .rev()
+            .find(|segment| segment.0 <= place)
+            .unwrap();
+        let (line, name) = found.1.as_ref().expect("mapped");
+        assert_eq!(name, &function.name);
+        let heading = format!("// #{} {} ", function.id, function.name);
+        assert!(
+            lines[*line as usize - 1].starts_with(&heading),
+            "{}",
+            lines[*line as usize - 1]
+        );
+    }
+
+    // What an export of a part leaves out is not mapped to a neighbour.
+    let (_, _, part) = run(&Options {
+        offset: 1,
+        limit: 1,
+        ..options
+    });
+    let part: Value = serde_json::from_str(&part.unwrap()).unwrap();
+    let part = self::segments(&part);
+    assert_eq!(part.first().unwrap().1, None);
+    assert_eq!(part.last().unwrap().1, None);
+    assert_eq!(part.iter().filter(|segment| segment.1.is_some()).count(), 1);
+
+    let (summary, text, map) = run(&Options {
+        format: Format::Json,
+        ..Options::default()
+    });
+    assert!(map.is_none());
+    let project: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        project["functions"].as_array().unwrap().len(),
+        summary.total
+    );
+    assert!(project["functions"][0]["closures"][0]["id"].is_u64());
+
+    let callees = |depth| {
+        let options = Options {
+            scope: Scope::Callees,
+            depth,
+            ..Options::default()
+        };
+        code_export::bundle::targets(&bundle, &options)
+            .unwrap()
+            .len()
+    };
+    assert_eq!(callees(0), 1);
+    assert!(callees(1) > 1);
+    let past = Options {
+        scope: Scope::Callees,
+        address: 1 << 40,
+        ..Options::default()
+    };
+    assert!(code_export::bundle::targets(&bundle, &past).is_err());
+}
+
+#[test]
+fn the_tool_and_the_app_write_the_map_beside_the_file() {
+    let dir = std::env::temp_dir().join(format!("elftrace-js-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = common::fixture("hermes/jsx_cycle_v96.hbc");
+    let output = dir.join("app.js");
+    let host = elftrace::mcp::Host::new();
+    let reply = call(
+        &host,
+        json!({"path": input, "output": output, "source_map": true, "id": 0}),
+    );
+    let reply = &reply["structuredContent"];
+    assert_eq!(
+        reply["source_map"],
+        json!(dir.join("app.js.map")),
+        "{reply}"
+    );
+    let map: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("app.js.map")).unwrap()).unwrap();
+    assert_eq!(map["sources"][0], "app.js");
+
+    let bundle = elftrace::hermes::HermesBundle::open_path(&input, "").unwrap();
+    let session = code_export::open_bundle(&bundle).unwrap();
+    let options = r#"{"title":"index.bundle","source_map":true}"#;
+    let count = code_export::count(session, options).unwrap();
+    assert_eq!(count["functions"], json!(bundle.summary().function_count));
+    let output = dir.join("export.js");
+    code_export::run(session, options, output.to_str().unwrap()).unwrap();
+    let map: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("export.js.map")).unwrap()).unwrap();
+    assert_eq!(map["sources"][0], "index.bundle.js");
+    assert!(code_export::close(session));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

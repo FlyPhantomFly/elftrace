@@ -18,12 +18,17 @@
 //! sees the interesting part first. A matched row carries a bounded,
 //! side-by-side block diff; added and removed rows show their one side.
 
+mod hermes;
+
+pub use hermes::diff_bundles;
+pub(crate) use hermes::{line_with_string, literal_strings};
+
 use crate::discovery::{discover, MAX_SCANNED_BYTES};
 use crate::elf_parser::ElfContext;
 use crate::model::CodeInsItem;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Upper bound on functions per side. Keeps extraction and the report bounded
 /// on a hostile or accidentally huge input.
@@ -53,8 +58,12 @@ pub struct BuildSide {
 pub struct FunctionRef {
     pub address: String,
     pub name: String,
+    /// The function id in a Hermes bundle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<u32>,
     pub size: u64,
     pub thumb: bool,
+    /// Basic blocks; instructions in a Hermes bundle.
     pub blocks: usize,
     pub strings: usize,
     pub calls: usize,
@@ -81,7 +90,8 @@ pub struct FunctionDiff {
     /// `unchanged`, `changed`, `added` or `removed`.
     pub status: String,
     pub name: String,
-    /// What put this pair together: `name`, `body` or `similarity`.
+    /// What put this pair together: `name`, `body` or `similarity`, and
+    /// `place` between two paired neighbours in a Hermes bundle.
     pub match_reason: String,
     pub similarity: f64,
     pub block_similarity: f64,
@@ -101,6 +111,15 @@ pub struct FunctionDiff {
     pub detail: Vec<DiffRow>,
 }
 
+/// Strings that only one bundle has in its table.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StringChanges {
+    pub added: usize,
+    pub removed: usize,
+    pub added_values: Vec<String>,
+    pub removed_values: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BuildDiff {
     pub old: BuildSide,
@@ -116,6 +135,9 @@ pub struct BuildDiff {
     /// Function rows after `filter`, not the unfiltered image's count.
     pub total_functions: usize,
     pub truncated: bool,
+    /// Hermes bundles only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub string_table: Option<StringChanges>,
     pub functions: Vec<FunctionDiff>,
 }
 
@@ -123,11 +145,14 @@ pub struct BuildDiff {
 #[derive(Debug, Clone)]
 struct Function {
     name: String,
+    id: Option<u32>,
     address: u64,
     size: u64,
     thumb: bool,
     named: bool,
     body_hash: u64,
+    block_count: usize,
+    /// Empty for a Hermes bundle: its rows are read again for one page.
     blocks: Vec<Block>,
     block_hashes: BTreeSet<u64>,
     strings: BTreeSet<String>,
@@ -418,6 +443,8 @@ fn extract(ctx: &ElfContext) -> Result<(Vec<Function>, bool), String> {
             }
         }
         functions.push(Function {
+            id: None,
+            block_count: blocks.len(),
             name: info.name.clone(),
             address: start,
             size,
@@ -768,7 +795,7 @@ fn candidate_pairs(
     }
     let mut scored: Vec<(usize, usize, f64)> = Vec::new();
     for (old_index, function) in old.iter().enumerate().filter(|(at, _)| !used_old[*at]) {
-        if old_index.is_multiple_of(256) {
+        if old_index.is_multiple_of(16) {
             crate::request::check()?;
             crate::request::progress(old_index as u64, old.len() as u64, "matching functions");
         }
@@ -825,7 +852,7 @@ fn body_pairs(old: &[Function], new: &[Function]) -> Vec<(usize, usize)> {
     let mut old_hashes: HashMap<u64, Vec<usize>> = HashMap::new();
     let mut new_hashes: HashMap<u64, Vec<usize>> = HashMap::new();
     for (index, function) in old.iter().enumerate() {
-        if !function.blocks.is_empty() {
+        if function.block_count > 0 {
             old_hashes
                 .entry(function.body_hash)
                 .or_default()
@@ -833,7 +860,7 @@ fn body_pairs(old: &[Function], new: &[Function]) -> Vec<(usize, usize)> {
         }
     }
     for (index, function) in new.iter().enumerate() {
-        if !function.blocks.is_empty() {
+        if function.block_count > 0 {
             new_hashes
                 .entry(function.body_hash)
                 .or_default()
@@ -853,65 +880,126 @@ fn body_pairs(old: &[Function], new: &[Function]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-fn rows_of(old: Option<&Function>, new: Option<&Function>, limit: usize) -> (Vec<DiffRow>, bool) {
-    let mut rows: Vec<DiffRow> = Vec::new();
-    let mut used: HashSet<usize> = HashSet::new();
-    if let Some(old) = old {
-        for block in &old.blocks {
-            let partner = new.and_then(|new| {
-                new.blocks
-                    .iter()
-                    .enumerate()
-                    .find(|(index, candidate)| {
-                        !used.contains(index) && candidate.hash == block.hash
-                    })
-                    .map(|(index, _)| index)
-            });
-            match partner {
-                Some(index) => {
-                    used.insert(index);
-                    let partner_block = &new.unwrap().blocks[index];
-                    for (old_insn, new_insn) in
-                        block.instructions.iter().zip(&partner_block.instructions)
-                    {
-                        rows.push(DiffRow {
-                            kind: "same".to_string(),
-                            old: Some(ref_of(old_insn)),
-                            new: Some(ref_of(new_insn)),
-                        });
-                    }
-                }
-                None => {
-                    for insn in &block.instructions {
-                        rows.push(DiffRow {
-                            kind: "old".to_string(),
-                            old: Some(ref_of(insn)),
-                            new: None,
-                        });
-                    }
-                }
+/// Longest pair of listings aligned exactly; the table has a cell for each pair
+/// of blocks.
+const MAX_ALIGNED: usize = 4_000_000;
+/// Unchanged lines kept on either side of a change when the rows do not fit.
+const CONTEXT_ROWS: usize = 3;
+
+/// The blocks both sides have in the same order: a longest common subsequence.
+fn aligned(old: &[Block], new: &[Block]) -> Vec<(usize, usize)> {
+    let same = |a: usize, b: usize| old[a].hash == new[b].hash;
+    let shortest = old.len().min(new.len());
+    let head = (0..shortest).take_while(|&at| same(at, at)).count();
+    let tail = (0..shortest - head)
+        .take_while(|&at| same(old.len() - 1 - at, new.len() - 1 - at))
+        .count();
+    let (rows, columns) = (old.len() - head - tail, new.len() - head - tail);
+    let mut pairs: Vec<(usize, usize)> = (0..head).map(|at| (at, at)).collect();
+    if rows.saturating_mul(columns) <= MAX_ALIGNED {
+        let width = columns + 1;
+        let mut length = vec![0u32; (rows + 1) * width];
+        for a in (0..rows).rev() {
+            for b in (0..columns).rev() {
+                length[a * width + b] = if same(head + a, head + b) {
+                    length[(a + 1) * width + b + 1] + 1
+                } else {
+                    length[(a + 1) * width + b].max(length[a * width + b + 1])
+                };
             }
         }
-    }
-    if let Some(new) = new {
-        for (index, block) in new.blocks.iter().enumerate() {
-            if used.contains(&index) {
-                continue;
-            }
-            for insn in &block.instructions {
-                rows.push(DiffRow {
-                    kind: "new".to_string(),
-                    old: None,
-                    new: Some(ref_of(insn)),
-                });
+        let (mut a, mut b) = (0, 0);
+        while a < rows && b < columns {
+            if same(head + a, head + b) {
+                pairs.push((head + a, head + b));
+                (a, b) = (a + 1, b + 1);
+            } else if length[(a + 1) * width + b] >= length[a * width + b + 1] {
+                a += 1;
+            } else {
+                b += 1;
             }
         }
-    }
-    if rows.len() <= limit {
-        (rows, false)
     } else {
-        (rows[..limit].to_vec(), true)
+        // Too long for the table: the next same block, never going back.
+        let mut places: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (at, block) in new.iter().enumerate().skip(head).take(columns) {
+            places.entry(block.hash).or_default().push(at);
+        }
+        let mut next = head;
+        for (a, block) in old.iter().enumerate().skip(head).take(rows) {
+            let found = places.get(&block.hash).and_then(|places| {
+                let at = places.partition_point(|place| *place < next);
+                places.get(at).copied()
+            });
+            // A far match would give up everything before it.
+            if let Some(b) = found.filter(|b| b - next < 256) {
+                pairs.push((a, b));
+                next = b + 1;
+            }
+        }
     }
+    pairs.extend(
+        (0..tail)
+            .rev()
+            .map(|at| (old.len() - 1 - at, new.len() - 1 - at)),
+    );
+    pairs
+}
+
+/// Side-by-side lines in the order of the code. When there are more than
+/// `limit`, unchanged ones away from any change go first.
+fn rows_of(old: &[Block], new: &[Block], limit: usize) -> (Vec<DiffRow>, bool) {
+    fn one_side(rows: &mut Vec<DiffRow>, blocks: &[Block], kind: &str) {
+        for insn in blocks.iter().flat_map(|block| &block.instructions) {
+            let line = Some(ref_of(insn));
+            let (old, new) = if kind == "old" {
+                (line, None)
+            } else {
+                (None, line)
+            };
+            rows.push(DiffRow {
+                kind: kind.to_string(),
+                old,
+                new,
+            });
+        }
+    }
+    let mut rows: Vec<DiffRow> = Vec::new();
+    let (mut at_old, mut at_new) = (0, 0);
+    for (a, b) in aligned(old, new) {
+        one_side(&mut rows, &old[at_old..a], "old");
+        one_side(&mut rows, &new[at_new..b], "new");
+        let lines = old[a].instructions.iter().zip(&new[b].instructions);
+        rows.extend(lines.map(|(old, new)| DiffRow {
+            kind: "same".to_string(),
+            old: Some(ref_of(old)),
+            new: Some(ref_of(new)),
+        }));
+        (at_old, at_new) = (a + 1, b + 1);
+    }
+    one_side(&mut rows, &old[at_old..], "old");
+    one_side(&mut rows, &new[at_new..], "new");
+    if rows.len() <= limit {
+        return (rows, false);
+    }
+    let changed: Vec<usize> = (0..rows.len())
+        .filter(|&at| rows[at].kind != "same")
+        .collect();
+    if !changed.is_empty() {
+        let near = |at: usize| {
+            let next = changed.partition_point(|change| *change + CONTEXT_ROWS < at);
+            changed
+                .get(next)
+                .is_some_and(|change| *change <= at + CONTEXT_ROWS)
+        };
+        let mut at = 0;
+        rows.retain(|_| {
+            at += 1;
+            near(at - 1)
+        });
+    }
+    rows.truncate(limit);
+    (rows, true)
 }
 
 fn ref_of(insn: &DiffInsn) -> DetailRef {
@@ -926,22 +1014,21 @@ fn hex(value: u64) -> String {
 }
 
 /// A name the tools made up from the address says nothing when it differs.
-fn pair_status(old: &Function, new: &Function) -> &'static str {
-    if old.block_hashes == new.block_hashes
+fn is_same(old: &Function, new: &Function) -> bool {
+    old.block_hashes == new.block_hashes
         && old.strings == new.strings
         && old.calls == new.calls
         && (old.name == new.name || !old.named || !new.named)
-    {
-        "unchanged"
-    } else {
-        "changed"
-    }
 }
+
+type Listing<'a> = dyn Fn(&Function) -> Vec<Block> + 'a;
 
 fn diff_of(
     old: Option<&Function>,
     new: Option<&Function>,
+    status: &str,
     reason: &str,
+    lines: (&Listing, &Listing),
     options: &DiffOptions,
 ) -> FunctionDiff {
     match (old, new) {
@@ -953,14 +1040,13 @@ fn diff_of(
                 old.strings.difference(&new.strings).cloned().collect();
             let calls_added: Vec<String> = new.calls.difference(&old.calls).cloned().collect();
             let calls_removed: Vec<String> = old.calls.difference(&new.calls).cloned().collect();
-            let status = pair_status(old, new);
             // An unchanged pair carries no rows: the report stays a diff, not a
             // listing of the whole library. The counts and similarity are still
             // there for a client that wants the pair.
             let (detail_rows, detail_truncated) = if status == "unchanged" {
                 (Vec::new(), false)
             } else {
-                rows_of(Some(old), Some(new), options.detail_limit())
+                rows_of(&lines.0(old), &lines.1(new), options.detail_limit())
             };
             FunctionDiff {
                 status: status.to_string(),
@@ -983,7 +1069,7 @@ fn diff_of(
             }
         }
         (Some(old), None) => {
-            let (rows, truncated) = rows_of(Some(old), None, options.detail_limit());
+            let (rows, truncated) = rows_of(&lines.0(old), &[], options.detail_limit());
             FunctionDiff {
                 status: "removed".to_string(),
                 name: old.name.clone(),
@@ -999,13 +1085,13 @@ fn diff_of(
                 calls_added: Vec::new(),
                 calls_removed: Vec::new(),
                 blocks_added: 0,
-                blocks_removed: old.blocks.len(),
+                blocks_removed: old.block_count,
                 detail_truncated: truncated,
                 detail: rows,
             }
         }
         (None, Some(new)) => {
-            let (rows, truncated) = rows_of(None, Some(new), options.detail_limit());
+            let (rows, truncated) = rows_of(&[], &lines.1(new), options.detail_limit());
             FunctionDiff {
                 status: "added".to_string(),
                 name: new.name.clone(),
@@ -1020,7 +1106,7 @@ fn diff_of(
                 strings_removed: Vec::new(),
                 calls_added: Vec::new(),
                 calls_removed: Vec::new(),
-                blocks_added: new.blocks.len(),
+                blocks_added: new.block_count,
                 blocks_removed: 0,
                 detail_truncated: truncated,
                 detail: rows,
@@ -1036,7 +1122,8 @@ fn function_ref(function: &Function) -> FunctionRef {
         name: function.name.clone(),
         size: function.size,
         thumb: function.thumb,
-        blocks: function.blocks.len(),
+        id: function.id,
+        blocks: function.block_count,
         strings: function.strings.len(),
         calls: function.calls.len(),
     }
@@ -1070,31 +1157,71 @@ pub fn diff_builds(
     let (old, old_truncated) = extract(old_ctx)?;
     let (new, new_truncated) = extract(new_ctx)?;
 
-    let mut used_old = vec![false; old.len()];
-    let mut used_new = vec![false; new.len()];
-    let mut pairs: Vec<(usize, usize, &'static str)> = Vec::new();
-    for (old_index, new_index) in name_pairs(&old, &new) {
-        used_old[old_index] = true;
-        used_new[new_index] = true;
-        pairs.push((old_index, new_index, "name"));
-    }
-    for (old_index, new_index) in body_pairs(&old, &new) {
-        if used_old[old_index] || used_new[new_index] {
-            continue;
+    let mut matching = Matching::new(old.len(), new.len());
+    matching.take(name_pairs(&old, &new), "name");
+    matching.take(body_pairs(&old, &new), "body");
+    let similar = candidate_pairs(&old, &new, &matching.used_old, &matching.used_new)?;
+    matching.take(similar.into_iter().map(|(a, b, _)| (a, b)), "similarity");
+
+    let side = |ctx: &ElfContext, functions: &[Function]| BuildSide {
+        path: ctx.path.clone(),
+        arch: crate::signatures::arch_of(ctx.get_info().map(|info| info.e_machine).unwrap_or(0))
+            .to_string(),
+        function_count: functions.len(),
+        named: functions.iter().filter(|function| function.named).count(),
+    };
+    let blocks = |function: &Function| function.blocks.clone();
+    let mut report = report(
+        (&old, &new),
+        (side(old_ctx, &old), side(new_ctx, &new)),
+        &matching,
+        &blocks,
+        &blocks,
+        is_same,
+        options,
+    )?;
+    report.truncated = old_truncated || new_truncated;
+    Ok(report)
+}
+
+/// Which function of one side is which of the other. A function is given away
+/// once, so the strongest evidence has to come first.
+struct Matching {
+    used_old: Vec<bool>,
+    used_new: Vec<bool>,
+    pairs: Vec<(usize, usize, &'static str)>,
+}
+
+impl Matching {
+    fn new(old: usize, new: usize) -> Self {
+        Self {
+            used_old: vec![false; old],
+            used_new: vec![false; new],
+            pairs: Vec::new(),
         }
-        used_old[old_index] = true;
-        used_new[new_index] = true;
-        pairs.push((old_index, new_index, "body"));
-    }
-    for (old_index, new_index, _) in candidate_pairs(&old, &new, &used_old, &used_new)? {
-        if used_old[old_index] || used_new[new_index] {
-            continue;
-        }
-        used_old[old_index] = true;
-        used_new[new_index] = true;
-        pairs.push((old_index, new_index, "similarity"));
     }
 
+    fn take(&mut self, pairs: impl IntoIterator<Item = (usize, usize)>, reason: &'static str) {
+        for (old, new) in pairs {
+            if !self.used_old[old] && !self.used_new[new] {
+                self.used_old[old] = true;
+                self.used_new[new] = true;
+                self.pairs.push((old, new, reason));
+            }
+        }
+    }
+}
+
+/// Order, filter and page the matched functions.
+fn report(
+    (old, new): (&[Function], &[Function]),
+    sides: (BuildSide, BuildSide),
+    matching: &Matching,
+    old_lines: &Listing,
+    new_lines: &Listing,
+    same: impl Fn(&Function, &Function) -> bool,
+    options: &DiffOptions,
+) -> Result<BuildDiff, String> {
     // Only the rows of the requested page get their (large) detail built.
     struct Row<'a> {
         status: &'static str,
@@ -1110,12 +1237,17 @@ pub fn diff_builds(
         new,
         reason: "none",
     };
-    let mut rows: Vec<Row> = pairs
+    let mut rows: Vec<Row> = matching
+        .pairs
         .iter()
         .map(|&(old_index, new_index, reason)| {
             let (old, new) = (&old[old_index], &new[new_index]);
             Row {
-                status: pair_status(old, new),
+                status: if same(old, new) {
+                    "unchanged"
+                } else {
+                    "changed"
+                },
                 similarity: similarity(old, new).0,
                 old: Some(old),
                 new: Some(new),
@@ -1127,18 +1259,18 @@ pub fn diff_builds(
     rows.extend(
         old.iter()
             .enumerate()
-            .filter(|(index, _)| unused(&used_old, *index))
+            .filter(|(index, _)| unused(&matching.used_old, *index))
             .map(|(_, function)| one_side("removed", Some(function), None)),
     );
     rows.extend(
         new.iter()
             .enumerate()
-            .filter(|(index, _)| unused(&used_new, *index))
+            .filter(|(index, _)| unused(&matching.used_new, *index))
             .map(|(_, function)| one_side("added", None, Some(function))),
     );
 
     let count = |status: &str| rows.iter().filter(|row| row.status == status).count();
-    let matched = pairs.len();
+    let matched = matching.pairs.len();
     let unchanged = count("unchanged");
     let changed = count("changed");
     let added = count("added");
@@ -1166,19 +1298,19 @@ pub fn diff_builds(
     let mut page = Vec::new();
     for row in rows.iter().skip(offset).take(options.limit()) {
         crate::request::check()?;
-        page.push(diff_of(row.old, row.new, row.reason, options));
+        page.push(diff_of(
+            row.old,
+            row.new,
+            row.status,
+            row.reason,
+            (old_lines, new_lines),
+            options,
+        ));
     }
 
-    let side = |ctx: &ElfContext, functions: &[Function]| BuildSide {
-        path: ctx.path.clone(),
-        arch: crate::signatures::arch_of(ctx.get_info().map(|info| info.e_machine).unwrap_or(0))
-            .to_string(),
-        function_count: functions.len(),
-        named: functions.iter().filter(|function| function.named).count(),
-    };
     Ok(BuildDiff {
-        old: side(old_ctx, &old),
-        new: side(new_ctx, &new),
+        old: sides.0,
+        new: sides.1,
         matched,
         unchanged,
         changed,
@@ -1187,7 +1319,8 @@ pub fn diff_builds(
         offset,
         returned: page.len(),
         total_functions,
-        truncated: old_truncated || new_truncated,
+        truncated: false,
+        string_table: None,
         functions: page,
     })
 }

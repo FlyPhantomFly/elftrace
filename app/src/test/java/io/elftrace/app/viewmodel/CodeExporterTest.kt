@@ -54,6 +54,7 @@ class CodeExporterTest {
         override fun run(session: Long, options: ExportOptions, output: String, token: Long): CodeExportSummary {
             check(session in opened)
             File(output).writeText("code")
+            if (options.writesMap) File("$output.map").writeText("map")
             hold?.let { latch ->
                 while (!latch.await(10, TimeUnit.MILLISECONDS)) {
                     if (token in cancelled) throw CodeExportException("cancelled by the client")
@@ -115,6 +116,19 @@ class CodeExporterTest {
         assertEquals(listOf("libdemo.so.c=code"), published)
         await("the copy to be freed") { opened.isEmpty() }
         assertTrue(counted.isEmpty())
+        assertTrue(leftovers().isEmpty())
+    }
+
+    @Test
+    fun `a bundle is saved as JavaScript with its map`() {
+        act { choose { it.copy(scope = ExportScope.Named) } }
+        act { show(12, "render", "index.android.bundle", bundle = true) }
+        assertEquals(ExportScope.All, state.options.scope)
+        act { choose { it.copy(sourceMap = true) } }
+        act { start() }
+        await("the export") { state.phase is ExportPhase.Done }
+        assertEquals("Download/index.android.bundle.js", (state.phase as ExportPhase.Done).path)
+        assertEquals(listOf("index.android.bundle.js=code", "index.android.bundle.js.map=map"), published)
         assertTrue(leftovers().isEmpty())
     }
 
@@ -190,8 +204,8 @@ class CodeExporterTest {
 
     @Test
     fun `file names are safe`() {
-        assertEquals("libfoo.so.json", exportFileName("libfoo.so", ExportFormat.Json))
-        assertEquals("a_b_.so.c", exportFileName("x/a:b?.so", ExportFormat.C))
-        assertEquals("code.c", exportFileName("", ExportFormat.C))
+        assertEquals("libfoo.so.json", exportFileName("libfoo.so", "json"))
+        assertEquals("a_b_.so.c", exportFileName("x/a:b?.so", "c"))
+        assertEquals("code.c", exportFileName("", "c"))
     }
 }

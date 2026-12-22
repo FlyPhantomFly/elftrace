@@ -1,7 +1,6 @@
 package io.elftrace.app.viewmodel
 
 import io.elftrace.app.core.CodeExportEngine
-import io.elftrace.app.core.ExportFormat
 import io.elftrace.app.core.ExportOptions
 import io.elftrace.app.core.ExportProgress
 import io.elftrace.app.core.ExportScope
@@ -69,7 +68,7 @@ class CodeExporter(
     private var export: Running? = null
 
     /** Opens the sheet for a function, or shows the export that is running. */
-    fun show(address: Long, functionName: String, libraryName: String) {
+    fun show(address: Long, functionName: String, libraryName: String, bundle: Boolean = false) {
         if (export != null) {
             _state.update { it.copy(visible = true) }
             return
@@ -78,7 +77,13 @@ class CodeExporter(
         _state.value = CodeExportState(
             visible = true,
             functionName = functionName,
-            options = before.copy(address = address, title = libraryName)
+            options = before.copy(
+                address = address,
+                title = libraryName,
+                bundle = bundle,
+                // A bundle names every function, so the two are the same there.
+                scope = if (bundle && before.scope == ExportScope.Named) ExportScope.All else before.scope
+            )
         )
         count()
     }
@@ -201,14 +206,18 @@ class CodeExporter(
                     if (!pruned) cacheDir.deleteRecursively()
                     pruned = true
                     cacheDir.mkdirs()
-                    val file = File(cacheDir, "export-$token.${options.format.extension}")
+                    val file = File(cacheDir, "export-$token.${options.extension}")
+                    val map = File("${file.path}.map")
                     try {
                         val summary = engine.run(session, options, file.path, token)
                         ensureActive()
-                        val name = exportFileName(options.title, options.format)
-                        ExportPhase.Done(publish(file, name), summary)
+                        val name = exportFileName(options.title, options.extension)
+                        val path = publish(file, name)
+                        if (options.writesMap) publish(map, "$name.map")
+                        ExportPhase.Done(path, summary)
                     } finally {
                         file.delete()
+                        map.delete()
                     }
                 }
             }
@@ -231,7 +240,7 @@ class CodeExporter(
 }
 
 /** `libfoo.so` becomes `libfoo.so.c`; characters Downloads refuses become `_`. */
-internal fun exportFileName(library: String, format: ExportFormat): String {
+internal fun exportFileName(library: String, extension: String): String {
     val base = library.substringAfterLast('/').replace(Regex("[\\\\:*?\"<>|\\p{Cntrl}]"), "_").trim()
-    return "${base.ifEmpty { "code" }}.${format.extension}"
+    return "${base.ifEmpty { "code" }}.$extension"
 }

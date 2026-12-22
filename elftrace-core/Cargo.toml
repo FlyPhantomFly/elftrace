@@ -43,7 +43,7 @@ unicorn-engine = { version = "2.1.5", default-features = false, features = ["arc
 # to a rev for reproducible builds. Pinned to a fork commit (upstream
 # ad4c924 + the HBC v99 large-header fix, SymbioticSec/hermes-decomp#36)
 # until upstream merges it; then pin upstream's merge commit instead.
-hbc-decomp = { git = "https://github.com/FlyPhantomFly/hermes-decomp.git", rev = "12bc1fa234ad4a575de5063b11c8b8a060b7f395" }
+hbc-decomp = { git = "https://github.com/FlyPhantomFly/hermes-decomp.git", rev = "ca6ea146232b25410f2a8a77fe5f70d0934ba8f6" }
 # hbc-decomp builds its global pool itself with 64 MB worker stacks; declaring
 # rayon here lets hermes.rs pre-build that pool with a phone-sized thread count
 # and stack so the dep's build_global() becomes a no-op.

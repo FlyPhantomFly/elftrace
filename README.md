@@ -23,8 +23,9 @@ newer).
   setup against a small simulated system (syscalls, memory mapping, threads,
   time, JNI), and see what it returned, called and changed in memory.
 - **Hermes / HBC** — bundle info, functions, strings, HASM disassembly,
-  JavaScript decompilation, string/function xrefs and calls, and patching
-  and saving of a bundle.
+  JavaScript decompilation, string/function xrefs and calls, a diff of two
+  bundles, export as JavaScript with a source map for stack traces, and
+  patching with a preview and saving of a bundle.
 - **APK support** — APKs and split bundles (`.apks`, `.xapk`, `.apkm`): list
   and extract entries, verify the signature, inspect the manifest, components,
   resources, icon and native library links, recognise packers and frameworks,

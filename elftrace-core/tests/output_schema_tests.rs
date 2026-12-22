@@ -374,7 +374,16 @@ fn every_tool_reply_matches_its_schema_strictly() {
         ),
         (
             "hbc_patch_string",
+            json!({"path": hbc, "id": 1, "text": "patched", "dry_run": true}),
+        ),
+        (
+            "hbc_patch_string",
             json!({"path": hbc, "id": 1, "text": "patched"}),
+        ),
+        ("diff_builds", json!({"old": hbc, "new": hbc})),
+        (
+            "export_code",
+            json!({"path": hbc, "limit": 2, "source_map": true, "output": scratch("b.js")}),
         ),
         (
             "hbc_save",

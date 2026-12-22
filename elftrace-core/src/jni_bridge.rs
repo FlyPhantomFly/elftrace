@@ -2130,6 +2130,80 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcPatchFunction0(
     })
 }
 
+/// What a string edit would change; see `hermes::StringPreview`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcPreviewString0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    string_id: jint,
+    text: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let text: String = match env.get_string(&text) {
+            Ok(text) => text.into(),
+            Err(_) => return jstring_or_null(env, r#"{"error":"unreadable string"}"#.to_string()),
+        };
+        hbc_read(env, handle, |bundle| {
+            crate::request::with_token(token.max(0) as u64, || {
+                let preview = bundle.preview_string(string_id.max(0) as u32, &text)?;
+                serde_json::to_value(preview).map_err(|e| e.to_string())
+            })
+        })
+    })
+}
+
+/// Compare the open bundle with an older one; the report of `diffBuilds0`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcDiffBuilds0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    other_path: JString,
+    limit: jint,
+    detail_limit: jint,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let other = match path_arg(env, &other_path) {
+            Ok(other) => other,
+            Err(error) => {
+                let error = serde_json::json!({ "error": error });
+                return jstring_or_null(env, error.to_string());
+            }
+        };
+        hbc_read(env, handle, |bundle| {
+            crate::request::with_token(token.max(0) as u64, || {
+                let old = crate::hermes::HermesBundle::open_path(&other, "")?;
+                let options = crate::diff::DiffOptions {
+                    limit: usize::try_from(limit).unwrap_or(0).max(1),
+                    detail_limit: usize::try_from(detail_limit).unwrap_or(0).max(1),
+                    ..Default::default()
+                };
+                let name = bundle.summary().file;
+                let report = crate::diff::diff_bundles(&old, bundle, (&other, &name), &options)?;
+                serde_json::to_value(report).map_err(|e| e.to_string())
+            })
+        })
+    })
+}
+
+/// Copy the bundle for `exportCount0` and `exportRun0`: `{"session": n}`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcExportOpen0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        hbc_read(env, handle, |bundle| {
+            let session = crate::code_export::open_bundle(bundle)?;
+            Ok(serde_json::json!({ "session": session }))
+        })
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcPatchString0(
     mut env: JNIEnv,

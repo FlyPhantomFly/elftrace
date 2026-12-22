@@ -743,6 +743,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 OverflowMenu(
                     contentDescription = "Bundle actions",
                     actions = listOf(
+                        OverflowAction("Compare Builds") { showBuildDiff = true },
                         OverflowAction("Export .bundle") {
                             viewModel.exportHermesBundle(context) { outcome ->
                                 when (outcome) {
@@ -1225,11 +1226,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             )
         }
 
-        // Compare Builds: the open image is the newer side; the picked .so is
+        // Compare Builds: the open file is the newer side; the picked one is
         // the older one. The sheet shows counts, changed rows and side-by-side
         // listing per selected function.
-        if (showBuildDiff && elfInfo != null) {
+        if (showBuildDiff && (elfInfo != null || hermesSummary != null)) {
             BuildDiffDialog(
+                fileKind = if (elfInfo != null) ".so" else "bundle",
                 report = buildDiff,
                 loading = buildDiffLoading,
                 error = buildDiffError,

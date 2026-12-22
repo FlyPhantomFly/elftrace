@@ -102,6 +102,23 @@ class CodeExportSheetTest {
     }
 
     @Test
+    fun `a bundle exports JavaScript and can add a source map`() {
+        val bundle = choose.copy(
+            functionName = "checkSubscription",
+            options = choose.options.copy(bundle = true, sourceMap = true, title = "index.android.bundle")
+        )
+        options = bundle.options
+        show(bundle)
+        shot("bundle_dark")
+        compose.onNodeWithText("JavaScript").assertIsDisplayed()
+        compose.onNodeWithText("This function and its closures").assertIsSelected()
+        compose.onNodeWithText("Ghidra").assertDoesNotExist()
+        compose.onNodeWithText("All named functions").assertDoesNotExist()
+        compose.onNodeWithText("Source map").performScrollTo().performClick()
+        assertEquals(false, options.sourceMap)
+    }
+
+    @Test
     fun `light and counting`() {
         show(choose.copy(count = null, options = choose.options.copy(scope = ExportScope.All)), dark = false)
         shot("choose_light")

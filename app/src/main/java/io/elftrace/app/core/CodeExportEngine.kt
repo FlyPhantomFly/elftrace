@@ -16,8 +16,15 @@ data class ExportOptions(
     val depth: Int = 1,
     /** Only the built-in decompiler: much faster, rougher. */
     val quick: Boolean = false,
-    val title: String = ""
-)
+    val title: String = "",
+    /** The open file is a Hermes bundle: [address] is a function's number and the listing is JavaScript. */
+    val bundle: Boolean = false,
+    /** Bundles: also write a source map for stack traces. */
+    val sourceMap: Boolean = false
+) {
+    val extension: String get() = if (bundle && format == ExportFormat.C) "js" else format.extension
+    val writesMap: Boolean get() = bundle && sourceMap && format == ExportFormat.C
+}
 
 data class ExportProgress(val done: Int = 0, val total: Int = 0, val function: String = "")
 
@@ -71,6 +78,7 @@ object NativeCodeExportEngine : CodeExportEngine {
         addProperty("depth", if (options.scope == ExportScope.Function) 0 else options.depth)
         addProperty("in_house", options.quick)
         addProperty("title", options.title)
+        addProperty("source_map", options.writesMap)
     }.toString()
 
     private fun checked(json: String): JsonObject {

@@ -47,10 +47,10 @@ cd elftrace-core && cargo fmt --check
 | `tests/hostile_input_tests.rs` | a fixed set of mutations over ELF, ZIP, AXML, `resources.arsc`, DEX and Hermes files: errors, never panics; replays every fuzzer crasher in `tests/fixtures/crashers/` |
 | `tests/deadline_tests.rs` | a deeply nested function is decompiled quickly and compactly, and a cancel or a deadline stops the in-house engine and every wait |
 | `tests/symtab_discovery_tests.rs` | function discovery, virtual tables, unwind entries, `RegisterNatives` tables and string references |
-| `tests/diff_tests.rs` | build diffing: identical builds, changed/added/removed functions and paging (fixtures `diff_v1.so` / `diff_v2.so`) |
+| `tests/diff_tests.rs` | build diffing: identical builds, changed/added/removed functions and paging (fixtures `diff_v1.so` / `diff_v2.so`), and bundles: an edited one and two bytecode versions |
 | `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
 | `tests/stateless_mcp_tests.rs` | MCP revision 2026-07-28: discovery, required `_meta` and headers with every refusal, workspaces beside sessions, cancel by hanging up, both revisions on one stdio stream |
-| `tests/code_export_tests.rs` | `export_code`: every function once, JSON form, callees through the PLT, paging, deadline and cancel, session edits included, the app's session API |
+| `tests/code_export_tests.rs` | `export_code`: every function once, JSON form, callees through the PLT, paging, deadline and cancel, session edits included, the app's session API, and bundles with a source map that is decoded and checked |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
 | `tests/apk_tests.rs`, `tests/batch_tests.rs` | the ZIP and split-bundle reader, extraction limits, ABI choice, and folder triage |
 | `tests/axml_tests.rs`, `tests/resources_tests.rs` | binary XML, manifest facts and `resources.arsc` lookups, including hostile counts |
@@ -64,6 +64,7 @@ cd elftrace-core && cargo fmt --check
 | `src/decompiler/structuring/place.rs` | a proof that the structured form takes the same steps as the control-flow graph, on random graphs and on every function of the fixtures |
 | `tests/propagation_tests.rs`, `tests/signature_tests.rs` | patch propagation to equivalent code, and building and matching function signatures |
 | `tests/hermes_tests.rs`, `tests/mapped_image_tests.rs`, `tests/plugin_manifest_check.rs` | the Hermes session, the copy-on-write ELF mapping, and that every bundled plugin runs without a script error |
+| `tests/hermes_tables_tests.rs` | a generated bundle of every bytecode version, and the opcode and builtin numbers of v98 and v99; `tools/check_hermes_version.py` (needs the network, nightly in CI) compares the tables with the released compilers |
 | `tests/hermes_worker_tests.rs` | the process hermes-decomp runs in: same answers as in-process, one worker per open bundle, killed by a cancel or a deadline, a crash costs one function, and the helper running it from the engine library |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
 | `src/request.rs` | the cancellation tokens the app passes to JNI and how `with_token` runs a call under them |
@@ -75,7 +76,9 @@ filters, `FileProvider` paths and input classification, and
 renders every place of the package screen (both themes, 200% text, landscape)
 to `app/build/reports/screenshots/` and `viewmodel/PackageBrowserTest.kt`
 drives its state against a recording engine, as `ui/CodeExportSheetTest.kt`
-and `viewmodel/CodeExporterTest.kt` do for the code export; the Compose tests
+and `viewmodel/CodeExporterTest.kt` do for the code export and
+`ui/HermesStringEditViewTest.kt` and `viewmodel/HermesStringEditorTest.kt` for
+the string editor; the Compose tests
 also cover the cancel/elapsed UI in the decompile, emulate and Hermes screens.
 
 `tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`

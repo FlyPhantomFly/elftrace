@@ -123,23 +123,31 @@ private fun Choices(state: CodeExportState, onChoose: ((ExportOptions) -> Export
     Eyebrow("FUNCTIONS")
     Spacer(Modifier.height(4.dp))
     ScopeRow(state, ExportScope.Function, "This function", state.functionName, onChoose)
-    ScopeRow(state, ExportScope.Callees, "This function and its calls", "What it reaches inside this library", onChoose)
+    if (options.bundle) {
+        ScopeRow(state, ExportScope.Callees, "This function and its closures", "The functions it creates", onChoose)
+    } else {
+        ScopeRow(state, ExportScope.Callees, "This function and its calls", "What it reaches inside this library", onChoose)
+    }
     if (options.scope == ExportScope.Callees) {
         FlowChips(Modifier.padding(start = 12.dp, bottom = 6.dp)) {
             for (depth in DEPTHS) {
                 SelectableChip(
-                    label = if (depth == 1) "1 call deep" else "$depth deep",
+                    label = if (depth == 1 && !options.bundle) "1 call deep" else "$depth deep",
                     selected = options.depth == depth,
                     onClick = { onChoose { it.copy(depth = depth) } }
                 )
             }
         }
     }
-    ScopeRow(state, ExportScope.Named, "All named functions", "Everything with a symbol", onChoose)
-    ScopeRow(
-        state, ExportScope.All, "All functions",
-        "Also unnamed ones found in the code; for stripped files", onChoose
-    )
+    if (options.bundle) {
+        ScopeRow(state, ExportScope.All, "All functions", "The whole bundle", onChoose)
+    } else {
+        ScopeRow(state, ExportScope.Named, "All named functions", "Everything with a symbol", onChoose)
+        ScopeRow(
+            state, ExportScope.All, "All functions",
+            "Also unnamed ones found in the code; for stripped files", onChoose
+        )
+    }
     state.countError?.let {
         Text(it, color = colors.fault, fontSize = 11.5.sp, modifier = Modifier.padding(vertical = 4.dp))
     }
@@ -147,7 +155,7 @@ private fun Choices(state: CodeExportState, onChoose: ((ExportOptions) -> Export
     Spacer(Modifier.height(10.dp))
     Eyebrow("FILE")
     FlowChips {
-        SelectableChip("C listing", options.format == ExportFormat.C, { onChoose { it.copy(format = ExportFormat.C) } })
+        SelectableChip(if (options.bundle) "JavaScript" else "C listing", options.format == ExportFormat.C, { onChoose { it.copy(format = ExportFormat.C) } })
         SelectableChip(
             "JSON project", options.format == ExportFormat.Json,
             { onChoose { it.copy(format = ExportFormat.Json) } }
@@ -155,8 +163,24 @@ private fun Choices(state: CodeExportState, onChoose: ((ExportOptions) -> Export
     }
     Note(
         if (options.format == ExportFormat.C) "One text file to read or search."
+        else if (options.bundle) "Number, name, place, closures and code of each function, for other tools."
         else "Name, address, size, calls and code of each function, for other tools."
     )
+
+    if (options.bundle) {
+        // A map leads into the listing; there is none for the JSON project.
+        if (options.format != ExportFormat.C) return
+        Spacer(Modifier.height(10.dp))
+        Eyebrow("CRASH REPORTS")
+        FlowChips {
+            SelectableChip("Source map", options.sourceMap, { onChoose { it.copy(sourceMap = !it.sourceMap) } })
+        }
+        Note(
+            "Adds a .js.map file. Tools such as metro-symbolicate use it to turn a place like " +
+                "index.android.bundle:1:48213 into a line of this export."
+        )
+        return
+    }
 
     Spacer(Modifier.height(10.dp))
     Eyebrow("DECOMPILER")
@@ -231,7 +255,7 @@ private fun RunningExport(phase: ExportPhase.Running) {
             text = if (progress.total > 0) {
                 "%,d of %,d".format(progress.done, progress.total)
             } else {
-                "Loading the library"
+                "Loading the file"
             },
             color = colors.textPrimary,
             fontSize = 13.sp,

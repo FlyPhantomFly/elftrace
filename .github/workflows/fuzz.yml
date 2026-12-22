@@ -19,6 +19,19 @@ permissions:
   contents: read
 
 jobs:
+  # A React Native release can bring a new bytecode version. Better to hear of
+  # it here than from a bundle that does not open or reads wrongly.
+  hermes-tables:
+    name: Hermes tables
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      - name: Compare the tables with the released compilers
+        run: python3 tools/check_hermes_version.py
+
   fuzz:
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest

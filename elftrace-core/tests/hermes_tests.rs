@@ -520,3 +520,118 @@ fn decompile_reflects_a_string_patch() {
     let fresh = HermesBundle::open(bundle.export().to_vec(), "patched.hbc").expect("re-parses");
     assert_eq!(after, fresh.decompile(function_id).unwrap());
 }
+
+/// The preview and the patch agree, and the preview changes nothing.
+#[test]
+fn a_string_preview_shows_what_the_patch_then_does() {
+    let mut bundle = bundle("jsx_cycle_v96.hbc");
+    let before = bundle.export().to_vec();
+    let entries = bundle.strings(0, 5000, "").items;
+    let used = |identifier: bool| {
+        let found = entries.iter().find(|s| {
+            s.identifier == identifier
+                && s.value.len() > 2
+                && !bundle.string_xrefs(s.id).unwrap().is_empty()
+        });
+        found.expect("a string the code uses").clone()
+    };
+    let (name, text) = (used(true), used(false));
+
+    let preview = bundle.preview_string(name.id, "renamed").unwrap();
+    assert!(preview.identifier && preview.uses >= preview.functions && preview.functions > 0);
+    assert!(
+        preview.notes[0].starts_with("A property or variable name"),
+        "{preview:?}"
+    );
+
+    let preview = bundle.preview_string(text.id, "caf\u{e9} \"x\"").unwrap();
+    assert_eq!(
+        (preview.from.as_str(), preview.identifier),
+        (text.value.as_str(), false)
+    );
+    assert!(
+        preview.notes.iter().any(|n| n.contains("UTF-16")),
+        "{preview:?}"
+    );
+    let place = preview.places[0].clone();
+    assert_ne!(place.before, place.after);
+    assert_eq!(bundle.export(), before.as_slice());
+
+    bundle.patch_string(text.id, "caf\u{e9} \"x\"").unwrap();
+    let after = bundle.preview_string(text.id, "other").unwrap();
+    assert_eq!(after.places[0].before, place.after);
+    assert_eq!(after.uses, preview.uses);
+
+    let taken = bundle.preview_string(text.id, &name.value).unwrap();
+    assert!(
+        taken
+            .notes
+            .iter()
+            .any(|n| n.contains("has this text already")),
+        "{taken:?}"
+    );
+    assert!(bundle.preview_string(u32::MAX, "x").is_err());
+}
+
+/// "caf\u{e9}" takes five bytes in UTF-8, as many as an ASCII string of five.
+#[test]
+fn a_text_that_needs_utf16_survives_at_the_same_byte_length() {
+    let mut bundle = bundle("jsx_cycle_v96.hbc");
+    let entry = bundle
+        .strings(0, 5000, "")
+        .items
+        .into_iter()
+        .find(|s| !s.utf16 && s.value.len() > 4);
+    let entry = entry.unwrap();
+    let text = format!("{}\u{e9}", "x".repeat(entry.value.len() - 2));
+    bundle.patch_string(entry.id, &text).unwrap();
+    let again = HermesBundle::open(bundle.export().to_vec(), "again.hbc").unwrap();
+    assert_eq!(again.strings(entry.id as usize, 1, "").items[0].value, text);
+}
+
+#[test]
+fn strings_in_object_literals_have_references() {
+    let bundle = bundle("jsx_cycle_v98.hbc");
+    let strings = bundle.strings(0, 5000, "").items;
+    let entry = strings.iter().find(|s| s.value == "createElement");
+    let xrefs = bundle.string_xrefs(entry.unwrap().id).unwrap();
+    assert!(
+        xrefs
+            .iter()
+            .any(|xref| xref.opcode == "NewObjectWithBuffer"),
+        "{xrefs:?}"
+    );
+}
+
+#[test]
+fn a_stack_trace_place_finds_its_function() {
+    let bundle = bundle("jsx_cycle_v96.hbc");
+    let all = bundle.functions(0, 5000, "").items;
+    assert_eq!(all[0].virtual_offset, 0);
+    for pair in all.windows(2) {
+        assert_eq!(
+            pair[1].virtual_offset,
+            pair[0].virtual_offset + pair[0].size
+        );
+    }
+    let wanted = all.iter().skip(1).find(|f| f.size > 2).unwrap();
+    let column = wanted.virtual_offset + 1;
+    for filter in [
+        format!(":{column}"),
+        format!("1:{column}"),
+        format!("at f (address at index.android.bundle:1:{column})"),
+    ] {
+        let page = bundle.functions(0, 10, &filter);
+        assert_eq!((page.total, page.items[0].id), (1, wanted.id), "{filter}");
+    }
+    assert_eq!(bundle.functions(0, 10, "1:99999999").total, 0);
+    assert_eq!(
+        bundle
+            .functions(0, 5000, &wanted.id.to_string())
+            .items
+            .iter()
+            .filter(|f| f.id == wanted.id)
+            .count(),
+        1
+    );
+}

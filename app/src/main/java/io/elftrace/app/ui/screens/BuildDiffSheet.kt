@@ -1,9 +1,11 @@
 package io.elftrace.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -14,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -23,6 +27,8 @@ import androidx.compose.ui.window.Dialog
 import io.elftrace.app.core.models.BuildDiffReport
 import io.elftrace.app.core.models.DiffDetailRow
 import io.elftrace.app.core.models.DiffFunction
+import io.elftrace.app.core.models.DiffFunctionRef
+import io.elftrace.app.core.models.DiffStringTable
 import io.elftrace.app.ui.theme.*
 
 /**
@@ -38,7 +44,9 @@ internal fun BuildDiffDialog(
     pickedPath: String?,
     onPickOther: () -> Unit,
     onRun: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** What the open file is called in the texts. */
+    fileKind: String = ".so"
 ) {
     Dialog(onDismissRequest = onDismiss) {
         val colors = LocalELFTraceColors.current
@@ -58,7 +66,8 @@ internal fun BuildDiffDialog(
                     pickedPath = pickedPath,
                     onPickOther = onPickOther,
                     onRun = onRun,
-                    onDismiss = onDismiss
+                    onDismiss = onDismiss,
+                    fileKind = fileKind
                 )
             }
         }
@@ -73,7 +82,9 @@ internal fun BuildDiffSheet(
     pickedPath: String?,
     onPickOther: () -> Unit,
     onRun: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** What the open file is called in the texts. */
+    fileKind: String = ".so"
 ) {
     val colors = LocalELFTraceColors.current
     var query by remember { mutableStateOf("") }
@@ -114,7 +125,7 @@ internal fun BuildDiffSheet(
                 loading -> "Working"
                 error != null -> "Build diff failed"
                 pickedPath != null -> "Ready to compare against the picked file"
-                else -> "Pick the older .so to compare against"
+                else -> "Pick the older $fileKind to compare against"
             },
             color = colors.textSecondary,
             fontSize = 11.sp,
@@ -159,7 +170,7 @@ internal fun BuildDiffSheet(
             }
             report == null -> {
                 Text(
-                    text = "The open image is the newer side. Pick the older build and run the diff.",
+                    text = "The open file is the newer side. Pick the older build and run the diff.",
                     color = colors.textSecondary,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 8.dp)
@@ -167,7 +178,7 @@ internal fun BuildDiffSheet(
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onPickOther, modifier = Modifier.weight(1f)) {
-                        Text("Choose .so", fontSize = 12.sp)
+                        Text("Choose $fileKind", fontSize = 12.sp)
                     }
                     Button(
                         onClick = onRun,
@@ -206,8 +217,13 @@ internal fun BuildDiffSheet(
         }
 
         if (selected == null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("all", "changed", "added", "removed", "unchanged").forEach { key ->
+            val filters = listOf("all", "changed", "added", "removed", "unchanged") +
+                listOfNotNull("strings".takeIf { report.stringTable != null })
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                filters.forEach { key ->
                     ChoiceChip(
                         label = key.replaceFirstChar { it.uppercase() },
                         selected = statusFilter == key,
@@ -236,7 +252,11 @@ internal fun BuildDiffSheet(
                         .padding(horizontal = 12.dp)
                 ) {
                     Text(
-                        text = if (query.isEmpty()) "Filter functions" else "",
+                        text = when {
+                            query.isNotEmpty() -> ""
+                            statusFilter == "strings" -> "Filter strings"
+                            else -> "Filter functions"
+                        },
                         color = colors.textSecondary,
                         fontSize = 13.sp,
                         maxLines = 1
@@ -258,6 +278,12 @@ internal fun BuildDiffSheet(
                     DiffDetailRowView(row)
                 }
             }
+        } else if (statusFilter == "strings") {
+            StringTableChanges(
+                changes = report.stringTable ?: DiffStringTable(),
+                query = query.trim(),
+                modifier = Modifier.weight(1f, fill = false)
+            )
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -290,6 +316,69 @@ internal fun BuildDiffSheet(
         DialogFooter { DialogCloseButton(onClick = onDismiss) }
     }
 }
+
+/** Strings only one of the bundles has: removed ones first, then the new ones. */
+@Composable
+private fun StringTableChanges(changes: DiffStringTable, query: String, modifier: Modifier = Modifier) {
+    val colors = LocalELFTraceColors.current
+    val rows = remember(changes, query) {
+        (changes.removedValues.map { "−" to it } + changes.addedValues.map { "+" to it })
+            .filter { (_, value) -> query.isEmpty() || value.contains(query, ignoreCase = true) }
+    }
+    val missing = changes.added + changes.removed - changes.addedValues.size - changes.removedValues.size
+    Text(
+        text = "${plural(changes.removed, "string")} removed   ${changes.added} added",
+        color = colors.textSecondary,
+        fontSize = 11.sp,
+        modifier = Modifier.padding(bottom = 6.dp)
+    )
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (rows.isEmpty()) {
+            item {
+                Text(
+                    text = if (query.isEmpty()) "Both string tables hold the same text." else "No match for \"$query\".",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(vertical = 16.dp)
+                )
+            }
+        }
+        items(rows) { (sign, value) ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp)) {
+                Text(
+                    text = sign,
+                    color = if (sign == "+") colors.primary else colors.fault,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .width(16.dp)
+                        .semantics { contentDescription = if (sign == "+") "added" else "removed" }
+                )
+                Text(
+                    text = value,
+                    color = colors.textPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (missing > 0) {
+            item {
+                Text(
+                    text = "${"%,d".format(missing)} more are not listed.",
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(6.dp)
+                )
+            }
+        }
+    }
+}
+
+/** `#12` in a bundle, the address in a library. */
+private fun place(ref: DiffFunctionRef?): String = ref?.id?.let { "#$it" } ?: ref?.address.orEmpty()
 
 /** `old → new · 3 unchanged · 2 changed · 1 added · 1 removed`. */
 internal fun summaryLine(report: BuildDiffReport): String = buildString {
@@ -373,8 +462,8 @@ private fun FunctionDiffRowView(
 }
 
 internal fun diffRowSubLine(row: DiffFunction): String = when (row.status) {
-    "added" -> "new · ${row.new?.address ?: ""}"
-    "removed" -> "old · ${row.old?.address ?: ""}"
+    "added" -> "new · ${place(row.new)}"
+    "removed" -> "old · ${place(row.old)}"
     "unchanged" -> "same · ${percent(row.similarity)}"
     else -> buildString {
         append("similar ${percent(row.similarity)}")

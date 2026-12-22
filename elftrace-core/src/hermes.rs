@@ -169,6 +169,8 @@ pub struct FunctionInfo {
     pub registers: u32,
     /// Bytecode offset of the body inside the file.
     pub offset: u32,
+    /// Where stack traces of a build without debug info say it starts.
+    pub virtual_offset: u32,
     pub size: u32,
 }
 
@@ -266,6 +268,35 @@ pub struct PatchReport {
     pub size_bytes: usize,
     pub opened_bytes: usize,
 }
+
+/// One instruction that uses the string, now and with the new text.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StringUse {
+    pub function_id: u32,
+    pub name: String,
+    pub offset: u32,
+    pub before: String,
+    pub after: String,
+}
+
+/// What a string edit would change.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StringPreview {
+    pub id: u32,
+    pub from: String,
+    pub to: String,
+    /// The string is the name of a property or a variable.
+    pub identifier: bool,
+    pub uses: usize,
+    pub functions: usize,
+    /// The first of them.
+    pub places: Vec<StringUse>,
+    /// Consequences that the list does not show.
+    pub notes: Vec<String>,
+}
+
+/// Uses a preview lists.
+const PREVIEW_PLACES: usize = 50;
 
 pub struct HermesBundle {
     file: String,
@@ -403,14 +434,27 @@ impl HermesBundle {
     }
 
     /// Functions in file order, filtered by a case-insensitive substring of the
-    /// name and cut to one page. `total` is the count before the page cut.
+    /// name and cut to one page. `total` is the count before the page cut. A
+    /// filter that is a place in a stack trace (`1:48213`, `:48213` or the whole
+    /// `address at …:1:48213`) finds the function there.
     pub fn functions(&self, offset: usize, limit: usize, filter: &str) -> Page<FunctionInfo> {
+        let place = trace_position(filter);
         let needle = filter.trim().to_lowercase();
+        let starts = self.virtual_offsets();
         let mut items: Vec<FunctionInfo> = Vec::new();
         let mut total = 0;
-        for header in &self.parsed.function_headers {
+        for (header, start) in self.parsed.function_headers.iter().zip(starts) {
             let name = self.function_name(header);
-            if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+            let size = header.bytecode_size_in_bytes();
+            let wanted = match place {
+                Some(place) => place.checked_sub(start).is_some_and(|into| into < size),
+                None => {
+                    needle.is_empty()
+                        || name.to_lowercase().contains(&needle)
+                        || needle.parse() == Ok(header.function_id())
+                }
+            };
+            if !wanted {
                 continue;
             }
             total += 1;
@@ -423,7 +467,8 @@ impl HermesBundle {
                 param_count: header.param_count(),
                 registers: header.frame_size(),
                 offset: header.offset(),
-                size: header.bytecode_size_in_bytes(),
+                virtual_offset: start,
+                size,
             });
         }
         Page { total, items }
@@ -583,6 +628,11 @@ impl HermesBundle {
             Err(e) if self.parsed.function_headers.get(id as usize).is_none() => return Err(e),
             Err(e) => e,
         };
+        self.disasm_instead(id, &failure)
+    }
+
+    /// The HASM of a function with `failure` as a comment above it.
+    pub(crate) fn disasm_instead(&self, id: u32, failure: &str) -> Result<Decompiled, String> {
         let disassembly = self
             .disasm(id)
             .map_err(|e| format!("{failure}; the disassembly failed too: {e}"))?;
@@ -643,6 +693,72 @@ impl HermesBundle {
         self.reopen(bytes)
     }
 
+    /// What [`patch_string`](Self::patch_string) would change. Nothing is
+    /// written. Scans the bundle the first time, like
+    /// [`string_xrefs`](Self::string_xrefs).
+    pub fn preview_string(&self, id: u32, text: &str) -> Result<StringPreview, String> {
+        let entry = self
+            .parsed
+            .strings
+            .get(id as usize)
+            .ok_or_else(|| format!("no string {id} in this bundle"))?;
+        let uses = self.string_xrefs(id)?;
+        let functions: BTreeSet<u32> = uses.iter().map(|place| place.function_id).collect();
+        let mut places = Vec::new();
+        for place in uses.iter().take(PREVIEW_PLACES) {
+            let (before, after) = crate::diff::line_with_string(
+                self,
+                place.function_id,
+                place.offset,
+                &entry.value,
+                text,
+            );
+            places.push(StringUse {
+                function_id: place.function_id,
+                name: place.name.clone(),
+                offset: place.offset,
+                before,
+                after,
+            });
+        }
+        let mut notes = Vec::new();
+        let named = self.parsed.function_headers.iter();
+        let named = named.filter(|header| header.function_name() == id).count();
+        if entry.is_identifier && !uses.is_empty() {
+            notes.push(
+                "A property or variable name: it changes on every object, also on those of \
+                 React Native and of native modules, which keep the old name."
+                    .to_string(),
+            );
+        }
+        if named > 0 && !entry.value.is_empty() {
+            notes.push(match named {
+                1 => "Also the name of a function.".to_string(),
+                _ => format!("Also the name of {named} functions."),
+            });
+        }
+        if uses.is_empty() {
+            notes.push("No instruction uses this string.".to_string());
+        }
+        let mut others = self.parsed.strings.iter().enumerate();
+        if let Some((other, _)) = others.find(|(at, s)| *at != id as usize && s.value == text) {
+            notes.push(format!("String {other} has this text already."));
+        }
+        if !entry.is_utf16 && !text.is_ascii() {
+            notes.push("Stored as UTF-16 from now on: it is no longer plain ASCII.".to_string());
+        }
+        Ok(StringPreview {
+            id,
+            from: entry.value.clone(),
+            to: text.to_string(),
+            identifier: entry.is_identifier,
+            uses: uses.len(),
+            functions: functions.len(),
+            places,
+            notes,
+        })
+    }
+
     /// Replace one string in the string table.
     pub fn patch_string(&mut self, id: u32, text: &str) -> Result<PatchReport, String> {
         if self.parsed.strings.get(id as usize).is_none() {
@@ -692,6 +808,13 @@ impl HermesBundle {
         let found: Vec<(u32, u32, u32, String)> = with_worker_stack(|| {
             let mut out: Vec<(u32, u32, u32, String)> = Vec::new();
             let total = parsed.function_headers.len() as u64;
+            // The keys and values of object literals come as text.
+            let ids: HashMap<&str, u32> = parsed
+                .strings
+                .iter()
+                .enumerate()
+                .map(|(id, entry)| (entry.value.as_str(), id as u32))
+                .collect();
             for (function_id, _) in parsed.function_headers.iter().enumerate() {
                 scan_checkpoint(function_id, total, "indexing string references")?;
                 let Ok(instructions) =
@@ -703,7 +826,7 @@ impl HermesBundle {
                     // `CreateRegExp` and the object literals name more than
                     // one string. One that points outside the table is a
                     // different operand overload, not a reference.
-                    let strings: BTreeSet<u32> = instruction
+                    let mut strings: BTreeSet<u32> = instruction
                         .operands
                         .iter()
                         .filter(|operand| {
@@ -715,12 +838,15 @@ impl HermesBundle {
                         .filter_map(|operand| operand.value.as_u32())
                         .filter(|id| parsed.strings.get(*id as usize).is_some())
                         .collect();
+                    let definition = format.definitions.get(instruction.opcode as usize);
+                    if definition.is_some_and(|d| d.name.contains("WithBuffer")) {
+                        let literal = crate::diff::literal_strings(parsed, format, instruction);
+                        strings.extend(literal.iter().filter_map(|text| ids.get(text.as_str())));
+                    }
                     if strings.is_empty() {
                         continue;
                     }
-                    let opcode = format
-                        .definitions
-                        .get(instruction.opcode as usize)
+                    let opcode = definition
                         .map(|definition| definition.name.clone())
                         .unwrap_or_else(|| format!("op{}", instruction.opcode));
                     for string_id in strings {
@@ -895,6 +1021,33 @@ impl HermesBundle {
         }
     }
 
+    /// Where each body starts when all are laid end to end. Hermes counts like
+    /// this in the stack traces of a build without debug info.
+    pub fn virtual_offsets(&self) -> Vec<u32> {
+        let mut next = 0u32;
+        let headers = self.parsed.function_headers.iter();
+        headers
+            .map(|header| {
+                let start = next;
+                next = next.wrapping_add(header.bytecode_size_in_bytes());
+                start
+            })
+            .collect()
+    }
+
+    pub(crate) fn file(&self) -> &BytecodeFile {
+        &self.parsed
+    }
+
+    pub(crate) fn format(&self) -> &BytecodeFormat {
+        &self.format
+    }
+
+    pub(crate) fn name_of(&self, id: u32) -> String {
+        let header = self.parsed.function_headers.get(id as usize);
+        header.map_or_else(|| format!("func_{id}"), |header| self.function_name(header))
+    }
+
     fn function_name(&self, header: &FunctionHeader) -> String {
         let id = header.function_name();
         match self.parsed.strings.get(id as usize) {
@@ -902,6 +1055,14 @@ impl HermesBundle {
             _ => format!("func_{}", header.function_id()),
         }
     }
+}
+
+/// The column of a stack trace line without debug info.
+fn trace_position(text: &str) -> Option<u32> {
+    let text = text.trim().trim_end_matches(')');
+    let (before, column) = text.rsplit_once(':')?;
+    let known = before.is_empty() || before == "1" || before.contains("address at ");
+    known.then(|| column.parse().ok()).flatten()
 }
 
 /// One row per instruction. The HASM text is the single source of truth, so a

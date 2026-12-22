@@ -13,12 +13,14 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import io.elftrace.app.core.models.BuildDiffReport
 import io.elftrace.app.core.models.BuildDiffSide
 import io.elftrace.app.core.models.DiffDetailRef
 import io.elftrace.app.core.models.DiffDetailRow
 import io.elftrace.app.core.models.DiffFunction
 import io.elftrace.app.core.models.DiffFunctionRef
+import io.elftrace.app.core.models.DiffStringTable
 import io.elftrace.app.ui.screens.BuildDiffSheet
 import io.elftrace.app.ui.screens.diffRowSubLine
 import io.elftrace.app.ui.screens.percent
@@ -111,9 +113,9 @@ class BuildDiffSheetTest {
         functions = listOf(changed, added, removed, unchanged)
     )
 
-    private fun content(render: BuildDiffReport? = report) {
+    private fun content(render: BuildDiffReport? = report, dark: Boolean = true, fileKind: String = ".so") {
         compose.setContent {
-            ELFTraceTheme(darkTheme = true) {
+            ELFTraceTheme(darkTheme = dark) {
                 Surface(Modifier.fillMaxSize()) {
                     BuildDiffSheet(
                         report = render,
@@ -122,11 +124,49 @@ class BuildDiffSheetTest {
                         pickedPath = null,
                         onPickOther = {},
                         onRun = {},
-                        onDismiss = {}
+                        onDismiss = {},
+                        fileKind = fileKind
                     )
                 }
             }
         }
+    }
+
+    @Test
+    fun a_bundle_lists_functions_by_number_and_the_strings_that_changed() {
+        val bundle = report.copy(
+            old = oldSide.copy(path = "cache/v1.bundle", arch = "hermes v98"),
+            new = newSide.copy(path = "cache/v2.bundle", arch = "hermes v99"),
+            functions = listOf(changed, added.copy(new = added.new?.copy(id = 412)), removed),
+            stringTable = DiffStringTable(
+                added = 203, removed = 1,
+                addedValues = listOf("https://api.example.com/v2/login", "isBasic"),
+                removedValues = listOf("https://api.example.com/v1/login")
+            )
+        )
+        content(bundle, dark = false, fileKind = "bundle")
+        compose.onNodeWithText("new · #412").assertIsDisplayed()
+        snapshot("build-diff-bundle")
+
+        compose.onNodeWithText("Strings").performScrollTo().performClick()
+        compose.onNodeWithText("1 string removed   203 added").assertIsDisplayed()
+        compose.onNodeWithText("https://api.example.com/v1/login").assertIsDisplayed()
+        compose.onNodeWithText("isBasic").assertIsDisplayed()
+        compose.onNodeWithText("201 more are not listed.").assertIsDisplayed()
+        snapshot("build-diff-bundle-strings")
+    }
+
+    @Test
+    fun a_library_has_no_strings_filter() {
+        content()
+        compose.onAllNodesWithText("Strings").assertCountEquals(0)
+    }
+
+    @Test
+    fun picking_names_the_kind_of_file() {
+        content(render = null, fileKind = "bundle")
+        compose.onNodeWithText("Choose bundle").assertIsDisplayed()
+        snapshot("build-diff-pick-bundle")
     }
 
     @Test

@@ -226,7 +226,8 @@ class HermesDecompileSnapshotTest {
                 "hbcOpen0", "hbcOpenPath0", "hbcLastError0", "hbcSummary0", "hbcFunctions0",
                 "hbcStrings0", "hbcStringXrefs0", "hbcFunctionCalls0", "hbcDisasm0",
                 "hbcDecompile0",
-                "hbcPatchFunction0", "hbcPatchString0", "hbcHex0", "hbcBytes0", "hbcClose0",
+                "hbcPatchFunction0", "hbcPatchString0", "hbcPreviewString0", "hbcDiffBuilds0", "hbcExportOpen0",
+                "hbcHex0", "hbcBytes0", "hbcClose0",
             ),
             nativeNames,
         )

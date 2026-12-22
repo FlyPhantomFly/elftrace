@@ -18,6 +18,8 @@ data class BuildDiffSide(
 
 /** One function on one side: what it is and what evidence was collected. */
 data class DiffFunctionRef(
+    /** The function's number in a Hermes bundle; a library has none. */
+    val id: Int? = null,
     val address: String = "",
     val name: String = "",
     val size: Long = 0,
@@ -65,6 +67,14 @@ data class DiffFunction(
     val detail: List<DiffDetailRow> = emptyList()
 )
 
+/** Strings only one of two bundles has: how many, and the first of them. */
+data class DiffStringTable(
+    val added: Int = 0,
+    val removed: Int = 0,
+    @SerializedName("added_values") val addedValues: List<String> = emptyList(),
+    @SerializedName("removed_values") val removedValues: List<String> = emptyList()
+)
+
 /**
  * The whole report. `functions` is one page; `totalFunctions` counts rows after
  * the name filter, so paging stays meaningful.
@@ -82,5 +92,7 @@ data class BuildDiffReport(
     @SerializedName("total_functions") val totalFunctions: Int = 0,
     val truncated: Boolean = false,
     val functions: List<DiffFunction> = emptyList(),
+    /** Hermes bundles only. */
+    @SerializedName("string_table") val stringTable: DiffStringTable? = null,
     val error: String? = null
 )

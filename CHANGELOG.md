@@ -88,6 +88,32 @@
 
 ### Hermes
 
+- Bundles of current React Native (bytecode v99) are read correctly. The opcode
+  table had eight instructions the released compiler does not have, so every
+  later one was taken for another: `===` was shown as `>=`, and `==` and the
+  checks around `Function.prototype.call` were misread. Listings and JavaScript
+  of a v99 bundle made with an earlier version are wrong in these places; HASM
+  edited with one should be checked. In a production bundle `===` now appears
+  on 55,000 lines.
+- Built-in functions have their right names in v98 and v99, `spawnAsync` of
+  every async function among them.
+- `diff_builds` and Compare Builds compare two bundles: functions by their code
+  without register numbers, so moved ids do not count as changes, with
+  instructions side by side, and the strings only one side has. Two builds of
+  50,000 functions take about five seconds on a desktop.
+- The string editor shows what an edit changes while you type: how many
+  instructions in how many functions use the string, each before and after, and
+  whether it is a property name that every object shares. For MCP that is
+  `dry_run` of `hbc_patch_string`.
+- `hbc_string_xrefs` includes strings in object and array literals.
+- `export_code` and the app's Export code write a bundle as one JavaScript file
+  or a JSON project, with an optional source map. A release build's stack trace
+  says `address at index.android.bundle:1:48213`; with the map, tools such as
+  `metro-symbolicate` lead to the function in the exported file.
+  `hbc_functions` finds the function for such a place as well.
+- A text with accents or other non-ASCII letters is stored correctly when it
+  has as many bytes as the old text.
+- Functions with thousands of registers decompile faster.
 - Cancelling a Hermes decompile now stops it. hermes-decomp cannot be
   interrupted inside a function, so it ran on in a background thread and kept a
   core busy, for minutes on a large function. It runs in a process of its own

@@ -223,6 +223,9 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun hbcDecompile0(handle: Long, functionId: Int, token: Long = 0L): String
         @JvmStatic private external fun hbcPatchFunction0(handle: Long, functionId: Int, hasm: String): String
         @JvmStatic private external fun hbcPatchString0(handle: Long, stringId: Int, text: String): String
+        @JvmStatic private external fun hbcPreviewString0(handle: Long, stringId: Int, text: String, token: Long): String
+        @JvmStatic private external fun hbcDiffBuilds0(handle: Long, otherPath: String, limit: Int, detailLimit: Int, token: Long): String
+        @JvmStatic private external fun hbcExportOpen0(handle: Long): String
         @JvmStatic private external fun hbcHex0(handle: Long, offset: Long, length: Long): String
         @JvmStatic private external fun hbcBytes0(handle: Long): ByteArray
         @JvmStatic private external fun hbcClose0(handle: Long)
@@ -245,6 +248,11 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             hbcPatchFunction0(handle, functionId, hasm)
         internal fun hbcPatchString(handle: Long, stringId: Int, text: String): String =
             hbcPatchString0(handle, stringId, text)
+        internal fun hbcPreviewString(handle: Long, stringId: Int, text: String, token: Long): String =
+            hbcPreviewString0(handle, stringId, text, token)
+        internal fun hbcDiffBuilds(handle: Long, otherPath: String, limit: Int, detailLimit: Int, token: Long): String =
+            hbcDiffBuilds0(handle, otherPath, limit, detailLimit, token)
+        internal fun hbcExportOpen(handle: Long): String = hbcExportOpen0(handle)
         internal fun hbcHex(handle: Long, offset: Long, length: Long): String = hbcHex0(handle, offset, length)
         internal fun hbcBytes(handle: Long): ByteArray = hbcBytes0(handle)
         internal fun hbcClose(handle: Long) = hbcClose0(handle)

@@ -144,7 +144,8 @@ const SHAPES: &[(&str, &str)] = &[
     (
         "export_code",
         "{output: str, bytes: int, functions: int, decompiled: int, in_house: int, failed: int, \
-          errors: [{name: str, address: str, error: str}], stopped: str?, next_offset: int?}",
+          errors: [{name: str, address: str, error: str}], stopped: str?, next_offset: int?, \
+          source_map?: str}",
     ),
     ("open_workspace", "{workspace: str}"),
     (
@@ -317,12 +318,13 @@ const SHAPES: &[(&str, &str)] = &[
           new: {path: str, arch: str, function_count: int, named: int}, \
           matched: int, unchanged: int, changed: int, added: int, removed: int, \
           offset: int, returned: int, total_functions: int, truncated: bool, \
+          string_table?: {added: int, removed: int, added_values: [str], removed_values: [str]}, \
           functions: [{status: str, name: str, match_reason: str, \
             similarity: num, block_similarity: num, string_similarity: num, \
             call_similarity: num, \
-            old?: {address: str, name: str, size: int, thumb: bool, blocks: int, \
+            old?: {id?: int, address: str, name: str, size: int, thumb: bool, blocks: int, \
               strings: int, calls: int}, \
-            new?: {address: str, name: str, size: int, thumb: bool, blocks: int, \
+            new?: {id?: int, address: str, name: str, size: int, thumb: bool, blocks: int, \
               strings: int, calls: int}, \
             strings_added: [str], strings_removed: [str], calls_added: [str], \
             calls_removed: [str], blocks_added: int, blocks_removed: int, \
@@ -338,7 +340,7 @@ const SHAPES: &[(&str, &str)] = &[
     (
         "hbc_functions",
         "{total: int, offset: int, returned: int, functions: [{id: int, name: str, \
-          param_count: int, registers: int, offset: int, size: int}]}",
+          param_count: int, registers: int, offset: int, virtual_offset: int, size: int}]}",
     ),
     (
         "hbc_strings",
@@ -370,7 +372,10 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     (
         "hbc_patch_string",
-        "{id: int, from: str, to: str, patches: int, size_bytes: int, opened_bytes: int}",
+        "{id: int, from: str, to: str, patches?: int, size_bytes?: int, opened_bytes?: int, \
+          identifier?: bool, uses?: int, functions?: int, \
+          places?: [{function_id: int, name: str, offset: int, before: str, after: str}], \
+          notes?: [str]}",
     ),
     ("hbc_save", "{output: str, bytes: int, patches: int}"),
 ];

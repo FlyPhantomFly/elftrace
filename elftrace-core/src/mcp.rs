@@ -1339,18 +1339,20 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "export_code",
-            "description": "Decompile many functions into one file, much faster than one decompile call each, and return {output, bytes, functions, decompiled, in_house, failed, errors, stopped, next_offset}. 'functions' is how many the scope selects, 'in_house' how many of the decompiled ones Ghidra could not do, 'errors' the first failures as {name, address, error}. When the time or size limit ends it early, 'stopped' says which, the file holds the functions so far, and 'next_offset' is the 'offset' to go on from. A cancelled export writes nothing. Reports progress per function.",
+            "description": "Decompile many functions of a library or a Hermes bundle into one file, much faster than one decompile call each, and return {output, bytes, functions, decompiled, in_house, failed, errors, stopped, next_offset}. 'functions' is how many the scope selects, 'in_house' how many of the decompiled ones Ghidra could not do, 'errors' the first failures as {name, address, error}. When the time or size limit ends it early, 'stopped' says which, the file holds the functions so far, and 'next_offset' is the 'offset' to go on from. A cancelled export writes nothing. Reports progress per function. A bundle gives JavaScript; functions that cannot be decompiled, or are over 512 KB, are written as HASM and counted in 'failed'. With source_map a map is written beside it ('source_map' in the reply): metro-symbolicate and similar tools then turn 'address at index.android.bundle:1:48213' in a crash report into a line of the exported file.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the ELF file"),
+                "path": string_prop("Path to the ELF file or Hermes bundle"),
                 "scope": string_prop("named (functions with a symbol, default), all (also those discovery finds; for stripped files) or callees (the function at 'address' and what it calls; default when 'address' is given)"),
                 "address": address_prop("Function to start from, for scope callees"),
+                "id": int_prop("The same for a bundle: a function id. Callees are the closures it creates"),
                 "depth": int_prop("How many calls deep to follow for scope callees (default 1, at most 16)"),
                 "filter": string_prop("Only functions whose name or demangled name contains this, for scope named and all"),
                 "offset": int_prop("Skip this many functions (default 0)"),
                 "limit": int_prop("Export at most this many functions (default all)"),
-                "format": string_prop("c (one listing, default) or json (name, address, size, calls, engine and code per function)"),
+                "format": string_prop("c (one listing, default; js for a bundle) or json (name, address, size, calls, engine and code per function)"),
                 "engine": string_prop("best (Ghidra, else the in-house decompiler; default) or in_house (faster, rougher)"),
-                "output": string_prop("File name to write, in the MCP home folder inside the app (default the library's name with .c or .json added)"),
+                "output": string_prop("File name to write, in the MCP home folder inside the app (default the library's name with .c, .js or .json added)"),
+                "source_map": bool_prop("Bundles, format js: also write <output>.map (default false)"),
                 "timeout_ms": int_prop("Budget in milliseconds, default 600000, at most 7200000")
             }), &[])
         },
@@ -1795,10 +1797,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "diff_builds",
-            "description": "Compare two builds of the same library: match functions by stable names, exact bodies, basic-block hashes and string/call references, then report {old, new, matched, unchanged, changed, added, removed, offset, returned, total_functions, truncated, functions}. Rows are ordered changed first, then added, removed and unchanged; each row is {status, name, match_reason, similarity, block_similarity, string_similarity, call_similarity, old, new, strings_added, strings_removed, calls_added, calls_removed, blocks_added, blocks_removed, detail_truncated, detail}. 'old'/'new' refs are {address, name, size, thumb, blocks, strings, calls}; 'detail' rows are {kind, old, new} with {address, text} on the side they belong to. Both paths must be the same architecture.",
+            "description": "Compare two builds of the same library or of the same Hermes bundle: match functions by stable names, exact bodies, basic-block hashes and string/call references, then report {old, new, matched, unchanged, changed, added, removed, offset, returned, total_functions, truncated, functions}. Rows are ordered changed first, then added, removed and unchanged; each row is {status, name, match_reason, similarity, block_similarity, string_similarity, call_similarity, old, new, strings_added, strings_removed, calls_added, calls_removed, blocks_added, blocks_removed, detail_truncated, detail}. 'old'/'new' refs are {address, name, size, thumb, blocks, strings, calls}; 'detail' rows are {kind, old, new} with {address, text} on the side they belong to. Both paths must be the same architecture. For two bundles a function is matched by its code without register numbers, by name, by its strings and closures or by its place ('place'), so ids and Metro module numbers may move; refs carry the function 'id', 'blocks' counts instructions, and 'string_table' lists the strings only one side has as {added, removed, added_values, removed_values} (the first 200 of each).",
             "inputSchema": object_schema(json!({
-                "old": string_prop("Path to the older build (.so)"),
-                "new": string_prop("Path to the newer build (.so)"),
+                "old": string_prop("Path to the older build (.so, or .hbc / index.android.bundle)"),
+                "new": string_prop("Path to the newer build, of the same kind"),
                 "filter": string_prop("Case-insensitive substring of the function name"),
                 "offset": int_prop("First function row to return (default 0)"),
                 "limit": int_prop("Rows to return (default 200, max 2000)"),
@@ -1814,12 +1816,12 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_functions",
-            "description": "List a bundle's functions, paged: {total, offset, returned, functions:[{id, name, param_count, registers, offset, size}]}. Unnamed functions are 'func_<id>'. 'filter' matches the name or id text case-insensitively. Pass a returned id to hbc_disasm, hbc_decompile or hbc_function_calls.",
+            "description": "List a bundle's functions, paged: {total, offset, returned, functions:[{id, name, param_count, registers, offset, virtual_offset, size}]}. Unnamed functions are 'func_<id>'. 'filter' matches the name case-insensitively, or the exact id. A place in a stack trace of a release build ('address at index.android.bundle:1:48213', or ':48213') finds the function there; 'virtual_offset' is where each one starts in that count. Pass a returned id to hbc_disasm, hbc_decompile or hbc_function_calls.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
                 "offset": int_prop("First row to return (default 0, for paging)"),
                 "limit": int_prop("Rows to return (default 200, max 5000)"),
-                "filter": string_prop("Case-insensitive substring of the function name or id")
+                "filter": string_prop("Case-insensitive substring of the function name, an id, or a stack trace place such as 1:48213")
             }), &[])
         },
         {
@@ -1855,7 +1857,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_string_xrefs",
-            "description": "Which functions load one string, from one static scan of every body: {id, value, total, xrefs:[{function_id, name, offset, function_offset, opcode}]}. A string that looks like a license key, URL or API host leads straight to the code that reads it; take function_id to hbc_decompile.",
+            "description": "Which functions use one string, also in object and array literals, from one static scan of every body: {id, value, total, xrefs:[{function_id, name, offset, function_offset, opcode}]}. A string that looks like a license key, URL or API host leads straight to the code that reads it; take function_id to hbc_decompile.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
                 "id": int_prop("String id from hbc_strings")
@@ -1880,11 +1882,12 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_patch_string",
-            "description": "Rewrite one string-table entry and keep it in the server's copy of the bundle. The rewritten buffer is re-parsed before the patch is accepted; the reply is {id, from, to, patches, size_bytes, opened_bytes}. Nothing reaches disk until hbc_save. The upstream writer packs string storage so entries can share bytes; a patch that changes shared bytes rebuilds the storage unpacked, a one-time growth (about +2% on a packed React Native bundle) that does not compound across patches.",
+            "description": "Rewrite one string-table entry and keep it in the server's copy of the bundle. The rewritten buffer is re-parsed before the patch is accepted; the reply is {id, from, to, patches, size_bytes, opened_bytes}. With dry_run nothing changes and the reply is {id, from, to, identifier, uses, functions, places, notes}: how many instructions in how many functions use the string, the first 50 of them as {function_id, name, offset, before, after}, and what else to expect, such as a property name that every object shares. Nothing reaches disk until hbc_save. The upstream writer packs string storage so entries can share bytes; a patch that changes shared bytes rebuilds the storage unpacked, a one-time growth (about +2% on a packed React Native bundle) that does not compound across patches.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
                 "id": int_prop("String id from hbc_strings"),
-                "text": string_prop("The replacement string")
+                "text": string_prop("The replacement string"),
+                "dry_run": bool_prop("Only show what would change (default false)")
             }), &["id", "text"])
         },
         {
@@ -3286,6 +3289,10 @@ fn tool_hbc_patch_string(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let id = hbc_id_arg(args)?;
     let text = string_arg(args, "text")?;
+    if optional_bool(args, "dry_run", false) {
+        let preview = host.bundle(&path)?.preview_string(id, &text)?;
+        return serde_json::to_string(&preview).map_err(|e| format!("cannot encode this: {e}"));
+    }
     let mut guard = host.bundle_mut(&path)?;
     let from = guard
         .strings(id as usize, 1, "")
@@ -4012,7 +4019,12 @@ fn tool_export_code(host: &Host, args: &Value) -> Result<String, String> {
             .filter(|text| !text.is_empty())
     };
     let scope = match choice("scope").as_deref() {
-        None if args.get("address").is_some_and(|value| !value.is_null()) => Scope::Callees,
+        None if ["address", "id"]
+            .iter()
+            .any(|key| args.get(key).is_some_and(|value| !value.is_null())) =>
+        {
+            Scope::Callees
+        }
         None | Some("named") => Scope::Named,
         Some("all") => Scope::All,
         Some("callees") => Scope::Callees,
@@ -4023,7 +4035,7 @@ fn tool_export_code(host: &Host, args: &Value) -> Result<String, String> {
         }
     };
     let format = match choice("format").as_deref() {
-        None | Some("c") => Format::C,
+        None | Some("c" | "js") => Format::C,
         Some("json") => Format::Json,
         Some(other) => return Err(format!("unknown format '{other}': use c or json")),
     };
@@ -4044,7 +4056,12 @@ fn tool_export_code(host: &Host, args: &Value) -> Result<String, String> {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default()
     });
-    let extension = if format == Format::Json { "json" } else { "c" };
+    let bundle = is_hermes_bundle(&path);
+    let extension = match format {
+        Format::Json => "json",
+        Format::C if bundle => "js",
+        Format::C => "c",
+    };
     let target = output_target(
         Some(&path),
         &optional_string(args, "output").unwrap_or_default(),
@@ -4054,7 +4071,8 @@ fn tool_export_code(host: &Host, args: &Value) -> Result<String, String> {
         scope,
         format,
         address: if scope == Scope::Callees {
-            address_arg(args, "address")?
+            let key = if bundle { "id" } else { "address" };
+            address_arg(args, key)?
         } else {
             0
         },
@@ -4063,8 +4081,29 @@ fn tool_export_code(host: &Host, args: &Value) -> Result<String, String> {
         offset: optional_usize(args, "offset", 0)?,
         limit: optional_usize(args, "limit", 0)?,
         in_house,
+        source_map: optional_bool(args, "source_map", false),
         title,
     };
+    if bundle {
+        let copy = host.bundle(&path)?.session_copy()?;
+        crate::request::set_timeout_ms(timeout_ms);
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let beside = target.with_file_name(format!("{name}.map"));
+        let beside = output_target(Some(&path), &beside.to_string_lossy(), "")?;
+        let mut map = None;
+        let summary = write_file_with(&target, |out| {
+            let (summary, made) = crate::code_export::bundle::write(&copy, &options, &name, out)?;
+            map = made;
+            Ok(summary)
+        })?;
+        let mut reply = summary.to_json();
+        reply["output"] = json!(target.to_string_lossy());
+        if let Some(map) = map {
+            write_file(&beside, map.as_bytes())?;
+            reply["source_map"] = json!(beside.to_string_lossy());
+        }
+        return Ok(reply.to_string());
+    }
     // A copy, so the file is not busy for everyone else meanwhile.
     let ctx = host.context(&path)?.snapshot()?;
     crate::request::set_timeout_ms(timeout_ms);
@@ -5076,6 +5115,18 @@ fn tool_diff_builds(host: &Host, args: &Value) -> Result<String, String> {
     let old_path = dir_arg(args, "old")?;
     let new_path = dir_arg(args, "new")?;
     let options = crate::diff::DiffOptions::from_args(args)?;
+    let bundles = (is_hermes_bundle(&old_path), is_hermes_bundle(&new_path));
+    if bundles.0 != bundles.1 {
+        return Err("one file is a Hermes bundle and the other is not".to_string());
+    }
+    if bundles.1 {
+        let new = host.bundle(&new_path)?;
+        let old = HermesBundle::open_path(&old_path, "")?;
+        let paths = (old_path.as_str(), new_path.as_str());
+        let report = crate::diff::diff_bundles(&old, &new, paths, &options)?;
+        return serde_json::to_string(&report)
+            .map_err(|e| format!("cannot encode the build diff: {e}"));
+    }
     // The newer build goes through the shared parse cache; the older one is
     // opened directly so a client can diff a file against itself without two
     // locks on one slot.

@@ -840,9 +840,12 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
     val rows by viewModel.hermesStrings.collectAsState()
     val total by viewModel.hermesStringTotal.collectAsState()
     var query by remember { mutableStateOf("") }
-    var picked by remember { mutableStateOf<HermesString?>(null) }
-    var text by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
+    val editor = viewModel.stringEditor
+    val edit by editor.state.collectAsState()
+    val close = {
+        editor.close()
+        onDismiss()
+    }
 
     // The native side owns the filter, so each change is a decode over the
     // table; a short debounce keeps typing smooth on large bundles.
@@ -855,7 +858,14 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
     // of covering it, so all four 20 dp corners stay visible and the action row
     // never sits under the IME.
     Dialog(
-        onDismissRequest = { if (!busy) onDismiss() },
+        // System back undoes one step: the edit first, then the dialog.
+        onDismissRequest = {
+            when {
+                busy || edit.applying -> Unit
+                edit.string != null -> editor.close()
+                else -> close()
+            }
+        },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnBackPress = !busy,
@@ -869,16 +879,42 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                 .padding(horizontal = 22.dp, vertical = 20.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Everything but the list is 250 dp (title, filter, count, value
-            // field, action row). The list takes what the keyboard leaves, so
-            // the card shrinks rather than sliding its footer behind the IME.
-            val listHeight = (maxHeight - 250.dp).coerceIn(88.dp, 196.dp)
+            // Everything but the list is 200 dp (title, filter, count, action
+            // row). The list takes what the keyboard leaves, so the card
+            // shrinks rather than sliding its footer behind the IME.
+            val listHeight = (maxHeight - 200.dp).coerceIn(88.dp, 320.dp)
+            val editHeight = dialogMaxHeight(maxHeight, fraction = 1f, max = 520.dp)
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = colors.surface,
                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                if (edit.string != null) {
+                    HermesStringEditView(
+                        state = edit,
+                        onText = editor::edit,
+                        onBack = editor::close,
+                        onXrefs = { edit.string?.let { viewModel.loadHermesStringXrefs(it) } },
+                        onPatch = {
+                            val target = edit.string ?: return@HermesStringEditView
+                            editor.applying()
+                            viewModel.patchHermesString(target.id, edit.text) { reason ->
+                                if (reason == null) {
+                                    editor.close()
+                                    toast("Patched string #${target.id}")
+                                    viewModel.loadHermesStrings(query)
+                                } else {
+                                    editor.refused(reason)
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .heightIn(max = editHeight)
+                            .padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 12.dp)
+                    )
+                    return@Surface
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -896,10 +932,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
 
                     HermesCompactFilter(
                         query = query,
-                        onQueryChange = {
-                            query = it
-                            error = null
-                        }
+                        onQueryChange = { query = it }
                     )
                     Spacer(Modifier.height(8.dp))
 
@@ -931,12 +964,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                                 items(items = rows, key = { it.id }, contentType = { "hbc-string" }) { s ->
                                     HermesStringRow(
                                         string = s,
-                                        selected = picked?.id == s.id,
-                                        onClick = {
-                                            picked = s
-                                            text = s.value
-                                            error = null
-                                        }
+                                        onClick = { editor.open(s) }
                                     )
                                 }
                             }
@@ -950,54 +978,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                         modifier = Modifier.padding(horizontal = 2.dp)
                     )
 
-                    if (picked != null) {
-                        Spacer(Modifier.height(8.dp))
-                        HermesCompactValueField(
-                            label = "New value · #${picked!!.id}",
-                            value = text,
-                            isError = error != null,
-                            onValueChange = {
-                                text = it
-                                error = null
-                            }
-                        )
-                    }
-                    if (error != null) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(text = error!!, color = colors.fault, fontSize = 12.sp)
-                    }
-
-                    // XREFs anchors the left so the two dismiss/patch actions
-                    // stay together on the right, where the thumb expects them.
-                    DialogFooter(horizontalArrangement = Arrangement.SpaceBetween) {
-                        DialogSecondaryButton(
-                            label = "XREFs",
-                            enabled = !busy && picked != null,
-                            accent = true,
-                            onClick = { picked?.let { viewModel.loadHermesStringXrefs(it) } }
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            DialogSecondaryButton(label = "Close", onClick = onDismiss, enabled = !busy)
-                            Spacer(Modifier.width(8.dp))
-                            DialogPrimaryButton(
-                                label = "Patch String",
-                                loading = busy,
-                                enabled = !busy && picked != null && text != picked?.value && text.isNotBlank(),
-                                onClick = {
-                                    val target = picked ?: return@DialogPrimaryButton
-                                    viewModel.patchHermesString(target.id, text) { reason ->
-                                        if (reason == null) {
-                                            picked = target.copy(value = text)
-                                            toast("Patched string #${target.id}")
-                                            viewModel.loadHermesStrings(query)
-                                        } else {
-                                            error = reason
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                    }
+                    DialogFooter { DialogCloseButton(onClick = close) }
                 }
             }
         }
@@ -1012,7 +993,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                 // The xref clears its own state on the way out, so this only
                 // has to close the sheet it was opened from.
                 viewModel.openHermesXref(ref)
-                onDismiss()
+                close()
             }
         )
     }
@@ -1490,15 +1471,14 @@ internal fun HermesCompactValueField(
 
 /** One string-table entry: id, then the value, monospace and single line. */
 @Composable
-private fun HermesStringRow(string: HermesString, selected: Boolean, onClick: () -> Unit) {
+private fun HermesStringRow(string: HermesString, onClick: () -> Unit) {
     val colors = LocalELFTraceColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(5.dp))
-            .background(if (selected) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = 8.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -1510,7 +1490,7 @@ private fun HermesStringRow(string: HermesString, selected: Boolean, onClick: ()
         )
         Text(
             text = string.value,
-            color = if (selected) colors.textPrimary else colors.operands,
+            color = colors.textPrimary,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.5.sp,
             maxLines = 1,

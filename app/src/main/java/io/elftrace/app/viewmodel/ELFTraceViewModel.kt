@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 sealed class Screen {
@@ -564,6 +565,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         packageBrowser.reset()
         codeExporter.close()
         instructionEditor.reset()
+        stringEditor.close()
+        clearBuildDiff()
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         val store = this.store
         teardownScope.launch {
@@ -610,6 +613,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesHex.value = null
         clearHermesStringXrefs()
         clearHermesCalls()
+        stringEditor.close()
 
         currentFileName.value = name
         // Addresses found in the previous library mean nothing in this one.
@@ -723,8 +727,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         io = Dispatchers.IO,
         openSession = {
             withContext(nativeDispatcher) {
-                val bridge = _bridge.value ?: throw CodeExportException("No library is open")
-                NativeCodeExportEngine.session(bridge.exportOpen())
+                val copied = _bridge.value?.exportOpen() ?: hermesBridge?.exportOpen()
+                NativeCodeExportEngine.session(copied ?: throw CodeExportException("No file is open"))
             }
         },
         cacheDir = File(app.cacheDir, "code-export"),
@@ -743,7 +747,32 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         io = nativeDispatcher
     )
 
+    /** The text of a bundle string that is being edited, and what it would change. */
+    val stringEditor = HermesStringEditor(
+        scope = viewModelScope,
+        engine = object : StringPreviewEngine {
+            override fun preview(id: Int, text: String, token: Long) =
+                hermesBridge?.previewString(id, text, token)
+                    ?: HermesStringPreview(error = "No Hermes bundle is open")
+
+            override fun newToken() = JNIBridge.createToken("hbc_patch_string")
+            override fun cancel(token: Long) {
+                JNIBridge.cancelToken(token)
+            }
+        },
+        io = nativeDispatcher
+    )
+
     fun showCodeExport() {
+        _hermesSelected.value?.let { function ->
+            codeExporter.show(
+                address = function.id.toLong(),
+                functionName = function.name.ifBlank { "fn_${function.id}" },
+                libraryName = _hermesSummary.value?.file.orEmpty().ifEmpty { currentFileName.value },
+                bundle = true
+            )
+            return
+        }
         val address = _currentAddress.value
         codeExporter.show(
             address = address,
@@ -1511,6 +1540,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesNavHistory.value = emptyList()
         clearHermesStringXrefs()
         clearHermesCalls()
+        stringEditor.close()
+        clearBuildDiff()
         _hermesError.value = null
         viewModelScope.launch(nativeDispatcher) {
             val b = hermesBridge
@@ -2096,21 +2127,25 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val buildDiffError: StateFlow<String?> = _buildDiffError.asStateFlow()
 
     private var buildDiffJob: Job? = null
+    private var buildDiffToken: Long? = null
 
     /**
-     * Compare the open ELF against [otherPath]. `limit` bounds the report rows
+     * Compare the open library or bundle against [otherPath]. `limit` bounds the report rows
      * and `detailLimit` bounds the side-by-side listing per changed function;
      * both default to the engine's own page sizes.
      */
     fun compareBuilds(otherPath: String, limit: Int = 200, detailLimit: Int = 40) {
-        buildDiffJob?.cancel()
-        _buildDiff.value = null
-        _buildDiffError.value = null
+        clearBuildDiff()
         _buildDiffLoading.value = true
+        // Only a bundle can be stopped halfway.
+        val token = if (_bridge.value == null) JNIBridge.createToken("diff_builds") else 0L
+        buildDiffToken = token
         buildDiffJob = viewModelScope.launch(nativeDispatcher) {
-            val b = _bridge.value
-            val report = b?.diffBuilds(otherPath, limit, detailLimit)
-                ?: BuildDiffReport(error = "Open a .so first")
+            val report = _bridge.value?.diffBuilds(otherPath, limit, detailLimit)
+                ?: hermesBridge?.diffBuilds(otherPath, limit, detailLimit, token)
+                ?: BuildDiffReport(error = "No file is open")
+            // Replaced or closed while the engine was busy.
+            ensureActive()
             _buildDiff.value = report.takeIf { it.error == null }
             _buildDiffError.value = report.error
             _buildDiffLoading.value = false
@@ -2119,6 +2154,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Drop the current report and stop any run behind it. */
     fun clearBuildDiff() {
+        buildDiffToken?.let { JNIBridge.cancelToken(it) }
+        buildDiffToken = null
         buildDiffJob?.cancel()
         buildDiffJob = null
         _buildDiff.value = null

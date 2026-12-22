@@ -13,6 +13,8 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 - **In-process Hermes.** An embedder without the helper or `elftrace-mcp` runs
   hermes-decomp on a thread, which a cancel abandons but cannot stop.
+- **Very large Hermes functions.** `export_code` writes a function over 512 KB
+  as HASM: hermes-decomp needs many minutes for one.
 - **In-process Ghidra.** Without the helper file (desktop builds,
   `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel or its
   timeout only after it returns, and a crash in it still takes the process
@@ -35,13 +37,6 @@ Nothing at the moment.
 
 ### Medium
 
-29. **Hermes: newer bytecode tables and bundle tooling.** The supported table
-    tops out at the bundled hermes-decomp version; track upstream HBC versions
-    and add a fixture per table so a new React Native release fails a test
-    instead of the app. Add bundle diff (function/string tables), xref-aware
-    string editing preview, and optional source-map emission. Touch
-    `elftrace-core/Cargo.toml`, `src/hermes.rs`, `src/hermes.rs` tests,
-    `app/.../HermesCodeScreen.kt`.
 10. **More signature libraries.** libc++/libc++abi/libunwind signatures from
     three NDK releases ship since 3.1.0. Still wanted: OpenSSL/BoringSSL, the
     Flutter engine and Unity, which need reference builds with symbols, so
@@ -105,6 +100,15 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+29. **Hermes: newer bytecode tables and bundle tooling.** The v98 and v99
+    tables match the released compilers. `tools/check_hermes_version.py`
+    compares them with the sources of each compiler on npm every night
+    (`fuzz.yml`), and `tests/hermes_tables_tests.rs` opens a bundle of every
+    version. v100 exists only on Hermes' development branch, so there is no
+    table for it yet. `src/diff/hermes.rs` compares bundles,
+    `HermesBundle::preview_string` shows what a string edit changes
+    (`HermesStringEditor.kt`), and `src/code_export/bundle.rs` writes JavaScript
+    with a source map, one entry per function.
 27. **Assembler support for ARM32/Thumb and x86.** `src/assembler/` encodes
     integer, load/store and branch instructions for arm64, ARM, Thumb, x86 and
     x86-64 in the syntax the listing prints. `tests/assembler_tests.rs` checks
@@ -135,7 +139,7 @@ Considered and left out, so they are not proposed again without a new reason:
     reads a file, and an ordered queue for the decompiler
     (`src/decompile_queue.rs`) shown in `server_status` and the activity panel.
 25. **Batch decompile and export.** `export_code` and the export sheet of the
-    Code tab (`src/code_export.rs`, `viewmodel/CodeExporter.kt`).
+    Code tab (`src/code_export/`, `viewmodel/CodeExporter.kt`).
 47. **Newer MCP revisions.** 2025-11-25, and 2026-07-28 without handshake or
     sessions (`src/mcp/stateless.rs`), beside the older ones on one endpoint.
     Edits are kept apart by a `workspace` handle where there is no session.
@@ -166,7 +170,7 @@ fixed mutation tests of 40.
     hashes and string/call sets, and rows are ordered changed → added →
     removed → unchanged. A matched row carries a bounded side-by-side listing
     and the app's Compare Builds sheet shows the same report. Touch
-    `src/diff.rs`, `src/signatures.rs`, `src/mcp.rs`, `src/jni_bridge.rs`,
+    `src/diff/`, `src/signatures.rs`, `src/mcp.rs`, `src/jni_bridge.rs`,
     `ui/screens/BuildDiffSheet.kt`, `viewmodel/ELFTraceViewModel.kt`.
 
 35. **Cancel and progress in the app's own decompile/emulate screens.** Long
