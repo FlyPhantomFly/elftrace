@@ -64,3 +64,6 @@ else
   count=$("$BIN/llvm-nm" -D --defined-only --extern-only libnative_rt.so | wc -l)
   echo "built $PWD/libnative_rt.so ($count dynamic symbols)"
 fi
+# The committed copy is app/src/main/jniLibs/arm64-v8a/libnative_rt.so, and CI
+# compares it with libnative_rt.sha256. Update both together.
+sha256sum libnative_rt.so

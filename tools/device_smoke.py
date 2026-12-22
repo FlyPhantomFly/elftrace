@@ -20,9 +20,11 @@ Exit status 0 only when every check passed.
 """
 import argparse
 import json
+import os
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 RESULTS = []
@@ -93,6 +95,18 @@ def t_tools(m, lib):
     missing = want - tools
     assert not missing, f"missing {sorted(missing)}"
     return f"{len(tools)} tools"
+
+
+@check("the server refuses a request without its token")
+def t_token(m, lib):
+    if not m.token:
+        return "skipped: no token given"
+    try:
+        Mcp(m.url, "").post({"jsonrpc": "2.0", "id": 1, "method": "ping"}).close()
+    except urllib.error.HTTPError as error:
+        assert error.code == 401, error.code
+        return "401"
+    return "not required: the user turned it off"
 
 
 @check("protocol 2026-07-28 works without a session")
@@ -384,13 +398,14 @@ def main():
         return
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8765/mcp")
-    ap.add_argument("--token", default="")
+    ap.add_argument("--token", default=os.environ.get("ELFTRACE_MCP_TOKEN", ""),
+                    help="default: the environment variable ELFTRACE_MCP_TOKEN")
     ap.add_argument("--lib-dir", required=True)
     ap.add_argument("--cancel", action="store_true")
     ap.add_argument("--json")
     a = ap.parse_args()
     m = Mcp(a.url, a.token)
-    checks = [t_tools, t_stateless, t_info, t_decompile, t_close, t_signatures, t_plugins, t_schemas,
+    checks = [t_tools, t_token, t_stateless, t_info, t_decompile, t_close, t_signatures, t_plugins, t_schemas,
               t_status, t_dex, t_hermes, t_home_plugin, t_confined, t_progress]
     if a.cancel:
         checks.append(t_cancel)

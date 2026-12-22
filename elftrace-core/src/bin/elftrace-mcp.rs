@@ -48,7 +48,7 @@ fn main() {
     }
 
     let result = match http {
-        Some(addr) => mcp::serve_http(&addr),
+        Some(addr) => mcp::serve_http(&addr, std::env::var("ELFTRACE_MCP_TOKEN").ok().as_deref()),
         None => mcp::serve_stdio(),
     };
     if let Err(e) = result {
@@ -65,7 +65,10 @@ and Hermes bundles over MCP
 USAGE:
     elftrace-mcp                 serve MCP on stdin/stdout (what desktop clients spawn)
     elftrace-mcp --http [ADDR]   serve Streamable HTTP at http://ADDR/mcp
-                                 (ADDR defaults to {DEFAULT_HTTP_ADDR})
+                                 (ADDR defaults to {DEFAULT_HTTP_ADDR}).
+                                 Clients must send the token in the environment
+                                 variable ELFTRACE_MCP_TOKEN, if it is set; an
+                                 ADDR open to the network needs one
     elftrace-mcp --schemas       print every tool with closed reply schemas, to
                                  generate a typed client for this version
 

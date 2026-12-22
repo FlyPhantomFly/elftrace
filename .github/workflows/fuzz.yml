@@ -27,10 +27,26 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Compare the tables with the released compilers
         run: python3 tools/check_hermes_version.py
+
+  # Advisories appear without a change here, so nightly and not per push.
+  advisories:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+
+      - name: Check the dependencies
+        working-directory: elftrace-core
+        run: cargo audit
 
   fuzz:
     name: ${{ matrix.target }}
@@ -48,13 +64,13 @@ jobs:
         working-directory: elftrace-core
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install nightly Rust
-        uses: dtolnay/rust-toolchain@nightly
+        uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
 
       - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: elftrace-core/fuzz
           shared-key: "elftrace-fuzz"
@@ -64,7 +80,7 @@ jobs:
         run: cargo install cargo-fuzz --version 0.13.2 --locked
 
       - name: Restore the corpus
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: elftrace-core/fuzz/corpus
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
@@ -89,7 +105,7 @@ jobs:
 
       - name: Upload the crash
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: fuzz-crash-${{ matrix.target }}
           path: elftrace-core/fuzz/artifacts
@@ -100,7 +116,7 @@ jobs:
         run: cargo +nightly fuzz cmin "$TARGET"
 
       - name: Save the corpus
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: elftrace-core/fuzz/corpus
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}

@@ -2,9 +2,9 @@ use crate::disasm::disassemble;
 use crate::elf_parser::ElfContext;
 use crate::patcher::{apply_quick_patch, assemble_and_patch, PatchResult, QuickPatchType};
 use crate::xref::find_callers_to;
-use rhai::{Array, Dynamic, Engine, Map};
+use rhai::{Array, Dynamic, Engine, EvalAltResult, Map};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +91,66 @@ pub struct PluginReport {
 
 const MAX_MATCHES_PER_RULE: usize = 64;
 
+/// How often one script may read the whole file. The operation limit counts a
+/// call that scans 200 MB as one operation, so scans have a budget of their own.
+const MAX_FILE_SCANS: u64 = 64;
+
+type HostResult<T> = Result<T, Box<EvalAltResult>>;
+
+/// What a script may still scan, in bytes.
+struct ScanBudget(AtomicU64);
+
+impl ScanBudget {
+    /// Account for `bytes`; an error stops the script.
+    fn spend(&self, bytes: usize) -> HostResult<()> {
+        crate::request::check()?;
+        // One script, one thread: load and store need not be one step.
+        match self.0.load(Ordering::Relaxed).checked_sub(bytes as u64) {
+            Some(left) => {
+                self.0.store(left, Ordering::Relaxed);
+                Ok(())
+            }
+            None => Err(format!(
+                "scan budget exhausted: a script may read the whole file {MAX_FILE_SCANS} times \
+                 (find_bytes, find_strings, find_jni_methods, get_xrefs, callers and entropy_of \
+                 count)"
+            )
+            .into()),
+        }
+    }
+}
+
+/// File offsets where `pattern` matches, without overlaps and at most
+/// [`MAX_MATCHES_PER_RULE`], and how many bytes were looked at. Ends early once
+/// the request is stopped; the caller reports that.
+fn scan_pattern(raw: &[u8], pattern: &[Option<u8>]) -> (Vec<usize>, usize) {
+    let mut found = Vec::new();
+    let mut at = 0;
+    let mut next_check = 0;
+    while !pattern.is_empty() && at + pattern.len() <= raw.len() {
+        if found.len() >= MAX_MATCHES_PER_RULE {
+            break;
+        }
+        if at >= next_check {
+            if crate::request::stopped() {
+                break;
+            }
+            next_check = at + (1 << 20);
+        }
+        let hit = pattern
+            .iter()
+            .zip(&raw[at..])
+            .all(|(want, have)| want.is_none_or(|want| want == *have));
+        if hit {
+            found.push(at);
+            at += pattern.len();
+        } else {
+            at += 1;
+        }
+    }
+    (found, at)
+}
+
 #[inline(never)]
 pub fn run_plugin_json(ctx: &ElfContext, plugin_json: &str) -> String {
     let report = run_plugin(ctx, plugin_json);
@@ -164,6 +224,8 @@ pub fn run_plugin(ctx: &ElfContext, plugin_json: &str) -> PluginReport {
     }
 
     let mut findings = Vec::new();
+    // Mistakes in single rules. The others still run, so the reply holds both.
+    let mut problems: Vec<String> = Vec::new();
     let mut cached_strings: Option<Vec<crate::model::SDataItem>> = None;
     // Shared truncation flag: set by rule loops that hit MAX_MATCHES_PER_RULE
     // and by the Rhai report()/report_patch() 256-cap. Surfaced in PluginReport
@@ -171,55 +233,45 @@ pub fn run_plugin(ctx: &ElfContext, plugin_json: &str) -> PluginReport {
     let truncated_flag = Arc::new(AtomicBool::new(false));
 
     for rule in &manifest.rules {
+        if let Err(stopped) = crate::request::check() {
+            problems.push(stopped);
+            break;
+        }
+        if rule.pattern.trim().is_empty() {
+            problems.push(format!("Rule '{}' has an empty pattern", rule.name));
+            continue;
+        }
         match rule.rule_type.to_lowercase().as_str() {
             "byte_pattern" | "bytes" => {
-                if let Ok(pattern) = parse_ida_pattern(&rule.pattern) {
-                    if !pattern.is_empty() {
-                        let mut count = 0;
-                        let mut i = 0;
-                        let raw = &ctx.raw;
-                        let plen = pattern.len();
-                        while i + plen <= raw.len() && count < MAX_MATCHES_PER_RULE {
-                            // (loop body unchanged)
-                            let mut matched = true;
-                            for (j, pat_byte) in pattern.iter().enumerate() {
-                                if let Some(b) = pat_byte {
-                                    if raw[i + j] != *b {
-                                        matched = false;
-                                        break;
-                                    }
-                                }
-                            }
-                            if matched {
-                                let file_off = i as u64;
-                                let vaddr = ctx.offset_to_vaddr(file_off).unwrap_or(file_off);
-                                let sym_name = find_enclosing_symbol(ctx, vaddr);
-                                let preview: String = raw[i..(i + plen).min(i + 16)]
-                                    .iter()
-                                    .map(|b| format!("{:02X}", b))
-                                    .collect::<Vec<_>>()
-                                    .join(" ");
-                                findings.push(PluginFinding {
-                                    rule_name: rule.name.clone(),
-                                    rule_type: rule.rule_type.clone(),
-                                    address: vaddr,
-                                    offset: file_off,
-                                    matched_value: preview,
-                                    severity: rule.severity.clone(),
-                                    description: rule.description.clone(),
-                                    symbol_name: sym_name,
-                                    patch: rule.patch.clone(),
-                                });
-                                count += 1;
-                                i += plen;
-                            } else {
-                                i += 1;
-                            }
-                        }
-                        if count >= MAX_MATCHES_PER_RULE {
-                            truncated_flag.store(true, Ordering::Relaxed);
-                        }
+                let pattern = match parse_ida_pattern(&rule.pattern) {
+                    Ok(pattern) => pattern,
+                    Err(error) => {
+                        problems.push(format!("Rule '{}': {error}", rule.name));
+                        continue;
                     }
+                };
+                let (found, _) = scan_pattern(&ctx.raw, &pattern);
+                if found.len() >= MAX_MATCHES_PER_RULE {
+                    truncated_flag.store(true, Ordering::Relaxed);
+                }
+                for at in found {
+                    let vaddr = ctx.offset_to_vaddr(at as u64).unwrap_or(at as u64);
+                    let preview: String = ctx.raw[at..at + pattern.len().min(16)]
+                        .iter()
+                        .map(|b| format!("{:02X}", b))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    findings.push(PluginFinding {
+                        rule_name: rule.name.clone(),
+                        rule_type: rule.rule_type.clone(),
+                        address: vaddr,
+                        offset: at as u64,
+                        matched_value: preview,
+                        severity: rule.severity.clone(),
+                        description: rule.description.clone(),
+                        symbol_name: find_enclosing_symbol(ctx, vaddr),
+                        patch: rule.patch.clone(),
+                    });
                 }
             }
             "symbol" | "sym" => {
@@ -298,17 +350,19 @@ pub fn run_plugin(ctx: &ElfContext, plugin_json: &str) -> PluginReport {
                     }
                 }
             }
-            _ => {}
+            other => problems.push(format!(
+                "Rule '{}' has unknown type '{other}' (expected byte_pattern|symbol|string)",
+                rule.name
+            )),
         }
     }
 
-    let mut script_error: Option<String> = None;
     if let Some(ref script_src) = manifest.script {
-        if !script_src.trim().is_empty() {
-            match execute_rhai_script(ctx, arch_name, script_src, &truncated_flag) {
-                Ok(mut script_findings) => findings.append(&mut script_findings),
-                Err(e) => script_error = Some(e),
-            }
+        if !script_src.trim().is_empty() && !crate::request::stopped() {
+            let (mut found, error) =
+                execute_rhai_script(ctx, arch_name, script_src, &truncated_flag);
+            findings.append(&mut found);
+            problems.extend(error);
         }
     }
 
@@ -327,18 +381,19 @@ pub fn run_plugin(ctx: &ElfContext, plugin_json: &str) -> PluginReport {
         plugin_name: manifest.name,
         total_findings: total,
         findings,
-        error: script_error,
+        error: (!problems.is_empty()).then(|| problems.join("; ")),
         truncated,
     }
 }
 
+/// What the script reported, also when it failed later on, and why it failed.
 #[inline(never)]
 fn execute_rhai_script(
     ctx: &ElfContext,
     arch_name: &str,
     script_src: &str,
     truncated_flag: &Arc<AtomicBool>,
-) -> Result<Vec<PluginFinding>, String> {
+) -> (Vec<PluginFinding>, Option<String>) {
     let mut engine = Engine::new();
     // Bound total work and recursion so a pathological or malicious plugin script
     // cannot hang or stack-overflow the single native thread (DoS).
@@ -387,36 +442,26 @@ fn execute_rhai_script(
 
     // Safety: `ctx` outlives `engine` within this synchronous function call.
     let ctx_ptr = ctx as *const ElfContext as usize;
+    let budget = Arc::new(ScanBudget(AtomicU64::new(
+        (ctx.raw.len() as u64).saturating_mul(MAX_FILE_SCANS),
+    )));
 
-    engine.register_fn("find_bytes", move |pattern: &str| -> Array {
+    let scans = Arc::clone(&budget);
+    engine.register_fn("find_bytes", move |pattern: &str| -> HostResult<Array> {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
-        let mut out = Array::new();
-        if let Ok(pat) = parse_ida_pattern(pattern) {
-            if !pat.is_empty() {
-                let raw = &ctx_ref.raw;
-                let plen = pat.len();
-                let mut i = 0;
-                while i + plen <= raw.len() && out.len() < MAX_MATCHES_PER_RULE {
-                    let mut matched = true;
-                    for (j, pb) in pat.iter().enumerate() {
-                        if let Some(b) = pb {
-                            if raw[i + j] != *b {
-                                matched = false;
-                                break;
-                            }
-                        }
-                    }
-                    if matched {
-                        let vaddr = ctx_ref.offset_to_vaddr(i as u64).unwrap_or(i as u64);
-                        out.push(Dynamic::from(vaddr as i64));
-                        i += plen;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
+        let pattern = parse_ida_pattern(pattern)?;
+        if pattern.is_empty() {
+            return Err("find_bytes: the pattern is empty".into());
         }
-        out
+        let (found, looked_at) = scan_pattern(&ctx_ref.raw, &pattern);
+        scans.spend(looked_at)?;
+        Ok(found
+            .into_iter()
+            .map(|at| {
+                let vaddr = ctx_ref.offset_to_vaddr(at as u64).unwrap_or(at as u64);
+                Dynamic::from(vaddr as i64)
+            })
+            .collect())
     });
 
     engine.register_fn("find_symbols", move |needle: &str| -> Array {
@@ -442,32 +487,42 @@ fn execute_rhai_script(
         out
     });
 
-    engine.register_fn("find_strings", move |needle: &str| -> Array {
+    // Extracted by the first call and kept: the text is the same every time.
+    let strings: std::sync::OnceLock<Vec<crate::model::SDataItem>> = std::sync::OnceLock::new();
+    let scans = Arc::clone(&budget);
+    engine.register_fn("find_strings", move |needle: &str| -> HostResult<Array> {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
         let q = needle.to_lowercase();
         let mut out = Array::new();
         if q.is_empty() {
-            return out;
+            return Ok(out);
         }
-        if let Ok(sdata) = ctx_ref.extract_strings() {
-            for item in sdata.data {
-                if out.len() >= MAX_MATCHES_PER_RULE {
-                    break;
-                }
-                if item.string.to_lowercase().contains(&q) {
-                    let mut m = Map::new();
-                    m.insert("address".into(), Dynamic::from(item.vaddr as i64));
-                    m.insert("offset".into(), Dynamic::from(item.paddr as i64));
-                    m.insert("value".into(), Dynamic::from(item.string));
-                    out.push(Dynamic::from(m));
-                }
+        scans.spend(ctx_ref.raw.len())?;
+        let strings = strings.get_or_init(|| {
+            ctx_ref
+                .extract_strings()
+                .map(|s| s.data)
+                .unwrap_or_default()
+        });
+        for item in strings {
+            if out.len() >= MAX_MATCHES_PER_RULE {
+                break;
+            }
+            if item.string.to_lowercase().contains(&q) {
+                let mut m = Map::new();
+                m.insert("address".into(), Dynamic::from(item.vaddr as i64));
+                m.insert("offset".into(), Dynamic::from(item.paddr as i64));
+                m.insert("value".into(), Dynamic::from(item.string.clone()));
+                out.push(Dynamic::from(m));
             }
         }
-        out
+        Ok(out)
     });
 
-    engine.register_fn("get_xrefs", move |addr: i64| -> Array {
+    let scans = Arc::clone(&budget);
+    engine.register_fn("get_xrefs", move |addr: i64| -> HostResult<Array> {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
+        scans.spend(ctx_ref.raw.len())?;
         let refs = find_callers_to(ctx_ref, addr as u64);
         let mut out = Array::new();
         for r in refs.into_iter().take(MAX_MATCHES_PER_RULE) {
@@ -481,7 +536,7 @@ fn execute_rhai_script(
             );
             out.push(Dynamic::from(m));
         }
-        out
+        Ok(out)
     });
 
     engine.register_fn("disasm", move |addr: i64, size: i64| -> Array {
@@ -516,9 +571,11 @@ fn execute_rhai_script(
         out
     });
 
-    engine.register_fn("find_jni_methods", move || -> Array {
+    let scans = Arc::clone(&budget);
+    engine.register_fn("find_jni_methods", move || -> HostResult<Array> {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
-        scan_jni_native_methods(ctx_ref)
+        scans.spend(ctx_ref.raw.len())?;
+        Ok(scan_jni_native_methods(ctx_ref))
     });
 
     engine.register_fn("read_u32", move |addr: i64| -> i64 {
@@ -619,8 +676,10 @@ fn execute_rhai_script(
 
     // Distinct functions that reference `addr`, in address order:
     // [#{name, start}]. get_xrefs gives the individual instructions.
-    engine.register_fn("callers", move |addr: i64| -> Array {
+    let scans = Arc::clone(&budget);
+    engine.register_fn("callers", move |addr: i64| -> HostResult<Array> {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
+        scans.spend(ctx_ref.raw.len())?;
         let mut seen = std::collections::BTreeMap::new();
         for r in find_callers_to(ctx_ref, addr as u64) {
             let range = crate::decompiler::find_function_range(ctx_ref, r.from_address);
@@ -631,14 +690,15 @@ fn execute_rhai_script(
                 break;
             }
         }
-        seen.into_iter()
+        Ok(seen
+            .into_iter()
             .map(|(start, name)| {
                 let mut m = Map::new();
                 m.insert("name".into(), Dynamic::from(name));
                 m.insert("start".into(), Dynamic::from(start as i64));
                 Dynamic::from(m)
             })
-            .collect()
+            .collect())
     });
 
     // Run a function in the emulator with integer arguments:
@@ -709,19 +769,21 @@ fn execute_rhai_script(
     // Reuses the same section-entropy report as the Entropy tab so plugin
     // verdicts match it exactly. -1.0 when the address is unmapped or the
     // section is not present in the report.
-    engine.register_fn("entropy_of", move |addr: i64| -> f64 {
+    let scans = Arc::clone(&budget);
+    engine.register_fn("entropy_of", move |addr: i64| -> HostResult<f64> {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
+        scans.spend(ctx_ref.raw.len())?;
         let section = match ctx_ref.get_section_name_for_vaddr(addr as u64) {
             Some(s) => s,
-            None => return -1.0,
+            None => return Ok(-1.0),
         };
         let report = crate::scanner::calculate_entropy_report(ctx_ref);
-        report
+        Ok(report
             .sections
             .iter()
             .find(|s| s.name == section)
             .map(|s| s.entropy)
-            .unwrap_or(-1.0)
+            .unwrap_or(-1.0))
     });
 
     let collected: Arc<Mutex<Vec<PluginFinding>>> = Arc::new(Mutex::new(Vec::new()));
@@ -833,12 +895,12 @@ fn execute_rhai_script(
         },
     );
 
-    engine
+    let error = engine
         .run(script_src)
-        .map_err(|e| format!("Rhai script error: {}", e))?;
-
+        .err()
+        .map(|e| format!("Rhai script error: {}", e));
     let out = collected.lock().map(|g| g.clone()).unwrap_or_default();
-    Ok(out)
+    (out, error)
 }
 
 #[inline(never)]

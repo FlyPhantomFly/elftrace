@@ -9,13 +9,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.elftrace.app.MainActivity
 import io.elftrace.app.R
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Keeps the MCP HTTP listener alive while the screen is off, and shows the
@@ -30,6 +34,13 @@ class McpServerService : Service() {
         const val EXTRA_PORT = "port"
         private const val CHANNEL_ID = "mcp_server"
         private const val NOTIFICATION_ID = 4211
+
+        /** Starts and stops the listener, one at a time and in order. */
+        private val worker = Executors.newSingleThreadExecutor()
+        private val main = Handler(Looper.getMainLooper())
+
+        /** Counts starts and stops; work of an older one is dropped. */
+        private val commands = AtomicInteger()
 
         fun start(context: Context, port: Int) {
             val intent = Intent(context, McpServerService::class.java).apply {
@@ -66,7 +77,6 @@ class McpServerService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            JNIBridge.stopMcp()
             McpServer.publishRunning(false)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -90,19 +100,38 @@ class McpServerService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val token = McpServer.activeToken(this)
+        val command = commands.incrementAndGet()
+        val app = applicationContext
+        // Unpacking the assets, joining the old listener and binding can each
+        // take longer than the main thread may be held.
+        worker.execute {
+            if (command == commands.get()) {
+                val result = runCatching { startListener(app, port) }
+                    .getOrElse { JSONObject().put("error", it.message ?: "unknown error").toString() }
+                main.post { if (command == commands.get()) onListenerStarted(result) }
+            }
+        }
+        return START_STICKY
+    }
+
+    /** Starts the listener with the saved settings; the engine's JSON answer. */
+    private fun startListener(app: Context, port: Int): String {
+        val token = McpServer.activeToken(app)
         // The home folder is the one tree the AI may read and write; the engine
         // denies everything outside it, so nothing is registered besides this.
-        val home = McpServer.homeFolder(this)
+        val home = McpServer.homeFolder(app)
         File(home).mkdirs()
         JNIBridge.setMcpHomeDir(home)
         // Ghidra specs and plugins: without this a service-only start (boot,
         // `am start-foreground-service`, a sticky restart) got the fallback
         // decompiler and no plugins.
-        NativeBackend.ensureInstalled(this)
-        // Loopback unless the token is on: an open server on the LAN let
-        // anyone on the same Wi-Fi read the home folder and patch files.
-        val result = JNIBridge.startMcp("${McpServer.bindHost(this)}:$port", token)
+        NativeBackend.ensureInstalled(app)
+        // Loopback unless the user let other devices in, which needs the token.
+        return JNIBridge.startMcp("${McpServer.bindHost(app)}:$port", token)
+    }
+
+    /** Shows how the start went; a failed one ends the service. */
+    private fun onListenerStarted(result: String) {
         val url = try {
             JSONObject(result).optString("url", "")
         } catch (_: Exception) {
@@ -119,7 +148,7 @@ class McpServerService : Service() {
         }
         val text = if (url.isNotEmpty()) {
             // 0.0.0.0 is no address a client can use: show the one another
-            // device reaches (LAN with the token on, loopback without).
+            // device reaches, or loopback when the LAN is closed.
             McpServer.clientUrl(this).removeSuffix("/mcp")
         } else {
             "Failed to start: ${error ?: "unknown error"}"
@@ -129,7 +158,7 @@ class McpServerService : Service() {
             McpServer.publishRunning(true)
             McpServer.publishStartError(null)
             manager.notify(NOTIFICATION_ID, buildNotification(text, url))
-            return START_STICKY
+            return
         }
         // A failed bind must not leave a foreground service (and its ongoing
         // notification) alive while the dialog says the server is off. Report
@@ -140,11 +169,13 @@ class McpServerService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         manager.notify(NOTIFICATION_ID, buildNotification(text, null, ongoing = false))
         stopSelf()
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        JNIBridge.stopMcp()
+        // Overtakes a start that has not begun and ignores the answer of one
+        // that has. The same worker, so the stop always comes after the start.
+        commands.incrementAndGet()
+        worker.execute { JNIBridge.stopMcp() }
         McpServer.publishRunning(false)
         super.onDestroy()
     }
@@ -162,7 +193,7 @@ class McpServerService : Service() {
 
     private fun serverTimedOut() {
         val manager = getSystemService(NotificationManager::class.java)
-        JNIBridge.stopMcp()
+        commands.incrementAndGet()
         McpServer.publishRunning(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         manager.notify(

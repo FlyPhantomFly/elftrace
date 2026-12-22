@@ -29,8 +29,11 @@ impl Page {
 /// DEX images as `(member name, bytes)`.
 type Images = [(String, Vec<u8>)];
 
-/// The DEX images a path holds.
-fn images(path: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+/// Unpacked bytecode held for one package. The largest apps have some 200 MB.
+const MAX_DEX_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The DEX images a path holds, `held` bytes of others being in memory already.
+fn images(path: &str, held: u64) -> Result<Vec<(String, Vec<u8>)>, String> {
     let raw = RawImage::open(path).map_err(|e| format!("cannot read '{path}': {e}"))?;
     if raw.starts_with(b"dex\n") {
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
@@ -39,7 +42,16 @@ fn images(path: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     let package = crate::apk::open(path, &raw)
         .map_err(|_| format!("'{path}' is neither a DEX file nor an APK"))?;
     let mut out = Vec::new();
-    for entry in package.entries.iter().filter(|entry| entry.kind == "dex") {
+    let entries = || package.entries.iter().filter(|entry| entry.kind == "dex");
+    let total = entries().fold(held, |sum, entry| sum.saturating_add(entry.size));
+    if total > MAX_DEX_BYTES {
+        return Err(format!(
+            "'{path}' has too much bytecode: {} MB unpacked, and at most {} MB are read",
+            total >> 20,
+            MAX_DEX_BYTES >> 20
+        ));
+    }
+    for entry in entries() {
         crate::request::check()?;
         out.push((entry.name.clone(), crate::apk::extract(&raw, entry)?));
     }
@@ -62,10 +74,11 @@ fn sessions() -> MutexGuard<'static, HashMap<u64, Arc<Images>>> {
 /// of an installed app are separate files, and most hold no code; with more
 /// than one path a DEX is named `split.apk!/classes.dex`.
 pub fn open(paths: &[&str]) -> Result<u64, String> {
-    let mut found = Vec::new();
+    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
     let mut problem = None;
     for path in paths {
-        match images(path) {
+        let held = found.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+        match images(path, held) {
             Ok(part) if paths.len() == 1 => found = part,
             Ok(part) => {
                 let file = path.rsplit('/').next().unwrap_or(path);
@@ -200,7 +213,7 @@ pub fn classes(
     class: Option<&str>,
     page: Page,
 ) -> Result<Value, String> {
-    with_path(path, classes_in(&images(path)?, filter, class, page))
+    with_path(path, classes_in(&images(path, 0)?, filter, class, page))
 }
 
 fn classes_in(
@@ -290,7 +303,7 @@ fn find_class<'a>(images: &'a Images, wanted: &str) -> Result<(&'a str, Dex<'a>,
 
 /// String constants, optionally only those containing `filter`.
 pub fn strings(path: &str, filter: Option<&str>, page: Page) -> Result<Value, String> {
-    with_path(path, strings_in(&images(path)?, filter, page))
+    with_path(path, strings_in(&images(path, 0)?, filter, page))
 }
 
 fn strings_in(images: &Images, filter: Option<&str>, page: Page) -> Result<Value, String> {
@@ -344,7 +357,7 @@ pub fn disasm(
 ) -> Result<Value, String> {
     with_path(
         path,
-        disasm_in(&images(path)?, class, method, signature, page),
+        disasm_in(&images(path, 0)?, class, method, signature, page),
     )
 }
 
@@ -419,7 +432,7 @@ fn disasm_in(
 
 /// Every instruction that uses a string, type, field or method.
 pub fn xrefs(path: &str, kind: &str, text: &str, exact: bool, page: Page) -> Result<Value, String> {
-    with_path(path, xrefs_in(&images(path)?, kind, text, exact, page))
+    with_path(path, xrefs_in(&images(path, 0)?, kind, text, exact, page))
 }
 
 fn xrefs_in(

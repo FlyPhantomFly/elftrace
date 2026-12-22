@@ -531,6 +531,13 @@ fn lock_server() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn address_of(url: String) -> SocketAddr {
+    url.trim_start_matches("http://")
+        .trim_end_matches("/mcp")
+        .parse()
+        .unwrap()
+}
+
 fn ping_body() -> String {
     json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string()
 }
@@ -668,12 +675,6 @@ fn unsaved_patches_survive_a_server_restart() {
         let value: Value = serde_json::from_str(payload.trim()).expect("JSON body");
         let text = value["result"]["content"][0]["text"].as_str().unwrap_or("");
         serde_json::from_str(text).unwrap_or_else(|_| json!({"raw": text}))
-    };
-    let address_of = |url: String| -> SocketAddr {
-        url.trim_start_matches("http://")
-            .trim_end_matches("/mcp")
-            .parse()
-            .unwrap()
     };
 
     let first = address_of(mcp::start_server("127.0.0.1:0", "first").expect("start"));
@@ -962,4 +963,71 @@ mod files_that_change {
             .collect();
         assert_eq!(ids, vec![1, 3]);
     }
+}
+
+/// Sockets that never finish their request used to hold every place, and
+/// everyone else got 503.
+#[test]
+fn unfinished_requests_do_not_lock_others_out() {
+    let _turn = lock_server();
+    let address = spawn_server();
+    let stuck: Vec<TcpStream> = (0..80)
+        .map(|_| {
+            let mut stream = TcpStream::connect(address).expect("connect");
+            let _ = stream.write_all(b"P");
+            stream
+        })
+        .collect();
+    for _ in 0..5 {
+        let started = std::time::Instant::now();
+        let response = http_post(address, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#, None);
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+    drop(stuck);
+}
+
+/// A client without the token is told so before it sends its body.
+#[test]
+fn the_token_is_checked_before_the_body() {
+    let _turn = lock_server();
+    let url = mcp::start_server("127.0.0.1:0", "early-token").expect("start");
+    let address = address_of(url);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .write_all(b"POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 16000000\r\n\r\n{")
+        .unwrap();
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    mcp::stop_server();
+}
+
+/// Two starts at the same moment used to leave a listener nothing could stop.
+#[test]
+fn simultaneous_starts_leave_one_server() {
+    let _turn = lock_server();
+    for _ in 0..5 {
+        let starts: Vec<_> = (0..4)
+            .map(|_| std::thread::spawn(|| mcp::start_server("127.0.0.1:0", "race").unwrap()))
+            .collect();
+        let urls: Vec<String> = starts.into_iter().map(|t| t.join().unwrap()).collect();
+        assert!(mcp::stop_server());
+        for url in urls {
+            assert!(
+                TcpStream::connect(address_of(url.clone())).is_err(),
+                "{url} still listens"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_address_open_to_the_network_needs_a_token() {
+    let error = mcp::serve_http("0.0.0.0:0", None).expect_err("refused");
+    assert!(error.to_string().contains("ELFTRACE_MCP_TOKEN"), "{error}");
+    assert!(mcp::serve_http("0.0.0.0:0", Some("  ")).is_err());
 }

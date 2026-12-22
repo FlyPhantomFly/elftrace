@@ -93,6 +93,15 @@ class IncomingFileTest {
         assertEquals(clipped, fromClip!!.uri)
         assertEquals("target.bin", fromClip.fallbackName)
 
+        // Another app must not make this one read its own private files.
+        val own = Uri.fromFile(File(context.filesDir, "secret"))
+        assertNull(InputCache.incomingFromIntent(Intent(Intent.ACTION_VIEW, own)))
+        assertNull(
+            InputCache.incomingFromIntent(
+                Intent(Intent.ACTION_SEND).setType("*/*").putExtra(Intent.EXTRA_STREAM, own)
+            )
+        )
+
         assertNull(InputCache.incomingFromIntent(null))
         assertNull(InputCache.incomingFromIntent(Intent(Intent.ACTION_MAIN)))
         assertNull(InputCache.incomingFromIntent(Intent(Intent.ACTION_SEND).setType("*/*")))

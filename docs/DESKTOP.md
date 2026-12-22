@@ -43,7 +43,9 @@ elftrace-mcp --http                  # or --http 127.0.0.1:9000
 
 - The server reads and writes any file you can, wherever a client asks it to.
   On the phone it is confined to one folder; here it is not. Give it only to
-  clients you trust, and keep `--http` on 127.0.0.1: it asks for no token.
+  clients you trust. `--http` asks for a token when the environment variable
+  `ELFTRACE_MCP_TOKEN` is set, and every program on this machine can use it when
+  it is not. An address other machines can reach is refused without one.
 - Edits stay in memory until a client calls `save`, which writes a new file.
 - `ELFTRACE_PLUGINS_DIR` and `ELFTRACE_SIGNATURES_DIR` replace the plugins and
   signature libraries of the archive with your own folder.

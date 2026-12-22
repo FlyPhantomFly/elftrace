@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -166,6 +167,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var symFilter by remember { mutableStateOf("all") } // "all", "funcs", "jni"
     var showBinaryDialog by remember { mutableStateOf(false) }
     var showMcpDialog by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
     var showSettingsMenu by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
 
@@ -503,6 +505,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     onOpenMcp = {
                         showSettingsMenu = false
                         showMcpDialog = true
+                    },
+                    onOpenLicenses = {
+                        showSettingsMenu = false
+                        showLicenses = true
                     }
                 )
             }
@@ -1421,6 +1427,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        if (showLicenses) {
+            io.elftrace.app.ui.components.LicensesDialog(onDismiss = { showLicenses = false })
+        }
+
         if (showMcpDialog) {
             io.elftrace.app.ui.components.McpServerDialog(
                 onDismiss = { showMcpDialog = false }
@@ -1796,7 +1806,8 @@ internal fun SettingsMenu(
     mcpRunning: Boolean,
     onDismiss: () -> Unit,
     onToggleTheme: () -> Unit,
-    onOpenMcp: () -> Unit
+    onOpenMcp: () -> Unit,
+    onOpenLicenses: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
     // A floating popup: its own elevated surface plus a hairline and a real
@@ -1840,6 +1851,19 @@ internal fun SettingsMenu(
             },
             contentPadding = itemPadding,
             onClick = onOpenMcp
+        )
+        DropdownMenuItem(
+            text = {
+                Text("Licenses", color = colors.textPrimary, fontSize = 14.sp)
+            },
+            leadingIcon = {
+                Icon(
+                    Icons.Outlined.Info, contentDescription = null,
+                    tint = colors.textSecondary, modifier = Modifier.size(20.dp)
+                )
+            },
+            contentPadding = itemPadding,
+            onClick = onOpenLicenses
         )
     }
 }

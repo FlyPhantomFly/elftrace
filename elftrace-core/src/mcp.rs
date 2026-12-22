@@ -76,6 +76,14 @@ const MAX_HTTP_HEADER: usize = 64 * 1024;
 /// 503 straight away instead of another thread.
 const MAX_HTTP_CONNECTIONS: usize = 64;
 
+/// How long a client may take to send its request line and headers, all of it
+/// together: a limit per read lets one byte every few seconds hold a place
+/// forever.
+const MAX_HEAD_TIME: Duration = Duration::from_secs(10);
+
+/// The same for the body, which can be 16 MiB over slow Wi-Fi.
+const MAX_BODY_TIME: Duration = Duration::from_secs(120);
+
 /// Idle `GET /mcp` event streams held open at once. They carry only
 /// keep-alives, so a client that opens one per reconnect cannot pin threads.
 const MAX_SSE_STREAMS: usize = 8;
@@ -1445,7 +1453,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "run_plugin",
-            "description": "Run one JSON plugin against an ELF and return its findings (rule name, address, severity, matched value). 'plugin' is a path to a .json manifest, the manifest JSON itself, or the id/name that list_plugins reports (resolved in the plugins directory). A manifest that fails to parse, targets another architecture or has an invalid rule is reported as a tool error.",
+            "description": "Run one JSON plugin against an ELF and return its findings (rule name, address, severity, matched value). 'plugin' is a path to a .json manifest, the manifest JSON itself, or the id/name that list_plugins reports (resolved in the plugins directory). A manifest that fails to parse or targets another architecture is a tool error. A rule with a bad pattern or an unknown type, or a script that stops halfway, is named in 'error' beside what the rest found, and is a tool error when nothing was found.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "plugin": string_prop("Plugin manifest: file path, the id or name from list_plugins, or inline JSON starting with '{'")
@@ -5190,19 +5198,14 @@ fn tool_run_plugin(host: &Host, args: &Value) -> Result<String, String> {
     };
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    let report = crate::plugins::run_plugin_json(ctx, &manifest);
-    if let Some(error) = serde_json::from_str::<Value>(&report)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("error")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-    {
-        return Err(error);
+    let report = crate::plugins::run_plugin(ctx, &manifest);
+    crate::request::check()?;
+    match report.error {
+        // One bad rule does not hide what the others found: the reply then has
+        // both, and `error` says what is missing.
+        Some(error) if report.findings.is_empty() => Err(error),
+        _ => serde_json::to_string(&report).map_err(|e| e.to_string()),
     }
-    Ok(report)
 }
 
 fn tool_read_bytes(host: &Host, args: &Value) -> Result<String, String> {
@@ -5339,14 +5342,27 @@ fn cancelled_id(line: &str) -> Option<Value> {
 /// `Transfer-Encoding: chunked` (16 MiB either way); compressed bodies get
 /// 415, other transfer codings 501. At most [`MAX_HTTP_CONNECTIONS`]
 /// connections and [`MAX_SSE_STREAMS`] idle event streams are served at once;
-/// past that a client gets 503 with `Retry-After`. Without a token this must
+/// past that the connection that has been sending its request the longest is
+/// closed ([`Arriving`]), and with none a client gets 503 with `Retry-After`.
+/// Without a token this must
 /// stay bound to loopback; the in-app server passes one unless the user turns
 /// auth off, and then may listen on the LAN.
-pub fn serve_http(addr: &str) -> std::io::Result<()> {
+///
+/// Here `token` is what clients must send, if anything. An address other
+/// machines can reach is refused without one.
+pub fn serve_http(addr: &str, token: Option<&str>) -> std::io::Result<()> {
+    let token = token.map(str::trim).filter(|token| !token.is_empty());
     let listener = TcpListener::bind(addr)?;
     let bound = listener.local_addr()?;
+    if token.is_none() && !bound.ip().is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{bound} is open to the network: set ELFTRACE_MCP_TOKEN to a token that clients must send, or use 127.0.0.1"),
+        ));
+    }
     eprintln!("elftrace-mcp: listening on http://{bound}/mcp");
-    serve_http_listener(listener)
+    let token = token.map(|token| Arc::new(token.to_string()));
+    serve_listener(listener, Arc::new(SessionManager::new()), token, None)
 }
 
 /// Accept loop split out from [`serve_http`] so tests can bind port 0 and keep
@@ -5407,6 +5423,62 @@ impl Drop for Admission {
     }
 }
 
+/// A connection whose request has not fully arrived yet. Listed oldest first,
+/// so when every place is taken the one that has been sending the longest makes
+/// room: sockets that trickle bytes cannot keep other clients out.
+struct Arriving(u64);
+
+static ARRIVING: Mutex<Vec<(u64, TcpStream)>> = Mutex::new(Vec::new());
+
+impl Arriving {
+    fn list() -> std::sync::MutexGuard<'static, Vec<(u64, TcpStream)>> {
+        ARRIVING.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn new(stream: &TcpStream) -> std::io::Result<Self> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self::list().push((id, stream.try_clone()?));
+        Ok(Arriving(id))
+    }
+
+    /// Close the oldest one. False when every client has sent its request.
+    fn close_oldest() -> bool {
+        let mut list = Self::list();
+        if list.is_empty() {
+            return false;
+        }
+        let (_, stream) = list.remove(0);
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        true
+    }
+}
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        Self::list().retain(|(id, _)| *id != self.0);
+    }
+}
+
+/// A place for a new connection, made free if need be.
+fn admit() -> Option<Admission> {
+    let take = || Admission::try_take(&OPEN_CONNECTIONS, MAX_HTTP_CONNECTIONS);
+    if let Some(place) = take() {
+        return Some(place);
+    }
+    if !Arriving::close_oldest() {
+        return None;
+    }
+    // Its thread wakes from the read at once and gives the place back.
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(5));
+        if let Some(place) = take() {
+            return Some(place);
+        }
+    }
+    None
+}
+
 static OPEN_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 static OPEN_SSE_STREAMS: AtomicUsize = AtomicUsize::new(0);
 
@@ -5445,10 +5517,13 @@ fn serve_listener(
                 continue;
             }
         };
-        let Some(admission) = Admission::try_take(&OPEN_CONNECTIONS, MAX_HTTP_CONNECTIONS) else {
+        let Some(admission) = admit() else {
             let mut stream = stream;
             let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
             let _ = write_response(&mut stream, 503, "too many open connections; retry shortly");
+            continue;
+        };
+        let Ok(arriving) = Arriving::new(&stream) else {
             continue;
         };
         let sessions = Arc::clone(&sessions);
@@ -5458,6 +5533,7 @@ fn serve_listener(
             let _admission = admission;
             if let Err(e) = handle_connection(
                 stream,
+                arriving,
                 &sessions,
                 token.as_ref().map(|t| t.as_str()),
                 stop.as_deref(),
@@ -5497,11 +5573,8 @@ static CURRENT_KIND: Mutex<Option<&'static str>> = Mutex::new(None);
 
 /// Record (or clear, with `None`) the file the app has open.
 pub fn set_current_file(path: Option<String>) {
-    let mut current = match CURRENT_FILE.lock() {
-        Ok(current) => current,
-        Err(poisoned) => poisoned.into_inner(),
-    };
     let path = path.filter(|path| !path.trim().is_empty());
+    // Reads the file, so before the lock that every tool call takes.
     let kind = path.as_deref().map(|path| {
         if is_hermes_bundle(path) {
             "hermes"
@@ -5509,6 +5582,10 @@ pub fn set_current_file(path: Option<String>) {
             "elf"
         }
     });
+    let mut current = match CURRENT_FILE.lock() {
+        Ok(current) => current,
+        Err(poisoned) => poisoned.into_inner(),
+    };
     *current = path;
     if current.is_none() {
         set_current_name(None);
@@ -5788,14 +5865,6 @@ fn is_absolute_output(output: &str) -> bool {
         || (output.len() > 2 && output.as_bytes()[1] == b':' && output.as_bytes()[2] == b'\\')
 }
 
-/// Start the in-app HTTP server on `addr` and return the client URL
-/// (`http://<bound>/mcp`).
-///
-/// A non-empty `token` turns on auth: every request must present it as
-/// `Authorization: Bearer <token>`, as the bare token in `Authorization`, or as
-/// `X-MCP-Token`. An empty `token` serves without auth (the app's switch for
-/// clients that cannot send headers); `running_auth` reports which mode is up.
-/// Starting while already running stops the previous instance first.
 /// Stop the server in `server` (if any) and wait for its accept loop to drop
 /// the listening socket. The loop polls the stop flag every 50 ms, so this is
 /// bounded; joining removes the race where a quick restart bound the port
@@ -5811,7 +5880,21 @@ fn stop_running(server: Option<RunningServer>) -> bool {
     true
 }
 
+/// Held while the server starts or stops. Two starts at once each took down
+/// the old server and then bound a port of their own; the first of the two new
+/// listeners was forgotten and nothing could stop it.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+/// Start the in-app HTTP server on `addr` and return the client URL
+/// (`http://<bound>/mcp`).
+///
+/// A non-empty `token` turns on auth: every request must present it as
+/// `Authorization: Bearer <token>`, as the bare token in `Authorization`, or as
+/// `X-MCP-Token`. An empty `token` serves without auth (the app's switch for
+/// clients that cannot send headers); `running_auth` reports which mode is up.
+/// Starting while already running stops the previous instance first.
 pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
+    let _changing = CHANGING.lock().unwrap_or_else(|p| p.into_inner());
     // Stop and join the old server before binding. Previously this set the
     // stop flag and retried the bind for only 250 ms without waiting, so a
     // busy or slow thread could still hold the port and the start failed with
@@ -5865,6 +5948,7 @@ pub fn start_server(addr: &str, token: &str) -> Result<String, String> {
 
 /// Stop the in-app server if it is running. Returns whether one was running.
 pub fn stop_server() -> bool {
+    let _changing = CHANGING.lock().unwrap_or_else(|p| p.into_inner());
     let previous = RUNNING.lock().unwrap_or_else(|p| p.into_inner()).take();
     stop_running(previous)
 }
@@ -5920,20 +6004,27 @@ impl HttpRequest {
 
 fn handle_connection(
     mut stream: TcpStream,
+    arriving: Arriving,
     sessions: &SessionManager,
     token: Option<&str>,
     stop: Option<&AtomicBool>,
 ) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     stream.set_write_timeout(Some(Duration::from_secs(15)))?;
-    let request = match read_http_request(&mut stream) {
-        Ok(Some(request)) => request,
+    let (mut request, pending) = match read_http_head(&mut stream) {
+        Ok(Some(head)) => head,
         Ok(None) => return Ok(()),
-        Err(ReadError::Reject(status, message)) => {
-            return write_response(&mut stream, status, &message)
-        }
-        Err(ReadError::Io(error)) => return Err(error),
+        Err(error) => return answer_read_error(&mut stream, error),
     };
+
+    // DNS-rebinding guard from the MCP spec: a browser-originated request from a
+    // foreign origin must not reach this server. Loopback and private LAN
+    // origins are allowed; the token is the actual gate. The `*` in the CORS
+    // headers of the replies opens nothing: another origin ends here.
+    if let Some(origin) = request.header("origin") {
+        if !origin_is_local(origin) {
+            return refuse(&mut stream, 403, "origin not allowed");
+        }
+    }
 
     // CORS preflight carries no credentials, so answer it before the bearer
     // check: a browser sends OPTIONS without Authorization and only sends the
@@ -5942,22 +6033,22 @@ fn handle_connection(
         return write_response(&mut stream, 204, "");
     }
 
-    // Token auth before anything else: the in-app server may listen on Wi-Fi,
-    // where every neighbour could otherwise read the user's binaries.
+    // The token before the body: the in-app server may listen on Wi-Fi, where
+    // a neighbour must neither read the user's binaries nor make the server
+    // hold 16 MiB for each connection.
     if let Some(expected) = token {
         if !request_has_token(&request, expected) {
-            return write_response(&mut stream, 401, "missing or invalid access token");
+            return refuse(&mut stream, 401, "missing or invalid access token");
         }
     }
 
-    // DNS-rebinding guard from the MCP spec: a browser-originated request from a
-    // foreign origin must not reach this server. Loopback and private LAN
-    // origins are allowed; the token is the actual gate.
-    if let Some(origin) = request.header("origin") {
-        if !origin_is_local(origin) {
-            return write_response(&mut stream, 403, "origin not allowed");
-        }
+    match read_http_body(&mut stream, &request, pending) {
+        Ok(body) => request.body = body,
+        Err(error) => return answer_read_error(&mut stream, error),
     }
+    drop(arriving);
+    // What is left to read is whether the client hung up.
+    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
 
     if request.method == "POST" && matches!(request.path.as_str(), "/mcp" | "/") {
         let body = serde_json::from_str::<Value>(request.body.trim());
@@ -6048,6 +6139,30 @@ fn handle_connection(
             write_response(&mut stream, 204, "")
         }
         _ => write_response(&mut stream, 404, "not found"),
+    }
+}
+
+/// Refuse a request whose body was not read. Closing a socket with unread data
+/// resets it, and the client may then never see the answer, so take in a
+/// little more first.
+fn refuse(stream: &mut TcpStream, status: u16, message: &str) -> std::io::Result<()> {
+    write_response(stream, status, message)?;
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut chunk = [0u8; 8192];
+    for _ in 0..128 {
+        match read_before(stream, &mut chunk, deadline) {
+            Ok(read) if read > 0 => {}
+            _ => break,
+        }
+    }
+    Ok(())
+}
+
+fn answer_read_error(stream: &mut TcpStream, error: ReadError) -> std::io::Result<()> {
+    match error {
+        ReadError::Reject(status, message) => write_response(stream, status, &message),
+        ReadError::Io(error) => Err(error),
     }
 }
 
@@ -6195,8 +6310,26 @@ fn reject(status: u16, message: impl Into<String>) -> ReadError {
     ReadError::Reject(status, message.into())
 }
 
+/// Read once, failing at `deadline` however steadily the bytes arrive.
+fn read_before(
+    stream: &mut TcpStream,
+    chunk: &mut [u8],
+    deadline: Instant,
+) -> std::io::Result<usize> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "the request took too long to arrive",
+        ));
+    }
+    stream.set_read_timeout(Some(left))?;
+    stream.read(chunk)
+}
+
 /// The bytes after the header block, then the socket.
 struct BodyReader<'a> {
+    deadline: Instant,
     pending: Vec<u8>,
     position: usize,
     stream: &'a mut TcpStream,
@@ -6207,7 +6340,7 @@ impl BodyReader<'_> {
     fn byte(&mut self) -> std::io::Result<Option<u8>> {
         if self.position == self.pending.len() {
             let mut chunk = [0u8; 8192];
-            let read = self.stream.read(&mut chunk)?;
+            let read = read_before(self.stream, &mut chunk, self.deadline)?;
             if read == 0 {
                 return Ok(None);
             }
@@ -6296,14 +6429,17 @@ fn read_chunked(reader: &mut BodyReader) -> Result<Vec<u8>, ReadError> {
     }
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, ReadError> {
+/// The request line and headers, with an empty body, and the bytes of the body
+/// that came along. `None` when the client closed without asking anything.
+fn read_http_head(stream: &mut TcpStream) -> Result<Option<(HttpRequest, Vec<u8>)>, ReadError> {
+    let deadline = Instant::now() + MAX_HEAD_TIME;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
     let header_end = loop {
         if let Some(pos) = find_header_end(&buffer) {
             break pos;
         }
-        let read = stream.read(&mut chunk)?;
+        let read = read_before(stream, &mut chunk, deadline)?;
         if read == 0 {
             return Ok(None);
         }
@@ -6330,8 +6466,25 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, Read
             Some((key.trim().to_string(), value.trim().to_string()))
         })
         .collect();
+    let request = HttpRequest {
+        method,
+        path,
+        query,
+        headers,
+        body: String::new(),
+    };
+    Ok(Some((request, buffer.split_off(header_end + 4))))
+}
+
+/// The body of `request`; `pending` is what arrived with the headers.
+fn read_http_body(
+    stream: &mut TcpStream,
+    request: &HttpRequest,
+    pending: Vec<u8>,
+) -> Result<String, ReadError> {
     let values = |name: &str| -> Vec<&str> {
-        headers
+        request
+            .headers
             .iter()
             .filter(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
@@ -6350,7 +6503,8 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, Read
     }
 
     let mut reader = BodyReader {
-        pending: buffer[header_end + 4..].to_vec(),
+        deadline: Instant::now() + MAX_BODY_TIME,
+        pending,
         position: 0,
         stream,
     };
@@ -6412,13 +6566,7 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, Read
         body
     };
 
-    Ok(Some(HttpRequest {
-        method,
-        path,
-        query,
-        headers,
-        body: String::from_utf8_lossy(&body).into_owned(),
-    }))
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 fn find_header_end(buffer: &[u8]) -> Option<usize> {
@@ -6726,6 +6874,33 @@ mod tests {
     }
 
     #[test]
+    fn a_trickle_of_bytes_does_not_extend_the_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let sender = std::thread::spawn(move || {
+            while client.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(300);
+        let mut chunk = [0u8; 16];
+        let error = loop {
+            if let Err(error) = read_before(&mut server, &mut chunk, deadline) {
+                break error;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "never ended");
+        };
+        assert!(matches!(
+            error.kind(),
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+        ));
+        drop(server);
+        sender.join().unwrap();
+    }
+
+    #[test]
     fn start_server_can_restart_on_the_same_port() {
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = probe.local_addr().unwrap().to_string();
@@ -6745,7 +6920,8 @@ mod tests {
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let sessions = SessionManager::new();
-            let _ = handle_connection(stream, &sessions, None, None);
+            let arriving = Arriving::new(&stream).unwrap();
+            let _ = handle_connection(stream, arriving, &sessions, None, None);
         });
         let mut client = TcpStream::connect(addr).unwrap();
         client
@@ -6767,7 +6943,8 @@ mod tests {
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let sessions = SessionManager::new();
-            let _ = handle_connection(stream, &sessions, Some("s3cret"), None);
+            let arriving = Arriving::new(&stream).unwrap();
+            let _ = handle_connection(stream, arriving, &sessions, Some("s3cret"), None);
         });
         let mut client = TcpStream::connect(addr).unwrap();
         client

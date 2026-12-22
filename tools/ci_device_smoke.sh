@@ -35,11 +35,14 @@ adb install -r "$APK"
 # root on an emulator, su on a rooted phone.
 if adb root 2>/dev/null | grep -qv "cannot"; then sleep 3; fi
 START="am start-foreground-service -n io.elftrace.app/.core.McpServerService -a io.elftrace.app.mcp.START --ei port 8765"
-if [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
-  adb shell "$START"
-else
-  adb shell su -c "'$START'"
-fi
+as_root() {
+  if [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
+    adb shell "$1"
+  else
+    adb shell su -c "'$1'"
+  fi
+}
+as_root "$START"
 adb forward tcp:8765 tcp:8765
 FORWARDED=1
 ready=0
@@ -54,6 +57,19 @@ done
 if [ "$ready" != "1" ]; then
   echo "ERROR: the MCP server did not answer on 127.0.0.1:8765" >&2
   exit 1
+fi
+# The server asks for its token by default. It is read from the app's settings
+# and passed in the environment, so it is in no command line, log or result.
+PREFS=/data/data/io.elftrace.app/shared_prefs/mcp_server.xml
+ELFTRACE_MCP_TOKEN=
+for _ in $(seq 1 10); do
+  ELFTRACE_MCP_TOKEN=$(as_root "cat $PREFS" 2>/dev/null | sed -n 's/.*name="token">\([0-9a-f]*\)<.*/\1/p')
+  [ -n "$ELFTRACE_MCP_TOKEN" ] && break
+  sleep 1
+done
+export ELFTRACE_MCP_TOKEN
+if [ -n "${GITHUB_ACTIONS:-}" ] && [ -n "$ELFTRACE_MCP_TOKEN" ]; then
+  echo "::add-mask::$ELFTRACE_MCP_TOKEN"
 fi
 BASE=$(adb shell pm path io.elftrace.app | head -1 | sed 's/^package://' | tr -d '\r')
 APPLIBS="$(dirname "$BASE")/lib/arm64"

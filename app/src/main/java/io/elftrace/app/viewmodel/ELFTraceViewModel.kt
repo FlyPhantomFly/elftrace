@@ -2237,12 +2237,35 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _plugins.value = _plugins.value.filterNot { it.manifest.id == id && !it.isBuiltIn }
     }
 
+    /** The plugin running now, and whether the rest of a Run All is wanted. */
+    @Volatile private var pluginToken: Long? = null
+    @Volatile private var pluginsStopped = false
+
+    private fun runCancellable(bridge: JNIBridge, json: String): PluginReport {
+        val token = JNIBridge.createToken("run_plugin")
+        pluginToken = token
+        return try {
+            // Stopped between two plugins: this one ends at its first check.
+            if (pluginsStopped) JNIBridge.cancelToken(token)
+            bridge.runPlugin(json, token)
+        } finally {
+            pluginToken = null
+        }
+    }
+
+    /** Stops the running plugin and the ones a Run All has not reached. */
+    fun cancelPlugins() {
+        pluginsStopped = true
+        pluginToken?.let { JNIBridge.cancelToken(it) }
+    }
+
     fun runPlugin(id: String) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: return@launch
             val target = _plugins.value.firstOrNull { it.manifest.id == id } ?: return@launch
+            pluginsStopped = false
             _isRunningPlugins.value = true
-            val report = b.runPlugin(target.rawJson)
+            val report = runCancellable(b, target.rawJson)
             _plugins.value = _plugins.value.map {
                 if (it.manifest.id == id) it.copy(lastReport = report) else it
             }
@@ -2301,11 +2324,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     fun runAllEnabledPlugins() {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: return@launch
+            pluginsStopped = false
             _isRunningPlugins.value = true
             val seen = HashSet<String>()
             val updated = _plugins.value.map { plugin ->
-                if (plugin.enabled) {
-                    val report = b.runPlugin(plugin.rawJson)
+                if (plugin.enabled && !pluginsStopped) {
+                    val report = runCancellable(b, plugin.rawJson)
                     // Cross-plugin dedupe: keep only the first report of an
                     // identical (address, rule, severity, patch) finding when
                     // several plugins surface the same thing.

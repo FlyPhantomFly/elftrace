@@ -28,6 +28,9 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   past 16 entries the oldest is dropped even if edited. Up to 32 client
   sessions stay warm (128 hard cap, dropping the oldest even if edited); idle
   sessions are evicted when a new one initializes.
+- **Cancelling a plugin.** A cancel stops a byte search at once, but
+  `get_xrefs`, `callers`, `find_strings`, `find_jni_methods` and `entropy_of`
+  finish the pass over the file they are in.
 - **Host tests.** CI installs `gcc-aarch64-linux-gnu`. Without it (as on the
   development machine), `tools/host_test.sh` provides NDK-clang shims.
 - **HTTP transport.** Every response closes the connection (no keep-alive),

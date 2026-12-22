@@ -68,6 +68,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/hermes_worker_tests.rs` | the process hermes-decomp runs in: same answers as in-process, one worker per open bundle, killed by a cancel or a deadline, a crash costs one function, and the helper running it from the engine library |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
 | `src/request.rs` | the cancellation tokens the app passes to JNI and how `with_token` runs a call under them |
+| `tests/plugin_limit_tests.rs` | how much a plugin may scan, that its mistakes are reported, and that a cancel stops it |
 
 `./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
 `app/src/test/`; `core/IncomingFileTest.kt` pins the Open with / Share intent
@@ -88,6 +89,18 @@ also cover the cancel/elapsed UI in the decompile, emulate and Hermes screens.
 manifest or resources there change. `tests/fixtures_src/build-natives.sh`
 (NDK) builds the `natives_table*`, `cpp_classes*`, `conditions_*`,
 `roundtrip_*` and `emu_loader*` libraries from the sources beside it.
+
+`core/McpServerSettingsTest.kt` pins who can reach the server under each
+setting. `app/schemas/` holds the database layout of each version; commit the
+new file when the version goes up, so a migration can be tested from it.
+
+`app/src/main/assets/licenses.txt` is written by
+`tools/third_party_licenses.py --android`. CI compares it with the resolved
+dependencies, so write it again after an update (the top of the script says
+how).
+
+`cargo audit` (`cargo install cargo-audit`) checks the engine's dependencies for
+known vulnerabilities; `fuzz.yml` runs it every night.
 
 `./gradlew lintDebug` runs Android lint; every finding fails it, here and in
 CI. `app/build.gradle.kts` lists the checks that are off and why.
@@ -133,10 +146,11 @@ through `adb forward`.
 ANDROID_SERIAL=<serial> tools/ci_device_smoke.sh app/build/outputs/apk/release/app-release.apk --cancel
 ```
 
-The script installs the APK and starts the service from a root shell. It
+The script installs the APK and starts the service from a root shell, which
+also reads the server's token from the app's settings. It
 copies the app's own libraries and three fixtures into `<home>/ci-smoke`, the
 scratch folder the tests read from, and a plugin into `<home>/plugins`. Then
-`tools/device_smoke.py` checks the server (15 checks with `--cancel`) and
+`tools/device_smoke.py` checks the server (16 checks with `--cancel`) and
 `tools/device_ui.py` drives the app: an APK opened from another app, the
 package screen, and the Plugins tab. `UI_DISPLAY=none` skips the screens, and
 `UI_DISPLAY=<id>` runs them on a second display (`scrcpy --new-display`) while

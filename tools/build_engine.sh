@@ -19,7 +19,7 @@ export CMAKE_TOOLCHAIN_FILE_aarch64_linux_android=$ROOT/elftrace-core/android/an
 ELFTRACE_CARGO_NDK_VERSION=$(cargo ndk --version 2>/dev/null | head -1 || true)
 export ELFTRACE_CARGO_NDK_VERSION
 cd "$ROOT/elftrace-core"
-cargo ndk -t arm64-v8a -p 24 -o "$OUT" build --release
+cargo ndk -t arm64-v8a -p 24 -o "$OUT" build --release --locked
 TARGET=${CARGO_TARGET_DIR:-$ROOT/elftrace-core/target}
 cp "$TARGET/aarch64-linux-android/release/elftrace_decomp" "$OUT/arm64-v8a/libelftrace_decomp.so"
 ls -la "$OUT/arm64-v8a"

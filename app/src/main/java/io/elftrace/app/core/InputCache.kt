@@ -43,6 +43,9 @@ object InputCache {
      * The (uri, fallback name) carried by an `ACTION_VIEW` or `ACTION_SEND`
      * intent from another app, if any. `EXTRA_STREAM` is the documented share
      * slot; [ClipData] covers senders that only attach the stream there.
+     *
+     * Only `content://` is taken. The sender picks the URI but this app reads
+     * it, so a `file://` one could name a file in this app's own private folder.
      */
     fun incomingFromIntent(intent: Intent?): Incoming? {
         if (intent == null) return null
@@ -51,7 +54,7 @@ object InputCache {
             Intent.ACTION_SEND -> streamOf(intent)
                 ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             else -> null
-        } ?: return null
+        }?.takeIf { it.scheme.equals("content", ignoreCase = true) } ?: return null
         val fallback = when (intent.type?.lowercase()) {
             "application/vnd.android.package-archive" -> "target.apk"
             "application/x-sharedlib" -> "target.so"

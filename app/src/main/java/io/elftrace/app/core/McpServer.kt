@@ -16,11 +16,11 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Settings and helpers for the in-app MCP server.
  *
- * The token is generated once and kept in SharedPreferences: while it is on it
- * is the only thing standing between the user's network and their binaries, so
- * it must be long, random and stable across app restarts. The token switch is
- * off by default, and then the server listens on loopback only; turning it on
- * in the dialog's settings makes the server demand it and opens it to the LAN.
+ * The token is generated once and kept in SharedPreferences, long, random and
+ * stable across app restarts. It is required by default, on loopback too: any
+ * app on the phone can connect there, and would otherwise read and write the
+ * home folder without holding a storage permission. Other devices are let in
+ * by a switch of their own, which needs the token.
  */
 object McpServer {
     const val DEFAULT_PORT = 8765
@@ -36,6 +36,7 @@ object McpServer {
     private const val KEY_TOKEN = "token"
     private const val KEY_PORT = "port"
     private const val KEY_TOKEN_REQUIRED = "token_required"
+    private const val KEY_LAN = "lan"
     private const val KEY_HOME_FOLDER = "home_folder"
 
     fun token(context: Context): String {
@@ -61,14 +62,19 @@ object McpServer {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getInt(KEY_PORT, DEFAULT_PORT)
 
-    /** False when the user turned the barrier off in the dialog's settings. */
+    /** False only when the user turned the barrier off in the dialog's settings. */
     fun tokenRequired(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_TOKEN_REQUIRED, false)
+            .getBoolean(KEY_TOKEN_REQUIRED, true)
 
     fun setTokenRequired(context: Context, required: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit { putBoolean(KEY_TOKEN_REQUIRED, required) }
+    }
+
+    fun setLanEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit { putBoolean(KEY_LAN, enabled) }
     }
 
     fun setPort(context: Context, port: Int) {
@@ -133,16 +139,23 @@ object McpServer {
         if (tokenRequired(context)) token(context) else ""
 
     /**
-     * Where the listener binds. Without a token anyone on the same Wi-Fi could
-     * read and write the home folder and patch files, so the server stays on
-     * loopback (clients on this phone, or a computer through `adb forward`)
-     * until the user turns the token on; only then does it accept the LAN.
+     * Where the listener binds: loopback (clients on this phone, or a computer
+     * through `adb forward`) until the user lets other devices in.
      */
     fun bindHost(context: Context): String =
-        if (tokenRequired(context)) "0.0.0.0" else "127.0.0.1"
+        if (lanEnabled(context)) "0.0.0.0" else "127.0.0.1"
 
-    /** Whether other devices can reach the server with the current settings. */
-    fun lanEnabled(context: Context): Boolean = tokenRequired(context)
+    /**
+     * Whether other devices can reach the server with the current settings.
+     * Never without the token: anyone on the same Wi-Fi could then read and
+     * write the home folder. Up to 3.4.0 turning the token on also opened the
+     * LAN, so whoever did that keeps it.
+     */
+    fun lanEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return tokenRequired(context) &&
+            prefs.getBoolean(KEY_LAN, prefs.contains(KEY_TOKEN_REQUIRED))
+    }
 
     /**
      * Wi-Fi and USB tethering first: those are the interfaces another device can
@@ -168,7 +181,7 @@ object McpServer {
 
     /**
      * The address to give a client: the LAN address when the server accepts the
-     * LAN (token on), the loopback address otherwise.
+     * LAN, the loopback address otherwise.
      */
     fun clientUrl(context: Context): String {
         if (!lanEnabled(context)) return localUrl(context)

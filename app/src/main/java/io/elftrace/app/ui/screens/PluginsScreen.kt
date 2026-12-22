@@ -119,10 +119,12 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             }
             // One labelled button instead of a bare ▶ icon: the action names
             // itself, and its tint carries the only accent in the header.
-            val runEnabled = bridge != null && !isRunning
+            val runEnabled = bridge != null
             Button(
                 enabled = runEnabled,
-                onClick = { viewModel.runAllEnabledPlugins() },
+                onClick = {
+                    if (isRunning) viewModel.cancelPlugins() else viewModel.runAllEnabledPlugins()
+                },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -145,7 +147,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                 }
                 Spacer(Modifier.width(4.dp))
-                Text("Run All", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (isRunning) "Stop" else "Run All", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -497,8 +499,9 @@ internal fun PluginCard(
                             }
                             if (report != null) {
                                 if (report.error != null) {
-                                    MetaChip("ERROR".uppercase(), tone = MetaTone.Muted)
-                                } else {
+                                    MetaChip("ERROR", tone = MetaTone.Muted)
+                                }
+                                if (report.error == null || report.total_findings > 0) {
                                     MetaChip(
                                         plural(report.total_findings, "match", "matches").uppercase(),
                                         tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
@@ -572,12 +575,17 @@ internal fun PluginCard(
                         color = RedAccent,
                         fontSize = 12.sp
                     )
-                } else if (report.findings.isEmpty()) {
-                    Text(
-                        text = "No matches found for this plugin.",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
+                }
+                // A bad rule or a script that stopped halfway leaves what the
+                // others found, so both can be there.
+                if (report.findings.isEmpty()) {
+                    if (report.error == null) {
+                        Text(
+                            text = "No matches found for this plugin.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
                 } else {
                     if (report.truncated) {
                         Surface(

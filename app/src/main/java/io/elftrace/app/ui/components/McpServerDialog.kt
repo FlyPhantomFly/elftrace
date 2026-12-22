@@ -56,8 +56,8 @@ import kotlinx.coroutines.withContext
  *
  * Copied from MT Manager's shape — a switch you flip in the app, an address to
  * paste into the client, and a secret the client may be required to send. The
- * server binds loopback while the token switch is off (the default) and
- * `0.0.0.0` once the Settings panel turns the token on; it also changes the port.
+ * server asks for the token and binds loopback unless the Settings panel says
+ * otherwise; `0.0.0.0` needs the token.
  * The home folder is the one tree the AI may read and write: the engine denies
  * every path outside it, and shared storage needs the all-files grant.
  */
@@ -79,6 +79,7 @@ fun McpServerDialog(
     var showSettings by remember { mutableStateOf(false) }
     var portText by remember { mutableStateOf(McpServer.port(context).toString()) }
     var tokenRequired by remember { mutableStateOf(McpServer.tokenRequired(context)) }
+    var lanWanted by remember { mutableStateOf(McpServer.lanEnabled(context)) }
     var portError by remember { mutableStateOf(false) }
     var homeText by remember { mutableStateOf(McpServer.homeFolder(context)) }
     var homeError by remember { mutableStateOf(false) }
@@ -90,18 +91,20 @@ fun McpServerDialog(
         token = McpServer.token(context)
         portText = McpServer.port(context).toString()
         tokenRequired = McpServer.tokenRequired(context)
+        lanWanted = McpServer.lanEnabled(context)
         homeText = McpServer.homeFolder(context)
         allFilesGranted = McpServer.hasAllFilesAccess(context)
     }
 
     /**
-     * Waits until the server reports [up] or about a second passes, and returns
-     * what it reports then. The listener starts and stops on its own thread, so
-     * polling is safer than a fixed sleep.
+     * Waits until the server reports [up], a start fails or ten seconds pass
+     * (the first start after an update unpacks the decompiler's data), and
+     * returns whether it got there.
      */
     suspend fun awaitRunning(up: Boolean): Boolean {
-        repeat(20) {
+        repeat(200) {
             if (McpServer.isRunning() == up) return true
+            if (up && McpServer.lastStartError != null) return false
             delay(50)
         }
         return McpServer.isRunning() == up
@@ -166,9 +169,11 @@ fun McpServerDialog(
         val restart = running &&
             (port != McpServer.port(context) ||
                 tokenRequired != McpServer.tokenRequired(context) ||
+                (tokenRequired && lanWanted) != McpServer.lanEnabled(context) ||
                 home != McpServer.homeFolder(context))
         McpServer.setPort(context, port!!)
         McpServer.setTokenRequired(context, tokenRequired)
+        McpServer.setLanEnabled(context, tokenRequired && lanWanted)
         McpServer.setHomeFolder(context, home)
         refresh()
         if (restart) {
@@ -279,6 +284,7 @@ fun McpServerDialog(
                         portError = portError,
                         token = token,
                         tokenRequired = tokenRequired,
+                        lanWanted = lanWanted,
                         homeText = homeText,
                         homeError = homeError,
                         allFilesGranted = allFilesGranted,
@@ -287,6 +293,7 @@ fun McpServerDialog(
                             portError = false
                         },
                         onTokenRequiredChange = { tokenRequired = it },
+                        onLanWantedChange = { lanWanted = it },
                         onRotateToken = { rotateToken() },
                         onHomeChange = { input ->
                             homeText = input
@@ -299,6 +306,7 @@ fun McpServerDialog(
                         running = running,
                         url = url,
                         lanOpen = lanOpen,
+                        token = token.takeIf { McpServer.tokenRequired(context) },
                         onToggle = { toggle(it) }
                     )
                 }
@@ -324,6 +332,7 @@ private fun ServerBody(
     running: Boolean,
     url: String,
     lanOpen: Boolean,
+    token: String?,
     onToggle: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -340,7 +349,8 @@ private fun ServerBody(
                 when {
                     !running -> "Turn on to accept connections"
                     lanOpen -> "Listening on all interfaces, token required"
-                    else -> "Listening on this phone only (USB: adb forward). Enable the token in Settings to allow the LAN"
+                    token != null -> "Listening on this phone only (USB: adb forward), token required"
+                    else -> "Listening on this phone only (USB: adb forward). No token: every app on this phone can use it"
                 },
                 color = colors.textSecondary, fontSize = 11.sp
             )
@@ -365,6 +375,16 @@ private fun ServerBody(
                 onCopied = {
                     copyToClipboard(context, url)
                     Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+        if (token != null) {
+            EndpointRow(
+                label = "Access token (header Authorization: Bearer <token>)",
+                value = token,
+                onCopied = {
+                    copyToClipboard(context, token)
+                    Toast.makeText(context, "Token copied", Toast.LENGTH_SHORT).show()
                 }
             )
         }
@@ -422,11 +442,13 @@ private fun SettingsBody(
     portError: Boolean,
     token: String,
     tokenRequired: Boolean,
+    lanWanted: Boolean,
     homeText: String,
     homeError: Boolean,
     allFilesGranted: Boolean,
     onPortChange: (String) -> Unit,
     onTokenRequiredChange: (Boolean) -> Unit,
+    onLanWantedChange: (Boolean) -> Unit,
     onRotateToken: () -> Unit,
     onHomeChange: (String) -> Unit,
     onRequestAllFiles: () -> Unit
@@ -465,7 +487,7 @@ private fun SettingsBody(
     Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "Enable token",
+            "Require token",
             color = colors.textPrimary, fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f)
@@ -474,11 +496,10 @@ private fun SettingsBody(
     }
     Spacer(Modifier.height(4.dp))
     Text(
-        "When enabled, MCP clients need an access token to connect, and the server " +
-            "also accepts other devices on the network. When disabled, it listens on " +
-            "this phone only. " +
-            "Paste the token directly into the Token field. " +
-            "For an Authorization request header, use Bearer <token>.",
+        "MCP clients send this token to connect. Without it every app on this phone " +
+            "can read and write the home folder while the server runs. " +
+            "Paste the token directly into the client's Token field, or send the " +
+            "header Authorization: Bearer <token>.",
         color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
     )
     if (tokenRequired) {
@@ -507,6 +528,22 @@ private fun SettingsBody(
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             )
         }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Allow other devices",
+                color = colors.textPrimary, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            ThemedSwitch(checked = lanWanted, onCheckedChange = onLanWantedChange)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Accept connections from the network, not only from this phone and USB. " +
+                "The connection is not encrypted, so use it on networks you trust.",
+            color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
+        )
     }
     Spacer(Modifier.height(12.dp))
     FieldLabel("Home folder")

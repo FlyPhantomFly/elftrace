@@ -104,11 +104,11 @@ More detail is in [docs/TESTING.md](docs/TESTING.md).
 
 3. Point the client at `http://127.0.0.1:8765/mcp`.
 
-By default the server binds to loopback and asks for no token, so any app on
-the phone that has network access can use it while it runs. Turn the token on
-if you do not trust every installed app. Turning on the token in Settings
-opens it to the LAN and requires `Authorization: Bearer <token>`; the dialog
-shows the active mode. On the phone every path a tool reads or writes is
+The server asks for a token, `Authorization: Bearer <token>`, which the dialog
+shows with a copy button. It listens on the phone itself only, until "Allow
+other devices" in its settings opens it to the network. "Require token" can be
+turned off for a client that cannot send one; then any app on the phone that
+has network access can use the server while it runs. On the phone every path a tool reads or writes is
 confined to the ELFTrace home folder (`/storage/emulated/0/ELFTrace`), apart
 from the file the user has open in the app; a desktop build with no home
 folder has no such restriction.
@@ -127,4 +127,7 @@ signature libraries. [Desktop](docs/DESKTOP.md) says how to connect a client.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+The source is MIT, see [LICENSE](LICENSE). The app and the desktop server also
+contain components under their own licenses, among them Unicorn (GPL-2.0),
+Capstone and Ghidra's decompiler. The app lists them all under Licenses in the
+start screen's menu, and the desktop archive in `THIRD-PARTY-LICENSES.txt`.

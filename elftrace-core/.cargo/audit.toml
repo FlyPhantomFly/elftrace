@@ -1,0 +1,8 @@
+# Read by `cargo audit`. Each entry needs a reason that holds for this program.
+[advisories]
+ignore = [
+    # Both leak a private key through timing. The engine has none: it only
+    # checks the signatures of APKs with the public keys inside them.
+    "RUSTSEC-2023-0071", # rsa
+    "RUSTSEC-2026-0387", # crypto-bigint
+]

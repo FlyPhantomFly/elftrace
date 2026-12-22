@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""List what the desktop elftrace-mcp is made of, with every license text.
+"""List what the desktop elftrace-mcp or the app is made of, with every license text.
 
     python3 tools/third_party_licenses.py --ghidra GHIDRA_CHECKOUT > FILE
+    python3 tools/third_party_licenses.py --android --ghidra GHIDRA_CHECKOUT \\
+        > app/src/main/assets/licenses.txt
+    python3 tools/third_party_licenses.py --android --check app/src/main/assets/licenses.txt
 
 Covers the crates linked into the program on this machine (from `cargo
 metadata`), the C libraries some of them bring along (Capstone, Unicorn) and
-Ghidra's decompiler. Fails when a component has neither a license text nor a
+Ghidra's decompiler; with --android the crates of the arm64 engine and the
+libraries Gradle packs. --check only compares the components with a file
+written earlier (CI does, so an update cannot leave the app's list behind).
+Fails when a component has neither a license text nor a
 license name, so nothing goes out unlisted.
 """
 
@@ -17,6 +23,10 @@ import subprocess
 import sys
 
 CORE = pathlib.Path(__file__).resolve().parent.parent / "elftrace-core"
+# Group prefixes of the app's Java and Kotlin libraries, all Apache-2.0. A new
+# group fails until someone looks up its license.
+APACHE_GROUPS = ("androidx.", "org.jetbrains", "com.google.code.gson", "com.google.guava",
+                 "com.google.errorprone", "org.jspecify")
 LICENSE_FILE = re.compile(r"(licen[sc]e|copying|copyright|notice|unlicense)", re.I)
 
 
@@ -25,9 +35,22 @@ def host() -> str:
     return next(line[6:] for line in text.splitlines() if line.startswith("host: "))
 
 
-def crates() -> list:
+def java_libraries() -> list:
+    """`group:name version` of what Gradle packs into the release APK."""
+    command = ["./gradlew", "-q", ":app:dependencies", "--configuration", "releaseRuntimeClasspath"]
+    text = subprocess.run(command, cwd=CORE.parent, check=True, capture_output=True, text=True).stdout
+    found = set()
+    for name, asked, used in re.findall(r"--- ([\w.-]+:[\w.-]+)(?::(\S+))?(?: -> (\S+))?", text):
+        if asked or used:
+            found.add(f"{name} {(used or asked).split(':')[-1]}")
+    if not found:
+        sys.exit("Gradle listed no libraries")
+    return sorted(found)
+
+
+def crates(target: str) -> list:
     """The packages in the normal dependency tree of the engine."""
-    command = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", host()]
+    command = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target]
     data = json.loads(subprocess.run(command, cwd=CORE, check=True, capture_output=True, text=True).stdout)
     nodes = {node["id"]: node for node in data["resolve"]["nodes"]}
     seen, todo = set(), [data["resolve"]["root"]]
@@ -55,8 +78,12 @@ def texts(folder: pathlib.Path) -> list:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--ghidra", type=pathlib.Path, required=True, help="checkout with LICENSE and NOTICE")
+    parser.add_argument("--ghidra", type=pathlib.Path, help="checkout with LICENSE and NOTICE")
+    parser.add_argument("--android", action="store_true", help="the app instead of the desktop server")
+    parser.add_argument("--check", type=pathlib.Path, help="compare with this file instead of writing one")
     options = parser.parse_args()
+    if not (options.ghidra or options.check):
+        parser.error("--ghidra is needed to write the texts")
 
     listed, users, problems = [], {}, []
 
@@ -69,7 +96,7 @@ def main() -> int:
             if text:
                 users.setdefault(text, []).append(f"{name} ({file.name})")
 
-    for package in crates():
+    for package in crates("aarch64-linux-android" if options.android else host()):
         name = f"{package['name']} {package['version']}"
         source = package["source"] or ""
         if source.startswith("registry+"):
@@ -79,6 +106,23 @@ def main() -> int:
         if not files:  # a workspace member: the text is at its root
             files = texts(folder.parent) or texts(folder.parent.parent)
         add(name, package["license"], source.removeprefix("git+"), files)
+    for library in java_libraries() if options.android else []:
+        group = library.split(":")[0]
+        if not group.startswith(APACHE_GROUPS):
+            problems.append(f"{library}: look up its license and add the group")
+        # The text is Ghidra's LICENSE below.
+        add(library, "Apache-2.0", f"Maven, group {group}", [])
+    if options.check:
+        written = options.check.read_text(encoding="utf-8").split("\n" + "=" * 78)[0]
+        have = set(re.findall(r"(?m)^(\S.*)\n    License:", written)) - {"Ghidra decompiler"}
+        want = {entry.split("\n")[0] for entry in listed}
+        problems += [f"{name}: not in {options.check}" for name in sorted(want - have)]
+        problems += [f"{name}: in {options.check} but no longer used" for name in sorted(have - want)]
+        if problems:
+            print("\n".join(problems), "\nWrite the file again; the top of this script says how.", file=sys.stderr)
+            return 1
+        print(f"{options.check}: all {len(want)} components are listed")
+        return 0
     commit = subprocess.run(["git", "-C", str(options.ghidra), "rev-parse", "HEAD"],
                             check=True, capture_output=True, text=True).stdout.strip()
     add("Ghidra decompiler", "Apache-2.0",
@@ -88,7 +132,7 @@ def main() -> int:
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
-    print("elftrace-mcp is under the MIT license (LICENSE). It contains the following")
+    print(f"The source of {'ELFTrace' if options.android else 'elftrace-mcp'} is under the MIT license (LICENSE). This build contains the following")
     print("components under their own licenses. The texts follow the list.\n")
     print("\n".join(listed))
     for text, names in users.items():

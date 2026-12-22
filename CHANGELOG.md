@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### Access and limits
+
+- **The MCP server on the phone asks for its token by default.** Any app with
+  network access could connect to it and read and write the home folder. After
+  the update a client that worked without a token gets `401`: copy the token
+  from the MCP dialog into it, or turn "Require token" off in the settings.
+  Someone who had saved those settings with the token off keeps it off.
+- Letting other devices connect is a switch of its own, off by default. It came
+  with the token before; whoever had the token on keeps LAN access.
+- `elftrace-mcp --http` asks for the token in `ELFTRACE_MCP_TOKEN` when that is
+  set, and refuses to listen on an address open to the network without one.
+- Clients that send their request byte by byte no longer lock others out. 64
+  such connections made every other client get `503`. A request's headers must
+  arrive within 10 seconds and its body within two minutes, and when all places
+  are taken the slowest unfinished one makes room. The token is checked before
+  the body is read.
+- Plugins cannot scan without end: a script may read the whole file 64 times,
+  and a cancel or deadline stops a scan halfway. Run All in the app can be
+  stopped.
+- A plugin rule with a bad byte pattern, an unknown type or an empty pattern is
+  reported instead of finding nothing, and the other rules still run. A script
+  that fails keeps what it had reported.
+- Files from other apps are taken as `content://` only. Another app could name
+  a `file://` path in ELFTrace's own private folder.
+- Packages with more than 512 MB of unpacked DEX are refused with a message
+  instead of filling the memory.
+- serde_json 1.0.157: earlier versions could overflow the stack on hostile JSON
+  (RUSTSEC-2026-0650), which a client of the MCP server can send.
+- Starting the server no longer blocks the screen while the decompiler's data
+  is unpacked, and two starts at once no longer leave a listener that nothing
+  can stop.
+- New: Licenses in the start screen's menu lists every component with its
+  terms. The app and the desktop server contain Unicorn, which is GPL-2.0.
+
 ### MCP
 
 - The server speaks protocol revisions 2025-11-25 and 2026-07-28 as well. The
@@ -229,6 +263,9 @@
 
 ### CI
 
+- Actions are pinned to commits, Cargo runs with `--locked`, the Gradle download
+  and the committed decompiler library are checked against their hashes, and
+  `cargo audit` runs every night.
 - The workflow actions run on Node.js 24; the Node.js 20 versions are
   deprecated.
 

@@ -188,7 +188,8 @@ interface WorkspaceDao {
 @Database(
     entities = [SessionRecord::class, RenameRecord::class, BookmarkRecord::class, JournalRecord::class],
     version = 2,
-    exportSchema = false
+    // app/schemas/: what a migration from an earlier version starts from.
+    exportSchema = true
 )
 abstract class WorkspaceDatabase : RoomDatabase() {
     abstract fun dao(): WorkspaceDao

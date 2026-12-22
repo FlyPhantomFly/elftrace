@@ -1,4 +1,4 @@
-use jni::objects::{JByteArray, JClass, JString};
+use jni::objects::{JByteArray, JClass, JObjectArray, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring, JNI_TRUE, JNI_VERSION_1_6};
 use jni::{JNIEnv, JavaVM};
 
@@ -416,21 +416,23 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setCurrentFile0(
     path: JString,
     name: JString,
 ) {
-    let path = if path.is_null() {
-        None
-    } else {
-        env.get_string(&path)
-            .ok()
-            .map(|value| value.to_string_lossy().into_owned())
-    };
-    let name = if name.is_null() {
-        None
-    } else {
-        env.get_string(&name)
-            .ok()
-            .map(|value| value.to_string_lossy().into_owned())
-    };
-    crate::mcp::set_current_file_named(path, name);
+    guard_value((), || {
+        let path = if path.is_null() {
+            None
+        } else {
+            env.get_string(&path)
+                .ok()
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        let name = if name.is_null() {
+            None
+        } else {
+            env.get_string(&name)
+                .ok()
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        crate::mcp::set_current_file_named(path, name);
+    })
 }
 
 #[no_mangle]
@@ -439,14 +441,16 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setMcpHomeDir0(
     _class: JClass,
     path: JString,
 ) {
-    let path = if path.is_null() {
-        None
-    } else {
-        env.get_string(&path)
-            .ok()
-            .map(|value| value.to_string_lossy().into_owned())
-    };
-    crate::mcp::set_home_dir(path);
+    guard_value((), || {
+        let path = if path.is_null() {
+            None
+        } else {
+            env.get_string(&path)
+                .ok()
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        crate::mcp::set_home_dir(path);
+    })
 }
 
 #[no_mangle]
@@ -455,14 +459,16 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setPluginsDir0(
     _class: JClass,
     path: JString,
 ) {
-    let path = if path.is_null() {
-        None
-    } else {
-        env.get_string(&path)
-            .ok()
-            .map(|value| value.to_string_lossy().into_owned())
-    };
-    crate::mcp::set_plugins_dir(path);
+    guard_value((), || {
+        let path = if path.is_null() {
+            None
+        } else {
+            env.get_string(&path)
+                .ok()
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        crate::mcp::set_plugins_dir(path);
+    })
 }
 
 /// Registers the signature libraries the app ships (assets/signatures).
@@ -472,14 +478,16 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setSignaturesDir0(
     _class: JClass,
     path: JString,
 ) {
-    let path = if path.is_null() {
-        None
-    } else {
-        env.get_string(&path)
-            .ok()
-            .map(|value| value.to_string_lossy().into_owned())
-    };
-    crate::mcp::set_signatures_dir(path);
+    guard_value((), || {
+        let path = if path.is_null() {
+            None
+        } else {
+            env.get_string(&path)
+                .ok()
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        crate::mcp::set_signatures_dir(path);
+    })
 }
 
 #[no_mangle]
@@ -489,21 +497,23 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setBackendDirs0(
     sleigh_home: JString,
     cache_dir: JString,
 ) {
-    let home = if sleigh_home.is_null() {
-        None
-    } else {
-        env.get_string(&sleigh_home)
-            .ok()
-            .map(|value| value.to_string_lossy().into_owned())
-    };
-    let cache = if cache_dir.is_null() {
-        None
-    } else {
-        env.get_string(&cache_dir)
-            .ok()
-            .map(|value| value.to_string_lossy().into_owned())
-    };
-    crate::ghidra::set_paths(home, cache);
+    guard_value((), || {
+        let home = if sleigh_home.is_null() {
+            None
+        } else {
+            env.get_string(&sleigh_home)
+                .ok()
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        let cache = if cache_dir.is_null() {
+            None
+        } else {
+            env.get_string(&cache_dir)
+                .ok()
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        crate::ghidra::set_paths(home, cache);
+    })
 }
 
 #[no_mangle]
@@ -523,41 +533,44 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_readBytes0(
     address: jlong,
     length: jint,
 ) -> jbyteArray {
-    if handle == 0 || length <= 0 {
-        return empty_byte_array(&env);
-    }
-    let ctx = &*(handle as *const ElfContext);
-    // Only resolve through the program headers. The previous code silently fell
-    // back to treating an unmapped vaddr as a raw file offset, which returns
-    // bytes from a completely different location with no error. In a reversing
-    // tool that silent-wrong-data behaviour is worse than an empty result.
-    let offset = match ctx.vaddr_to_offset(address as u64) {
-        Some(off) => off as usize,
-        None => return empty_byte_array(&env),
-    };
+    guard_value(std::ptr::null_mut(), || {
+        if handle == 0 || length <= 0 {
+            return empty_byte_array(&env);
+        }
+        let ctx = &*(handle as *const ElfContext);
+        // Only resolve through the program headers. The previous code silently fell
+        // back to treating an unmapped vaddr as a raw file offset, which returns
+        // bytes from a completely different location with no error. In a reversing
+        // tool that silent-wrong-data behaviour is worse than an empty result.
+        let offset = match ctx.vaddr_to_offset(address as u64) {
+            Some(off) => off as usize,
+            None => return empty_byte_array(&env),
+        };
 
-    // A section header may claim a larger file range than the file holds, so
-    // `offset` can land past EOF. Slicing then panics, and a panic across this
-    // `extern "C"` boundary aborts the whole app.
-    if offset >= ctx.raw.len() {
-        return empty_byte_array(&env);
-    }
-    let len = (length as usize)
-        .min(ctx.raw.len() - offset)
-        .min(i32::MAX as usize);
-    let slice = &ctx.raw[offset..offset + len];
-    let byte_arr = match env.new_byte_array(slice.len() as i32) {
-        Ok(a) => a,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    let signed_slice: &[i8] = std::slice::from_raw_parts(slice.as_ptr() as *const i8, slice.len());
-    if env
-        .set_byte_array_region(&byte_arr, 0, signed_slice)
-        .is_err()
-    {
-        return std::ptr::null_mut();
-    }
-    byte_arr.as_raw()
+        // A section header may claim a larger file range than the file holds, so
+        // `offset` can land past EOF. Slicing then panics, and a panic across this
+        // `extern "C"` boundary aborts the whole app.
+        if offset >= ctx.raw.len() {
+            return empty_byte_array(&env);
+        }
+        let len = (length as usize)
+            .min(ctx.raw.len() - offset)
+            .min(i32::MAX as usize);
+        let slice = &ctx.raw[offset..offset + len];
+        let byte_arr = match env.new_byte_array(slice.len() as i32) {
+            Ok(a) => a,
+            Err(_) => return std::ptr::null_mut(),
+        };
+        let signed_slice: &[i8] =
+            std::slice::from_raw_parts(slice.as_ptr() as *const i8, slice.len());
+        if env
+            .set_byte_array_region(&byte_arr, 0, signed_slice)
+            .is_err()
+        {
+            return std::ptr::null_mut();
+        }
+        byte_arr.as_raw()
+    })
 }
 
 #[no_mangle]
@@ -566,7 +579,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_finalize0(
     _class: JClass,
     handle: jlong,
 ) {
-    handle_finalize(handle)
+    guard_value((), || handle_finalize(handle))
 }
 
 /// A cancellation token for a long native call that is not an MCP request.
@@ -578,11 +591,13 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_tokenCreate0(
     _class: JClass,
     tool: JString,
 ) -> jlong {
-    let tool: String = match env.get_string(&tool) {
-        Ok(s) => s.into(),
-        Err(_) => String::new(),
-    };
-    crate::request::token(if tool.is_empty() { "app" } else { &tool }) as jlong
+    guard_value(0, || {
+        let tool: String = match env.get_string(&tool) {
+            Ok(s) => s.into(),
+            Err(_) => String::new(),
+        };
+        crate::request::token(if tool.is_empty() { "app" } else { &tool }) as jlong
+    })
 }
 
 #[no_mangle]
@@ -591,14 +606,16 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_tokenCancel0(
     _class: JClass,
     token: jlong,
 ) -> jboolean {
-    if token <= 0 {
-        return 0;
-    }
-    if crate::request::cancel_token(token as u64) {
-        1
-    } else {
-        0
-    }
+    guard_value(0, || {
+        if token <= 0 {
+            return 0;
+        }
+        if crate::request::cancel_token(token as u64) {
+            1
+        } else {
+            0
+        }
+    })
 }
 
 /// How far the call under a token is: `{"done","total","message"}`, or an
@@ -687,7 +704,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportClose0(
     _class: JClass,
     session: jlong,
 ) -> jboolean {
-    crate::code_export::close(session as u64).into()
+    guard_value(0, || crate::code_export::close(session as u64).into())
 }
 
 #[no_mangle]
@@ -1255,6 +1272,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_runPlugin(
     _class: JClass,
     handle: jlong,
     plugin_json: JString,
+    token: jlong,
 ) -> jstring {
     if handle == 0 {
         return env
@@ -1273,7 +1291,9 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_runPlugin(
         }
     };
     guard_jstring(&mut env, "{\"plugin_id\":\"\",\"plugin_name\":\"\",\"total_findings\":0,\"findings\":[],\"error\":\"panic while running plugin\"}", |env| {
-        let out = crate::plugins::run_plugin_json(ctx, &json_str);
+        let out = crate::request::with_token(token.max(0) as u64, || {
+            crate::plugins::run_plugin_json(ctx, &json_str)
+        });
         env.new_string(out).unwrap().as_raw() as jstring
     })
 }
@@ -1454,11 +1474,13 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_undoLen(
     _class: JClass,
     handle: jlong,
 ) -> jint {
-    if handle == 0 {
-        return 0;
-    }
-    let ctx = &*(handle as *const ElfContext);
-    ctx.undo_len().min(i32::MAX as usize) as jint
+    guard_value(0, || {
+        if handle == 0 {
+            return 0;
+        }
+        let ctx = &*(handle as *const ElfContext);
+        ctx.undo_len().min(i32::MAX as usize) as jint
+    })
 }
 
 // In-app MCP server.
@@ -1513,11 +1535,13 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_stopMcp0(
     _env: JNIEnv,
     _class: JClass,
 ) -> jboolean {
-    if crate::mcp::stop_server() {
-        JNI_TRUE
-    } else {
-        0
-    }
+    guard_value(0, || {
+        if crate::mcp::stop_server() {
+            JNI_TRUE
+        } else {
+            0
+        }
+    })
 }
 
 /// `{"running":true,"url":"http://...","auth":true,"activity":{...}}` while
@@ -1527,18 +1551,20 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_mcpStatus0(
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let mut env = env;
-    let payload = match crate::mcp::running_url() {
-        Some(url) => serde_json::json!({
-            "running": true,
-            "url": url,
-            "auth": crate::mcp::running_auth().unwrap_or(false),
-            "activity": crate::mcp::app_activity(),
-        })
-        .to_string(),
-        None => r#"{"running":false}"#.to_string(),
-    };
-    jstring_or_null(&mut env, payload)
+    guard_value(std::ptr::null_mut(), || {
+        let mut env = env;
+        let payload = match crate::mcp::running_url() {
+            Some(url) => serde_json::json!({
+                "running": true,
+                "url": url,
+                "auth": crate::mcp::running_auth().unwrap_or(false),
+                "activity": crate::mcp::app_activity(),
+            })
+            .to_string(),
+            None => r#"{"running":false}"#.to_string(),
+        };
+        jstring_or_null(&mut env, payload)
+    })
 }
 
 // Package (APK/DEX) inspection for the in-app Package screen. Each handler
@@ -1697,18 +1723,31 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkNativeLinks0(
     })
 }
 
-/// Unpack the DEX files of a package (one path per line: an installed app's
+/// The strings of a Java `String[]`.
+unsafe fn string_array(env: &mut JNIEnv, array: &JObjectArray) -> Result<Vec<String>, String> {
+    let count = env.get_array_length(array).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for index in 0..count {
+        let item = env
+            .get_object_array_element(array, index)
+            .map_err(|e| e.to_string())?;
+        out.push(path_arg(env, &JString::from(item))?);
+    }
+    Ok(out)
+}
+
+/// Unpack the DEX files of a package (every path of it: an installed app's
 /// splits are separate files) for `dexQuery0`: `{"session": n}` or an error.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexOpen0(
     mut env: JNIEnv,
     _class: JClass,
-    paths: JString,
+    paths: JObjectArray,
     token: jlong,
 ) -> jstring {
     guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
-        let result = path_arg(env, &paths).and_then(|paths| {
-            let paths: Vec<&str> = paths.lines().collect();
+        let result = string_array(env, &paths).and_then(|paths| {
+            let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
             crate::request::with_token(token.max(0) as u64, || crate::dex_query::open(&paths))
         });
         let result = result.map(|session| serde_json::json!({ "session": session }));
@@ -1741,7 +1780,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexClose0(
     _class: JClass,
     session: jlong,
 ) -> jboolean {
-    crate::dex_query::close(session as u64).into()
+    guard_value(0, || crate::dex_query::close(session as u64).into())
 }
 
 /// Declared components with who can reach them, for the Package screen.
@@ -1935,7 +1974,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcOpen0(
     bytes: JByteArray,
     name: JString,
 ) -> jlong {
-    hbc_open(&mut env, bytes, name)
+    guard_value(0, || hbc_open(&mut env, bytes, name))
 }
 
 /// Open a bundle from its path through the native mapping (the memory-saving
@@ -1947,7 +1986,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcOpenPath0(
     path: JString,
     name: JString,
 ) -> jlong {
-    hbc_open_path(&mut env, path, name)
+    guard_value(0, || hbc_open_path(&mut env, path, name))
 }
 
 /// The reason the last `hbcOpen0` / `hbcOpenPath0` failed, or `""` when it
@@ -1957,11 +1996,13 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcLastError0(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let message = match LAST_OPEN_ERROR.lock() {
-        Ok(stored) => stored.clone(),
-        Err(poisoned) => poisoned.into_inner().clone(),
-    };
-    jstring_or_null(&mut env, message.unwrap_or_default())
+    guard_value(std::ptr::null_mut(), || {
+        let message = match LAST_OPEN_ERROR.lock() {
+            Ok(stored) => stored.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        jstring_or_null(&mut env, message.unwrap_or_default())
+    })
 }
 
 #[no_mangle]
@@ -2294,24 +2335,27 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcBytes0(
     _class: JClass,
     handle: jlong,
 ) -> jbyteArray {
-    let Some(bundle) = hbc_handle(handle) else {
-        return empty_byte_array(&env);
-    };
-    let bytes = bundle.export();
-    if bytes.len() > i32::MAX as usize {
-        return std::ptr::null_mut();
-    }
-    let array = match env.new_byte_array(bytes.len() as i32) {
-        Ok(array) => array,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    if !bytes.is_empty() {
-        let signed: &[i8] = std::slice::from_raw_parts(bytes.as_ptr() as *const i8, bytes.len());
-        if env.set_byte_array_region(&array, 0, signed).is_err() {
+    guard_value(std::ptr::null_mut(), || {
+        let Some(bundle) = hbc_handle(handle) else {
             return empty_byte_array(&env);
+        };
+        let bytes = bundle.export();
+        if bytes.len() > i32::MAX as usize {
+            return std::ptr::null_mut();
         }
-    }
-    array.as_raw()
+        let array = match env.new_byte_array(bytes.len() as i32) {
+            Ok(array) => array,
+            Err(_) => return std::ptr::null_mut(),
+        };
+        if !bytes.is_empty() {
+            let signed: &[i8] =
+                std::slice::from_raw_parts(bytes.as_ptr() as *const i8, bytes.len());
+            if env.set_byte_array_region(&array, 0, signed).is_err() {
+                return empty_byte_array(&env);
+            }
+        }
+        array.as_raw()
+    })
 }
 
 /// A hex dump of `length` bytes at `offset` in the bundle buffer, capped at
@@ -2355,7 +2399,9 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcClose0(
     _class: JClass,
     handle: jlong,
 ) {
-    if handle != 0 {
-        drop(Box::from_raw(handle as *mut crate::hermes::HermesBundle));
-    }
+    guard_value((), || {
+        if handle != 0 {
+            drop(Box::from_raw(handle as *mut crate::hermes::HermesBundle));
+        }
+    })
 }

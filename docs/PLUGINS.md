@@ -82,12 +82,16 @@ for at most 200,000 instructions or 2 seconds, and a script may call it 16
 times. When the MCP client cancels the request (`notifications/cancelled`),
 the script stops with "cancelled by the client".
 
-`find_bytes`, `find_strings` and `get_xrefs` count as one operation each but
-search the whole file, so call them once and keep the result rather than
-calling them in a loop. A cancel takes effect between calls, not inside one.
-A byte pattern that cannot be parsed, or a rule `type` other than
-`byte_pattern`, `symbol` and `string`, gives no findings and no error: if a
-rule finds nothing, check its spelling first.
+`find_bytes`, `find_strings`, `find_jni_methods`, `get_xrefs`, `callers` and
+`entropy_of` read through the whole file. A script may do that 64 times; the
+next call ends it with "scan budget exhausted". Call them once and keep the
+result rather than calling them in a loop. A cancel also stops a byte search
+halfway.
+
+Mistakes are named in the report's `error`: a byte pattern that cannot be
+parsed, an empty pattern, a rule `type` other than `byte_pattern`, `symbol` and
+`string`, or a script that failed. The other rules still run, and what a script
+reported before it failed is kept.
 
 ### Example: decode a string the library builds at run time
 

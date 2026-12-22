@@ -144,7 +144,7 @@ class BinaryLayoutRowsTest {
                         mcpRunning = true,
                         onDismiss = {},
                         onToggleTheme = {},
-                        onOpenMcp = {}
+                        onOpenMcp = {}, onOpenLicenses = {}
                     )
                 }
             }
