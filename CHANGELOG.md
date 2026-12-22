@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### CI
+
+- The workflow actions run on Node.js 24; the Node.js 20 versions are
+  deprecated.
+
 ## 3.4.0
 
 ### APK and DEX analysis

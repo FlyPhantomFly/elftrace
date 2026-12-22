@@ -20,7 +20,7 @@ jobs:
 
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Cargo.toml, app/build.gradle.kts and CHANGELOG.md must name the same
       # version (and, on a tag, the tag too) before anything is built.
@@ -39,7 +39,9 @@ jobs:
           java-version: '21'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        # v5, not v6: v6 moved its caching into a proprietary component with its
+        # own terms of use. v5 is MIT and runs on Node.js 24.
+        uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: false
 
@@ -69,7 +71,7 @@ jobs:
       # source on every run rust-cache does not cover `cargo install` bins.
       - name: Cache cargo-ndk binary
         id: cargo-ndk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-ndk
           key: cargo-ndk-3.5.4-${{ runner.os }}-${{ runner.arch }}
@@ -299,7 +301,7 @@ jobs:
         run: python3 tools/check_native_alignment.py app/build/outputs/apk/release/*.apk
 
       - name: Upload Release APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ELFTrace-Release
           path: app/build/outputs/apk/release/*.apk
@@ -320,10 +322,10 @@ jobs:
 
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download Release APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ELFTrace-Release
           path: apk
@@ -347,7 +349,7 @@ jobs:
 
       - name: Upload smoke test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: device-smoke
           path: |
@@ -372,10 +374,10 @@ jobs:
           exit 1
 
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download Release APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ELFTrace-Release
           path: apk
@@ -422,7 +424,7 @@ jobs:
           ls -la apk release-body.md
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: ELFTrace ${{ steps.meta.outputs.version }}
           files: |
