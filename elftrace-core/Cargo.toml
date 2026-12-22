@@ -22,7 +22,7 @@ capstone = { version = "0.14", default-features = false, features = [
     "arch_arm64",
     "arch_x86",
 ] }
-cpp_demangle = "0.5"
+cpp_demangle = "0.6"
 rhai = "1.26"
 memchr = "2"
 memmap2 = "0.9"
