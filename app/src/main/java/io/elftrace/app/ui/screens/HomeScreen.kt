@@ -135,7 +135,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             viewModel.clearHermesError()
         }
     }
-    val search = remember { TextFieldState() }
+    val openFile by viewModel.currentFileName.collectAsState()
+    // A new file starts unfiltered.
+    val search = remember(openFile) { TextFieldState() }
     val searchQuery = search.text.toString()
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showNativeLinks by remember { mutableStateOf(false) }
@@ -844,7 +846,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
             AnimatedVisibility(visible = showSearch) {
                 val requester = remember { FocusRequester() }
-                LaunchedEffect(searchFocus) { if (searchFocus > 0) requester.requestFocus() }
+                FocusSearch(requester, search, searchFocus)
                 FilterField(search, "Search Symbol or Address", Modifier.focusRequester(requester))
             }
 
@@ -865,7 +867,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 }.distinctBy { it.value }
             }
 
-            val picked = remember(viewModel.currentFileName.collectAsState().value) { RowSelection<Long>() }
+            val picked = remember(openFile) { RowSelection<Long>() }
             val modifiers = LocalWindowInfo.current.keyboardModifiers
             val clipboard = LocalClipboardManager.current
             val copyPicked = {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -14,6 +15,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
@@ -92,6 +95,10 @@ fun SelectionBar(
 ) {
     if (!selection.active) return
     BackHandler { selection.clear() }
+    // A search field left in focus would keep Ctrl+C for itself. Clearing the
+    // focus is not enough: with a keyboard it goes back to the first field.
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     val colors = LocalELFTraceColors.current
     Row(
         modifier = modifier
@@ -108,7 +115,8 @@ fun SelectionBar(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }
+            modifier = Modifier.weight(1f).focusRequester(focus).focusable()
+                .semantics { liveRegion = LiveRegionMode.Polite }
         )
         actions()
         IconButton(onClick = selection::clear, modifier = Modifier.size(44.dp)) {

@@ -70,6 +70,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.selectAll
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -755,6 +757,20 @@ fun FilterField(
             }
         }
     )
+}
+
+/**
+ * Puts the cursor in a search field each time [request] grows. Its old text is
+ * selected, so typing starts a new search.
+ */
+@Composable
+fun FocusSearch(requester: FocusRequester, state: TextFieldState, request: Int) {
+    LaunchedEffect(request) {
+        if (request > 0) {
+            requester.requestFocus()
+            state.edit { selectAll() }
+        }
+    }
 }
 
 /**

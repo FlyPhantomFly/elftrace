@@ -39,6 +39,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import io.elftrace.app.ui.theme.FilterField
+import io.elftrace.app.ui.theme.FocusSearch
 
 /**
  * The function list under the bundle bar in Files.
@@ -56,7 +57,8 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
     val windowLayout = rememberWindowLayout()
     val focusManager = LocalFocusManager.current
     var showSearch by remember { mutableStateOf(false) }
-    val search = remember { TextFieldState() }
+    val openFile by viewModel.currentFileName.collectAsState()
+    val search = remember(openFile) { TextFieldState() }
     val query = search.text.toString()
     val requester = remember { FocusRequester() }
     var searchFocus by remember { mutableIntStateOf(0) }
@@ -64,8 +66,8 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
         showSearch = true
         searchFocus++
     }
-    LaunchedEffect(searchFocus) { if (searchFocus > 0) requester.requestFocus() }
-    val picked = remember(viewModel.currentFileName.collectAsState().value) { RowSelection<Int>() }
+    FocusSearch(requester, search, searchFocus)
+    val picked = remember(openFile) { RowSelection<Int>() }
     val modifiers = LocalWindowInfo.current.keyboardModifiers
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current

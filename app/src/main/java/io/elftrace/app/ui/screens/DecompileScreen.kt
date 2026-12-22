@@ -297,7 +297,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
         showSearch = true
         searchFocus++
     }
-    LaunchedEffect(searchFocus) { if (searchFocus > 0) requester.requestFocus() }
+    FocusSearch(requester, search, searchFocus)
     val copyCode = {
         copyText(context, clipboardManager, displayedText, "Copied the code")
     }

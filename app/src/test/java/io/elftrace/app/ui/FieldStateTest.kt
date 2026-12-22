@@ -4,12 +4,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.elftrace.app.ui.screens.HermesCompactValueField
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.FilterField
+import io.elftrace.app.ui.theme.FocusSearch
 import io.elftrace.app.ui.theme.rememberReportingFieldState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -69,5 +73,42 @@ class FieldStateTest {
         compose.setContent { ELFTraceTheme { HermesCompactValueField("New value", state, isError = false) } }
         compose.onNodeWithContentDescription("New value").performTextInput("!")
         assertEquals("first\nsecond!", state.text.toString())
+    }
+
+    @Test
+    fun `asking for the search again replaces the old text`() {
+        val state = TextFieldState("decrypt")
+        val requester = FocusRequester()
+        var request by mutableIntStateOf(0)
+        compose.setContent {
+            ELFTraceTheme {
+                FilterField(state, "Search", Modifier.focusRequester(requester))
+                FocusSearch(requester, state, request)
+            }
+        }
+        val field = compose.onNodeWithContentDescription("Search")
+        field.assertIsNotFocused()
+        request++
+        field.assertIsFocused()
+        field.performTextInput("main")
+        assertEquals("main", state.text.toString())
+    }
+
+    @Test
+    fun `picking rows takes the focus from the search`() {
+        val picked = RowSelection<Int>()
+        compose.setContent {
+            ELFTraceTheme {
+                Column {
+                    FilterField(TextFieldState("x"), "Search")
+                    SelectionBar(picked) {}
+                }
+            }
+        }
+        val field = compose.onNodeWithContentDescription("Search")
+        field.performClick()
+        field.assertIsFocused()
+        compose.runOnIdle { picked.toggle(1) }
+        field.assertIsNotFocused()
     }
 }

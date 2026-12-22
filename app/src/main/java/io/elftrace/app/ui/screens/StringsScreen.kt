@@ -55,7 +55,9 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     val field = rememberSaveable(fileName, saver = TextFieldState.Saver) { TextFieldState() }
     val search = field.text.toString()
     val requester = remember { FocusRequester() }
-    OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchStrings) { requester.requestFocus() }
+    var searchFocus by remember { mutableIntStateOf(0) }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchStrings) { searchFocus++ }
+    FocusSearch(requester, field, searchFocus)
     var selectedString by remember { mutableStateOf<StringItem?>(null) }
     var xrefsList by remember { mutableStateOf<List<XRefItem>>(emptyList()) }
     var refFilter by rememberSaveable(fileName) { mutableStateOf("all") }
@@ -289,7 +291,9 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
     var querySettled by remember(query) { mutableStateOf(false) }
     val showLoading = rows.isEmpty() && (loading || !querySettled)
     val requester = remember { FocusRequester() }
-    OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchStrings) { requester.requestFocus() }
+    var searchFocus by remember { mutableIntStateOf(0) }
+    OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchStrings) { searchFocus++ }
+    FocusSearch(requester, field, searchFocus)
     val picked = remember(fileName) { RowSelection<Int>() }
     LaunchedEffect(rows) { picked.keep(rows.mapTo(HashSet()) { it.id }) }
     val copyPicked = copyStrings(picked) { rows.filter { it.id in picked }.map { "#${it.id}  ${it.value}" } }
