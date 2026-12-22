@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.elftrace.app.core.CodeExportException
+import io.elftrace.app.core.NativeCodeExportEngine
 import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.HermesBridge
 import io.elftrace.app.core.JNIBridge
@@ -560,6 +562,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         val hermes = hermesBridge
         hermesBridge = null
         packageBrowser.reset()
+        codeExporter.close()
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         val store = this.store
         teardownScope.launch {
@@ -711,6 +714,30 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The package screen: its overview, classes, strings and references. */
     val packageBrowser = PackageBrowser(viewModelScope, NativePackageEngine, Dispatchers.IO, ::materializeApk)
+
+    /** The export sheet of the Code tab. */
+    val codeExporter = CodeExporter(
+        scope = viewModelScope,
+        engine = NativeCodeExportEngine,
+        io = Dispatchers.IO,
+        openSession = {
+            withContext(nativeDispatcher) {
+                val bridge = _bridge.value ?: throw CodeExportException("No library is open")
+                NativeCodeExportEngine.session(bridge.exportOpen())
+            }
+        },
+        cacheDir = File(app.cacheDir, "code-export"),
+        publish = { file, name -> BinaryExport.toDownloads(app, name, file) }
+    )
+
+    fun showCodeExport() {
+        val address = _currentAddress.value
+        codeExporter.show(
+            address = address,
+            functionName = _selectedSymbolName.value.ifEmpty { "sub_%08X".format(address) },
+            libraryName = currentFileName.value
+        )
+    }
 
     /**
      * Opens the code behind a Java `native` method in Disasm, scanning the

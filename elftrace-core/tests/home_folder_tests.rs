@@ -128,6 +128,18 @@ fn every_tool_that_takes_a_side_path_confines_it() {
         "{text}"
     );
 
+    for arguments in [
+        json!({"path": "/etc/hostname"}),
+        json!({"path": lib, "output": "/etc/elftrace.c"}),
+        json!({"path": lib, "output": "../elftrace.c"}),
+    ] {
+        let (text, is_error) = call_tool(&host, "export_code", arguments);
+        assert!(
+            is_error && text.contains("outside the MCP home folder"),
+            "{text}"
+        );
+    }
+
     // The DEX and APK readers open the package themselves.
     for (tool, mut arguments) in [
         ("dex_classes", json!({})),

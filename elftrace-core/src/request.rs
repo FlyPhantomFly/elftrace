@@ -52,6 +52,13 @@ pub fn cancel_token(token: u64) -> bool {
     }
 }
 
+/// `(done, total, message)` of the call running under a token; `None` once it
+/// has finished.
+pub fn token_progress(token: u64) -> Option<(u64, u64, String)> {
+    let guard = TOKENS.lock().unwrap_or_else(|p| p.into_inner());
+    guard.get(&token).map(|state| state.progress())
+}
+
 /// Run `f` under the token's request state and drop the token afterwards, not
 /// before: [`cancel_token`] has to find it while `f` runs.
 /// A missing token is fine: the call just runs without a request.

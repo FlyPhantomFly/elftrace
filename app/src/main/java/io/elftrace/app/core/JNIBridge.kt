@@ -48,6 +48,9 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun createToken(tool: String): Long = tokenCreate0(tool)
         fun cancelToken(token: Long): Boolean = tokenCancel0(token)
 
+        /** `{"done","total","message"}` of the call under [token], `{}` once it is over. */
+        fun tokenProgress(token: Long): String = tokenProgress0(token)
+
         fun startMcp(addr: String, token: String): String = startMcp0(addr, token)
         fun stopMcp(): Boolean {
             val stopped = stopMcp0()
@@ -120,6 +123,18 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun dexQuery(session: Long, query: String, token: Long): String = dexQuery0(session, query, token)
         fun dexClose(session: Long): Boolean = dexClose0(session)
 
+        // Code export: runs on a copy of the library ([exportOpen]), so it
+        // needs neither the handle nor the native dispatcher. All return JSON.
+        @JvmStatic private external fun exportOpen0(handle: Long): String
+        @JvmStatic private external fun exportCount0(session: Long, options: String, token: Long): String
+        @JvmStatic private external fun exportRun0(session: Long, options: String, output: String, token: Long): String
+        @JvmStatic private external fun exportClose0(session: Long): Boolean
+
+        fun exportCount(session: Long, options: String, token: Long): String = exportCount0(session, options, token)
+        fun exportRun(session: Long, options: String, output: String, token: Long): String =
+            exportRun0(session, options, output, token)
+        fun exportClose(session: Long): Boolean = exportClose0(session)
+
         @JvmStatic private external fun init0(path: String): Long
         @JvmStatic private external fun finalize0(handle: Long)
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String
@@ -127,6 +142,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun dec0(mode: Int, handle: Long, address: Long, token: Long = 0L): String
         @JvmStatic private external fun tokenCreate0(tool: String): Long
         @JvmStatic private external fun tokenCancel0(token: Long): Boolean
+        @JvmStatic private external fun tokenProgress0(token: Long): String
         @JvmStatic private external fun strings0(handle: Long): String
         @JvmStatic private external fun registerNatives0(handle: Long): String
         @JvmStatic private external fun write0(handle: Long, address: Long, bytes: ByteArray): Boolean
@@ -263,6 +279,9 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
     fun decompile(address: Long, token: Long = 0L): String {
         return dec0(4, handle, address, token)
     }
+
+    /** Copies the library as it is now, edits included, for [exportRun]. */
+    fun exportOpen(): String = exportOpen0(handle)
 
     /**
      * The same structured listing from the in-house decompiler (mode 5). The

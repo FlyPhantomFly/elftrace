@@ -9,9 +9,14 @@
   in `_meta` and repeats it in HTTP headers, `server/discover` describes the
   server, and closing the connection cancels a call. Both kinds of client use
   the same address at the same time.
+- `export_code` decompiles many functions into one file: all named ones, all
+  that discovery finds, or one function and what it calls to a given depth. The
+  file is a C listing or a JSON project with each function's calls. It runs on a
+  copy, so the library stays usable meanwhile, and a time limit leaves a whole
+  file and the offset to go on from. 61 tools now.
 - `open_workspace` returns a handle for a separate set of edits, and every tool
   takes it as `workspace`. Clients without a session used to share one set of
-  patches and renames. `close_workspace` ends it. 60 tools now.
+  patches and renames. `close_workspace` ends it.
 
 ### Hermes
 
@@ -23,6 +28,10 @@
 
 ### App
 
+- Export code from the Code tab: this function, what it calls, or the whole
+  library, as a C listing or a JSON project in Downloads. The sheet counts the
+  functions first and shows progress, and the export goes on while you hide it,
+  browse or patch.
 - A package screen. An opened APK or installed app stays on Files as a bar of
   its own and opens a screen with four tabs: About (signature verdict with the
   certificate and any earlier keys, packers and frameworks, manifest leads,

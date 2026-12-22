@@ -50,6 +50,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/diff_tests.rs` | build diffing: identical builds, changed/added/removed functions and paging (fixtures `diff_v1.so` / `diff_v2.so`) |
 | `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
 | `tests/stateless_mcp_tests.rs` | MCP revision 2026-07-28: discovery, required `_meta` and headers with every refusal, workspaces beside sessions, cancel by hanging up, both revisions on one stdio stream |
+| `tests/code_export_tests.rs` | `export_code`: every function once, JSON form, callees through the PLT, paging, deadline and cancel, session edits included, the app's session API |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
 | `tests/apk_tests.rs`, `tests/batch_tests.rs` | the ZIP and split-bundle reader, extraction limits, ABI choice, and folder triage |
 | `tests/axml_tests.rs`, `tests/resources_tests.rs` | binary XML, manifest facts and `resources.arsc` lookups, including hostile counts |
@@ -70,7 +71,8 @@ filters, `FileProvider` paths and input classification, and
 `ui/BuildDiffSheetTest.kt` renders the build-diff sheet; `ui/PackageScreenTest.kt`
 renders every place of the package screen (both themes, 200% text, landscape)
 to `app/build/reports/screenshots/` and `viewmodel/PackageBrowserTest.kt`
-drives its state against a recording engine; the Compose tests
+drives its state against a recording engine, as `ui/CodeExportSheetTest.kt`
+and `viewmodel/CodeExporterTest.kt` do for the code export; the Compose tests
 also cover the cancel/elapsed UI in the decompile, emulate and Hermes screens.
 
 `tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`

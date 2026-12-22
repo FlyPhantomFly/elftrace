@@ -34,6 +34,8 @@ newer).
   own: signature verdict and key history, packers and frameworks, archive
   oddities, and the bytecode from class to method to instruction, with a jump
   from a `native` method to the library function behind it.
+- **Code export** — decompile one function, what it calls or a whole library
+  into a C listing or a JSON project.
 - **Patching and saving** — patch instructions or data in memory, undo,
   rename functions, assemble instructions, and save a patched ELF image.
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
@@ -41,7 +43,7 @@ newer).
   also be shared back through the app's `FileProvider`.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
-- **MCP server** — 60 tools over the Streamable HTTP endpoint `/mcp`
+- **MCP server** — 61 tools over the Streamable HTTP endpoint `/mcp`
   (default `http://127.0.0.1:8765/mcp`), with per-client sessions
   (`Mcp-Session-Id`, or a `workspace` handle under the session-less protocol
   revision 2026-07-28), cancellation, progress notifications, paged replies and

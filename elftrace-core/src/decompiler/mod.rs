@@ -185,6 +185,19 @@ pub fn decompile_to_c_in_house(ctx: &ElfContext, address: u64) -> String {
 /// What stands in for a listing nobody waits for any more.
 pub(crate) const STOPPED: &str = "timed out or cancelled";
 
+/// Why a listing is only a message, when it is one.
+pub(crate) fn failure(text: &str) -> Option<String> {
+    let first = text.lines().next()?.trim();
+    for prefix in ["/* Decompilation error: ", "/* Error: "] {
+        if let Some(rest) = first.strip_prefix(prefix) {
+            if let Some(message) = rest.strip_suffix(" */") {
+                return Some(message.to_string());
+            }
+        }
+    }
+    first.strip_prefix("; Error: ").map(str::to_string)
+}
+
 /// Run one pass of the in-house engine under the current request. Its loops
 /// stop at a cancel or the deadline and leave a partial text, which must never
 /// pass for a listing.

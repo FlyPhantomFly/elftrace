@@ -84,6 +84,11 @@ const DEFAULT_DECOMPILE_TIMEOUT_MS: u64 = 420_000;
 /// Largest `timeout_ms` a client may pass to `decompile`.
 const MAX_DECOMPILE_TIMEOUT_MS: u64 = 600_000;
 
+/// Budget of one `export_code` call when `timeout_ms` is omitted, and the most
+/// it may be: a large library takes the phone the better part of an hour.
+const DEFAULT_EXPORT_TIMEOUT_MS: u64 = 600_000;
+const MAX_EXPORT_TIMEOUT_MS: u64 = 7_200_000;
+
 type Shared<T> = Arc<parking_lot::Mutex<T>>;
 
 /// Who holds a cached file: the tool name and when it took the lock.
@@ -1003,7 +1008,7 @@ const INSTRUCTIONS: &str =
      accepted), rename_function and identify_functions(apply) rename functions, \
      close_file discards a cached session, open_workspace and close_workspace manage \
      separate sets of edits, save / hbc_save / apk_extract / \
-     build_signatures / emulate_function(output_out) write a file. The input file \
+     export_code / build_signatures / emulate_function(output_out) write a file. The input file \
      is never overwritten. Before editing over a connection that others may share, call \
      open_workspace and pass the 'workspace' it returns to every later call.";
 
@@ -1139,6 +1144,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "list_symbols",
     "disassemble",
     "decompile",
+    "export_code",
     "xrefs",
     "call_hierarchy",
     "trace_value",
@@ -1198,7 +1204,8 @@ pub const TOOL_NAMES: &[&str] = &[
 /// Tools that change a session or write files: memory edits, renames,
 /// discarding a cached file, and tools that write an output file. Everything
 /// else is read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 14] = [
+pub const WRITE_TOOLS: [&str; 15] = [
+    "export_code",
     "open_workspace",
     "close_workspace",
     "close_file",
@@ -1269,6 +1276,23 @@ fn tool_definitions() -> Value {
                 "line_limit": int_prop("Page: lines to return (default 2000, at most 200000). A reply too large for one message is paged automatically and says next_line_offset"),
                 "timeout_ms": int_prop("Wall-clock budget for the whole call in milliseconds (default 420000, at most 600000); when it expires a running decompiler helper is restarted and the call fails")
             }), &["path", "address"])
+        },
+        {
+            "name": "export_code",
+            "description": "Decompile many functions into one file, much faster than one decompile call each, and return {output, bytes, functions, decompiled, in_house, failed, errors, stopped, next_offset}. 'functions' is how many the scope selects, 'in_house' how many of the decompiled ones Ghidra could not do, 'errors' the first failures as {name, address, error}. When the time or size limit ends it early, 'stopped' says which, the file holds the functions so far, and 'next_offset' is the 'offset' to go on from. A cancelled export writes nothing. Reports progress per function.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "scope": string_prop("named (functions with a symbol, default), all (also those discovery finds; for stripped files) or callees (the function at 'address' and what it calls; default when 'address' is given)"),
+                "address": address_prop("Function to start from, for scope callees"),
+                "depth": int_prop("How many calls deep to follow for scope callees (default 1, at most 16)"),
+                "filter": string_prop("Only functions whose name or demangled name contains this, for scope named and all"),
+                "offset": int_prop("Skip this many functions (default 0)"),
+                "limit": int_prop("Export at most this many functions (default all)"),
+                "format": string_prop("c (one listing, default) or json (name, address, size, calls, engine and code per function)"),
+                "engine": string_prop("best (Ghidra, else the in-house decompiler; default) or in_house (faster, rougher)"),
+                "output": string_prop("File name to write, in the MCP home folder inside the app (default the library's name with .c or .json added)"),
+                "timeout_ms": int_prop("Budget in milliseconds, default 600000, at most 7200000")
+            }), &[])
         },
         {
             "name": "xrefs",
@@ -2179,6 +2203,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "list_symbols" => tool_list_symbols(host, args),
         "disassemble" => tool_disassemble(host, args),
         "decompile" => tool_decompile(host, args),
+        "export_code" => tool_export_code(host, args),
         "xrefs" => tool_xrefs(host, args),
         "call_hierarchy" => tool_call_hierarchy(host, args),
         "trace_value" => tool_trace_value(host, args),
@@ -3822,7 +3847,7 @@ fn tool_decompile(host: &Host, args: &Value) -> Result<String, String> {
     if crate::request::timed_out() {
         return Err(timeout_error());
     }
-    if let Some(message) = decompile_failure(&text) {
+    if let Some(message) = crate::decompiler::failure(&text) {
         return Err(message);
     }
     let range = crate::decompiler::find_function_range(ctx, address);
@@ -3854,16 +3879,77 @@ fn tool_decompile(host: &Host, args: &Value) -> Result<String, String> {
     }
 }
 
-fn decompile_failure(text: &str) -> Option<String> {
-    let first = text.lines().next()?.trim();
-    for prefix in ["/* Decompilation error: ", "/* Error: "] {
-        if let Some(rest) = first.strip_prefix(prefix) {
-            if let Some(message) = rest.strip_suffix(" */") {
-                return Some(message.to_string());
-            }
+fn tool_export_code(host: &Host, args: &Value) -> Result<String, String> {
+    use crate::code_export::{Format, Options, Scope};
+    let path = file_arg(args)?;
+    let choice = |key: &str| {
+        optional_string(args, key)
+            .map(|text| text.trim().to_lowercase())
+            .filter(|text| !text.is_empty())
+    };
+    let scope = match choice("scope").as_deref() {
+        None if args.get("address").is_some_and(|value| !value.is_null()) => Scope::Callees,
+        None | Some("named") => Scope::Named,
+        Some("all") => Scope::All,
+        Some("callees") => Scope::Callees,
+        Some(other) => {
+            return Err(format!(
+                "unknown scope '{other}': use named, all or callees"
+            ))
         }
+    };
+    let format = match choice("format").as_deref() {
+        None | Some("c") => Format::C,
+        Some("json") => Format::Json,
+        Some(other) => return Err(format!("unknown format '{other}': use c or json")),
+    };
+    let in_house = match choice("engine").as_deref() {
+        None | Some("best") => false,
+        Some("in_house") => true,
+        Some(other) => return Err(format!("unknown engine '{other}': use best or in_house")),
+    };
+    let timeout_ms = optional_u64(args, "timeout_ms", DEFAULT_EXPORT_TIMEOUT_MS)?;
+    if timeout_ms == 0 || timeout_ms > MAX_EXPORT_TIMEOUT_MS {
+        return Err(format!(
+            "timeout_ms must be between 1 and {MAX_EXPORT_TIMEOUT_MS}"
+        ));
     }
-    first.strip_prefix("; Error: ").map(str::to_string)
+    let title = open_file_name(&path).unwrap_or_else(|| {
+        std::path::Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
+    let extension = if format == Format::Json { "json" } else { "c" };
+    let target = output_target(
+        Some(&path),
+        &optional_string(args, "output").unwrap_or_default(),
+        &format!("{title}.{extension}"),
+    )?;
+    let options = Options {
+        scope,
+        format,
+        address: if scope == Scope::Callees {
+            address_arg(args, "address")?
+        } else {
+            0
+        },
+        depth: optional_usize(args, "depth", 1)?,
+        filter: optional_string(args, "filter").unwrap_or_default(),
+        offset: optional_usize(args, "offset", 0)?,
+        limit: optional_usize(args, "limit", 0)?,
+        in_house,
+        title,
+    };
+    // A copy, so the file is not busy for everyone else meanwhile.
+    let ctx = host.context(&path)?.snapshot()?;
+    crate::request::set_timeout_ms(timeout_ms);
+    let summary = write_file_with(&target, |out| {
+        crate::code_export::write(&ctx, &options, out)
+    })?;
+    let mut reply = summary.to_json();
+    reply["output"] = json!(target.to_string_lossy());
+    Ok(reply.to_string())
 }
 
 fn tool_xrefs(host: &Host, args: &Value) -> Result<String, String> {
@@ -5333,6 +5419,17 @@ fn write_output(
     default_name: &str,
     bytes: &[u8],
 ) -> Result<String, String> {
+    let target = output_target(input, raw, default_name)?;
+    write_file(&target, bytes)?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Where [`write_output`] writes.
+fn output_target(
+    input: Option<&str>,
+    raw: &str,
+    default_name: &str,
+) -> Result<std::path::PathBuf, String> {
     let raw = raw.trim();
     let name = if raw.is_empty() { default_name } else { raw };
     let target = if home_dir().is_some() {
@@ -5352,8 +5449,7 @@ fn write_output(
         }
         std::path::PathBuf::from(name)
     };
-    write_file(&target, bytes)?;
-    Ok(target.to_string_lossy().into_owned())
+    Ok(target)
 }
 
 /// Write a file by filling a temporary one beside it and renaming that over
@@ -5361,6 +5457,17 @@ fn write_output(
 /// session; truncating it in place would crash the server with SIGBUS on the
 /// next read, and a failed write would leave half a file.
 fn write_file(target: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    write_file_with(target, |file| {
+        file.write_all(bytes).map_err(|e| write_failure(target, &e))
+    })
+}
+
+/// [`write_file`] for output that is produced piece by piece. When `fill`
+/// fails, the target keeps what it had.
+fn write_file_with<T>(
+    target: &std::path::Path,
+    fill: impl FnOnce(&mut dyn Write) -> Result<T, String>,
+) -> Result<T, String> {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // A symlink keeps pointing where it did: its target is what gets replaced.
     let target = &std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
@@ -5370,7 +5477,11 @@ fn write_file(target: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     }
     if existing.as_ref().is_some_and(|meta| !meta.is_file()) {
         // A device or pipe cannot be replaced by a rename.
-        return std::fs::write(target, bytes).map_err(|e| write_failure(target, &e));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(target)
+            .map_err(|e| write_failure(target, &e))?;
+        return fill(&mut file);
     }
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|e| write_failure(parent, &e))?;
@@ -5380,17 +5491,23 @@ fn write_file(target: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
         std::process::id(),
         COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let written = std::fs::write(&temporary, bytes).and_then(|()| {
-        if let Some(meta) = &existing {
-            // Shared storage on Android has no modes to set.
-            let _ = std::fs::set_permissions(&temporary, meta.permissions());
-        }
-        std::fs::rename(&temporary, target)
-    });
-    written.map_err(|e| {
+    let written = std::fs::File::create(&temporary)
+        .map_err(|e| write_failure(target, &e))
+        .and_then(|file| {
+            let mut out = std::io::BufWriter::new(file);
+            let value = fill(&mut out)?;
+            out.flush().map_err(|e| write_failure(target, &e))?;
+            if let Some(meta) = &existing {
+                // Shared storage on Android has no modes to set.
+                let _ = std::fs::set_permissions(&temporary, meta.permissions());
+            }
+            std::fs::rename(&temporary, target).map_err(|e| write_failure(target, &e))?;
+            Ok(value)
+        });
+    if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
-        write_failure(target, &e)
-    })
+    }
+    written
 }
 
 /// True when `target` names the same file as `input`. Both paths are resolved

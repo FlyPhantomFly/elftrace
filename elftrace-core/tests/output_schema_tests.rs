@@ -321,6 +321,10 @@ fn every_tool_reply_matches_its_schema_strictly() {
             json!({"path": emu, "signatures": signatures}),
         ),
         ("diff_builds", json!({"old": emu, "new": emu})),
+        (
+            "export_code",
+            json!({"path": emu, "limit": 2, "output": scratch("emu.c")}),
+        ),
         ("close_file", json!({"path": emu})),
         ("apk_list", json!({"path": apk})),
         (

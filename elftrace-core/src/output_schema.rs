@@ -141,6 +141,11 @@ const SHAPES: &[(&str, &str)] = &[
         "{count: int, dirs: $DIRS, libraries: [{name: str, arch: str, functions: int, \
           built_from: str?, source: str}]}",
     ),
+    (
+        "export_code",
+        "{output: str, bytes: int, functions: int, decompiled: int, in_house: int, failed: int, \
+          errors: [{name: str, address: str, error: str}], stopped: str?, next_offset: int?}",
+    ),
     ("open_workspace", "{workspace: str}"),
     (
         "close_workspace",

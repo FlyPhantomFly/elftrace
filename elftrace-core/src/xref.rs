@@ -973,8 +973,18 @@ fn scan_data_refs_x86_64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'sta
 /// Extracts the Call Hierarchy (Callers & Callees) for a specific function on demand
 pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> CallHierarchy {
     let fn_range = crate::decompiler::find_function_range(ctx, address);
-    let callers = find_callers_to(ctx, address);
+    CallHierarchy {
+        function_address: address,
+        function_name: fn_range.name,
+        callers: find_callers_to(ctx, address),
+        callees: callees(ctx, address),
+    }
+}
 
+/// What the function at `address` calls, by address: functions, import stubs
+/// and (at address 0) JNI table slots.
+pub fn callees(ctx: &ElfContext, address: u64) -> Vec<CalleeItem> {
+    let fn_range = crate::decompiler::find_function_range(ctx, address);
     let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
     let mut callees_map: HashMap<(u64, String), (String, String, usize)> = HashMap::new();
 
@@ -1099,13 +1109,7 @@ pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> CallHierarchy {
         })
         .collect();
     callees.sort_by_key(|c| (c.target_address, c.target_name.clone()));
-
-    CallHierarchy {
-        function_address: address,
-        function_name: fn_range.name,
-        callers,
-        callees,
-    }
+    callees
 }
 
 /// The JNI table slot an x86 branch calls through, e.g.

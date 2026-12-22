@@ -534,6 +534,16 @@ impl ElfContext {
         })
     }
 
+    /// A copy of this session as it is now, patches and renames included, to
+    /// read from while this one is used and edited.
+    pub fn snapshot(&self) -> Result<Self, String> {
+        let mut copy = self.session_copy()?;
+        if !self.undo_stack.is_empty() {
+            copy.raw = RawImage::Owned(self.raw.to_vec());
+        }
+        Ok(copy)
+    }
+
     fn build(path: &str, raw: RawImage) -> Result<Self, String> {
         if raw.len() < 4 || &raw[0..4] != b"\x7fELF" {
             return Err("Not a valid ELF file".to_string());

@@ -1195,7 +1195,7 @@ pub fn diff_builds(
 }
 
 /// Executable code regions, used to keep symbol-table noise out of the diff.
-fn exec_regions(ctx: &ElfContext) -> Vec<(u64, &[u8])> {
+pub(crate) fn exec_regions(ctx: &ElfContext) -> Vec<(u64, &[u8])> {
     use object::{Object, ObjectSection, ObjectSegment};
     let obj_file = match object::File::parse(&*ctx.raw) {
         Ok(obj) => obj,
@@ -1238,7 +1238,7 @@ fn exec_regions(ctx: &ElfContext) -> Vec<(u64, &[u8])> {
     regions
 }
 
-fn in_exec_regions(regions: &[(u64, &[u8])], address: u64) -> bool {
+pub(crate) fn in_exec_regions(regions: &[(u64, &[u8])], address: u64) -> bool {
     regions
         .iter()
         .any(|(base, data)| address >= *base && address < base.saturating_add(data.len() as u64))

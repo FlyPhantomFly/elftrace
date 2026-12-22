@@ -35,12 +35,6 @@ Nothing at the moment.
 
 ### Medium
 
-25. **Batch decompile, export and a function list project.** Decompile every
-    named function in one helper session and export a text/JSON project (or
-    the current function plus its callees), with cancellation and progress.
-    This reuses the cached image the helper already holds and saves a round
-    trip per function. Touch `src/mcp.rs`, `src/ghidra.rs`,
-    `src/ghidra_helper.rs`, `app/.../DecompileScreen.kt`.
 22. **Queue status and per-call deadlines.** `decompile` takes a `timeout_ms`
     that covers its wait; every other tool still waits a fixed 30 s on a busy
     file. Give them the same argument, and show the queue position behind the
@@ -149,6 +143,8 @@ Considered and left out, so they are not proposed again without a new reason:
     AXML, `resources.arsc`, DEX, Hermes); `.github/workflows/fuzz.yml` runs
     them nightly and keeps the corpus. Crashers become fixtures that
     `tests/hostile_input_tests.rs` replays.
+25. **Batch decompile and export.** `export_code` and the export sheet of the
+    Code tab (`src/code_export.rs`, `viewmodel/CodeExporter.kt`).
 47. **Newer MCP revisions.** 2025-11-25, and 2026-07-28 without handshake or
     sessions (`src/mcp/stateless.rs`), beside the older ones on one endpoint.
     Edits are kept apart by a `workspace` handle where there is no session.

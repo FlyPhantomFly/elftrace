@@ -11,6 +11,7 @@ pub fn plural(count: u64, singular: &str, plural: &str) -> String {
 pub mod apk;
 pub mod axml;
 pub mod batch;
+pub mod code_export;
 pub mod cross;
 pub mod dataflow;
 pub mod decompiler;

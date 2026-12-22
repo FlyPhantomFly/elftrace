@@ -601,6 +601,95 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_tokenCancel0(
     }
 }
 
+/// How far the call under a token is: `{"done","total","message"}`, or an
+/// empty object once it has finished.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_tokenProgress0(
+    mut env: JNIEnv,
+    _class: JClass,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, "{}", |env| {
+        let state = crate::request::token_progress(token.max(0) as u64);
+        let text = match state {
+            Some((done, total, message)) => {
+                serde_json::json!({"done": done, "total": total, "message": message})
+            }
+            None => serde_json::json!({}),
+        };
+        jstring_or_null(env, text.to_string())
+    })
+}
+
+/// Copy an open library for `exportRun0`: `{"session": n}` or an error. The
+/// export then needs no handle, so patches and navigation go on.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportOpen0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = if handle == 0 {
+            Err("no library is open".to_string())
+        } else {
+            crate::code_export::open(&*(handle as *const ElfContext))
+        };
+        let result = result.map(|session| serde_json::json!({ "session": session }));
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// How many functions the options (JSON, `code_export::Options`) select:
+/// `{"functions": n}` or an error.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportCount0(
+    mut env: JNIEnv,
+    _class: JClass,
+    session: jlong,
+    options: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &options).and_then(|options| {
+            crate::request::with_token(token.max(0) as u64, || {
+                crate::code_export::count(session as u64, &options)
+            })
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// Decompile the selected functions into `output`; see `code_export::Summary`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportRun0(
+    mut env: JNIEnv,
+    _class: JClass,
+    session: jlong,
+    options: JString,
+    output: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &options).and_then(|options| {
+            let output = path_arg(env, &output)?;
+            crate::request::with_token(token.max(0) as u64, || {
+                crate::code_export::run(session as u64, &options, &output)
+            })
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportClose0(
+    _env: JNIEnv,
+    _class: JClass,
+    session: jlong,
+) -> jboolean {
+    crate::code_export::close(session as u64).into()
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_getXrefs(
     mut env: JNIEnv,

@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 
 /**
  * Writes a binary into the real public Download/ folder — no app-scoped copy
@@ -23,14 +24,21 @@ object BinaryExport {
      * Returns the path shown to the user (`Download/<name>`). Throws when the
      * file could not be written.
      */
-    fun toDownloads(context: Context, displayName: String, bytes: ByteArray): String {
+    fun toDownloads(context: Context, displayName: String, bytes: ByteArray): String =
+        toDownloads(context, displayName) { it.write(bytes) }
+
+    /** The same for a file, copied without loading it into memory. */
+    fun toDownloads(context: Context, displayName: String, file: File): String =
+        toDownloads(context, displayName) { out -> file.inputStream().use { it.copyTo(out) } }
+
+    private fun toDownloads(context: Context, displayName: String, write: (OutputStream) -> Unit): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            return mediaStore(context, displayName, bytes)
+            return mediaStore(context, displayName, write)
         }
         val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         dir.mkdirs()
         val file = File(dir, displayName)
-        FileOutputStream(file).use { it.write(bytes) }
+        FileOutputStream(file).use(write)
         return file.absolutePath
     }
 
@@ -40,7 +48,7 @@ object BinaryExport {
      * replaced so repeated exports don't accumulate duplicates.
      */
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun mediaStore(context: Context, displayName: String, bytes: ByteArray): String {
+    private fun mediaStore(context: Context, displayName: String, write: (OutputStream) -> Unit): String {
         val resolver = context.contentResolver
         val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
 
@@ -69,7 +77,7 @@ object BinaryExport {
         try {
             val stream = resolver.openOutputStream(uri)
                 ?: throw IllegalStateException("MediaStore gave no stream for $displayName")
-            stream.use { it.write(bytes) }
+            stream.use(write)
         } catch (t: Throwable) {
             // A row left pending is invisible in every file manager, and only the
             // platform's own 7-day sweep would ever remove it.

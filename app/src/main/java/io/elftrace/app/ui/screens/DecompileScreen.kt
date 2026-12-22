@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Search
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -33,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.viewmodel.ExportPhase
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
 private fun cleanPseudoC(raw: String): String {
@@ -259,6 +263,9 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     var currentMatchIdx by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()
     val hermesBusy by viewModel.hermesBusy.collectAsState()
+    val exportState by viewModel.codeExporter.state.collectAsState()
+    val elfOpen = viewModel.bridge.collectAsState().value != null
+    CodeExportDialog(exportState, viewModel.codeExporter)
 
     val displayTitle = remember(symbolName, currentAddr) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
@@ -390,6 +397,28 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         tint = if (showSearch) colors.primary else colors.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+
+                if (elfOpen) {
+                    val exporting = exportState.phase is ExportPhase.Running
+                    IconButton(onClick = { viewModel.showCodeExport() }, modifier = Modifier.size(32.dp)) {
+                        if (exporting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .semantics { contentDescription = "Export running" },
+                                strokeWidth = 2.dp,
+                                color = colors.primary
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.FileDownload,
+                                contentDescription = "Export code",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
 
                 IconButton(
