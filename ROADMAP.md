@@ -41,10 +41,9 @@ Nothing at the moment.
 
 ### Medium
 
-42. **Lint and documentation gates.** Add `ktlint` or Detekt for the app
-    Kotlin, ShellCheck for `tools/*.sh`, and a dependency update bot for
-    Cargo/Gradle/GitHub Actions. (`tests/mcp_tests.rs` already checks the
-    README tool count and the documents' links.) Touch
+42. **Shell and Kotlin style checks.** ShellCheck for `tools/*.sh`, and
+    `ktlint` or Detekt for the app. (Android lint with warnings as errors, and
+    Dependabot for Cargo, Gradle and Actions, are in place; see Done.) Touch
     `.github/workflows/build.yml`, `tools/`.
 
 ### Low
@@ -92,6 +91,10 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+42. **Lint and documentation gates (part).** CI fails on any Android lint
+    finding (`lint` in `app/build.gradle.kts` lists what is off and why), and
+    `.github/dependabot.yml` proposes updates every week. ShellCheck and a
+    Kotlin style checker are still open above.
 43. **Publish the desktop MCP server too.** The `desktop` job of `build.yml`
     packs `elftrace-mcp` with Ghidra's decompiler (built from the tagged
     source), plugins and signatures for Linux and macOS

@@ -49,7 +49,7 @@ class BinaryLayoutRowsTest {
     val compose = createComposeRule()
 
     @Composable
-    private fun rows() {
+    private fun Rows() {
         LayoutRow(
             name = "PT_LOAD",
             offset = "0x0",
@@ -76,7 +76,7 @@ class BinaryLayoutRowsTest {
     fun sizeSitsInItsOwnColumn() {
         render {
             Surface(color = DarkThemeColors.bg) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) { rows() }
+                Column(Modifier.fillMaxWidth().padding(16.dp)) { Rows() }
             }
         }
         val first = compose.onAllNodesWithText("PT_LOAD").onFirst()
@@ -96,7 +96,7 @@ class BinaryLayoutRowsTest {
     fun rowsStayFlatOnThePage() {
         render {
             Surface(color = DarkThemeColors.bg) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) { rows() }
+                Column(Modifier.fillMaxWidth().padding(16.dp)) { Rows() }
             }
         }
         val first = compose.onNodeWithText("PT_LOAD").fetchSemanticsNode().boundsInRoot

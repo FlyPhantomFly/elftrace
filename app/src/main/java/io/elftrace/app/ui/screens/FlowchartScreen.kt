@@ -46,14 +46,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal enum class CfgEdgeKind { TRUE, FALSE, JUMP, FALLTHROUGH }
 
@@ -502,7 +502,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     // Keyed on the function, not on its text: a patch rebuilds the text, and the
     // view must keep the zoom, the pan and the selected block the reader set.
-    var scale by remember(currentAddr) { mutableStateOf(0.85f) }
+    var scale by remember(currentAddr) { mutableFloatStateOf(0.85f) }
     // null until the view is moved by hand: the canvas then draws itself on the
     // entry block (see the graphics layer below), so its very first frame is
     // already centred. Seeding this to Offset.Zero painted the top-left corner

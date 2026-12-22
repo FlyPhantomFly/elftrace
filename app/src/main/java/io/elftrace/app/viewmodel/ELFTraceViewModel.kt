@@ -3,14 +3,16 @@ package io.elftrace.app.viewmodel
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import io.elftrace.app.core.CodeExportException
-import io.elftrace.app.core.NativeCodeExportEngine
 import io.elftrace.app.core.BinaryExport
+import io.elftrace.app.core.CodeExportException
 import io.elftrace.app.core.HermesBridge
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.McpServer
+import io.elftrace.app.core.NativeCodeExportEngine
 import io.elftrace.app.core.NativePackageEngine
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.SessionRecord
@@ -26,12 +28,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed class Screen {
     object Files : Screen()
@@ -330,7 +332,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleTheme() {
         isDarkMode.value = !isDarkMode.value
-        prefs.edit().putBoolean(KEY_DARK_MODE, isDarkMode.value).apply()
+        prefs.edit { putBoolean(KEY_DARK_MODE, isDarkMode.value) }
     }
 
     private companion object {
@@ -553,7 +555,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        super.onCleared()
         // Release the native ElfContext deterministically instead of waiting
         // for the GC. This is queued on the native dispatcher so it cannot free
         // the context underneath a JNI call that is still running (cancelling
@@ -955,8 +956,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (source.paths.isNotEmpty()) return source.paths
         val uri = source.uri ?: return emptyList()
         val out = File(appContext.cacheDir, apkCacheName(uri, source.label))
-        if (!out.exists() || out.length() == 0L || cachedCopyIsStale(Uri.parse(uri), out)) {
-            val input = appContext.contentResolver.openInputStream(Uri.parse(uri))
+        if (!out.exists() || out.length() == 0L || cachedCopyIsStale(uri.toUri(), out)) {
+            val input = appContext.contentResolver.openInputStream(uri.toUri())
                 ?: throw java.io.IOException("the package can no longer be opened")
             // Copy beside the target and rename, so a failed read never leaves
             // a truncated package for the next tap to analyse.

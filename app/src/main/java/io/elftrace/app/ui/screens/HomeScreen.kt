@@ -8,24 +8,23 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Search
@@ -51,6 +50,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.McpServer
@@ -58,20 +58,20 @@ import io.elftrace.app.core.models.NativeLinkRow
 import io.elftrace.app.core.models.NativeLinksReport
 import io.elftrace.app.core.models.addressHex
 import io.elftrace.app.core.models.hexQueryOf
-import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.components.McpServerIcon
 import io.elftrace.app.ui.components.ThemeToggleIcon
+import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Screen
+import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
-import java.util.zip.ZipInputStream
 
 data class ApkSoEntry(val entryName: String, val size: Long, val apkPath: String? = null)
 
@@ -1254,7 +1254,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         // Dependencies, segments and sections, opened from the file card's single row.
         if (showBinaryDialog && elfInfo != null) {
             val info = elfInfo!!
-            var binaryTab by remember { mutableStateOf(0) }
+            var binaryTab by remember { mutableIntStateOf(0) }
             Dialog(onDismissRequest = { showBinaryDialog = false }) {
                 BoxWithConstraints {
                     Surface(

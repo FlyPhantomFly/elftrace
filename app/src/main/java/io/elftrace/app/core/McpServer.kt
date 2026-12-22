@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
+import androidx.core.content.edit
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.SecureRandom
@@ -43,7 +44,7 @@ object McpServer {
         val bytes = ByteArray(24)
         SecureRandom().nextBytes(bytes)
         val token = bytes.joinToString("") { "%02x".format(it) }
-        prefs.edit().putString(KEY_TOKEN, token).apply()
+        prefs.edit { putString(KEY_TOKEN, token) }
         return token
     }
 
@@ -52,7 +53,7 @@ object McpServer {
         SecureRandom().nextBytes(bytes)
         val token = bytes.joinToString("") { "%02x".format(it) }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_TOKEN, token).apply()
+            .edit { putString(KEY_TOKEN, token) }
         return token
     }
 
@@ -67,13 +68,13 @@ object McpServer {
 
     fun setTokenRequired(context: Context, required: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_TOKEN_REQUIRED, required).apply()
+            .edit { putBoolean(KEY_TOKEN_REQUIRED, required) }
     }
 
     fun setPort(context: Context, port: Int) {
         require(isValidPort(port)) { "port must be $MIN_PORT..$MAX_PORT" }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putInt(KEY_PORT, port).apply()
+            .edit { putInt(KEY_PORT, port) }
     }
 
     fun isValidPort(port: Int): Boolean = port in MIN_PORT..MAX_PORT
@@ -93,7 +94,7 @@ object McpServer {
         val path = normalizeHomeFolder(folder)
         require(isValidHomeFolder(path)) { "home folder must be an absolute path without '..'" }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_HOME_FOLDER, path).apply()
+            .edit { putString(KEY_HOME_FOLDER, path) }
     }
 
     /** `~` is the phone's shared storage root; trailing slashes are dropped. */

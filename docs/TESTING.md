@@ -89,6 +89,9 @@ manifest or resources there change. `tests/fixtures_src/build-natives.sh`
 (NDK) builds the `natives_table*`, `cpp_classes*`, `conditions_*`,
 `roundtrip_*` and `emu_loader*` libraries from the sources beside it.
 
+`./gradlew lintDebug` runs Android lint; every finding fails it, here and in
+CI. `app/build.gradle.kts` lists the checks that are off and why.
+
 ## Desktop server
 
 ```sh

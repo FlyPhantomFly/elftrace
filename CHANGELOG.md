@@ -150,6 +150,7 @@
 
 ### App
 
+- The launcher icon follows the themed icons setting of Android 13.
 - The emulation result lists the memory a run changed, as text where it reads
   as text. A change inside the library opens in Disasm.
 - Export code from the Code tab: this function, what it calls, or the whole

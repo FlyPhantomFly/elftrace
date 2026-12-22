@@ -1,0 +1,24 @@
+# Weekly update proposals, grouped so each ecosystem makes one pull request.
+# hbc-decomp is pinned to a fork commit on purpose (see ROADMAP.md).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /elftrace-core
+    schedule: { interval: weekly }
+    ignore:
+      - dependency-name: hbc-decomp
+    groups:
+      cargo:
+        update-types: [minor, patch]
+  - package-ecosystem: gradle
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      gradle:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]

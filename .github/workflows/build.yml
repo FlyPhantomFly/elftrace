@@ -200,6 +200,10 @@ jobs:
       - name: Run Kotlin unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      # app/build.gradle.kts makes every warning an error.
+      - name: Android lint
+        run: ./gradlew lintDebug --stacktrace
+
       # Releases are signed by tools/sign_release.sh with key rotation: the
       # ELFTrace release key signs v3 (Android 9+), and the key that signed
       # 3.0.0 to 3.2.0 signs v2, as the lineage in tools/signing/ requires.

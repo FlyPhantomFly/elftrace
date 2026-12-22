@@ -52,6 +52,7 @@ private const val NOTES_PREVIEW_ROWS = 4
 @Composable
 fun EmulationPanel(
     address: Long,
+    modifier: Modifier = Modifier,
     name: String? = null,
     arch: EmuArch = EmuArch.UNKNOWN,
     /** Class constructor that builds the receiver for [address], when the
@@ -72,8 +73,7 @@ fun EmulationPanel(
     /** Keep the title and the `Close / Run again` row fixed and scroll only the
      *  middle body. Needs a height-bounded parent (the Disasm dialog); off in
      *  the Emulate pane, which already scrolls as a page. */
-    pinnedChrome: Boolean = false,
-    modifier: Modifier = Modifier
+    pinnedChrome: Boolean = false
 ) {
     val colors = LocalELFTraceColors.current
     var argsInput by remember(address) { mutableStateOf("") }
@@ -84,7 +84,7 @@ fun EmulationPanel(
     var running by remember(address) { mutableStateOf(false) }
     var report by remember(address) { mutableStateOf<EmulationReport?>(null) }
     var traceExpanded by remember(address) { mutableStateOf(false) }
-    var runningSeconds by remember(address) { mutableStateOf(0) }
+    var runningSeconds by remember(address) { mutableIntStateOf(0) }
 
     LaunchedEffect(running) { onRunningChange(running) }
     LaunchedEffect(running) {

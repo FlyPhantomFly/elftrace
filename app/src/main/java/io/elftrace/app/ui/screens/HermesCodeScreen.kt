@@ -14,9 +14,9 @@ import android.view.Window
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -80,8 +80,8 @@ import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /**
  * Hermes bytecode in the Code tab: the selected function's HASM, with a patch
@@ -99,7 +99,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     val disasm by viewModel.hermesDisasm.collectAsState()
     val busy by viewModel.hermesBusy.collectAsState()
     val fn = selected
-    var decompileSeconds by remember { mutableStateOf(0) }
+    var decompileSeconds by remember { mutableIntStateOf(0) }
     LaunchedEffect(busy, fn?.id) {
         if (busy) {
             decompileSeconds = 0
@@ -1227,7 +1227,7 @@ internal fun HermesFunctionCallsDialog(
 
                 if (!scanning && target.error == null && !empty) {
                     var selectedTab by remember(target.id) {
-                        mutableStateOf(if (target.callers.isNotEmpty()) 0 else 1)
+                        mutableIntStateOf(if (target.callers.isNotEmpty()) 0 else 1)
                     }
                     SegmentedTabs(
                         labels = listOf(
@@ -1708,8 +1708,8 @@ private fun HermesAction(
     label: String,
     icon: ImageVector,
     enabled: Boolean,
-    accent: Boolean = false,
     modifier: Modifier = Modifier,
+    accent: Boolean = false,
     onClick: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current

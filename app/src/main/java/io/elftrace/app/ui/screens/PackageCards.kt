@@ -540,13 +540,13 @@ private fun MetaChip(text: String) {
 }
 
 private fun formatCount(value: Long): String = when {
-    value >= 1_000_000 -> String.format("%.1fM", value / 1_000_000.0)
-    value >= 10_000 -> String.format("%.1fk", value / 1_000.0)
+    value >= 1_000_000 -> "%.1fM".format(value / 1_000_000.0)
+    value >= 10_000 -> "%.1fk".format(value / 1_000.0)
     else -> value.toString()
 }
 
 internal fun formatSize(bytes: Long): String = when {
-    bytes >= 1_048_576 -> String.format("%.1f MB", bytes / 1_048_576.0)
-    bytes >= 1024 -> String.format("%.0f KB", bytes / 1024.0)
+    bytes >= 1_048_576 -> "%.1f MB".format(bytes / 1_048_576.0)
+    bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
     else -> "$bytes B"
 }

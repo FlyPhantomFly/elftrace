@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -20,18 +19,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Search
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -46,8 +40,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.*
-import io.elftrace.app.viewmodel.ExportPhase
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import io.elftrace.app.viewmodel.ExportPhase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private fun cleanPseudoC(raw: String): String {
     if (raw.isBlank()) return raw
@@ -248,7 +248,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val codeRevision by viewModel.codeRevision.collectAsState()
     LaunchedEffect(currentAddr, codeRevision) { viewModel.requestDecompile() }
     val decompilePending by viewModel.decompilePending.collectAsState()
-    var decompileElapsed by remember { mutableStateOf(0) }
+    var decompileElapsed by remember { mutableIntStateOf(0) }
     LaunchedEffect(decompilePending, currentAddr, codeRevision) {
         if (decompilePending) {
             decompileElapsed = 0
@@ -260,7 +260,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var currentMatchIdx by remember { mutableStateOf(0) }
+    var currentMatchIdx by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val hermesBusy by viewModel.hermesBusy.collectAsState()
     val exportState by viewModel.codeExporter.state.collectAsState()

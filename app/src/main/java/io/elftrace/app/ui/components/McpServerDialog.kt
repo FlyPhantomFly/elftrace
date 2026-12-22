@@ -21,10 +21,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,9 +36,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.net.toUri
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.McpServerService
 import io.elftrace.app.core.models.McpActivity
@@ -211,7 +213,7 @@ fun McpServerDialog(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val appScreen = Intent(
                 Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}")
+                "package:${context.packageName}".toUri()
             )
             try {
                 allFilesLauncher.launch(appScreen)
@@ -604,7 +606,7 @@ private fun ThemedSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .offset(x = inset + (trackWidth - inset * 2 - thumbSize) * progress)
+                    .offset { IntOffset((inset + (trackWidth - inset * 2 - thumbSize) * progress).roundToPx(), 0) }
                     .size(thumbSize)
                     .background(thumbColor, CircleShape)
             )

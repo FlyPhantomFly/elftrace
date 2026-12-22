@@ -55,6 +55,21 @@ android {
         }
     }
 
+    // CI fails on any finding. What is off here has a reason to stay.
+    lint {
+        warningsAsErrors = true
+        disable += setOf(
+            // Dependabot proposes updates; a new release must not fail a build.
+            "GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable",
+            // Raised by hand, after testing on that Android version.
+            "OldTargetApi",
+            // Reading the user's files is what the app does; it is not on Play.
+            "ScopedStorage",
+            // Dialogs are sized against the screen, not the window they are in.
+            "ConfigurationScreenWidthHeight"
+        )
+    }
+
     buildFeatures {
         compose = true
     }
