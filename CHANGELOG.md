@@ -22,6 +22,9 @@
 - `open_workspace` returns a handle for a separate set of edits, and every tool
   takes it as `workspace`. Clients without a session used to share one set of
   patches and renames. `close_workspace` ends it.
+- Clients can attach the open file, the unsaved patches and any plugin manifest
+  as resources, and offer five recipes as prompts: triage an app, a library or
+  a React Native bundle, explain a function, compare two builds.
 
 ### Patching
 

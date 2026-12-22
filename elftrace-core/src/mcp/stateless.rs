@@ -13,8 +13,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    call_tool_message, rpc_error, server_info, tool_definitions, Host, RpcError, INSTRUCTIONS,
-    INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SUPPORTED_PROTOCOL_VERSIONS,
+    call_tool_message, offer, rpc_error, server_info, tool_definitions, Host, RpcError,
+    INSTRUCTIONS, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SUPPORTED_PROTOCOL_VERSIONS,
 };
 
 /// The revision served here.
@@ -117,8 +117,13 @@ pub fn check_http<'a>(
     if let Some(method) = method {
         same("Mcp-Method", header("mcp-method"), method)?;
     }
-    if method == Some("tools/call") {
-        if let Some(name) = message.pointer("/params/name").and_then(Value::as_str) {
+    let source = match method {
+        Some("tools/call" | "prompts/get") => Some("/params/name"),
+        Some("resources/read") => Some("/params/uri"),
+        _ => None,
+    };
+    if let Some(source) = source {
+        if let Some(name) = message.pointer(source).and_then(Value::as_str) {
             let sent = match header("mcp-name") {
                 Some(text) => Some(decode_header(text).ok_or_else(|| {
                     rpc_error(
@@ -159,12 +164,18 @@ fn decode_header(text: &str) -> Option<String> {
     String::from_utf8(crate::signing::base64_decode(encoded)?).ok()
 }
 
+fn cached(mut result: Value, ttl_ms: u64, scope: &str) -> Value {
+    result["ttlMs"] = json!(ttl_ms);
+    result["cacheScope"] = json!(scope);
+    result
+}
+
 /// Answer one checked request.
 pub fn dispatch(host: &Host, method: &str, params: &Value) -> Result<Value, RpcError> {
     let mut result = match method {
         "server/discover" => json!({
             "supportedVersions": supported_versions(),
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
             "instructions": INSTRUCTIONS,
             "ttlMs": LIST_TTL_MS,
             "cacheScope": "public",
@@ -175,6 +186,16 @@ pub fn dispatch(host: &Host, method: &str, params: &Value) -> Result<Value, RpcE
             "cacheScope": "public",
         }),
         "tools/call" => call_tool_message(host, params)?,
+        // The plugins of one user are not for a shared cache.
+        "resources/list" => cached(offer::list_resources(), LIST_TTL_MS, "private"),
+        "resources/templates/list" => cached(offer::list_templates(), LIST_TTL_MS, "public"),
+        "resources/read" => cached(
+            offer::read_resource(host, params, INVALID_PARAMS)?,
+            0,
+            "private",
+        ),
+        "prompts/list" => cached(offer::list_prompts(), LIST_TTL_MS, "public"),
+        "prompts/get" => offer::get_prompt(params)?,
         other => {
             return Err(rpc_error(
                 METHOD_NOT_FOUND,

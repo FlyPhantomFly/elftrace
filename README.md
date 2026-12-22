@@ -51,8 +51,10 @@ newer).
   (default `http://127.0.0.1:8765/mcp`), with per-client sessions
   (`Mcp-Session-Id`, or a `workspace` handle under the session-less protocol
   revision 2026-07-28), cancellation, progress notifications, paged replies and
-  output schemas for every JSON reply. The same engine ships as a standalone
-  `elftrace-mcp` binary for desktop clients (stdio or `--http`).
+  output schemas for every JSON reply; resources (open file, unsaved patches,
+  plugins) and prompts for common jobs such as triaging an app. The same
+  engine ships as a standalone `elftrace-mcp` binary for desktop clients
+  (stdio or `--http`).
 
 ## Install
 

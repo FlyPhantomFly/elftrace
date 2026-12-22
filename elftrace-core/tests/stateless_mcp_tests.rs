@@ -214,8 +214,24 @@ fn http_headers_must_repeat_the_body() {
     let (status, _, body) = post_with(address, &batch, &good);
     assert_eq!(status, 400, "{body}");
 
-    let (status, answer) = post(address, &request("resources/list", json!({})));
+    let (status, answer) = post(address, &request("logging/setLevel", json!({})));
     assert_eq!((status, &answer["error"]["code"]), (404, &json!(-32601)));
+
+    // A resource is named in the header by its URI, a prompt by its name.
+    let read = request("resources/read", json!({"uri": "elftrace://current"}));
+    let mut headers = headers_for(&read);
+    assert_eq!(post_with(address, &read, &headers).0, 400);
+    headers.push(("Mcp-Name", "elftrace://current".to_string()));
+    assert_eq!(post_with(address, &read, &headers).0, 200);
+    let mut prompt = request(
+        "prompts/get",
+        json!({"name": "triage_app",
+        "arguments": {"path": "app.apk"}}),
+    );
+    assert_eq!(post(address, &prompt).0, 200);
+    let headers = headers_for(&prompt);
+    prompt["params"]["name"] = json!("triage_library");
+    assert_eq!(post_with(address, &prompt, &headers).0, 400);
 
     let notification = json!({"jsonrpc": "2.0", "method": "notifications/anything",
         "params": {"_meta": {VERSION: STATELESS_VERSION, CAPABILITIES: {}}}});

@@ -48,9 +48,6 @@ Nothing at the moment.
 
 ### Low
 
-4. **MCP resources and prompts.** Expose the open file, saved patches and
-   plugin manifests as `resources/*`, and recipes such as "triage this APK"
-   as `prompts/*`. Touch `src/mcp.rs`.
 23. **Richer tool contracts.** `output_schema.rs` deliberately publishes open
     objects; add `title`, per-tool `examples` and accept a strict mode
     (`additionalProperties: false` for stable shapes) generated from the same
@@ -91,6 +88,10 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ### Unreleased
 
+4. **MCP resources and prompts.** Resources for the open file, the unsaved
+   patches of a session or workspace and every plugin manifest, and five
+   prompts: triage of an app, a library and a bundle, one function, and two
+   builds (`src/mcp/offer.rs`).
 42. **Lint and documentation gates (part).** CI fails on any Android lint
     finding (`lint` in `app/build.gradle.kts` lists what is off and why), and
     `.github/dependabot.yml` proposes updates every week. ShellCheck and a

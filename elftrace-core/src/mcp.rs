@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+mod offer;
 mod stateless;
 
 use crate::elf_parser::{arch_name, ElfContext};
@@ -42,6 +43,8 @@ const SUPPORTED_PROTOCOL_VERSIONS: [&str; 4] =
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
+/// Revisions before 2026-07-28 have a code of their own for this.
+const RESOURCE_NOT_FOUND: i64 = -32002;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
@@ -202,6 +205,11 @@ impl<T> Cache<T> {
     fn holds(&self, key: &str) -> bool {
         let slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
         slots.iter().any(|slot| slot.key == key)
+    }
+
+    /// Every entry, the most recently used first.
+    fn snapshot(&self) -> Vec<Slot<T>> {
+        self.slots.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     fn find(&self, key: &str) -> Option<Slot<T>> {
@@ -970,6 +978,11 @@ fn dispatch(host: &Host, method: &str, params: &Value) -> Result<Value, RpcError
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tool_definitions()})),
         "tools/call" => call_tool_message(host, params),
+        "resources/list" => Ok(offer::list_resources()),
+        "resources/templates/list" => Ok(offer::list_templates()),
+        "resources/read" => offer::read_resource(host, params, RESOURCE_NOT_FOUND),
+        "prompts/list" => Ok(offer::list_prompts()),
+        "prompts/get" => offer::get_prompt(params),
         other => Err(rpc_error(
             METHOD_NOT_FOUND,
             format!("unknown method: {other}"),
@@ -987,7 +1000,11 @@ fn initialize_result(params: &Value) -> Value {
     };
     json!({
         "protocolVersion": version,
-        "capabilities": {"tools": {"listChanged": false}},
+        "capabilities": {
+            "tools": {"listChanged": false},
+            "resources": {"subscribe": false, "listChanged": false},
+            "prompts": {"listChanged": false},
+        },
         "serverInfo": server_info(),
         "instructions": INSTRUCTIONS,
     })
@@ -2790,18 +2807,13 @@ fn tool_find_pattern(host: &Host, args: &Value) -> Result<String, String> {
     .to_string())
 }
 
-fn tool_list_patches(host: &Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let ctx_guard = host.context(&path)?;
-    let ctx = &*ctx_guard;
-    let undo = ctx.undo_entries();
-    let total = undo.len();
-
+/// The session's patches of one file, the newest first.
+fn patch_rows(ctx: &ElfContext) -> Vec<Value> {
     let mut patches = Vec::new();
     // Undo is LIFO, so the most recent patch is the one `undo` reverts next.
     // `original`/`patched` come from the entry itself, so each row keeps its
     // own timeline even when a later patch overwrote the same address.
-    for (index, entry) in undo.iter().rev().enumerate() {
+    for (index, entry) in ctx.undo_entries().iter().rev().enumerate() {
         patches.push(json!({
             "patch": index + 1,
             "address": hex(entry.address),
@@ -2810,7 +2822,14 @@ fn tool_list_patches(host: &Host, args: &Value) -> Result<String, String> {
             "length": entry.original.len(),
         }));
     }
+    patches
+}
 
+fn tool_list_patches(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx = host.context(&path)?;
+    let patches = patch_rows(&ctx);
+    let total = patches.len();
     let hint = if total == 0 {
         Some("Nothing patched this session; save would write the file unchanged.")
     } else {
