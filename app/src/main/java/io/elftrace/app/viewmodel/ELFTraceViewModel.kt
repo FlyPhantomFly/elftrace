@@ -156,10 +156,13 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val flowchartNavHistory: StateFlow<List<FlowchartNavPoint>> =
         _flowchartNavHistory.asStateFlow()
 
-    init {
-        viewModelScope.launch(nativeDispatcher) {
-            recentFiles.refresh()
-        }
+    /**
+     * Reads what is remembered from earlier runs. Called by the activity, not
+     * from an `init` block: properties are set from top to bottom, and another
+     * thread would find the later ones still null.
+     */
+    fun loadRemembered() {
+        viewModelScope.launch(nativeDispatcher) { recentFiles.refresh() }
     }
 
     /**

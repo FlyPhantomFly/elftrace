@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
         // Rotation and restoration pass a saved state: the ViewModel already
         // holds any pending file, so do not import the old intent again.
         if (savedInstanceState == null) receiveIncomingIntent(intent)
+        viewModel.loadRemembered()
         // Pin the status-bar icon style to the app's own theme. The default call
         // reads the system night mode, so an app forced dark on a light phone
         // got dark icons on its dark background.
