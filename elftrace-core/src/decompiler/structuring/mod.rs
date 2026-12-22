@@ -5,6 +5,7 @@ pub mod dominators;
 pub mod emit;
 pub mod jumptable;
 pub mod loops;
+mod place;
 pub mod regions;
 
 use self::cfgraph::CfGraph;
@@ -46,8 +47,9 @@ pub enum StructuredNode {
 }
 
 pub fn structure(ctx: &ElfContext, func: &IrFunction, graph: &CfGraph) -> Vec<StructuredNode> {
-    let jump_tables = regions::recover_jump_tables(ctx, func);
-    let mut graph = graph.clone();
+    let mut jump_tables = regions::recover_jump_tables(ctx, func);
+    let blocks = place::split(graph.blocks.clone(), &mut jump_tables);
+    let mut graph = CfGraph::from_blocks(blocks);
     for (addr, jt) in &jump_tables {
         graph.connect_indirect_targets(*addr, &jt.targets());
     }
@@ -87,7 +89,6 @@ pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
     // epilogue chains) become static helper functions; their goto sites
     // become `return tail_XXXXXXXX(...)`. Void functions call the helper
     // and return; value-returning functions tail-return it.
-    let ret_void = matches!(ir_func.ret_type, crate::decompiler::ir::IrType::Void);
-    let (nodes, helpers) = regions::extract_tail_helpers(nodes, ret_void);
+    let (nodes, helpers) = regions::extract_tail_helpers(nodes, &ir_func);
     emit_structured_c(&ir_func, &nodes, &codegen, &helpers)
 }

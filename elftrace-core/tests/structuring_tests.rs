@@ -1,3 +1,6 @@
+mod common;
+
+use common::{fixture, function, functions, skip};
 use elftrace::decompiler::decompile_to_c;
 use elftrace::decompiler::decompile_to_c_structured;
 use elftrace::decompiler::generate_flowchart_text;
@@ -9,10 +12,7 @@ use elftrace::elf_parser::ElfContext;
 use std::collections::HashSet;
 
 fn assert_compiles(c_code: &str, label: &str) {
-    let tu = format!(
-        "#include <stdint.h>\n#include <stddef.h>\nextern void dummy_callee(void);\n{}\n",
-        c_code
-    );
+    let tu = format!("#include <stdint.h>\n#include <stddef.h>\n{}\n", c_code);
     let path = std::env::temp_dir().join(format!("elftrace_struct_{}.c", label));
     std::fs::write(&path, tu).unwrap();
     for cc in ["gcc", "clang"] {
@@ -23,6 +23,9 @@ fn assert_compiles(c_code: &str, label: &str) {
                 "-Wextra",
                 "-Werror",
                 "-pedantic",
+                // What a called function takes is unknown: no prototype.
+                "-Wno-strict-prototypes",
+                "-Wno-deprecated-non-prototype",
                 "-c",
                 path.to_str().unwrap(),
                 "-o",
@@ -38,27 +41,6 @@ fn assert_compiles(c_code: &str, label: &str) {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-}
-
-fn fixture(rel: &str) -> Option<String> {
-    if let Ok(dir) = std::env::var("ELFTRACE_FIXTURES_DIR") {
-        let p = format!("{}/{}", dir.trim_end_matches('/'), rel);
-        if std::path::Path::new(&p).exists() {
-            return Some(p);
-        }
-    }
-    let candidates = [
-        format!("../{}", rel),
-        format!("./{}", rel),
-        format!("../../{}", rel),
-    ];
-    for p in &candidates {
-        if std::path::Path::new(p).exists() {
-            return Some(p.clone());
-        }
-    }
-    eprintln!("SKIP: fixture not found: {}", rel);
-    None
 }
 
 // Phase A: dominators and post-dominators
@@ -389,18 +371,8 @@ fn test_structuring_irreducible_rejected() {
 
 #[test]
 fn test_structuring_if_simple() {
-    let path = match fixture("test_fixtures/accuracy/structuring/fx_struct_a64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx = ElfContext::open(&path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "f_if")
-        .expect("find f_if");
-    let c_code = decompile_to_c_structured(&ctx, sym.value);
+    let (ctx, address) = function("structuring_aarch64.so", "f_if");
+    let c_code = decompile_to_c_structured(&ctx, address);
     println!("=== f_if Structured ===\n{}", c_code);
     assert!(c_code.contains("if (") || c_code.contains("?"));
     assert_compiles(&c_code, "f_if");
@@ -408,18 +380,8 @@ fn test_structuring_if_simple() {
 
 #[test]
 fn test_structuring_if_else() {
-    let path = match fixture("test_fixtures/accuracy/structuring/fx_struct_a64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx = ElfContext::open(&path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "f_ifelse")
-        .expect("find f_ifelse");
-    let c_code = decompile_to_c_structured(&ctx, sym.value);
+    let (ctx, address) = function("structuring_aarch64.so", "f_ifelse");
+    let c_code = decompile_to_c_structured(&ctx, address);
     println!("=== f_ifelse Structured ===\n{}", c_code);
     assert!(c_code.contains("if (") && c_code.contains("} else {"));
     assert_compiles(&c_code, "f_ifelse");
@@ -427,18 +389,8 @@ fn test_structuring_if_else() {
 
 #[test]
 fn test_structuring_while_loop() {
-    let path = match fixture("test_fixtures/accuracy/structuring/fx_struct_a64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx = ElfContext::open(&path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "f_while")
-        .expect("find f_while");
-    let c_code = decompile_to_c_structured(&ctx, sym.value);
+    let (ctx, address) = function("structuring_aarch64.so", "f_while");
+    let c_code = decompile_to_c_structured(&ctx, address);
     println!("=== f_while Structured ===\n{}", c_code);
     assert!(c_code.contains("while ("));
     assert_compiles(&c_code, "f_while");
@@ -446,36 +398,16 @@ fn test_structuring_while_loop() {
 
 #[test]
 fn test_structuring_do_while() {
-    let path = match fixture("test_fixtures/accuracy/structuring/fx_struct_a64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx = ElfContext::open(&path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "f_dowhile")
-        .expect("find f_dowhile");
-    let c_code = decompile_to_c_structured(&ctx, sym.value);
+    let (ctx, address) = function("structuring_aarch64.so", "f_dowhile");
+    let c_code = decompile_to_c_structured(&ctx, address);
     println!("=== f_dowhile Structured ===\n{}", c_code);
     assert_compiles(&c_code, "f_dowhile");
 }
 
 #[test]
 fn test_structuring_for_loop() {
-    let path = match fixture("test_fixtures/accuracy/structuring/fx_struct_a64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx = ElfContext::open(&path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "f_for")
-        .expect("find f_for");
-    let c_code = decompile_to_c_structured(&ctx, sym.value);
+    let (ctx, address) = function("structuring_aarch64.so", "f_for");
+    let c_code = decompile_to_c_structured(&ctx, address);
     println!("=== f_for Structured ===\n{}", c_code);
     assert!(c_code.contains("while ("));
     assert_compiles(&c_code, "f_for");
@@ -483,36 +415,16 @@ fn test_structuring_for_loop() {
 
 #[test]
 fn test_structuring_while_break() {
-    let path = match fixture("test_fixtures/accuracy/structuring/fx_struct_a64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx = ElfContext::open(&path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "f_break")
-        .expect("find f_break");
-    let c_code = decompile_to_c_structured(&ctx, sym.value);
+    let (ctx, address) = function("structuring_aarch64.so", "f_break");
+    let c_code = decompile_to_c_structured(&ctx, address);
     println!("=== f_break Structured ===\n{}", c_code);
     assert_compiles(&c_code, "f_break");
 }
 
 #[test]
 fn test_structuring_while_continue() {
-    let path = match fixture("test_fixtures/accuracy/structuring/fx_struct_a64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx = ElfContext::open(&path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "f_continue")
-        .expect("find f_continue");
-    let c_code = decompile_to_c_structured(&ctx, sym.value);
+    let (ctx, address) = function("structuring_aarch64.so", "f_continue");
+    let c_code = decompile_to_c_structured(&ctx, address);
     println!("=== f_continue Structured ===\n{}", c_code);
     assert_compiles(&c_code, "f_continue");
 }
@@ -521,18 +433,8 @@ fn test_structuring_while_continue() {
 
 #[test]
 fn test_structuring_irreducible_falls_back_to_goto() {
-    let path = match fixture("test_fixtures/accuracy/structuring/fx_struct_a64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx = ElfContext::open(&path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "f_irreducible")
-        .expect("find f_irreducible");
-    let c_code = decompile_to_c_structured(&ctx, sym.value);
+    let (ctx, address) = function("structuring_aarch64.so", "f_irreducible");
+    let c_code = decompile_to_c_structured(&ctx, address);
     println!("=== f_irreducible Structured Fallback ===\n{}", c_code);
     assert!(c_code.contains("goto loc_") || c_code.contains("partial structure"));
     assert_compiles(&c_code, "f_irreducible");
@@ -540,18 +442,8 @@ fn test_structuring_irreducible_falls_back_to_goto() {
 
 #[test]
 fn test_structuring_indirect_branch_falls_back_to_goto() {
-    let path = match fixture("test_fixtures/accuracy/structuring/fx_struct_a64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx = ElfContext::open(&path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "f_indirect")
-        .expect("find f_indirect");
-    let c_code = decompile_to_c_structured(&ctx, sym.value);
+    let (ctx, address) = function("structuring_aarch64.so", "f_indirect");
+    let c_code = decompile_to_c_structured(&ctx, address);
     println!("=== f_indirect Structured Fallback ===\n{}", c_code);
     assert_compiles(&c_code, "f_indirect");
 }
@@ -588,7 +480,8 @@ static struct Node node1 = {{ 1, 1, 2.5, &node2 }};
 {}
 
 int main(void) {{
-    double res = {}((double*){}, {});
+    // The parameter types are guesses.
+    double res = ((double (*)(uintptr_t, int)){})({}, {});
     printf("%.4f\n", res);
     return 0;
 }}
@@ -660,15 +553,12 @@ fn compile_and_run(c_tu: &str, label: &str) -> String {
 
 #[test]
 fn test_structural_equivalence_traverse_linked_list() {
-    let path = match fixture("test_fixtures/realworld_bins/rw_aarch64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
+    let path = fixture("accuracy_aarch64_O2.so");
     assert_behaviorally_equivalent(
         &path,
         "traverse_linked_list",
         &[
-            ("NULL", "0"),
+            ("0", "0"),
             ("(uintptr_t)&node3", "3"),
             ("(uintptr_t)&node1", "2"),
             ("(uintptr_t)&node1", "99"),
@@ -790,49 +680,23 @@ fn chained_join_ladder_gotos(n_arms: usize, name: &str, chain_len: usize) {
 }
 
 #[test]
-fn test_structural_equivalence_realworld_suite() {
-    let mut structured_count = 0;
-    let mut total_count = 0;
-
-    for arch in ["aarch64"] {
-        let rel = "test_fixtures/accuracy/structuring/fx_struct_a64_O2.so";
-        if let Some(path) = fixture(rel) {
-            let ctx = ElfContext::open(&path).unwrap();
-            let info = ctx.get_info().unwrap();
-            for sym in &info.syms {
-                if sym.size > 0
-                    && !sym.sym.starts_with('.')
-                    && !sym.sym.starts_with('_')
-                    && !sym.sym.starts_with('$')
-                {
-                    total_count += 1;
-                    let s_code = decompile_to_c_structured(&ctx, sym.value);
-                    assert_compiles(&s_code, &format!("{}_{}", arch, sym.sym));
-                    if !s_code.contains("goto loc_") {
-                        structured_count += 1;
-                    }
-                }
+fn most_functions_structure_without_a_goto() {
+    let mut structured = 0;
+    let mut total = 0;
+    for name in ["structuring_aarch64.so", "accuracy_aarch64_O2.so"] {
+        let ctx = ElfContext::open(&fixture(name)).unwrap();
+        for (symbol, address) in functions(&ctx) {
+            total += 1;
+            let code = decompile_to_c_structured(&ctx, address);
+            assert_compiles(&code, &format!("suite_{symbol}"));
+            if !code.contains("goto loc_") {
+                structured += 1;
             }
         }
     }
-
-    // Skip cleanly if no fixture was found (e.g. CI where the structuring
-    // fixture .so files are not checked into the repo).
-    if total_count == 0 {
-        eprintln!("SKIP: no structuring fixtures available for realworld suite");
-        return;
-    }
-
-    let pct = (structured_count * 100) / total_count;
-    println!(
-        "Realworld Structuring Coverage: {} / {} symbols ({}%)",
-        structured_count, total_count, pct
-    );
-    assert!(
-        pct >= 50,
-        "At least 50% of reducible functions must structure cleanly! Got {}%",
-        pct
-    );
+    println!("{structured} of {total} functions have no goto");
+    assert!(total >= 18, "{total}");
+    assert!(structured * 100 >= total * 80, "{structured} of {total}");
 }
 
 #[test]
@@ -881,75 +745,103 @@ fn test_inline_shared_joins_unit() {
     );
 }
 
-/// Regression: shared exit tails the join-inliner deliberately kept (cyclic
-/// canary-epilogue chains too big to duplicate per site under
-/// MAX_INLINE_STMTS) are extracted into `static int64_t tail_XXXXXXXX(...)`
-/// helper functions; each goto site becomes `return tail_XXXXXXXX(...)` and
-/// the remaining goto count drops without the expansion blowup that capped
-/// inlining. Poweramp JNI_OnLoad: 11 gotos -> 4.
+/// An exit many places jump to and that is too long to copy to each becomes a
+/// `static` function. It has to be given what it reads, the return register
+/// included, so the program is run.
 #[test]
-fn test_shared_exit_tails_become_helper_functions() {
-    use elftrace::decompiler::decompile_to_c_structured_in_house;
-    use elftrace::elf_parser::ElfContext;
+fn a_long_shared_exit_becomes_a_function() {
+    use elftrace::decompiler::arch::ArchKind;
+    use elftrace::decompiler::codegen::CodeGenerator;
+    use elftrace::decompiler::ir::*;
+    use elftrace::decompiler::structuring::cfgraph::CfGraph;
+    use elftrace::decompiler::structuring::emit::emit_structured_c;
+    use elftrace::decompiler::structuring::{regions::extract_tail_helpers, structure};
 
-    let rel = "test_fixtures/accuracy/libpowerampcore.so";
-    let Some(path) = fixture(rel) else {
-        eprintln!("SKIP: libpowerampcore.so not found");
-        return;
+    let reg = |name: &str| IrExpr::reg(name, IrType::Int64);
+    let set = |name: &str, src: IrExpr| IrStmt::Assign {
+        dst: reg(name),
+        src,
     };
-    let ctx = ElfContext::open(&path).unwrap();
-    let code = decompile_to_c_structured_in_house(&ctx, 0x209478); // JNI_OnLoad
-
-    // Helper functions were extracted.
-    assert!(
-        code.contains("static int64_t tail_"),
-        "shared exit tails must be extracted into static helper functions, got:\n{}",
-        code
-    );
-    // Goto sites were rewritten into tail calls.
-    assert!(
-        code.contains("return tail_"),
-        "goto sites must become `return tail_...(...)` calls, got:\n{}",
-        code
-    );
-    // And the goto count actually dropped below the 11 the inliner kept.
-    let gotos = code.matches("goto loc_").count();
-    assert!(
-        gotos < 11,
-        "helper extraction must reduce gotos below the 11 kept by the inliner, got {}",
-        gotos
-    );
-    // The result still compiles under the same gate ladder_tests uses for this
-    // fixture (cross-compiler, -Werror, -w for decompiled-noise locals).
-    if let Some(cc) = ["aarch64-linux-gnu-gcc", "clang"].iter().find(|c| {
-        std::process::Command::new(c)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }) {
-        let tu = format!("#include <stdint.h>\n#include <stddef.h>\n{}\n", code);
-        let tmp = std::env::temp_dir().join("elftrace_tail_helpers_jni_onload.c");
-        std::fs::write(&tmp, &tu).unwrap();
-        let mut cmd = std::process::Command::new(cc);
-        if cc.ends_with("clang") {
-            cmd.args(["--target=aarch64-linux-gnu"]);
-        }
-        let out = cmd
-            .args(["-std=c11", "-Werror", "-w", "-c"])
-            .arg(&tmp)
-            .arg("-o")
-            .arg("/dev/null")
-            .output()
-            .expect("run cross-compiler");
-        assert!(
-            out.status.success(),
-            "structured JNI_OnLoad with tail helpers failed to compile:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+    let block = |id: usize, stmts: Vec<IrStmt>| IrBlock {
+        id,
+        start_address: id as u64 * 0x10,
+        end_address: id as u64 * 0x10 + 0x10,
+        stmts,
+    };
+    // f(x) { x0 = 100 + i; if (x == i) goto exit[i % 2]; ... return 7;
+    //        exit[0]: x9++ 20 times; return x0; exit[1]: the same }
+    let exits = [6, 7];
+    let mut blocks: Vec<IrBlock> = (0..5)
+        .map(|i| {
+            let equal = IrExpr::Binary(
+                BinaryOp::Eq,
+                Box::new(reg("x9")),
+                Box::new(IrExpr::Const(i as u64)),
+                IrType::Int64,
+            );
+            let mut stmts = Vec::new();
+            if i == 0 {
+                stmts.push(set("x9", reg("x0")));
+            }
+            stmts.push(set("x0", IrExpr::Const(100 + i as u64)));
+            stmts.push(IrStmt::Branch {
+                cond: Some(equal),
+                target: exits[i % 2] * 0x10,
+            });
+            block(i, stmts)
+        })
+        .collect();
+    blocks.push(block(
+        5,
+        vec![set("x0", IrExpr::Const(7)), IrStmt::Return(None)],
+    ));
+    let add_one = |to: &str| {
+        let sum = IrExpr::Binary(
+            BinaryOp::Add,
+            Box::new(reg(to)),
+            Box::new(IrExpr::Const(1)),
+            IrType::Int64,
         );
-    } else {
-        eprintln!("SKIP compile gate: no AArch64 cross-compiler on this host");
+        set(to, sum)
+    };
+    for exit in exits {
+        let mut last: Vec<IrStmt> = (0..20).map(|_| add_one("x9")).collect();
+        last.push(IrStmt::Return(None));
+        blocks.push(block(exit as usize, last));
     }
+
+    let func = IrFunction {
+        name: "f".to_string(),
+        start_address: 0,
+        size: 0x80,
+        blocks,
+        ret_type: IrType::Int64,
+        ret_reg: "x0".to_string(),
+        base_stack_offset: 0,
+        inferred_params: vec![ParamInfo {
+            name: "a0".to_string(),
+            ty: IrType::Int64,
+            is_ptr: false,
+            is_fn_ptr: false,
+        }],
+    };
+    let ctx = ElfContext::stub();
+    let graph = CfGraph::from_blocks(func.blocks.clone());
+    let (nodes, helpers) = extract_tail_helpers(structure(&ctx, &func, &graph), &func);
+    let codegen = CodeGenerator::new(&ctx, ArchKind::AArch64);
+    let code = emit_structured_c(&func, &nodes, &codegen, &helpers);
+    assert!(code.contains("static int64_t tail_"), "{code}");
+    assert!(code.contains("return tail_"), "{code}");
+    assert!(!code.contains("goto "), "{code}");
+    assert_compiles(&code, "tail_helper");
+    let program = format!(
+        "#include <stdint.h>\n#include <stddef.h>\n#include <stdio.h>\n{code}\n\
+         int main(void) {{ for (int i = 0; i < 6; i++) printf(\"%d \", (int)f(i)); return 0; }}\n"
+    );
+    assert_eq!(
+        compile_and_run(&program, "tail_helper"),
+        "100 101 102 103 104 7 "
+    );
 }
 
 /// The Flowchart card is a message surface, not C: a data symbol must get a plain
@@ -1006,8 +898,8 @@ ret_hints:
     let out = match out {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("SKIP return hints: no AArch64 cross-compiler ({e})");
             let _ = std::fs::remove_dir_all(&dir);
+            skip(&format!("no AArch64 cross-compiler ({e})"));
             return;
         }
     };

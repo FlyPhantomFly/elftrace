@@ -17,9 +17,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   `ELFTRACE_DECOMP_INPROCESS=1`), a decompile notices a cancel or its
   timeout only after it returns, and a crash in it still takes the process
   down.
-- **Fixture-gated tests.** 28 Rust tests, most of `structuring_tests` among
-  them, return early and count as passed when `test_fixtures/accuracy/` is
-  missing, which is the case in CI. See idea 46.
 - **Session cache.** Per client session, up to 8 parsed files stay cached;
   files with unsaved edits (or a running request) are kept beyond that, but
   past 16 entries the oldest is dropped even if edited. Up to 32 client
@@ -34,10 +31,7 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-46. **Tests that skip must say so.** Replace the missing accuracy fixtures with
-    small committed ones built from `tests/fixtures_src/`, and make CI fail
-    when a test skips itself. Touch `tests/{structuring,accuracy,audit,ladder}_tests.rs`,
-    `.github/workflows/build.yml`.
+Nothing at the moment.
 
 ### Medium
 
@@ -161,6 +155,10 @@ Considered and left out, so they are not proposed again without a new reason:
     AXML, `resources.arsc`, DEX, Hermes); `.github/workflows/fuzz.yml` runs
     them nightly and keeps the corpus. Crashers become fixtures that
     `tests/hostile_input_tests.rs` replays.
+46. **Tests that skip must say so.** Every fixture is committed with its source,
+    CI sets `ELFTRACE_NO_SKIP=1`, and the round-trip tests run the structured
+    form too. What the tests found in the structurer is fixed: blocks are placed
+    by the dominator tree (`structuring/place.rs`), with a proof in the tests.
 45. **Deadlines that hold everywhere.** The in-house decompiler's passes stop at
     a cancel or the deadline, a wait for the one Ghidra helper ends with the
     caller's own budget (`request::lock_unless_stopped`), and deep nesting is

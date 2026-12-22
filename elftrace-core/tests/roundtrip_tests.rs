@@ -1,10 +1,13 @@
 //! The in-house decompiler checked by running what it writes. Each function in
 //! `tests/fixtures_src/roundtrip.c` (AArch64 and x86-64) and `roundtrip32.c`
 //! (i386, ARM and Thumb) was built ahead of time; here its decompiled C is
-//! compiled for this machine and must return what the original source returns. Output that says it did not model an instruction (`__asm__`,
-//! a synthetic flag) is allowed; output that is quietly wrong is not.
+//! compiled for this machine and must return what the original source returns.
+//! Output that says it did not model an instruction (`__asm__`, a synthetic
+//! flag) is allowed; output that is quietly wrong is not.
 
-use elftrace::decompiler::decompile_to_c_in_house;
+mod common;
+
+use elftrace::decompiler::{decompile_to_c_in_house, decompile_to_c_structured_in_house};
 use elftrace::elf_parser::ElfContext;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -20,14 +23,17 @@ fn admits_a_gap(c: &str) -> bool {
         || c.contains("flags_cond")
         || c.contains("branch to unmapped")
         || c.contains("unlowered")
+        || c.contains("indirect branch ->")
 }
 
-fn run(build: &str) -> (Vec<String>, Vec<String>, usize) {
+type Decompile = fn(&ElfContext, u64) -> String;
+
+fn run(build: &str, form: &str, decompile: Decompile) -> (Vec<String>, Vec<String>, usize) {
     let fixture = root(&format!("tests/fixtures/roundtrip_{build}.so"));
     let ctx = ElfContext::open(fixture.to_str().unwrap()).unwrap();
     // Two 32-bit arguments instead of two 64-bit ones.
     let narrow = !build.starts_with("aarch64") && !build.starts_with("x86_64");
-    let work = root("target/roundtrip").join(build);
+    let work = root("target/roundtrip").join(form).join(build);
     std::fs::create_dir_all(&work).unwrap();
     let mut functions: Vec<(String, u64)> = ctx
         .syms_map
@@ -49,7 +55,7 @@ fn run(build: &str) -> (Vec<String>, Vec<String>, usize) {
             .unwrap()
     };
     for (name, address) in &functions {
-        let c = decompile_to_c_in_house(&ctx, *address);
+        let c = decompile(&ctx, *address);
         if admits_a_gap(&c) {
             std::fs::write(work.join(format!("{name}.gap.c")), &c).unwrap();
             gaps.push(name.clone());
@@ -165,10 +171,7 @@ int main(void) {{
     for line in printed.lines() {
         let name = line.split('(').next().unwrap();
         let address = functions.iter().find(|(n, _)| n == name).unwrap().1;
-        wrong.push(format!(
-            "{line}\n{}",
-            decompile_to_c_in_house(&ctx, address)
-        ));
+        wrong.push(format!("{line}\n{}", decompile(&ctx, address)));
     }
     (wrong, gaps, functions.len())
 }
@@ -176,17 +179,24 @@ int main(void) {{
 /// `known` names the functions that may say they left something out.
 fn check(build: &str, known: &[&str]) {
     if Command::new("clang").arg("--version").output().is_err() {
-        eprintln!("SKIP: no clang on this machine");
+        common::skip("no clang");
         return;
     }
-    let (wrong, gaps, total) = run(build);
-    println!(
-        "{build}: {total} functions, {} wrong, {} with a stated gap: {gaps:?}",
-        wrong.len(),
-        gaps.len()
-    );
-    assert!(wrong.is_empty(), "{build}:\n{}", wrong.join("\n"));
-    assert_eq!(gaps, known, "{build}");
+    // The plain form and the one with loops and ifs.
+    let forms: [(&str, Decompile); 2] = [
+        ("linear", decompile_to_c_in_house),
+        ("structured", decompile_to_c_structured_in_house),
+    ];
+    for (form, decompile) in forms {
+        let (wrong, gaps, total) = run(build, form, decompile);
+        println!(
+            "{build} {form}: {total} functions, {} wrong, {} with a stated gap: {gaps:?}",
+            wrong.len(),
+            gaps.len()
+        );
+        assert!(wrong.is_empty(), "{build} {form}:\n{}", wrong.join("\n"));
+        assert_eq!(gaps, known, "{build} {form}");
+    }
 }
 
 #[test]

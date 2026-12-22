@@ -64,6 +64,8 @@ pub fn detect_loops(g: &CfGraph) -> LoopInfo {
         if crate::request::stopped() {
             break;
         }
+        // Dead code that jumps into a live loop is not a second entry.
+        let counts = |from: usize| dom.reached(from) || !dom.reached(header);
         let mut loop_nodes = HashSet::new();
         loop_nodes.insert(header);
 
@@ -77,7 +79,7 @@ pub fn detect_loops(g: &CfGraph) -> LoopInfo {
 
         while let Some(curr) = worklist.pop() {
             for &p in &g.pred[curr] {
-                if !loop_nodes.contains(&p) {
+                if counts(p) && !loop_nodes.contains(&p) {
                     loop_nodes.insert(p);
                     worklist.push(p);
                 }
@@ -88,7 +90,7 @@ pub fn detect_loops(g: &CfGraph) -> LoopInfo {
         for &node in &loop_nodes {
             if node != header {
                 for &p in &g.pred[node] {
-                    if !loop_nodes.contains(&p) {
+                    if counts(p) && !loop_nodes.contains(&p) {
                         // Edge enters loop at a node other than the header -> IRREDUCIBLE!
                         is_reducible = false;
                     }

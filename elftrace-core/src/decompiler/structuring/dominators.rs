@@ -7,12 +7,19 @@ pub struct DomTree {
     parent: Vec<Option<usize>>,
     /// Position of a block among its ancestors: 0 for a root.
     depth: Vec<usize>,
+    /// A root leads here.
+    reached: Vec<bool>,
 }
 
 impl DomTree {
     /// The closest strict dominator; `None` for a root.
     pub fn parent(&self, node: usize) -> Option<usize> {
         self.parent.get(node).copied().flatten()
+    }
+
+    /// False for code nothing leads to.
+    pub fn reached(&self, node: usize) -> bool {
+        self.reached.get(node).copied().unwrap_or(false)
     }
 
     /// True when every path to `node` passes `by`. A block dominates itself.
@@ -45,7 +52,11 @@ fn tree(succ: &[Vec<usize>], pred: &[Vec<usize>], roots: &[usize], cover: bool) 
     // 0 for what the roots lead to, then one number for each other part.
     let mut part = vec![0usize; n];
     let mut is_root = vec![false; n];
-    let rest = (if cover { 0..n } else { 0..0 }).map(|node| (node, node + 1));
+    let all = || if cover { 0..n } else { 0..0 };
+    let rest = all()
+        .filter(|&node| pred[node].is_empty())
+        .chain(all())
+        .map(|node| (node, node + 1));
     for (root, number_of_part) in roots.iter().map(|&root| (root, 0)).chain(rest) {
         if root >= n || std::mem::replace(&mut seen[root], true) {
             continue;
@@ -116,19 +127,18 @@ fn tree(succ: &[Vec<usize>], pred: &[Vec<usize>], roots: &[usize], cover: bool) 
             depth[node] = depth[idom[node]] + 1;
         }
     }
-    DomTree { parent, depth }
+    let reached = (0..n).map(|node| seen[node] && part[node] == 0).collect();
+    DomTree {
+        parent,
+        depth,
+        reached,
+    }
 }
 
 /// Dominators from the entry. Unreachable code has roots of its own, so a loop
 /// in it is still seen as one.
 pub fn dominators(g: &CfGraph) -> DomTree {
-    let n = g.blocks.len();
-    let mut roots = Vec::new();
-    if n > 0 {
-        roots.push(g.entry);
-        roots.extend((0..n).filter(|&i| i != g.entry && g.pred[i].is_empty()));
-    }
-    tree(&g.succ, &g.pred, &roots, true)
+    tree(&g.succ, &g.pred, &[g.entry], true)
 }
 
 /// The closest dominator of each block.

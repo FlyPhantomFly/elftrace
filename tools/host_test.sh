@@ -43,7 +43,5 @@ SHIM
   chmod +x "$SHIMS/aarch64-linux-gnu-gcc" "$SHIMS/clang"
   export PATH=$SHIMS:$PATH
 fi
-export ELFTRACE_FIXTURES_DIR=${ELFTRACE_FIXTURES_DIR:-$TARGET/fixtures_accuracy}
-[ -f "$ELFTRACE_FIXTURES_DIR/fx_a64_clones.so" ] || bash "$CORE/tests/fixtures_src/build_clones.sh" "$ELFTRACE_FIXTURES_DIR"
 cd "$CORE"
 cargo test --all --no-fail-fast "$@" -- --test-threads=1

@@ -1,14 +1,16 @@
 //! Readability of the decompiler's C output: `.rodata` string literals, JNI
 //! vtable-slot comments and the fixed `jni.h` signatures for JNI entry points.
 
+mod common;
+
 use elftrace::decompiler::arch::ArchKind;
 use elftrace::decompiler::codegen::CodeGenerator;
 use elftrace::decompiler::ir::{IrBlock, IrExpr, IrFunction, IrStmt, IrType, ParamInfo};
 use elftrace::ElfContext;
 use std::collections::HashMap;
 
-fn jni_fixture() -> Option<ElfContext> {
-    ElfContext::open("tests/fixtures/jni_sample.so").ok()
+fn jni_fixture() -> ElfContext {
+    ElfContext::open(&common::fixture("jni_sample.so")).unwrap()
 }
 
 /// Virtual address of `needle` when its NUL-terminated form appears verbatim in
@@ -22,10 +24,7 @@ fn string_vaddr(ctx: &ElfContext, needle: &str) -> Option<u64> {
 
 #[test]
 fn rodata_string_assignment_prints_as_literal() {
-    let Some(ctx) = jni_fixture() else {
-        eprintln!("SKIP: tests/fixtures/jni_sample.so not found");
-        return;
-    };
+    let ctx = jni_fixture();
     let Some(vaddr) = string_vaddr(&ctx, "java/lang/Object") else {
         panic!("fixture lost its java/lang/Object literal");
     };
@@ -57,10 +56,7 @@ fn rodata_string_assignment_prints_as_literal() {
 
 #[test]
 fn jni_vtable_loads_are_named() {
-    let Some(ctx) = jni_fixture() else {
-        eprintln!("SKIP: tests/fixtures/jni_sample.so not found");
-        return;
-    };
+    let ctx = jni_fixture();
     let info = ctx.get_info().unwrap();
     let sym = info
         .syms

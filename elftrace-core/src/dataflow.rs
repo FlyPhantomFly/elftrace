@@ -1486,19 +1486,16 @@ mod tests {
 
     #[test]
     fn unknown_target_still_reports_the_register_chips() {
-        let path = format!(
-            "{}/test_fixtures/accuracy/libpowerampcore.so",
-            env!("CARGO_MANIFEST_DIR")
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/accuracy_aarch64_O2.so"
         );
-        if !std::path::Path::new(&path).exists() {
-            // The fixture is gitignored; the accuracy suite skips the same way.
-            return;
-        }
-        let ctx = crate::elf_parser::ElfContext::open(&path).expect("open fixture");
-        let report = trace_value(&ctx, 0x2d7874, "notareg");
+        let ctx = crate::elf_parser::ElfContext::open(path).expect("open fixture");
+        let symbol = ctx.syms_map.values().find(|s| s.sym == "divide").unwrap();
+        let report = trace_value(&ctx, symbol.value, "notareg");
         assert!(report.error.is_some(), "{report:?}");
-        assert_eq!(report.function_name, "internal_set_dspi");
-        assert_eq!(report.function_address, 0x2d7874);
+        assert_eq!(report.function_name, "divide");
+        assert_eq!(report.function_address, symbol.value);
         assert!(!report.registers.is_empty(), "no chips: {report:?}");
     }
 

@@ -345,7 +345,13 @@ impl<'a> CodeGenerator<'a> {
         if known_signature.is_some() {
             out.push_str("typedef int32_t jint;\ntypedef struct JavaVM JavaVM;\n\n");
         }
-        out.push_str(&format!("{} {}({}) {{\n", ret_c, func.name, params_decl));
+        out.push_str(&declare_calls(&func, &func.blocks));
+        out.push_str(&format!(
+            "{} {}({}) {{\n",
+            ret_c,
+            c_name(&func.name),
+            params_decl
+        ));
         if known_signature.is_some() {
             out.push_str(
                 "    int64_t vm_ = (int64_t)(uintptr_t)vm;\n    \
@@ -463,337 +469,11 @@ impl<'a> CodeGenerator<'a> {
 
             for stmt in &block.stmts {
                 match stmt {
-                    IrStmt::Assign { dst, src } => {
-                        // Special-case: writes to a sub-register (w0, eax, …) update
-                        // the wider parent register with zero-extension semantics
-                        // (matches ARM64 w-writes and x86-64 32-bit writes).
-                        if let IrExpr::Reg(dst_r, _) = dst {
-                            let dst_lower = dst_r.to_lowercase();
-                            if let Some((parent, _)) = sub_register_info(&dst_lower) {
-                                let parent_name =
-                                    param_reg_map.get(&parent).cloned().unwrap_or(parent);
-                                let src_str = self.format_expr(
-                                    src,
-                                    &param_reg_map,
-                                    func.base_stack_offset,
-                                    func.inferred_params.len(),
-                                );
-                                out.push_str(&format!(
-                                    "    {};\n",
-                                    sub_register_write(&dst_lower, &parent_name, &src_str)
-                                ));
-                                continue;
-                            }
-                        }
-
-                        let dst_str = self.format_expr(
-                            dst,
-                            &param_reg_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-                        let mut src_str = self.format_expr(
-                            src,
-                            &param_reg_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-                        if dst_str != src_str {
-                            if !is_jni {
-                                if let Some(p) = func
-                                    .inferred_params
-                                    .iter()
-                                    .find(|p| p.name == dst_str && p.is_ptr)
-                                {
-                                    src_str = format!("({}*){}", p.ty.to_c_type(), src_str);
-                                }
-                            }
-                            // Frame and stack pointers are `uint8_t*` in the
-                            // emitted C unless the function writes them, so the
-                            // destination is always an integer here.
-                            let src_mentions_frame = src_str.contains("sp")
-                                || src_str.contains("x29")
-                                || src_str.contains("esp")
-                                || src_str.contains("ebp")
-                                || src_str.contains("rsp")
-                                || src_str.contains("rbp");
-                            if src_mentions_frame && !dst_str.contains('*') {
-                                src_str = format!("(int64_t)(uintptr_t)({})", src_str);
-                            }
-                            // String literals assigned to an integer destination
-                            // (e.g. adrp+add resolved to a .rodata address) must
-                            // be cast to an integer, otherwise the C compiler
-                            // rejects `a3 = "...";` as char* -> int64_t.
-                            if matches!(src, IrExpr::StringLit(_)) && !dst_str.contains('*') {
-                                src_str = format!("(int64_t)(uintptr_t)({})", src_str);
-                            }
-                            // A pointer parameter copied to an integer local.
-                            if !dst_str.contains('*')
-                                && func
-                                    .inferred_params
-                                    .iter()
-                                    .any(|p| p.name == src_str && p.is_ptr)
-                            {
-                                src_str = format!("(int64_t)(uintptr_t){src_str}");
-                            }
-                            out.push_str(&format!("    {} = {};\n", dst_str, src_str));
-                        }
-                    }
-                    IrStmt::Store { ptr, val, ty } => {
-                        let ptr_type = ty.to_c_type();
-                        let ptr_str = self.format_expr(
-                            ptr,
-                            &param_reg_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-                        let val_str = self.format_expr(
-                            val,
-                            &param_reg_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-                        let needs_paren = (ptr_str.contains('+')
-                            || ptr_str.contains('-')
-                            || ptr_str.contains(' ')
-                            || ptr_str.contains('*'))
-                            && !(ptr_str.starts_with('(') && ptr_str.ends_with(')'));
-                        if needs_paren {
-                            if ptr_str.starts_with("a")
-                                && (ptr_str.contains('+') || ptr_str.contains('-'))
-                            {
-                                let op = if ptr_str.contains('+') { "+" } else { "-" };
-                                let parts: Vec<&str> = ptr_str.splitn(2, ['+', '-']).collect();
-                                out.push_str(&format!(
-                                    "    *({}*)((uint8_t*)(uintptr_t){} {} {}) = {};\n",
-                                    ptr_type,
-                                    parts[0].trim(),
-                                    op,
-                                    parts[1].trim(),
-                                    val_str
-                                ));
-                            } else {
-                                out.push_str(&format!(
-                                    "    *({}*)({}) = {};\n",
-                                    ptr_type, ptr_str, val_str
-                                ));
-                            }
-                        } else {
-                            out.push_str(&format!(
-                                "    *({}*){} = {};\n",
-                                ptr_type, ptr_str, val_str
-                            ));
-                        }
-                    }
-                    IrStmt::DivRem {
-                        quot_dst,
-                        rem_dst,
-                        dividend_high,
-                        dividend_low,
-                        divisor,
-                        is_signed,
-                        ty: _,
-                    } => {
-                        let write = |dst: &IrExpr, value: String| {
-                            let IrExpr::Reg(r, _) = dst else {
-                                return String::new();
-                            };
-                            let parent = sub_register_info(r).map_or(r.clone(), |(p, _)| p);
-                            let parent = param_reg_map.get(&parent).cloned().unwrap_or(parent);
-                            sub_register_write(r, &parent, &value)
-                        };
-                        let dh_str = self.format_expr(
-                            dividend_high,
-                            &param_reg_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-                        let dl_str = self.format_expr(
-                            dividend_low,
-                            &param_reg_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-                        let div_str = self.format_expr(
-                            divisor,
-                            &param_reg_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-
-                        let cast_ret = if *is_signed { "int32_t" } else { "uint32_t" };
-                        // An unsigned divisor would turn a negative one into a
-                        // large positive number.
-                        let div_str = if *is_signed {
-                            format!("(int32_t){}", div_str.trim_start_matches("(uint32_t)"))
-                        } else {
-                            format!("(uint32_t){}", div_str.trim_start_matches("(uint32_t)"))
-                        };
-                        let dividend = if *is_signed { "int64_t" } else { "uint64_t" };
-                        out.push_str(&format!(
-                            "    {{\n        {dividend} dividend_64 = ({dividend})(((uint64_t)(uint32_t){dh_str} << 32) | (uint32_t){dl_str});\n        \
-                             {dividend} divisor_64 = {div_str};\n        {};\n        {};\n    }}\n",
-                            write(quot_dst, format!("({cast_ret})(dividend_64 / divisor_64)")),
-                            write(rem_dst, format!("({cast_ret})(dividend_64 % divisor_64)")),
-                        ));
-                    }
-                    IrStmt::Call {
-                        target,
-                        name,
-                        args,
-                        ret_dst,
-                    } => {
-                        let proto_args = if args.is_empty() {
-                            "void".to_string()
-                        } else {
-                            vec!["uint64_t"; args.len()].join(", ")
-                        };
-                        let call_name = match (name.as_ref(), target) {
-                            // Use the symbol name only if it is a valid C identifier.
-                            // C++ demangled names like "operator new(unsigned long)" contain
-                            // characters that would be a compile error if emitted verbatim.
-                            (Some(n), _) if is_valid_c_ident(n) => n.clone(),
-                            // Invalid identifier (C++ demangle) but we know the address -> cast.
-                            (Some(_), IrExpr::Const(addr)) => {
-                                format!("((int64_t(*)({}))0x{:x})", proto_args, addr)
-                            }
-                            // Unresolved call to a literal address -> cast.
-                            (None, IrExpr::Const(addr)) => {
-                                format!("((int64_t(*)({}))0x{:x})", proto_args, addr)
-                            }
-                            // Indirect call through a register or expression -> cast.
-                            // The 0x6d8 vtable dispatch in JNI code hits this path.
-                            (_, other) => {
-                                let inner = self.format_expr(
-                                    other,
-                                    &param_reg_map,
-                                    func.base_stack_offset,
-                                    func.inferred_params.len(),
-                                );
-                                format!("((int64_t(*)({}))(uintptr_t){})", proto_args, inner)
-                            }
-                        };
-                        // libc memory/string functions have canonical C prototypes
-                        // (memcpy(void*, const void*, size_t) etc). Wrapping the
-                        // arguments in (uint64_t)(uintptr_t) produces
-                        // integer-typed values that the compiler rejects as
-                        // pointer args (-Wint-conversion). Skip the wrapper and
-                        // cast the return value to int64_t if the destination is
-                        // an integer register.
-                        // Only use the typed libc prototype when we recovered
-                        // EXACTLY the canonical argument count. If any argument
-                        // register was lost, the padded call would trip
-                        // -Werror=nonnull (e.g. `memcpy((void*)0, (void*)0, 0)`),
-                        // so we fall back to a generic function-pointer cast that
-                        // has no libc prototype constraints.
-                        let is_libc_name = name.as_deref().map(is_libc_memory_fn).unwrap_or(false);
-                        let is_libc_mem = is_libc_name
-                            && name
-                                .as_deref()
-                                .map(|n| args.len() == libc_arg_count(n))
-                                .unwrap_or(false);
-                        // pthread_* family: canonical prototypes take pointer types
-                        // (pthread_t*, const pthread_attr_t*, void*(*)(void*), void*)
-                        // that don't match `(uint64_t)(uintptr_t)` wraps. Emit a
-                        // function-pointer cast against a `uint64_t`-arg prototype
-                        // so the call is well-typed without changing the values.
-                        // Result: `((int64_t(*)(uint64_t,...))(uintptr_t)pthread_create)(...)`.
-                        // Going through an integer keeps the compiler from comparing
-                        // the two function types.
-                        let is_pthread = name.as_deref().map(is_pthread_fn).unwrap_or(false);
-                        // `is_libc_mem` is only true when the recovered arg
-                        // count EXACTLY matches the canonical libc prototype, so
-                        // libc_arg_cast indexes below are always in range and the
-                        // emitted typed call is well-formed (no padding needed).
-                        let formatted_args = args
-                            .iter()
-                            .enumerate()
-                            .map(|(i, a)| {
-                                let inner = self.format_expr(
-                                    a,
-                                    &param_reg_map,
-                                    func.base_stack_offset,
-                                    func.inferred_params.len(),
-                                );
-                                let cast = if is_libc_mem {
-                                    libc_arg_cast(name.as_deref().unwrap_or(""), i)
-                                } else if is_pthread {
-                                    // No wrapper - value flows directly into the
-                                    // int64_t prototype arg below.
-                                    ""
-                                } else {
-                                    "(uint64_t)(uintptr_t)"
-                                };
-                                format!("{}{}", cast, inner)
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        // A libc memory/string call whose argument registers were
-                        // not fully recovered cannot be emitted as real C: the
-                        // canonical prototype rejects the wrong arity, and NO cast
-                        // trick silences gcc's "called through a non-compatible
-                        // type" check once the real symbol is involved. Since this
-                        // output is never executed (the self-compile gate only
-                        // requires it to compile), emit a comment naming the
-                        // under-specified call — the same convention used above for
-                        // branches to unmapped addresses.
-                        let is_libc_cast = is_libc_name && !is_libc_mem; // partial arity
-                        if is_libc_cast {
-                            // Assign the destination (if any) to 0 so the local is
-                            // never left possibly-uninitialized, then record the
-                            // under-specified call as a comment.
-                            if let Some(dst) = ret_dst {
-                                out.push_str(&format!(
-                                    "    {} = 0; // call to {}() omitted: only {} of {} args recovered\n",
-                                    self.format_expr(
-                                        dst,
-                                        &param_reg_map,
-                                        func.base_stack_offset,
-                                        func.inferred_params.len()
-                                    ),
-                                    call_name,
-                                    args.len(),
-                                    libc_arg_count(&call_name)
-                                ));
-                            } else {
-                                out.push_str(&format!(
-                                    "    {}\n",
-                                    c_comment(&format!(
-                                        "call to {}() omitted: only {} of {} args recovered",
-                                        call_name,
-                                        args.len(),
-                                        libc_arg_count(&call_name)
-                                    ))
-                                ));
-                            }
-                        } else {
-                            let call_expr = if is_libc_mem {
-                                format!("((int64_t)(uintptr_t){}({}))", call_name, formatted_args)
-                            } else if is_pthread {
-                                format!(
-                                    "((int64_t(*)({}))(uintptr_t){})({})",
-                                    proto_args, call_name, formatted_args
-                                )
-                            } else {
-                                format!("{}({})", call_name, formatted_args)
-                            };
-                            if let Some(dst) = ret_dst {
-                                out.push_str(&format!(
-                                    "    {} = {};\n",
-                                    self.format_expr(
-                                        dst,
-                                        &param_reg_map,
-                                        func.base_stack_offset,
-                                        func.inferred_params.len()
-                                    ),
-                                    call_expr
-                                ));
-                            } else if is_libc_mem {
-                                out.push_str(&format!("    {}({});\n", call_name, formatted_args));
-                            } else {
-                                out.push_str(&format!("    {};\n", call_expr));
-                            }
-                        }
+                    IrStmt::Assign { .. }
+                    | IrStmt::Store { .. }
+                    | IrStmt::DivRem { .. }
+                    | IrStmt::Call { .. } => {
+                        out.push_str(&self.statement(stmt, &func, &param_reg_map, "    "));
                     }
                     IrStmt::Branch { cond, target } => {
                         if emitted_label_addrs.contains(target) {
@@ -825,15 +505,14 @@ impl<'a> CodeGenerator<'a> {
                         }
                     }
                     IrStmt::IndirectBranch { target } => {
-                        out.push_str(&format!(
-                            "    goto *{}; // indirect jump / switch dispatch\n",
-                            self.format_expr(
-                                target,
-                                &param_reg_map,
-                                func.base_stack_offset,
-                                func.inferred_params.len()
-                            )
-                        ));
+                        let target_text = self.format_expr(
+                            target,
+                            &param_reg_map,
+                            func.base_stack_offset,
+                            func.inferred_params.len(),
+                        );
+                        out.push_str(&leave_through(&func, target, &target_text, "    "));
+                        break;
                     }
                     IrStmt::Return(val) => {
                         if func.ret_type == IrType::Void {
@@ -868,25 +547,7 @@ impl<'a> CodeGenerator<'a> {
                         out.push_str("    __builtin_trap();\n\n");
                         break;
                     }
-                    IrStmt::Asm(s) => {
-                        if is_unencoded_branch(s) {
-                            // A branch the lifter could not lower to a `Branch` IR stmt
-                            // (no recovered condition, or an out-of-range / external target).
-                            // Emitting `__asm__(\"b.ne 0x...\")` makes the cross-assembler
-                            // compute a displacement from the asm site, which overflows
-                            // the AArch64 immediate range. Emit a comment instead so the
-                            // pseudocode compiles (self-compile gate: `disasm0`).
-                            out.push_str(&format!(
-                                "    {}\n",
-                                c_comment(&format!(
-                                    "unlowered branch: {} (control flow not reconstructed)",
-                                    s
-                                ))
-                            ));
-                        } else {
-                            out.push_str(&format!("    __asm__(\"{}\");\n", s));
-                        }
-                    }
+                    IrStmt::Asm(s) => out.push_str(&format!("    {}\n", assembly(s))),
                     IrStmt::Comment(s) => {
                         out.push_str(&format!("    {}\n", c_comment(s)));
                     }
@@ -916,6 +577,394 @@ impl<'a> CodeGenerator<'a> {
 
         out.push_str("}\n");
         out
+    }
+
+    /// One statement that does not transfer control, as a line or more.
+    pub(crate) fn statement(
+        &self,
+        stmt: &IrStmt,
+        func: &IrFunction,
+        param_reg_map: &HashMap<String, String>,
+        indent: &str,
+    ) -> String {
+        let is_jni = func.name.contains("JNI_OnLoad") || func.name.starts_with("Java_");
+        let mut out = String::new();
+        match stmt {
+            IrStmt::Assign { dst, src } => {
+                // Special-case: writes to a sub-register (w0, eax, …) update
+                // the wider parent register with zero-extension semantics
+                // (matches ARM64 w-writes and x86-64 32-bit writes).
+                if let IrExpr::Reg(dst_r, _) = dst {
+                    let dst_lower = dst_r.to_lowercase();
+                    if let Some((parent, _)) = sub_register_info(&dst_lower) {
+                        let parent_name = param_reg_map.get(&parent).cloned().unwrap_or(parent);
+                        let src_str = self.format_expr(
+                            src,
+                            param_reg_map,
+                            func.base_stack_offset,
+                            func.inferred_params.len(),
+                        );
+                        out.push_str(&format!(
+                            "{indent}{};\n",
+                            sub_register_write(&dst_lower, &parent_name, &src_str)
+                        ));
+                        return out;
+                    }
+                }
+
+                let dst_str = self.format_expr(
+                    dst,
+                    param_reg_map,
+                    func.base_stack_offset,
+                    func.inferred_params.len(),
+                );
+                let mut src_str = self.format_expr(
+                    src,
+                    param_reg_map,
+                    func.base_stack_offset,
+                    func.inferred_params.len(),
+                );
+                if dst_str != src_str {
+                    if !is_jni {
+                        if let Some(p) = func
+                            .inferred_params
+                            .iter()
+                            .find(|p| p.name == dst_str && p.is_ptr)
+                        {
+                            src_str = format!("({}*){}", p.ty.to_c_type(), src_str);
+                        }
+                    }
+                    // Frame and stack pointers are `uint8_t*` in the
+                    // emitted C unless the function writes them, so the
+                    // destination is always an integer here.
+                    let src_mentions_frame = src_str.contains("sp")
+                        || src_str.contains("x29")
+                        || src_str.contains("esp")
+                        || src_str.contains("ebp")
+                        || src_str.contains("rsp")
+                        || src_str.contains("rbp");
+                    if src_mentions_frame && !dst_str.contains('*') {
+                        src_str = format!("(int64_t)(uintptr_t)({})", src_str);
+                    }
+                    // String literals assigned to an integer destination
+                    // (e.g. adrp+add resolved to a .rodata address) must
+                    // be cast to an integer, otherwise the C compiler
+                    // rejects `a3 = "...";` as char* -> int64_t.
+                    if matches!(src, IrExpr::StringLit(_)) && !dst_str.contains('*') {
+                        src_str = format!("(int64_t)(uintptr_t)({})", src_str);
+                    }
+                    // A pointer parameter copied to an integer local.
+                    if !dst_str.contains('*')
+                        && func
+                            .inferred_params
+                            .iter()
+                            .any(|p| p.name == src_str && p.is_ptr)
+                    {
+                        src_str = format!("(int64_t)(uintptr_t){src_str}");
+                    }
+                    out.push_str(&format!("{indent}{} = {};\n", dst_str, src_str));
+                }
+            }
+            IrStmt::Store { ptr, val, ty } => {
+                let ptr_type = ty.to_c_type();
+                let ptr_str = self.format_expr(
+                    ptr,
+                    param_reg_map,
+                    func.base_stack_offset,
+                    func.inferred_params.len(),
+                );
+                let val_str = self.format_expr(
+                    val,
+                    param_reg_map,
+                    func.base_stack_offset,
+                    func.inferred_params.len(),
+                );
+                let needs_paren = (ptr_str.contains('+')
+                    || ptr_str.contains('-')
+                    || ptr_str.contains(' ')
+                    || ptr_str.contains('*'))
+                    && !(ptr_str.starts_with('(') && ptr_str.ends_with(')'));
+                if needs_paren {
+                    if ptr_str.starts_with("a") && (ptr_str.contains('+') || ptr_str.contains('-'))
+                    {
+                        let op = if ptr_str.contains('+') { "+" } else { "-" };
+                        let parts: Vec<&str> = ptr_str.splitn(2, ['+', '-']).collect();
+                        out.push_str(&format!(
+                            "{indent}*({}*)((uint8_t*)(uintptr_t){} {} {}) = {};\n",
+                            ptr_type,
+                            parts[0].trim(),
+                            op,
+                            parts[1].trim(),
+                            val_str
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "{indent}*({}*)({}) = {};\n",
+                            ptr_type, ptr_str, val_str
+                        ));
+                    }
+                } else {
+                    out.push_str(&format!(
+                        "{indent}*({}*){} = {};\n",
+                        ptr_type, ptr_str, val_str
+                    ));
+                }
+            }
+            IrStmt::DivRem { .. } => {
+                out.push_str(&self.division(stmt, func, param_reg_map, indent));
+            }
+            IrStmt::Call {
+                target,
+                name,
+                args,
+                ret_dst,
+            } => {
+                let proto_args = if args.is_empty() {
+                    "void".to_string()
+                } else {
+                    vec!["uint64_t"; args.len()].join(", ")
+                };
+                let call_name = match (name.as_ref(), target) {
+                    // A "name" that is a register holding the address.
+                    (Some(n), _) if looks_like_register_name(n) => {
+                        format!("((int64_t(*)({}))(uintptr_t){})", proto_args, n)
+                    }
+                    // Use the symbol name only if it is a valid C identifier.
+                    // C++ demangled names like "operator new(unsigned long)" contain
+                    // characters that would be a compile error if emitted verbatim.
+                    (Some(n), _) if is_valid_c_ident(n) => n.clone(),
+                    // Invalid identifier (C++ demangle) but we know the address -> cast.
+                    (Some(_), IrExpr::Const(addr)) => {
+                        format!("((int64_t(*)({}))0x{:x})", proto_args, addr)
+                    }
+                    // Unresolved call to a literal address -> cast.
+                    (None, IrExpr::Const(addr)) => {
+                        format!("((int64_t(*)({}))0x{:x})", proto_args, addr)
+                    }
+                    // Indirect call through a register or expression -> cast.
+                    // The 0x6d8 vtable dispatch in JNI code hits this path.
+                    (_, other) => {
+                        let inner = self.format_expr(
+                            other,
+                            param_reg_map,
+                            func.base_stack_offset,
+                            func.inferred_params.len(),
+                        );
+                        format!("((int64_t(*)({}))(uintptr_t){})", proto_args, inner)
+                    }
+                };
+                // libc memory/string functions have canonical C prototypes
+                // (memcpy(void*, const void*, size_t) etc). Wrapping the
+                // arguments in (uint64_t)(uintptr_t) produces
+                // integer-typed values that the compiler rejects as
+                // pointer args (-Wint-conversion). Skip the wrapper and
+                // cast the return value to int64_t if the destination is
+                // an integer register.
+                // Only use the typed libc prototype when we recovered
+                // EXACTLY the canonical argument count. If any argument
+                // register was lost, the padded call would trip
+                // -Werror=nonnull (e.g. `memcpy((void*)0, (void*)0, 0)`),
+                // so we fall back to a generic function-pointer cast that
+                // has no libc prototype constraints.
+                let is_libc_name = name.as_deref().map(is_libc_memory_fn).unwrap_or(false);
+                let is_libc_mem = is_libc_name
+                    && name
+                        .as_deref()
+                        .map(|n| args.len() == libc_arg_count(n))
+                        .unwrap_or(false);
+                // pthread_* family: canonical prototypes take pointer types
+                // (pthread_t*, const pthread_attr_t*, void*(*)(void*), void*)
+                // that don't match `(uint64_t)(uintptr_t)` wraps. Emit a
+                // function-pointer cast against a `uint64_t`-arg prototype
+                // so the call is well-typed without changing the values.
+                // Result: `((int64_t(*)(uint64_t,...))(uintptr_t)pthread_create)(...)`.
+                // Going through an integer keeps the compiler from comparing
+                // the two function types.
+                let is_pthread = name.as_deref().is_some_and(|n| {
+                    is_pthread_fn(n) || (!is_libc_name && known_proto(n).is_some())
+                });
+                // `is_libc_mem` is only true when the recovered arg
+                // count EXACTLY matches the canonical libc prototype, so
+                // libc_arg_cast indexes below are always in range and the
+                // emitted typed call is well-formed (no padding needed).
+                let formatted_args = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| {
+                        let inner = self.format_expr(
+                            a,
+                            param_reg_map,
+                            func.base_stack_offset,
+                            func.inferred_params.len(),
+                        );
+                        let cast = if is_libc_mem {
+                            libc_arg_cast(name.as_deref().unwrap_or(""), i)
+                        } else if is_pthread {
+                            // No wrapper - value flows directly into the
+                            // int64_t prototype arg below.
+                            ""
+                        } else {
+                            "(uint64_t)(uintptr_t)"
+                        };
+                        format!("{}{}", cast, inner)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                // A libc memory/string call whose argument registers were
+                // not fully recovered cannot be emitted as real C: the
+                // canonical prototype rejects the wrong arity, and NO cast
+                // trick silences gcc's "called through a non-compatible
+                // type" check once the real symbol is involved. Since this
+                // output is never executed (the self-compile gate only
+                // requires it to compile), emit a comment naming the
+                // under-specified call — the same convention used above for
+                // branches to unmapped addresses.
+                let is_libc_cast = is_libc_name && !is_libc_mem; // partial arity
+                if is_libc_cast {
+                    // Assign the destination (if any) to 0 so the local is
+                    // never left possibly-uninitialized, then record the
+                    // under-specified call as a comment.
+                    if let Some(dst) = ret_dst {
+                        out.push_str(&format!(
+                            "{indent}{} = 0; // call to {}() omitted: only {} of {} args recovered\n",
+                            self.format_expr(
+                                dst,
+                                param_reg_map,
+                                func.base_stack_offset,
+                                func.inferred_params.len()
+                            ),
+                            call_name,
+                            args.len(),
+                            libc_arg_count(&call_name)
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "{indent}{}\n",
+                            c_comment(&format!(
+                                "call to {}() omitted: only {} of {} args recovered",
+                                call_name,
+                                args.len(),
+                                libc_arg_count(&call_name)
+                            ))
+                        ));
+                    }
+                } else {
+                    let call_expr = if is_libc_mem {
+                        format!("((int64_t)(uintptr_t){}({}))", call_name, formatted_args)
+                    } else if is_pthread {
+                        format!(
+                            "((int64_t(*)({}))(uintptr_t){})({})",
+                            proto_args, call_name, formatted_args
+                        )
+                    } else {
+                        format!("{}({})", call_name, formatted_args)
+                    };
+                    if let Some(dst) = ret_dst {
+                        // `(uint32_t)rax = ...` is no assignment: write the
+                        // wide register, as `Assign` does.
+                        let part = match dst {
+                            IrExpr::Reg(r, _) => sub_register_info(r).map(|(wide, _)| (r, wide)),
+                            _ => None,
+                        };
+                        let assignment = match part {
+                            Some((r, wide)) => {
+                                let wide = param_reg_map.get(&wide).cloned().unwrap_or(wide);
+                                sub_register_write(r, &wide, &call_expr)
+                            }
+                            None => {
+                                let dst = self.format_expr(
+                                    dst,
+                                    param_reg_map,
+                                    func.base_stack_offset,
+                                    func.inferred_params.len(),
+                                );
+                                format!("{dst} = {call_expr}")
+                            }
+                        };
+                        out.push_str(&format!(
+                            "{indent}{assignment};
+"
+                        ));
+                    } else if is_libc_mem {
+                        out.push_str(&format!("{indent}{}({});\n", call_name, formatted_args));
+                    } else {
+                        out.push_str(&format!("{indent}{};\n", call_expr));
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// A division that gives quotient and remainder at once, as a block.
+    pub(crate) fn division(
+        &self,
+        stmt: &IrStmt,
+        func: &IrFunction,
+        param_reg_map: &HashMap<String, String>,
+        indent: &str,
+    ) -> String {
+        let IrStmt::DivRem {
+            quot_dst,
+            rem_dst,
+            dividend_high,
+            dividend_low,
+            divisor,
+            is_signed,
+            ty: _,
+        } = stmt
+        else {
+            return String::new();
+        };
+        let write = |dst: &IrExpr, value: String| {
+            let IrExpr::Reg(r, _) = dst else {
+                return String::new();
+            };
+            let parent = sub_register_info(r).map_or(r.clone(), |(p, _)| p);
+            let parent = param_reg_map.get(&parent).cloned().unwrap_or(parent);
+            sub_register_write(r, &parent, &value)
+        };
+        let dh_str = self.format_expr(
+            dividend_high,
+            param_reg_map,
+            func.base_stack_offset,
+            func.inferred_params.len(),
+        );
+        let dl_str = self.format_expr(
+            dividend_low,
+            param_reg_map,
+            func.base_stack_offset,
+            func.inferred_params.len(),
+        );
+        let div_str = self.format_expr(
+            divisor,
+            param_reg_map,
+            func.base_stack_offset,
+            func.inferred_params.len(),
+        );
+
+        let cast_ret = if *is_signed { "int32_t" } else { "uint32_t" };
+        // An unsigned divisor would turn a negative one into a
+        // large positive number.
+        let div_str = if *is_signed {
+            format!("(int32_t){}", div_str.trim_start_matches("(uint32_t)"))
+        } else {
+            format!("(uint32_t){}", div_str.trim_start_matches("(uint32_t)"))
+        };
+        let dividend = if *is_signed { "int64_t" } else { "uint64_t" };
+        let lines = [
+            "{".to_string(),
+            format!("    {dividend} dividend_64 = ({dividend})(((uint64_t)(uint32_t){dh_str} << 32) | (uint32_t){dl_str});"),
+            format!("    {dividend} divisor_64 = {div_str};"),
+            format!("    {};", write(quot_dst, format!("({cast_ret})(dividend_64 / divisor_64)"))),
+            format!("    {};", write(rem_dst, format!("({cast_ret})(dividend_64 % divisor_64)"))),
+            "}".to_string(),
+        ];
+        lines
+            .iter()
+            .map(|line| format!("{indent}{line}\n"))
+            .collect()
     }
 
     pub fn format_expr(
@@ -1580,7 +1629,9 @@ fn child_needs_paren(child: &IrExpr, parent_op: BinaryOp, is_right: bool) -> boo
     }
 }
 
-fn collect_stmt_regs(
+/// Every register a statement needs declared as a local, by the name the text
+/// uses for it.
+pub(crate) fn collect_stmt_regs(
     stmt: &IrStmt,
     assigned_regs: &mut BTreeMap<String, IrType>,
     param_reg_map: &HashMap<String, String>,
@@ -1635,7 +1686,7 @@ fn collect_stmt_regs(
     }
 }
 
-fn collect_expr_regs(
+pub(crate) fn collect_expr_regs(
     expr: &IrExpr,
     assigned_regs: &mut BTreeMap<String, IrType>,
     param_reg_map: &HashMap<String, String>,
@@ -1655,7 +1706,9 @@ fn collect_expr_regs(
                 return;
             }
 
-            if !r_lower.contains(' ')
+            if !r_lower.starts_with(|c: char| c.is_ascii_digit())
+                && !r_lower.contains('.')
+                && !r_lower.contains(' ')
                 && !r_lower.contains('+')
                 && !r_lower.contains('-')
                 && !r_lower.contains('[')
@@ -1689,6 +1742,165 @@ fn collect_expr_regs(
         }
         _ => {}
     }
+}
+
+/// A symbol name as C can spell it: `f.cold` is `f_cold`.
+pub(crate) fn c_name(symbol: &str) -> String {
+    let mut name: String = symbol
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        name.insert(0, '_');
+    }
+    name
+}
+
+/// True for the registers a call through the PLT goes through. Such a branch
+/// leaves the function for good.
+fn is_tail_call_register(target: &IrExpr) -> bool {
+    matches!(target, IrExpr::Reg(r, _)
+        if matches!(r.to_lowercase().as_str(), "x16" | "x17" | "ip0" | "ip1"))
+}
+
+/// An instruction with no C form.
+pub(crate) fn assembly(text: &str) -> String {
+    if is_unencoded_branch(text) {
+        // A branch the lifter could not lower (no recovered condition, or a
+        // target out of range). As `__asm__` the assembler would work out a
+        // distance from here, which overflows the immediate.
+        c_comment(&format!(
+            "unlowered branch: {text} (control flow not reconstructed)"
+        ))
+    } else {
+        format!("__asm__(\"{text}\");")
+    }
+}
+
+/// A branch to an address only known at run time: a call the function ends
+/// with, or a jump C cannot express, past which nothing runs.
+pub(crate) fn leave_through(
+    func: &IrFunction,
+    target: &IrExpr,
+    text: &str,
+    indent: &str,
+) -> String {
+    if !is_tail_call_register(target) {
+        let note = c_comment(&format!("indirect branch -> {text}"));
+        format!("{indent}{note}\n{indent}__builtin_trap();\n")
+    } else if func.ret_type == IrType::Void {
+        format!("{indent}((void(*)(void))(uintptr_t){text})();\n{indent}return;\n")
+    } else {
+        format!("{indent}return ((int64_t(*)(void))(uintptr_t){text})();\n")
+    }
+}
+
+/// `extern` declarations for the functions these blocks call.
+pub(crate) fn declare_calls<'a>(
+    func: &IrFunction,
+    blocks: impl IntoIterator<Item = &'a crate::decompiler::ir::IrBlock>,
+) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for stmt in blocks.into_iter().flat_map(|block| &block.stmts) {
+        if let IrStmt::Call {
+            name: Some(name), ..
+        } = stmt
+        {
+            let name = name.as_str();
+            // A function that calls itself is declared by its own definition.
+            if is_valid_c_ident(name)
+                && !looks_like_register_name(name)
+                && name != func.name
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+    }
+    let mut out = String::new();
+    for name in names {
+        match known_proto(name) {
+            Some(proto) => out.push_str(&format!("extern {proto};\n")),
+            None => out.push_str(&format!("extern int64_t {name}();\n")),
+        }
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+/// Names that gcc treats as built-ins: declaring them variadically would
+/// conflict, so they get their real libc prototypes instead.
+const LIBC_PROTO: &[(&str, &str)] = &[
+    (
+        "memcpy",
+        "void *memcpy(void *, const void *, unsigned long)",
+    ),
+    (
+        "memmove",
+        "void *memmove(void *, const void *, unsigned long)",
+    ),
+    ("memset", "void *memset(void *, int, unsigned long)"),
+    (
+        "memcmp",
+        "int memcmp(const void *, const void *, unsigned long)",
+    ),
+    ("strlen", "unsigned long strlen(const char *)"),
+    ("strcpy", "char *strcpy(char *, const char *)"),
+    (
+        "strncpy",
+        "char *strncpy(char *, const char *, unsigned long)",
+    ),
+    ("strcat", "char *strcat(char *, const char *)"),
+    ("strcmp", "int strcmp(const char *, const char *)"),
+    (
+        "strncmp",
+        "int strncmp(const char *, const char *, unsigned long)",
+    ),
+    ("memchr", "void *memchr(const void *, int, unsigned long)"),
+    (
+        "strncat",
+        "char *strncat(char *, const char *, unsigned long)",
+    ),
+    ("strchr", "char *strchr(const char *, int)"),
+    ("strrchr", "char *strrchr(const char *, int)"),
+    ("strstr", "char *strstr(const char *, const char *)"),
+    ("strdup", "char *strdup(const char *)"),
+    ("malloc", "void *malloc(unsigned long)"),
+    ("calloc", "void *calloc(unsigned long, unsigned long)"),
+    ("realloc", "void *realloc(void *, unsigned long)"),
+    ("free", "void free(void *)"),
+    ("abort", "void abort(void)"),
+    ("exit", "void exit(int)"),
+    ("puts", "int puts(const char *)"),
+    ("printf", "int printf(const char *, ...)"),
+    ("sprintf", "int sprintf(char *, const char *, ...)"),
+    (
+        "snprintf",
+        "int snprintf(char *, unsigned long, const char *, ...)",
+    ),
+];
+
+fn known_proto(name: &str) -> Option<&'static str> {
+    LIBC_PROTO
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, proto)| *proto)
+}
+
+/// True for plain register-shaped names (x0, w19, q8, v3): a call "name" like
+/// this is an indirect call through a local register, not a symbol.
+pub(crate) fn looks_like_register_name(s: &str) -> bool {
+    let lower = s.to_lowercase();
+    let b = lower.as_bytes();
+    b.len() >= 2
+        && matches!(b[0], b'x' | b'w' | b'q' | b'v' | b'd' | b's' | b'h' | b'b')
+        && b[1..].iter().all(|c| c.is_ascii_digit())
+        && s.chars()
+            .next()
+            .map(|c| c.is_ascii_lowercase())
+            .unwrap_or(false)
 }
 
 /// Returns true if `s` is a syntactically valid C identifier that can appear as a

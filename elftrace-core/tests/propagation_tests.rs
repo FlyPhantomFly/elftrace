@@ -8,6 +8,8 @@
 //!     clones; it skips when the fixture is absent (matching the convention in
 //!     accuracy_tests.rs).
 
+mod common;
+
 use elftrace::elf_parser::ElfContext;
 use elftrace::propagation::{
     propagate_exact, seed_insn_mask, seed_word_mask, template_matches_at, PropagateOptions,
@@ -146,11 +148,6 @@ fn arm32_register_differences_still_match() {
 
 // End-to-end tests, gated on the fixture directory.
 
-fn fixture_dir() -> String {
-    std::env::var("ELFTRACE_FIXTURES_DIR")
-        .unwrap_or_else(|_| "/workspace/test_fixtures/accuracy".to_string())
-}
-
 #[test]
 fn propagate_exact_applies_to_all_clones() {
     // The fixture (tests/fixtures_src/fx_a64_clones.c) exports two
@@ -159,12 +156,8 @@ fn propagate_exact_applies_to_all_clones() {
     // discover the identical body at clone_b and rewrite it too. The exact
     // instruction at the seed does not matter for equivalence — what matters
     // is that both function bodies are byte-for-byte equal.
-    let path = format!("{}/fx_a64_clones.so", fixture_dir());
-    if !std::path::Path::new(&path).exists() {
-        eprintln!("SKIP: {} not found (fixture-gated)", path);
-        return;
-    }
-    let mut ctx = ElfContext::open(&path).expect("open fx_a64_clones.so");
+    let path = common::fixture("clones_aarch64.so");
+    let mut ctx = ElfContext::open(&path).expect("open clones_aarch64.so");
     let info = ctx.get_info().unwrap();
     assert_eq!(info.e_machine, 183, "fixture must be AArch64");
 

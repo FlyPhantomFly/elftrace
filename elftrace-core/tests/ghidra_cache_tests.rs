@@ -5,6 +5,8 @@
 //! process-global (`OnceLock`) and the helper is selected from the environment
 //! before the first backend lookup.
 
+mod common;
+
 use elftrace::elf_parser::ElfContext;
 use elftrace::ghidra;
 use elftrace::mcp::{self, Host};
@@ -49,7 +51,7 @@ fn decompiled_listings_are_cached_per_image_key_and_helper_is_introspectable() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let Some(lib) = fake_library(&dir) else {
-        eprintln!("no host C compiler; skipped");
+        common::skip("no host C compiler");
         return;
     };
     std::env::set_var(

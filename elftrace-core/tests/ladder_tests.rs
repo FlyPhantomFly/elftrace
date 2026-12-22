@@ -1,61 +1,23 @@
-//! Baseline + regression tests for the structured decompiler on real-world
-//! functions. These use a real AArch64 shared library (libpowerampcore.so) so
-//! improvements to the structurer are measured against actual binaries, not
-//! only synthetic fixtures.
-//!
-//! The library is located via, in order:
-//!   1. $ELFTRACE_FIXTURES_DIR/libpowerampcore.so  (CI)
-//!   2. /workspace/test_fixtures/accuracy/libpowerampcore.so (CI fallback)
-//!   3. ../test_fixtures/accuracy/libpowerampcore.so (repo-relative)
-//!
-//! If none exist the tests SKIP (return), matching the other fixture tests.
+//! The structured decompiler on a large JNI_OnLoad: a long row of checks with
+//! one shared error tail (`tests/fixtures_src/onload.c`).
 
+mod common;
+
+use common::{function, skip};
 use elftrace::decompiler::{decompile_to_c_in_house, decompile_to_c_structured_in_house};
-use elftrace::elf_parser::ElfContext;
-
-fn fixture_path() -> Option<std::path::PathBuf> {
-    if let Ok(dir) = std::env::var("ELFTRACE_FIXTURES_DIR") {
-        let p = std::path::Path::new(&dir).join("libpowerampcore.so");
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    for cand in [
-        "/workspace/test_fixtures/accuracy/libpowerampcore.so",
-        "test_fixtures/accuracy/libpowerampcore.so",
-        "../test_fixtures/accuracy/libpowerampcore.so",
-    ] {
-        let p = std::path::Path::new(cand);
-        if p.exists() {
-            return Some(p.to_path_buf());
-        }
-    }
-    None
-}
 
 fn count_occurrences(haystack: &str, needle: &str) -> usize {
     haystack.matches(needle).count()
 }
 
-/// Baseline: JNI_OnLoad in libpowerampcore.so must decompile (both linear and
+/// Baseline: JNI_OnLoad in onload_aarch64.so must decompile (both linear and
 /// structured) and the structured output must remain compilable C. This test
 /// records the current goto count so structurer changes that reduce it can be
 /// asserted against a stable fixture, and so a regression that EXPLODES the
 /// goto count is caught.
 #[test]
-fn test_poweramp_jni_onload_baseline() {
-    let Some(path) = fixture_path() else {
-        eprintln!("SKIP: libpowerampcore.so not found");
-        return;
-    };
-    let ctx = ElfContext::open(path.to_str().unwrap()).expect("open libpowerampcore.so");
-    let info = ctx.get_info().expect("get_info");
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "JNI_OnLoad")
-        .expect("JNI_OnLoad symbol");
-    let addr = sym.value;
+fn jni_onload_baseline() {
+    let (ctx, addr) = function("onload_aarch64.so", "JNI_OnLoad");
 
     let linear = decompile_to_c_in_house(&ctx, addr);
     assert!(!linear.is_empty(), "linear decompile must be non-empty");
@@ -128,7 +90,7 @@ fn test_poweramp_jni_onload_baseline() {
     // above still gate correctness deterministically.
     if let Some((cc, target_args)) = aarch64_compiler() {
         let tu = format!("#include <stdint.h>\n#include <stddef.h>\n{}\n", structured);
-        let tmp = std::env::temp_dir().join("elftrace_poweramp_jni_onload.c");
+        let tmp = std::env::temp_dir().join("elftrace_jni_onload.c");
         std::fs::write(&tmp, &tu).unwrap();
         let out = std::process::Command::new(cc)
             .args(target_args)
@@ -147,7 +109,7 @@ fn test_poweramp_jni_onload_baseline() {
             String::from_utf8_lossy(&out.stderr)
         );
     } else {
-        eprintln!("SKIP compile gate: no AArch64 cross-compiler on this host");
+        skip("no AArch64 cross-compiler");
     }
 }
 
@@ -169,88 +131,16 @@ fn aarch64_compiler() -> Option<(&'static str, &'static [&'static str])> {
     None
 }
 
-/// Regression: shared tails that terminate in a `return` living INSIDE a Block
-/// (the fallback emitter stores IrStmt::Return among block statements) were
-/// never recognized as terminators by the join-inliner, so sites jumping to
-/// the `x19 = -1` error tail (loc_00209610) kept their gotos. With the
-/// terminator fix the tail is spliced into each site and only the last goto
-/// remains.
+/// 44 checks share one error tail (`log(); return -1;`). It is short enough to
+/// follow each check, or stands once with the checks nested around it; either
+/// way no check needs a `goto`, and the text stays short.
 #[test]
-fn test_poweramp_jni_onload_shared_tail_inlined() {
-    let Some(path) = fixture_path() else {
-        eprintln!("SKIP: libpowerampcore.so not found");
-        return;
-    };
-    let ctx = ElfContext::open(path.to_str().unwrap()).expect("open libpowerampcore.so");
-    let info = ctx.get_info().expect("get_info");
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "JNI_OnLoad")
-        .expect("JNI_OnLoad symbol");
-
-    let structured = decompile_to_c_structured_in_house(&ctx, sym.value);
-    let tail_gotos = count_occurrences(&structured, "goto loc_00209610;");
-    assert!(
-        tail_gotos <= 1,
-        "shared `x19 = -1` error tail was not inlined: {} sites still goto loc_00209610",
-        tail_gotos
-    );
-
-    // The inlining must not bloat the output: the 16-stmt expansion cap keeps
-    // long cascading tails (the whole epilogue chain) as single gotos instead
-    // of duplicating them into every site.
-    let total_gotos = count_occurrences(&structured, "goto loc_");
-    assert!(
-        total_gotos < 200,
-        "goto count exploded to {} — expansion cap not applying",
-        total_gotos
-    );
-}
-
-/// Regression: return-value synthesis for shared tails. The classic error
-/// tail is `log(); x19 = -1; <epilogue>; return a0;` and its full expansion
-/// exceeds the 16-stmt inline cap, so every error site kept a single goto.
-/// With exit-block dataflow the tail's provable constant return (w19 = "-1"
-/// forwarded to w0/a0) is synthesized per site as `x19 = -1; a0 = x19;
-/// return a0;` — the gotos disappear without duplicating the epilogue.
-#[test]
-fn test_poweramp_jni_onload_return_value_synthesized() {
-    let Some(path) = fixture_path() else {
-        eprintln!("SKIP: libpowerampcore.so not found");
-        return;
-    };
-    let ctx = ElfContext::open(path.to_str().unwrap()).expect("open libpowerampcore.so");
-    let info = ctx.get_info().expect("get_info");
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "JNI_OnLoad")
-        .expect("JNI_OnLoad symbol");
-
-    let structured = decompile_to_c_structured_in_house(&ctx, sym.value);
-
-    // Most error sites now return inline instead of jumping to the log tail.
-    let log_tail_gotos = count_occurrences(&structured, "goto loc_0020960c;");
-    assert!(
-        log_tail_gotos <= 1,
-        "log-tail gotos were not synthesized away: {} sites still goto loc_0020960c",
-        log_tail_gotos
-    );
-
-    let synthesized = count_occurrences(&structured, "return a0;");
-    assert!(
-        synthesized >= 10,
-        "expected >=10 synthesized returns, found {}",
-        synthesized
-    );
-
-    let total_gotos = count_occurrences(&structured, "goto loc_");
-    assert!(
-        total_gotos <= 16,
-        "goto count regressed: {} (synthesis should keep it <=16)",
-        total_gotos
-    );
+fn the_shared_error_tail_needs_no_gotos() {
+    let (ctx, addr) = function("onload_aarch64.so", "JNI_OnLoad");
+    let code = decompile_to_c_structured_in_house(&ctx, addr);
+    assert_eq!(count_occurrences(&code, "goto loc_"), 0, "{code}");
+    assert!(count_occurrences(&code, "find_class(") >= 14, "{code}");
+    assert!(code.lines().count() < 1_500, "{}", code.lines().count());
 }
 
 #[test]

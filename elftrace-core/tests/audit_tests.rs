@@ -1,3 +1,6 @@
+mod common;
+
+use common::{fixture, function, functions};
 use elftrace::disasm::resolve_aarch64_syscall;
 use elftrace::elf_parser::ElfContext;
 use elftrace::patcher::assemble_instruction;
@@ -5,55 +8,9 @@ use std::fs;
 use std::sync::Arc;
 use std::thread;
 
-fn fixture(rel: &str) -> Option<String> {
-    if let Ok(dir) = std::env::var("ELFTRACE_FIXTURES_DIR") {
-        let p = format!("{}/{}", dir.trim_end_matches('/'), rel);
-        if std::path::Path::new(&p).exists() {
-            return Some(p);
-        }
-    }
-    let candidates = [
-        format!("../{}", rel),
-        format!("./{}", rel),
-        format!("../../{}", rel),
-    ];
-    for p in &candidates {
-        if std::path::Path::new(p).exists() {
-            return Some(p.clone());
-        }
-    }
-    eprintln!("SKIP: fixture not found: {}", rel);
-    None
-}
-
-fn get_sample_elf() -> Option<String> {
-    if let Ok(path) = std::env::var("ELFTRACE_TEST_ELF") {
-        if std::path::Path::new(&path).exists() {
-            return Some(path);
-        }
-    }
-    for rel in [
-        "../app/src/main/jniLibs/arm64-v8a/libelftrace.so",
-        "app/src/main/jniLibs/arm64-v8a/libelftrace.so",
-        "test_fixtures/accuracy/fx_a64_O2.so",
-        "test_fixtures/test_arm64.so",
-    ] {
-        if let Some(p) = fixture(rel) {
-            return Some(p);
-        }
-    }
-    None
-}
-
 #[test]
 fn test_valid_elf_parsing() {
-    let elf_path = match get_sample_elf() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: sample ELF not found");
-            return;
-        }
-    };
+    let elf_path = fixture("onload_aarch64.so");
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     assert!(!ctx.raw.is_empty());
     let info = ctx.get_info().expect("Should parse ELF info");
@@ -87,13 +44,7 @@ fn test_malformed_and_truncated_elf() {
 
 #[test]
 fn test_address_translation_safety() {
-    let elf_path = match get_sample_elf() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: sample ELF not found");
-            return;
-        }
-    };
+    let elf_path = fixture("onload_aarch64.so");
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
 
     // Invalid virtual address should safely return None, never panic
@@ -183,13 +134,7 @@ fn test_jni_offset_resolver() {
 
 #[test]
 fn test_concurrent_analysis_thread_safety() {
-    let elf_path = match get_sample_elf() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: sample ELF not found");
-            return;
-        }
-    };
+    let elf_path = fixture("onload_aarch64.so");
     let ctx = Arc::new(ElfContext::open(&elf_path).expect("Should open valid ELF"));
     let mut handles = Vec::new();
 
@@ -211,13 +156,7 @@ fn test_concurrent_analysis_thread_safety() {
 
 #[test]
 fn test_callers_and_hierarchy_accuracy() {
-    let elf_path = match get_sample_elf() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: sample ELF not found");
-            return;
-        }
-    };
+    let elf_path = fixture("onload_aarch64.so");
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let info = ctx.get_info().unwrap();
     if let Some(first_sym) = info.syms.first() {
@@ -232,13 +171,7 @@ fn test_decompiler_aarch64_lifting() {
     use elftrace::decompiler::lifters::arm64::Arm64Lifter;
     use elftrace::decompiler::lifters::InstructionLifter;
 
-    let elf_path = match get_sample_elf() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: sample ELF not found");
-            return;
-        }
-    };
+    let elf_path = fixture("onload_aarch64.so");
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let mut lifter = Arm64Lifter::new();
 
@@ -280,13 +213,7 @@ fn test_decompiler_arm32_thumb_lifting() {
     use elftrace::decompiler::lifters::arm32::Arm32Lifter;
     use elftrace::decompiler::lifters::InstructionLifter;
 
-    let elf_path = match get_sample_elf() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: sample ELF not found");
-            return;
-        }
-    };
+    let elf_path = fixture("onload_aarch64.so");
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let mut lifter = Arm32Lifter::new();
 
@@ -341,13 +268,7 @@ fn test_decompiler_x86_64_lifting() {
     use elftrace::decompiler::lifters::x86_64::X86_64Lifter;
     use elftrace::decompiler::lifters::InstructionLifter;
 
-    let elf_path = match get_sample_elf() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: sample ELF not found");
-            return;
-        }
-    };
+    let elf_path = fixture("onload_aarch64.so");
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let mut lifter = X86_64Lifter::new();
 
@@ -368,13 +289,7 @@ fn test_decompiler_x86_32_lifting() {
     use elftrace::decompiler::lifters::x86_32::X86_32Lifter;
     use elftrace::decompiler::lifters::InstructionLifter;
 
-    let elf_path = match get_sample_elf() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: sample ELF not found");
-            return;
-        }
-    };
+    let elf_path = fixture("onload_aarch64.so");
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let mut lifter = X86_32Lifter::new();
 
@@ -393,68 +308,41 @@ fn test_x86_division_quotient_remainder_accuracy() {
     use elftrace::decompiler::decompile_to_c;
 
     // x86_64 signed division (idiv) with quotient & remainder
-    let path_x64 = match fixture("test_fixtures/test_divrem_x64.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx_x64 = ElfContext::open(&path_x64).expect("open x64");
-    let c_x64 = decompile_to_c(&ctx_x64, 0x1390);
+    let (ctx_x64, address) = function("accuracy_x86_64_O2.so", "divide");
+    let c_x64 = decompile_to_c(&ctx_x64, address);
     println!("=== x86_64 DIVREM DECOMPILED ===\n{}", c_x64);
-    assert!(c_x64.contains("int32_t test_idiv_signed(int32_t a0, int32_t a1, int32_t* a2)"));
+    // rdx holds the third argument first and the remainder later.
+    assert!(c_x64.contains("int32_t divide(int32_t a0, int32_t a1, int64_t a2)"));
     assert!(c_x64.contains("int64_t dividend_64 ="));
     assert!(c_x64.contains("*(int32_t*)"));
-    assert!(c_x64.contains("/ a1"));
-    assert!(c_x64.contains("% a1"));
+    assert!(c_x64.contains("int64_t divisor_64 = (int32_t)a1;"));
+    assert!(c_x64.contains("dividend_64 / divisor_64"));
+    assert!(c_x64.contains("dividend_64 % divisor_64"));
 
     // x86_32 signed division (idiv) with quotient & remainder
-    let path_x32 = match fixture("test_fixtures/test_divrem_x32.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx_x32 = ElfContext::open(&path_x32).expect("open x32");
-    let c_x32 = decompile_to_c(&ctx_x32, 0x1300);
+    let (ctx_x32, address) = function("accuracy_i686_O2.so", "divide");
+    let c_x32 = decompile_to_c(&ctx_x32, address);
     println!("=== x86_32 DIVREM DECOMPILED ===\n{}", c_x32);
-    assert!(c_x32.contains("int32_t test_idiv_signed(int32_t a0, int32_t a1, int32_t* a2)"));
+    assert!(c_x32.contains("int32_t divide(int32_t a0, int32_t a1, int32_t* a2)"));
     assert!(c_x32.contains("int64_t dividend_64 ="));
     assert!(c_x32.contains("*(int32_t*)"));
-    assert!(c_x32.contains("/ a1"));
-    assert!(c_x32.contains("% a1"));
+    assert!(c_x32.contains("int64_t divisor_64 = (int32_t)a1;"));
+    assert!(c_x32.contains("dividend_64 / divisor_64"));
+    assert!(c_x32.contains("dividend_64 % divisor_64"));
 }
 
 #[test]
-fn test_realworld_suite_all_architectures() {
+fn every_architecture_names_the_function_it_decompiles() {
     use elftrace::decompiler::decompile_to_c;
 
-    for arch in ["aarch64", "armv7", "x86_64", "x86_32"] {
-        for opt in ["O0", "O2", "Os"] {
-            let rel = format!("test_fixtures/realworld_bins/rw_{}_{}.so", arch, opt);
-            let path = match fixture(&rel) {
-                Some(p) => p,
-                None => {
-                    eprintln!("SKIP: {}", rel);
-                    continue;
-                }
-            };
-            let ctx = match ElfContext::open(&path) {
-                Ok(c) => c,
-                Err(_) => {
-                    eprintln!("SKIP: unreadable {}", path);
-                    continue;
-                }
-            };
-            let info = ctx.get_info().unwrap();
-
-            println!("\n=== RW ARCH: {}, OPT: {} ===", arch.to_uppercase(), opt);
-
-            for sym in &info.syms {
-                if sym.size > 0
-                    && !sym.sym.starts_with('.')
-                    && !sym.sym.starts_with('_')
-                    && !sym.sym.starts_with('$')
-                {
-                    let code = decompile_to_c(&ctx, sym.value);
-                    assert!(code.contains(&sym.sym), "Code should contain {}", sym.sym);
-                }
+    for arch in ["aarch64", "armv7a", "x86_64", "i686"] {
+        for level in ["O0", "O2"] {
+            let ctx = ElfContext::open(&fixture(&format!("accuracy_{arch}_{level}.so"))).unwrap();
+            let all = functions(&ctx);
+            assert!(all.len() >= 12, "{arch} {level}: {all:?}");
+            for (symbol, address) in all {
+                let code = decompile_to_c(&ctx, address);
+                assert!(code.contains(&symbol), "{arch} {level} {symbol}: {code}");
             }
         }
     }
@@ -465,35 +353,17 @@ fn test_function_pointer_and_float_typing() {
     use elftrace::decompiler::decompile_to_c;
 
     // Function pointer parameter recovery (apply_callback on x86_64)
-    let path_x64 = match fixture("test_fixtures/realworld_bins/rw_x86_64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx_x64 = ElfContext::open(&path_x64).unwrap();
-    let info_x64 = ctx_x64.get_info().unwrap();
-    let cb_sym = info_x64
-        .syms
-        .iter()
-        .find(|s| s.sym == "apply_callback")
-        .expect("find apply_callback");
-    let c_cb = decompile_to_c(&ctx_x64, cb_sym.value);
+    let (ctx_x64, address) = function("accuracy_x86_64_O2.so", "apply_callback");
+    let c_cb = decompile_to_c(&ctx_x64, address);
     println!("=== apply_callback x86_64 ===\n{}", c_cb);
-    assert!(c_cb.contains("(*a0)"));
+    // rdi is reused for an argument, so the call goes through its copy in rax.
+    assert!(c_cb.contains("rax = a0;"));
+    assert!(c_cb.contains("rax = ((int64_t(*)(uint64_t, uint64_t))(uintptr_t)rax)("));
     assert!(c_cb.contains("return rax;") || c_cb.contains("return eax;"));
 
     // Double float register typing (traverse_linked_list on aarch64)
-    let path_arm64 = match fixture("test_fixtures/realworld_bins/rw_aarch64_O2.so") {
-        Some(p) => p,
-        None => return,
-    };
-    let ctx_arm64 = ElfContext::open(&path_arm64).unwrap();
-    let info_arm64 = ctx_arm64.get_info().unwrap();
-    let ll_sym = info_arm64
-        .syms
-        .iter()
-        .find(|s| s.sym == "traverse_linked_list")
-        .expect("find traverse_linked_list");
-    let c_ll = decompile_to_c(&ctx_arm64, ll_sym.value);
+    let (ctx_arm64, address) = function("accuracy_aarch64_O2.so", "traverse_linked_list");
+    let c_ll = decompile_to_c(&ctx_arm64, address);
     println!("=== traverse_linked_list aarch64 ===\n{}", c_ll);
     assert!(c_ll.contains("traverse_linked_list"));
     assert!(c_ll.contains("double d0"));
@@ -505,13 +375,7 @@ fn test_il2cpp_metadata_honest_return() {
     use elftrace::elf_parser::ElfContext;
     use elftrace::il2cpp::load_global_metadata;
 
-    let elf_path = match get_sample_elf() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: sample ELF not found");
-            return;
-        }
-    };
+    let elf_path = fixture("onload_aarch64.so");
     let mut ctx = ElfContext::open(&elf_path).unwrap();
 
     // Invalid magic → Err

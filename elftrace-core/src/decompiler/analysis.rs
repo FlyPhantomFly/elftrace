@@ -15,6 +15,53 @@ pub struct DecompilerPipeline {
     pub arch: ArchKind,
 }
 
+/// An A32 instruction that computes `pc`, such as the `add pc, r0, r1` of a
+/// jump table.
+fn writes_pc(mnemonic: &str, operands: &str) -> bool {
+    operands.split(',').next().map(str::trim) == Some("pc")
+        && !["cmp", "cmn", "tst", "teq", "str", "push"]
+            .iter()
+            .any(|reads| mnemonic.starts_with(reads))
+}
+
+/// A value written to `pc` is where the code goes on.
+fn jump_through_pc(stmts: &mut Vec<IrStmt>) {
+    let written = stmts.iter().position(|stmt| {
+        matches!(stmt, IrStmt::Assign { dst: IrExpr::Reg(r, _), .. } if r.eq_ignore_ascii_case("pc"))
+    });
+    if let Some(at) = written {
+        if let IrStmt::Assign { src, .. } = stmts.swap_remove(at) {
+            stmts.truncate(at);
+            stmts.push(IrStmt::IndirectBranch { target: src });
+        }
+    }
+}
+
+/// False when a "register" is operand text the lifter could not read.
+fn names_registers(stmt: &IrStmt) -> bool {
+    fn known(expr: &IrExpr) -> bool {
+        match expr {
+            IrExpr::Reg(name, _) => !name.contains([',', '[', ']', '{', '}', ' ', '#', '!']),
+            IrExpr::Unary(_, inner, _) => known(inner),
+            IrExpr::Binary(_, l, r, _) => known(l) && known(r),
+            IrExpr::Load { ptr, .. } => known(ptr),
+            IrExpr::Ternary {
+                cond,
+                true_val,
+                false_val,
+                ..
+            } => known(cond) && known(true_val) && known(false_val),
+            IrExpr::Call { target, args, .. } => known(target) && args.iter().all(known),
+            IrExpr::Const(_) | IrExpr::StringLit(_) | IrExpr::StackVar { .. } => true,
+        }
+    }
+    match stmt {
+        IrStmt::Assign { dst, src } => known(dst) && known(src),
+        IrStmt::Store { ptr, val, .. } => known(ptr) && known(val),
+        _ => true,
+    }
+}
+
 impl DecompilerPipeline {
     pub fn new(arch: ArchKind) -> Self {
         Self { arch }
@@ -80,7 +127,8 @@ impl DecompilerPipeline {
             let mnem = ins.mnemonic.as_str();
             // A block also ends at a call: the lifter forgets what it knew.
             let is_branch = is_jump(mnem) || mnem.starts_with("bl");
-            let is_ret = is_return(mnem, &ins.op_str);
+            let is_ret = is_return(mnem, &ins.op_str)
+                || (self.arch == ArchKind::Arm32 && writes_pc(mnem, &ins.op_str));
 
             if is_branch {
                 if let Some(target) = jump_target(&ins.op_str) {
@@ -125,6 +173,15 @@ impl DecompilerPipeline {
             current_end = ins.address;
 
             let mut lifted = lifter.lift(ctx, ins.address, &ins.mnemonic, &ins.op_str, &ins.bytes);
+            if self.arch == ArchKind::Arm32 {
+                jump_through_pc(&mut lifted);
+            }
+            if !lifted.iter().all(names_registers) {
+                // An operand the lifter does not know: the instruction says more
+                // than a guess would.
+                let text = format!("{} {}", ins.mnemonic.trim(), ins.op_str.trim());
+                lifted = vec![IrStmt::Asm(text)];
+            }
             if !flags::writes_flags(self.arch, ins.mnemonic.trim()) {
                 lifted = flags::keep_compared_values(self.arch, lifter.pending_flags(), lifted);
             }

@@ -2,6 +2,8 @@
 //! driven against a stand-in decompiler library: a crash or a hang inside the
 //! decompiler costs one call, and the next call gets a fresh process.
 
+mod common;
+
 use elftrace::ghidra_helper::{self, Helper};
 use std::path::PathBuf;
 use std::process::Command;
@@ -66,7 +68,7 @@ fn wait_for_stderr(needle: &str) -> String {
 fn helper_survives_crash_and_hang() {
     let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let Some(lib) = fake_library() else {
-        eprintln!("no host C compiler; skipped");
+        common::skip("no host C compiler");
         return;
     };
     let helper = helper(&lib);
@@ -160,7 +162,7 @@ fn helper_survives_crash_and_hang() {
 fn helper_deadline_kills_a_hung_call_but_not_an_idle_child() {
     let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let Some(lib) = fake_library() else {
-        eprintln!("no host C compiler; skipped");
+        common::skip("no host C compiler");
         return;
     };
     let helper = helper(&lib);
@@ -210,7 +212,7 @@ fn helper_deadline_kills_a_hung_call_but_not_an_idle_child() {
 fn a_caller_waiting_for_the_helper_keeps_its_own_deadline_and_cancel() {
     let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let Some(lib) = fake_library() else {
-        eprintln!("no host C compiler; skipped");
+        common::skip("no host C compiler");
         return;
     };
     let helper = helper(&lib);

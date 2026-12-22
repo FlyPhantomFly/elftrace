@@ -22,14 +22,14 @@ cd elftrace-core && cargo fmt --check
 ```
 
 - CI installs `gcc-aarch64-linux-gnu`. Without it, `host_test.sh` puts
-  NDK-clang shims on `PATH` and builds the propagation fixture into
-  `target/fixtures_accuracy`.
+  NDK-clang shims on `PATH`.
 - Tests run with one thread: the home folder, the plugins and signatures
   folders, and the decompiler backend are process-global.
-- A test whose fixture or tool is missing prints `SKIP`, returns, and counts as
-  passed. 28 tests do this without `test_fixtures/accuracy/`, which is not in
-  the repository (most of `structuring_tests` and `ladder_tests`, parts of
-  `accuracy_tests` and `audit_tests`). Run with `-- --nocapture` to see them.
+- Every fixture is committed, and a missing one fails its test
+  (`tests/common/mod.rs`). A test skips itself only for a tool or a build this
+  machine lacks (`clang`, a C compiler, the arm64 engine): it prints `SKIP` and
+  counts as passed. `ELFTRACE_NO_SKIP=1`, which CI sets, makes that a failure.
+- Two tests need the Ghidra library built for the host and are `#[ignore]`d.
 - `clippy` on Rust newer than CI's 1.93.1 reports newer lints in old code.
   Only fix lints in code you change.
 
@@ -42,7 +42,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/mcp_tests.rs` | the MCP protocol, every tool dispatches, annotations (it pins the tool count and the write-tool list), and the tool count and links in the documents |
 | `tests/home_folder_tests.rs` | MCP path confinement (including symlinks through folders that do not exist yet and `~` paths), side inputs and outputs, and that write tools never overwrite the input |
 | `tests/conditions_tests.rs` | in-house decompiler output for small compiled functions on x86-64, i686 and ARMv7 (conditions, register calls, function ends) |
-| `tests/roundtrip_tests.rs` | the C the in-house decompiler writes, compiled with the host `clang` and run against the original source (AArch64, x86-64, i386, ARM, Thumb); each build names the functions that may contain a stated gap; skipped without `clang` |
+| `tests/roundtrip_tests.rs` | the C the in-house decompiler writes, in its linear and its structured form, compiled with the host `clang` and run against the original source (AArch64, x86-64, i386, ARM, Thumb); each build names the functions that may contain a stated gap; skipped without `clang` |
 | `tests/dex_tests.rs` | the `dex_*` tools on `sample.apk` / `sample.dex`, against `dexdump` output, damaged code, and the opened-package questions the app asks |
 | `tests/hostile_input_tests.rs` | a fixed set of mutations over ELF, ZIP, AXML, `resources.arsc`, DEX and Hermes files: errors, never panics; replays every fuzzer crasher in `tests/fixtures/crashers/` |
 | `tests/deadline_tests.rs` | a deeply nested function is decompiled quickly and compactly, and a cancel or a deadline stops the in-house engine and every wait |
@@ -56,6 +56,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/emulator_tests.rs`, `tests/buffer_triage_tests.rs` | real Unicorn runs of the committed fixtures: loader, import stubs, reports, buffers in and out |
 | `tests/accuracy_tests.rs`, `tests/audit_tests.rs`, `tests/decompiler_readability_tests.rs` | lifter and code generation accuracy, malformed ELF input, and the readability of the emitted C |
 | `tests/structuring_tests.rs`, `tests/jumptable_tests.rs`, `tests/ladder_tests.rs` | loops, conditions and early exits, and `br xN` jump tables |
+| `src/decompiler/structuring/place.rs` | a proof that the structured form takes the same steps as the control-flow graph, on random graphs and on every function of the fixtures |
 | `tests/propagation_tests.rs`, `tests/signature_tests.rs` | patch propagation to equivalent code, and building and matching function signatures |
 | `tests/hermes_tests.rs`, `tests/mapped_image_tests.rs`, `tests/plugin_manifest_check.rs` | the Hermes session, the copy-on-write ELF mapping, and that every bundled plugin runs without a script error |
 | `tests/hermes_worker_tests.rs` | the process hermes-decomp runs in: same answers as in-process, one worker per open bundle, killed by a cancel or a deadline, a crash costs one function, and the helper running it from the engine library |

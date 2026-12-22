@@ -1,5 +1,7 @@
 // Temporary check: run every built-in plugin manifest against the aarch64
 // fixture and the stub context; fail if any script reports a Rhai error.
+mod common;
+
 use elftrace::elf_parser::ElfContext;
 use elftrace::plugins::run_plugin;
 
@@ -40,14 +42,10 @@ fn builtin_scripts_run_without_script_errors() {
 
 #[test]
 fn changed_scripts_run_on_fixture_without_errors() {
-    let fixture = "../elftrace-core/test_fixtures/accuracy/fx_a64_item1.so";
-    let ctx = match ElfContext::open(fixture) {
-        Ok(c) => c,
-        Err(_) => return,
-    };
+    let ctx = ElfContext::open(&common::fixture("jni_sample.so")).unwrap();
     for name in [
         "06-builtin-dexprotector.json",
-        "14-builtin-rhai-register-natives.json",
+        "12-builtin-rhai-secrets.json",
         "17-builtin-rhai-xref-tracer.json",
         "19-builtin-rhai-emulator.json",
         "20-builtin-rhai-root.json",

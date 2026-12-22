@@ -135,30 +135,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
 
-      # Build the propagation clone fixture so propagation_tests does not
-      # self-skip in CI. Writes into the checkout (always writable) and exports
-      # ELFTRACE_FIXTURES_DIR for the test step below. Produces
-      # elftrace-core/test_fixtures/accuracy/fx_a64_clones.so with two
-      # byte-identical exported functions (clone_a, clone_b).
-      - name: Build propagation test fixtures
-        run: |
-          set -euo pipefail
-          export ELFTRACE_FIXTURES_DIR="$GITHUB_WORKSPACE/elftrace-core/test_fixtures/accuracy"
-          chmod +x elftrace-core/tests/fixtures_src/build_clones.sh
-          elftrace-core/tests/fixtures_src/build_clones.sh "$ELFTRACE_FIXTURES_DIR"
-          ls -la "$ELFTRACE_FIXTURES_DIR/fx_a64_clones.so"
-          echo "ELFTRACE_FIXTURES_DIR=$ELFTRACE_FIXTURES_DIR" >> "$GITHUB_ENV"
-
       - name: Run Rust tests
         run: |
           set -uo pipefail
           cd elftrace-core
-          # Many tests skip gracefully when fixtures are absent (real APK .so files
-          # aren't checked into the repo). Tests that CAN run here include:
-          #   - audit_tests: pure-logic tests (patcher, resolvers, malformed ELF)
-          #   - accuracy_tests: lifter/codegen tests using ElfContext::stub()
-          #   - self-compile gate + batch E end-to-end (find the .so built above)
-          # A failed test here blocks the APK build — that's the point.
+          # The engine built above and the compilers are here, so no test has a
+          # reason to skip itself: ELFTRACE_NO_SKIP makes one that does fail.
+          export ELFTRACE_NO_SKIP=1
           cargo test --all -- --test-threads=1
 
       - name: Verify .so — exports, stripped

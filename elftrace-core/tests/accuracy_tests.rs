@@ -1,74 +1,82 @@
+mod common;
+
+use common::{engine, fixture, function, functions};
 use elftrace::decompiler::decompile_to_c;
 use elftrace::decompiler::decompile_to_c_in_house;
 use elftrace::decompiler::ir::{IrExpr, IrType};
 use elftrace::elf_parser::ElfContext;
 
-/// Compile the emitted C targeting AArch64. Decompiled output of libelftrace.so
-/// and fx_a64_*.so contains AArch64 inline asm; x86 host gcc/clang cannot
-/// assemble it. Use the AArch64 cross toolchain installed in CI
-/// (`gcc-aarch64-linux-gnu` package) or clang's integrated assembler with
-/// `--target=aarch64-linux-gnu`.
-fn assert_compiles(c_code: &str, label: &str) {
-    let tu = format!(
-        "#include <stdint.h>\n#include <stddef.h>\nextern void dummy_callee(void);\n{}\n",
-        c_code
-    );
+/// Compile the emitted C for the architecture it came from: the text casts
+/// registers to pointers and may hold its assembly. What a called function
+/// takes is unknown, so its declaration has no prototype; that is the one thing
+/// allowed to warn.
+fn try_compile(arch: &str, c_code: &str, label: &str) -> Result<(), String> {
+    let tu = format!("#include <stdint.h>\n#include <stddef.h>\n{c_code}\n");
     let path =
-        std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("elftrace_{}.c", label));
+        std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("elftrace_{label}.c"));
     std::fs::write(&path, tu).unwrap();
-    let mut ok = false;
-    for (cc, base_args) in [
-        (
-            "aarch64-linux-gnu-gcc",
-            &["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", "-c"][..],
-        ),
-        (
-            "clang",
-            &[
-                "--target=aarch64-linux-gnu",
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic",
-                "-c",
-            ][..],
-        ),
-    ] {
-        match std::process::Command::new(cc)
-            .args(base_args)
+    let clang = match arch {
+        "armv7a" => "--target=armv7a-linux-gnueabihf".to_string(),
+        arch => format!("--target={arch}-linux-gnu"),
+    };
+    let compilers: [(&str, &[&str]); 2] = [
+        ("aarch64-linux-gnu-gcc", &[]),
+        // Freestanding: with clang's own headers, not those of a sysroot.
+        ("clang", &[&clang, "-ffreestanding"]),
+    ];
+    for (cc, args) in compilers {
+        if arch != "aarch64" && cc != "clang" {
+            continue;
+        }
+        let output = std::process::Command::new(cc)
+            .args(args)
+            .args(match arch {
+                "armv7a" => Some("-mfpu=neon"),
+                "x86_64" | "i686" => Some("-masm=intel"),
+                _ => None,
+            })
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"])
+            .args(["-Wno-strict-prototypes", "-Wno-deprecated-non-prototype"])
+            // A jump table that was not recovered stands in the code, and what it
+            // decodes to need not be an instruction: leave the assembler out.
+            .arg(if c_code.contains("indirect branch ->") {
+                "-fsyntax-only"
+            } else {
+                "-c"
+            })
             .arg(&path)
-            .arg("-o")
-            .arg("/dev/null")
-            .output()
-        {
-            Ok(o) if o.status.success() => {
-                ok = true;
-                break;
+            .args(["-o", "/dev/null"])
+            .output();
+        match output {
+            Ok(o) if o.status.success() => return Ok(()),
+            Ok(o) => {
+                return Err(format!(
+                    "{cc} failed:\n{}",
+                    String::from_utf8_lossy(&o.stderr)
+                ))
             }
-            Ok(o) => panic!(
-                "{} FAILED on {}:\n{}",
-                cc,
-                label,
-                String::from_utf8_lossy(&o.stderr)
-            ),
             Err(_) => continue,
         }
     }
-    if !ok {
-        panic!("No AArch64-capable compiler available (tried aarch64-linux-gnu-gcc and clang --target=aarch64-linux-gnu). Install gcc-aarch64-linux-gnu on this host.");
+    Err(format!(
+        "no compiler for {arch} (clang, or gcc-aarch64-linux-gnu for arm64)"
+    ))
+}
+
+fn assert_compiles_for(arch: &str, c_code: &str, label: &str) {
+    if let Err(error) = try_compile(arch, c_code, label) {
+        panic!("{label}: {error}");
     }
+}
+
+fn assert_compiles(c_code: &str, label: &str) {
+    assert_compiles_for("aarch64", c_code, label);
 }
 
 #[test]
 fn test_item1_arm64_negative_displacements() {
-    let fixture_path = "/workspace/test_fixtures/accuracy/fx_a64_item1.so";
-    if !std::path::Path::new(fixture_path).exists() {
-        eprintln!("SKIP: {} not found", fixture_path);
-        return;
-    }
-    let ctx = ElfContext::open(fixture_path).expect("open fx_a64_item1.so");
-    let c_code = decompile_to_c_in_house(&ctx, 0x258);
+    let (ctx, address) = function("accuracy_aarch64_O2.so", "negative_offsets");
+    let c_code = decompile_to_c_in_house(&ctx, address);
     println!("=== ITEM 1 AARCH64 DECOMPILED ===\n{}", c_code);
 
     // Negative offsets must NOT collapse to 0
@@ -91,37 +99,19 @@ fn test_item1_arm64_negative_displacements() {
 }
 
 #[test]
-fn test_item3_compile_gate_accuracy_fixtures() {
-    let base = std::env::var("ELFTRACE_FIXTURES_DIR")
-        .unwrap_or_else(|_| "/workspace/test_fixtures/accuracy".to_string());
+fn every_fixture_function_compiles_on_every_architecture() {
     let mut tested = 0;
-    for arch in ["a64", "arm32", "x64", "x32"] {
-        for opt in ["O0", "O2"] {
-            let fixture = format!("{}/fx_{}_{}.so", base, arch, opt);
-            if let Ok(ctx) = ElfContext::open(&fixture) {
-                let info = ctx.get_info().unwrap();
-                for sym in &info.syms {
-                    if sym.size > 0
-                        && !sym.sym.starts_with('.')
-                        && !sym.sym.starts_with('_')
-                        && !sym.sym.starts_with('$')
-                    {
-                        let c_code = decompile_to_c_in_house(&ctx, sym.value);
-                        assert_compiles(&c_code, &format!("{}_{}_{}", arch, opt, sym.sym));
-                        tested += 1;
-                    }
-                }
+    for arch in ["aarch64", "armv7a", "x86_64", "i686"] {
+        for level in ["O0", "O2"] {
+            let ctx = ElfContext::open(&fixture(&format!("accuracy_{arch}_{level}.so"))).unwrap();
+            for (symbol, address) in functions(&ctx) {
+                let c_code = decompile_to_c_in_house(&ctx, address);
+                assert_compiles_for(arch, &c_code, &format!("{arch}_{level}_{symbol}"));
+                tested += 1;
             }
         }
     }
-    if tested == 0 {
-        eprintln!("SKIP: no accuracy fixtures available (expected /workspace/test_fixtures/accuracy/*.so)");
-        return;
-    }
-    println!(
-        "Item 3 Compile Gate: {} symbols compiled cleanly under GCC & Clang!",
-        tested
-    );
+    assert!(tested >= 96, "only {tested} functions");
 }
 #[test]
 fn test_item2_operator_precedence() {
@@ -277,20 +267,9 @@ fn test_item4_flag_state() {
 
 #[test]
 fn test_item5_unsigned_comparison() {
-    let path = "/workspace/test_fixtures/accuracy/fx_a64_items.so";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("SKIP: {} not found", path);
-        return;
-    }
-    let ctx = ElfContext::open(path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "test_unsigned_cmp")
-        .expect("find test_unsigned_cmp");
-    let c_code = decompile_to_c(&ctx, sym.value);
-    println!("=== test_unsigned_cmp ===\n{}", c_code);
+    let (ctx, address) = function("accuracy_aarch64_O2.so", "unsigned_compare");
+    let c_code = decompile_to_c(&ctx, address);
+    println!("=== unsigned_compare ===\n{}", c_code);
 
     assert!(
         c_code.contains("(uint32_t)") || c_code.contains("(uint64_t)"),
@@ -302,23 +281,12 @@ fn test_item5_unsigned_comparison() {
 
 #[test]
 fn test_item7_call_arity() {
-    let path = "/workspace/test_fixtures/accuracy/fx_a64_items.so";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("SKIP: {} not found", path);
-        return;
-    }
-    let ctx = ElfContext::open(path).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "zero_arg_caller")
-        .expect("find zero_arg_caller");
-    let c_code = decompile_to_c(&ctx, sym.value);
-    println!("=== zero_arg_caller ===\n{}", c_code);
+    let (ctx, address) = function("accuracy_aarch64_O2.so", "no_arguments");
+    let c_code = decompile_to_c(&ctx, address);
+    println!("=== no_arguments ===\n{}", c_code);
 
     assert!(
-        c_code.contains("zero_arg_caller()") || c_code.contains("zero_arg_caller(void)"),
+        c_code.contains("no_arguments()") || c_code.contains("no_arguments(void)"),
         "Zero-arg caller must decompile with empty parameters:\n{}",
         c_code
     );
@@ -679,17 +647,13 @@ fn test_p1_1_x86_movzx_movsx() {
 fn test_p1_4_patcher_x86_32() {
     use elftrace::patcher::{apply_quick_patch, QuickPatchType};
 
-    let fixture_path = "/workspace/test_fixtures/accuracy/fx_x32_O2.so";
-    if !std::path::Path::new(fixture_path).exists() {
-        eprintln!("SKIP: {} not found", fixture_path);
-        return;
-    }
+    let (_, address) = function("accuracy_i686_O2.so", "divide");
     let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("patch_test_x86_32.so");
-    let file_bytes = std::fs::read(fixture_path).unwrap();
+    let file_bytes = std::fs::read(fixture("accuracy_i686_O2.so")).unwrap();
     std::fs::write(&tmp, &file_bytes).unwrap();
     let mut ctx = ElfContext::open(tmp.to_str().unwrap()).unwrap();
 
-    let res = apply_quick_patch(&mut ctx, 0x1210, QuickPatchType::ReturnTrue, false);
+    let res = apply_quick_patch(&mut ctx, address, QuickPatchType::ReturnTrue, false);
     assert!(res.success);
     // x86_32 "return true" is 6 bytes: B8 01 00 00 00 C3
     assert_eq!(
@@ -698,7 +662,7 @@ fn test_p1_4_patcher_x86_32() {
         "x86_32 ReturnTrue must emit mov eax,1; ret, NOT ARM64 bytes"
     );
 
-    let res_false = apply_quick_patch(&mut ctx, 0x1210, QuickPatchType::ReturnFalse, false);
+    let res_false = apply_quick_patch(&mut ctx, address, QuickPatchType::ReturnFalse, false);
     assert!(res_false.success);
     // x86_32 "return false" is 3 bytes: 31 C0 C3
     assert_eq!(
@@ -1052,39 +1016,13 @@ fn test_p2_7_xref_decodes_tbz_tbnz() {
     assert_eq!(decode_arm64_branch_insn(0xD503201F, 0x1000), None); // nop
 }
 
-fn get_test_so_path() -> Option<String> {
-    std::env::var("ELFTRACE_TEST_ELF").ok().or_else(|| {
-        for p in [
-            "/workspace/test_fixtures/libelftrace.so",
-            "test_fixtures/libelftrace.so",
-            "../app/src/main/jniLibs/arm64-v8a/libelftrace.so",
-            "/workspace/app/src/main/jniLibs/arm64-v8a/libelftrace.so",
-        ] {
-            if std::path::Path::new(p).exists() {
-                return Some(p.to_string());
-            }
-        }
-        None
-    })
-}
-
 #[test]
 fn test_class_a_no_uint128_emitted() {
-    let so = match get_test_so_path() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: libelftrace.so not found");
-            return;
-        }
+    let Some(so) = engine() else {
+        return;
     };
     let ctx = ElfContext::open(&so).unwrap();
-    let addr = match assemble_patch_addr(&ctx) {
-        Some(a) => a,
-        None => {
-            eprintln!("SKIP: assemblePatch symbol not found in {}", so);
-            return;
-        }
-    };
+    let addr = assemble_patch_addr(&ctx);
     let c = elftrace::decompiler::decompile_to_c(&ctx, addr);
     assert!(
         !c.contains("uint128_t"),
@@ -1100,21 +1038,11 @@ fn test_class_a_no_uint128_emitted() {
 
 #[test]
 fn test_class_b_integer_calls_cast_to_fn_ptr() {
-    let so = match get_test_so_path() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: libelftrace.so not found");
-            return;
-        }
+    let Some(so) = engine() else {
+        return;
     };
     let ctx = ElfContext::open(&so).unwrap();
-    let addr = match assemble_patch_addr(&ctx) {
-        Some(a) => a,
-        None => {
-            eprintln!("SKIP: assemblePatch symbol not found in {}", so);
-            return;
-        }
-    };
+    let addr = assemble_patch_addr(&ctx);
     let c = elftrace::decompiler::decompile_to_c_in_house(&ctx, addr);
     assert!(
         !c.contains("= 0x6ec594(") && !c.contains(" 0x6ec594("),
@@ -1130,21 +1058,11 @@ fn test_class_b_integer_calls_cast_to_fn_ptr() {
 
 #[test]
 fn test_class_c_no_int_to_pointer() {
-    let so = match get_test_so_path() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: libelftrace.so not found");
-            return;
-        }
+    let Some(so) = engine() else {
+        return;
     };
     let ctx = ElfContext::open(&so).unwrap();
-    let addr = match assemble_patch_addr(&ctx) {
-        Some(a) => a,
-        None => {
-            eprintln!("SKIP: assemblePatch symbol not found in {}", so);
-            return;
-        }
-    };
+    let addr = assemble_patch_addr(&ctx);
     let c = elftrace::decompiler::decompile_to_c(&ctx, addr);
     assert!(
         !c.contains("void* a0") && !c.contains("void* a1"),
@@ -1156,21 +1074,11 @@ fn test_class_c_no_int_to_pointer() {
 
 #[test]
 fn test_class_d_no_dead_code_after_trap() {
-    let so = match get_test_so_path() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: libelftrace.so not found");
-            return;
-        }
+    let Some(so) = engine() else {
+        return;
     };
     let ctx = ElfContext::open(&so).unwrap();
-    let addr = match assemble_patch_addr(&ctx) {
-        Some(a) => a,
-        None => {
-            eprintln!("SKIP: assemblePatch symbol not found in {}", so);
-            return;
-        }
-    };
+    let addr = assemble_patch_addr(&ctx);
     let c = elftrace::decompiler::decompile_to_c(&ctx, addr);
     let lines: Vec<&str> = c.lines().collect();
     for (i, line) in lines.iter().enumerate() {
@@ -1188,16 +1096,15 @@ fn test_class_d_no_dead_code_after_trap() {
     }
 }
 
-/// Look up the `assemblePatch` JNI entry point by name. Its address changes
-/// between builds, so tests must resolve it from the symbol table rather than
-/// hardcode an offset. Returns None if the symbol is absent (e.g. in a fresh CI
-/// build whose symbol layout differs from the developer's local build).
-fn assemble_patch_addr(ctx: &ElfContext) -> Option<u64> {
-    let info = ctx.get_info().ok()?;
-    info.syms
+/// The `assemblePatch` JNI entry point, whose address changes between builds.
+fn assemble_patch_addr(ctx: &ElfContext) -> u64 {
+    ctx.get_info()
+        .unwrap()
+        .syms
         .iter()
-        .find(|s| s.sym.ends_with("assemblePatch"))
-        .map(|s| s.value)
+        .find(|s| s.sym.contains("assemblePatch"))
+        .expect("the engine exports assemblePatch")
+        .value
 }
 
 /// JNI symbols in `libelftrace.so` that do not currently produce compilable C.
@@ -1223,12 +1130,8 @@ const KNOWN_FAILURES: &[(&str, &str)] = &[
 
 #[test]
 fn test_self_compile_gate() {
-    let so_path = match get_test_so_path() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: libelftrace.so not found — self-compile gate not run");
-            return;
-        }
+    let Some(so_path) = engine() else {
+        return;
     };
 
     let ctx = ElfContext::open(&so_path).expect("open libelftrace.so");
@@ -1244,7 +1147,7 @@ fn test_self_compile_gate() {
         .filter(|s| s.size > 0 && (s.sym.starts_with("Java_") || s.sym == "JNI_OnLoad"))
     {
         let c_code = elftrace::decompiler::decompile_to_c_in_house(&ctx, sym.value);
-        let compile_ok = try_compile(&c_code);
+        let compile_ok = try_compile("aarch64", &c_code, "self_gate");
         let is_known = KNOWN_FAILURES
             .iter()
             .any(|(name, _)| sym.sym == *name || sym.sym.ends_with(name));
@@ -1292,86 +1195,10 @@ fn test_self_compile_gate() {
     );
 }
 
-/// Attempt to compile with gcc and clang at -std=c11 -Wall -Wextra -Werror -pedantic.
-/// Returns Ok(()) on success, Err(<stderr>) on first failure.
-/// Does NOT panic — callers decide whether to fail based on KNOWN_FAILURES.
-fn try_compile(c_code: &str) -> Result<(), String> {
-    let tu = format!(
-        "#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n#include <pthread.h>\n{}\n",
-        c_code
-    );
-    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "self_gate_{}.c",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::write(&path, &tu).map_err(|e| format!("write failed: {}", e))?;
-
-    // Decompiled output contains AArch64 inline asm; must cross-compile.
-    let mut tried_any = false;
-    for (cc, base_args) in [
-        (
-            "aarch64-linux-gnu-gcc",
-            &["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", "-c"][..],
-        ),
-        (
-            "clang",
-            &[
-                "--target=aarch64-linux-gnu",
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic",
-                "-c",
-            ][..],
-        ),
-    ] {
-        let out = match std::process::Command::new(cc)
-            .args(base_args)
-            .arg(&path)
-            .arg("-o")
-            .arg("/dev/null")
-            .output()
-        {
-            Ok(o) => o,
-            Err(_) => continue,
-        };
-        tried_any = true;
-        if !out.status.success() {
-            let _ = std::fs::remove_file(&path);
-            return Err(format!(
-                "{} failed:\n{}",
-                cc,
-                String::from_utf8_lossy(&out.stderr)
-            ));
-        }
-        // One AArch64 compiler accepting the code is the gate. Going on to
-        // the next one made every run also need `clang
-        // --target=aarch64-linux-gnu` with glibc headers installed.
-        break;
-    }
-    let _ = std::fs::remove_file(&path);
-    if !tried_any {
-        return Err(
-            "No AArch64-capable compiler available (tried aarch64-linux-gnu-gcc and \
-             clang --target=aarch64-linux-gnu). Install gcc-aarch64-linux-gnu."
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
 #[test]
 fn test_self_compile_gate_known_failures() {
-    let so_path = match get_test_so_path() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: libelftrace.so not found");
-            return;
-        }
+    let Some(so_path) = engine() else {
+        return;
     };
     let ctx = ElfContext::open(&so_path).expect("open libelftrace.so");
     let info = ctx.get_info().unwrap();
@@ -1396,7 +1223,7 @@ fn test_self_compile_gate_known_failures() {
             }
         };
         let c_code = elftrace::decompiler::decompile_to_c(&ctx, sym.value);
-        match try_compile(&c_code) {
+        match try_compile("aarch64", &c_code, "self_gate") {
             Ok(()) => newly_fixed.push(format!("{} (was: {})", name, reason)),
             Err(_) => still_failing += 1,
         }
@@ -1458,19 +1285,15 @@ fn test_p4_dead_block_elimination() {
 
     // Use a real .so with `brk` instructions (exception handlers / __builtin_trap)
     // assemblePatch is the canonical example
-    let so = match get_test_so_path() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: libelftrace.so not found");
-            return;
-        }
+    let Some(so) = engine() else {
+        return;
     };
     let ctx = ElfContext::open(&so).unwrap();
     let info = ctx.get_info().unwrap();
     let assemble = info
         .syms
         .iter()
-        .find(|s| s.sym.ends_with("assemblePatch"))
+        .find(|s| s.sym.contains("assemblePatch"))
         .expect("find assemblePatch");
 
     let c = decompile_to_c(&ctx, assemble.value);
@@ -1513,35 +1336,9 @@ fn test_p4_dead_block_elimination() {
 #[test]
 fn test_p4_hotfix_switch_cases_not_dropped() {
     use elftrace::decompiler::decompile_to_c;
-    use elftrace::elf_parser::ElfContext;
 
-    let so = match std::env::var("ELFTRACE_SWITCH_SO").ok().or_else(|| {
-        for p in [
-            "/tmp/switch_test.so",
-            "test_fixtures/accuracy/switch_test.so",
-            "/workspace/test_fixtures/accuracy/switch_test.so",
-        ] {
-            if std::path::Path::new(p).exists() {
-                return Some(p.to_string());
-            }
-        }
-        None
-    }) {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: switch_test.so not found");
-            return;
-        }
-    };
-    let ctx = ElfContext::open(&so).unwrap();
-    let info = ctx.get_info().unwrap();
-    let sym = info
-        .syms
-        .iter()
-        .find(|s| s.sym == "dispatch")
-        .expect("find dispatch");
-
-    let c = decompile_to_c(&ctx, sym.value);
+    let (ctx, address) = function("accuracy_aarch64_O2.so", "dispatch");
+    let c = decompile_to_c(&ctx, address);
 
     // All 5 case return values must be present in the emitted C (decimal or hex).
     for (val, hex_str, name) in [
@@ -1569,19 +1366,15 @@ fn test_p4_hotfix_no_regression_on_simple_functions() {
     use elftrace::decompiler::decompile_to_c;
     use elftrace::elf_parser::ElfContext;
 
-    let so = match get_test_so_path() {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: libelftrace.so not found");
-            return;
-        }
+    let Some(so) = engine() else {
+        return;
     };
     let ctx = ElfContext::open(&so).unwrap();
     let info = ctx.get_info().unwrap();
     let sym = info
         .syms
         .iter()
-        .find(|s| s.sym.ends_with("assemblePatch"))
+        .find(|s| s.sym.contains("assemblePatch"))
         .expect("find assemblePatch");
 
     let c = decompile_to_c(&ctx, sym.value);
@@ -1775,32 +1568,11 @@ fn test_batch_e_cpp_demangle_fallback() {
 fn test_batch_e_assemble_patch_compiles_clean() {
     use elftrace::decompiler::decompile_to_c_in_house;
 
-    let so = match std::env::var("ELFTRACE_SELF_SO").ok().or_else(|| {
-        for p in [
-            "/workspace/test_fixtures/libelftrace.so",
-            "test_fixtures/libelftrace.so",
-            "../app/src/main/jniLibs/arm64-v8a/libelftrace.so",
-        ] {
-            if std::path::Path::new(p).exists() {
-                return Some(p.to_string());
-            }
-        }
-        None
-    }) {
-        Some(p) => p,
-        None => {
-            eprintln!("SKIP: libelftrace.so not found — batch E end-to-end not run");
-            return;
-        }
+    let Some(so) = engine() else {
+        return;
     };
     let ctx = ElfContext::open(&so).unwrap();
-    let addr = match assemble_patch_addr(&ctx) {
-        Some(a) => a,
-        None => {
-            eprintln!("SKIP: assemblePatch symbol not found in {}", so);
-            return;
-        }
-    };
+    let addr = assemble_patch_addr(&ctx);
     let c = decompile_to_c_in_house(&ctx, addr);
 
     assert!(
@@ -2087,13 +1859,10 @@ fn test_decompiler_rejects_riscv_and_unknown_arch() {
 /// libraries share `path` and start at revision 1. The bridge must still load
 /// the new bytes instead of decompiling them against the previous image.
 #[test]
+#[ignore = "needs the Ghidra backend built for this machine"]
 fn test_same_path_switches_image() {
     let a = std::path::Path::new("tests/fixtures/arm32_sample.so");
     let b = std::path::Path::new("tests/fixtures/x86_sample.so");
-    if !a.exists() || !b.exists() || !elftrace::ghidra::available() {
-        eprintln!("SKIP: fixtures or native backend unavailable");
-        return;
-    }
     let shared =
         std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("elftrace_shared_input.so");
 
@@ -2139,6 +1908,7 @@ fn test_same_path_switches_image() {
 /// Opening several libraries in a row through the one cache path must leave the
 /// bridge on the last image each time, including returning to an earlier file.
 #[test]
+#[ignore = "needs the Ghidra backend built for this machine"]
 fn test_many_opens_through_one_path() {
     let files = [
         "tests/fixtures/arm32_sample.so",
@@ -2148,10 +1918,6 @@ fn test_many_opens_through_one_path() {
         "tests/fixtures/emu_sample.so",
         "tests/fixtures/arm32_sample.so",
     ];
-    if !elftrace::ghidra::available() || files.iter().any(|f| !std::path::Path::new(f).exists()) {
-        eprintln!("SKIP: fixtures or native backend unavailable");
-        return;
-    }
     let shared =
         std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("elftrace_shared_many.so");
     // Pass 1: the addresses that decompile when the file is opened alone.

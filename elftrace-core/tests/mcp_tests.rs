@@ -5,6 +5,8 @@
 //! Decompilation is ARM-specific, so that part uses the local AArch64 fixture
 //! and skips when it has not been built (see CONVENTIONS.md).
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
@@ -239,13 +241,8 @@ fn analyses_a_real_elf_end_to_end() {
 
 #[test]
 fn aarch64_fixture_decompiles() {
-    let fixture = std::path::Path::new("test_fixtures/accuracy/libpowerampcore.so");
-    if !fixture.is_file() {
-        eprintln!("skipping: {} is not built", fixture.display());
-        return;
-    }
+    let path = common::fixture("onload_aarch64.so");
     let host = Host::new();
-    let path = fixture.to_string_lossy().into_owned();
     let (symbols_text, _) = call_tool(
         &host,
         "list_symbols",
@@ -287,10 +284,7 @@ fn missing_file_and_bad_arguments_become_tool_errors() {
 #[test]
 fn plugin_tools_read_the_shipped_manifests() {
     let dir = std::path::Path::new("../app/src/main/assets/plugins");
-    if !dir.is_dir() {
-        eprintln!("skipping: {} not present", dir.display());
-        return;
-    }
+    assert!(dir.is_dir(), "{} not present", dir.display());
     let host = Host::new();
     let (text, is_error) = call_tool(&host, "list_plugins", json!({"dir": dir.to_string_lossy()}));
     assert!(!is_error, "list_plugins failed: {text}");

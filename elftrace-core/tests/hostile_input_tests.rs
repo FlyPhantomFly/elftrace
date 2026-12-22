@@ -11,10 +11,12 @@
 //! the fuzz targets use (`fuzz/parsers.rs`). Inputs the fuzzer crashed a parser
 //! with are kept in `tests/fixtures/crashers/<target>/` and replayed here.
 
+mod common;
+
 use elftrace::elf_parser::ElfContext;
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[path = "../fuzz/parsers.rs"]
 mod parsers;
@@ -37,56 +39,9 @@ impl Rng {
     }
 }
 
-fn find_fixture(rel: &str) -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("ELFTRACE_FIXTURES_DIR") {
-        let p = Path::new(&dir).join(rel);
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    for prefix in ["../", "./", "../../"] {
-        let candidate = format!("{}{}", prefix, rel);
-        let p = Path::new(&candidate);
-        if p.exists() {
-            return Some(p.to_path_buf());
-        }
-    }
-    None
-}
-
-/// A valid ELF to mutate: a repo fixture when present, otherwise one compiled
-/// on the spot with the host C compiler.
-fn base_elf() -> Option<Vec<u8>> {
-    for rel in [
-        "app/src/main/jniLibs/arm64-v8a/libelftrace.so",
-        "test_fixtures/accuracy/fx_a64_O2.so",
-        "test_fixtures/test_arm64.so",
-    ] {
-        if let Some(p) = find_fixture(rel) {
-            if let Ok(bytes) = fs::read(&p) {
-                return Some(bytes);
-            }
-        }
-    }
-
-    let dir = std::env::temp_dir().join(format!("elftrace_hostile_src_{}", std::process::id()));
-    fs::create_dir_all(&dir).ok()?;
-    let src = dir.join("seed.c");
-    let out = dir.join("seed.so");
-    fs::write(&src, "int seed(int x) { return x * 3 + 1; }\n").ok()?;
-    let status = std::process::Command::new("cc")
-        .args(["-shared", "-fPIC", "-O1", "-o"])
-        .arg(&out)
-        .arg(&src)
-        .status()
-        .ok()?;
-    let bytes = if status.success() {
-        fs::read(&out).ok()
-    } else {
-        None
-    };
-    let _ = fs::remove_dir_all(&dir);
-    bytes
+/// A valid ELF to mutate.
+fn base_elf() -> Vec<u8> {
+    fs::read(common::fixture("jni_sample.so")).unwrap()
 }
 
 fn mutate(bytes: &[u8], rng: &mut Rng) -> Vec<u8> {
@@ -146,13 +101,7 @@ fn exercise(ctx: &ElfContext) {
 
 #[test]
 fn mutated_elfs_are_rejected_or_survived_without_panics() {
-    let base = match base_elf() {
-        Some(b) => b,
-        None => {
-            eprintln!("SKIP: no fixture and no host C compiler to build one");
-            return;
-        }
-    };
+    let base = base_elf();
     assert!(base.len() > 64, "base ELF must be a real file");
 
     let dir = std::env::temp_dir().join(format!("elftrace_hostile_{}", std::process::id()));

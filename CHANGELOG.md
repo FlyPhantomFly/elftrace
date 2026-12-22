@@ -60,6 +60,31 @@
   as one over a verity tree alone. It says nothing about the content, and the
   app shows it as "Signature not checked" instead of as a wrong signature.
 
+### In-house decompiler
+
+- Structured C keeps every block and runs it in the right order. Loops were
+  recognised by a few shapes and forced into them: a `while` tested its
+  condition before the statements in front of it, a loop entered in the middle
+  lost the call it starts with, and some `goto`s led to labels that were never
+  written. Blocks are now placed by the dominator tree, each once, with every
+  other edge a `break`, `continue` or `goto`; a test proves the result
+  equivalent to the control-flow graph on random graphs and on all fixtures.
+- Structured C computes what the original does: `double` values went through an
+  integer, a division with remainder was left out, and x86 functions returned
+  an undeclared `eax`. The linear and the structured form write statements with
+  the same code now, and both are compiled and run against the source.
+- The linear form declares the functions it calls. A tail call through the PLT
+  is written as a call, not as `goto *x17`; an unknown jump ends in a trap
+  instead of running into the next block. Names such as `f.cold` become valid C.
+- ARM: a computed `pc` (`add pc, r0, r1`) is a jump, and an operand the lifter
+  cannot read is shown as assembly.
+
+### Tests
+
+- 28 tests that passed without testing anything, because their fixtures were not
+  in the repository, now run on small libraries built from
+  `tests/fixtures_src/`. CI fails when a test skips itself.
+
 ### Deadlines
 
 - `decompile` keeps its `timeout_ms`, and a cancel, in two more places: while

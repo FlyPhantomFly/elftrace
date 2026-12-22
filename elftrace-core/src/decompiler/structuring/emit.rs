@@ -1,7 +1,7 @@
 //! Structured C Pseudocode Emitter.
 
 use super::StructuredNode;
-use crate::decompiler::codegen::{self, is_valid_c_ident, CodeGenerator};
+use crate::decompiler::codegen::{self, collect_expr_regs, collect_stmt_regs, CodeGenerator};
 use crate::decompiler::ir::{IrBlock, IrExpr, IrFunction, IrStmt, IrType};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -91,17 +91,12 @@ pub fn emit_structured_c(
     // every external call is an implicit declaration (-Werror). Variadic
     // int64_t prototypes compile for any call shape; the libc-memory
     // denylist keeps gcc's built-in prototypes intact.
-    let mut extern_calls: Vec<String> = Vec::new();
-    collect_extern_calls(nodes, &mut extern_calls);
-    for name in &extern_calls {
-        match LIBC_PROTO.iter().find(|(n, _)| n == name) {
-            Some((_, proto)) => out.push_str(&format!("extern {};\n", proto)),
-            None => out.push_str(&format!("extern int64_t {}();\n", name)),
-        }
+    let mut blocks = Vec::new();
+    all_blocks(nodes, &mut blocks);
+    for helper in helpers {
+        all_blocks(&helper.body, &mut blocks);
     }
-    if !extern_calls.is_empty() {
-        out.push('\n');
-    }
+    out.push_str(&codegen::declare_calls(func, blocks));
 
     // 2a. Static helper functions for shared exit tails. Each helper holds the
     // tail body ONCE (the inliner kept it because duplicating it per site
@@ -196,7 +191,12 @@ pub fn emit_structured_c(
             .join(", ")
     };
 
-    out.push_str(&format!("{} {}({}) {{\n", ret_c, func.name, params_str));
+    out.push_str(&format!(
+        "{} {}({}) {{\n",
+        ret_c,
+        codegen::c_name(&func.name),
+        params_str
+    ));
 
     // Declare local variables
     let mut assigned_regs: BTreeMap<String, IrType> = BTreeMap::new();
@@ -205,6 +205,7 @@ pub fn emit_structured_c(
     // caller even if the rewrite moved their only assignment into a helper.
     collect_tail_call_arg_regs(nodes, &mut assigned_regs);
 
+    let mut unused = String::new();
     let mut has_stack_mem = false;
     let mut stack_ptrs = Vec::new();
     for reg in assigned_regs.keys() {
@@ -219,6 +220,7 @@ pub fn emit_structured_c(
     }
     for r in &stack_ptrs {
         assigned_regs.remove(r);
+        unused.push_str(&format!("    (void){r};\n"));
     }
 
     if has_stack_mem {
@@ -260,6 +262,7 @@ pub fn emit_structured_c(
     for reg in assigned_regs.keys() {
         out.push_str(&format!("    (void){};\n", reg));
     }
+    out.push_str(&unused);
     out.push('\n');
 
     let mut jump_targets = HashSet::new();
@@ -286,18 +289,8 @@ pub fn emit_structured_c(
     out = prune_unused_labels(out);
 
     // Ensure function returns
-    if !has_explicit_return(nodes) {
-        if func.ret_type != IrType::Void && !func.ret_reg.is_empty() {
-            let mapped_ret = param_reg_map
-                .get(&func.ret_reg.to_lowercase())
-                .cloned()
-                .unwrap_or_else(|| func.ret_reg.clone());
-            out.push_str(&format!("    return {};\n", mapped_ret));
-        } else if func.ret_type == IrType::Void {
-            out.push_str("    return;\n");
-        } else {
-            out.push_str("    return 0;\n");
-        }
+    if super::place::falls(nodes) {
+        emit_return(None, "    ", &mut out, codegen, func, &param_reg_map);
     }
 
     out.push_str("}\n");
@@ -322,7 +315,7 @@ fn emit_node_list(
     emitted_labels: &mut HashSet<u64>,
 ) {
     let ind_str = indentation(indent);
-    for n in nodes {
+    for (at, n) in nodes.iter().enumerate() {
         if crate::request::stopped() {
             return;
         }
@@ -466,7 +459,12 @@ fn emit_node_list(
             }
             StructuredNode::Label(addr) => {
                 if emitted_labels.insert(*addr) {
-                    out.push_str(&format!("\nloc_{:08x}:\n", addr));
+                    // A label needs a statement behind it.
+                    let last = nodes[at + 1..]
+                        .iter()
+                        .all(|node| matches!(node, StructuredNode::Block(b) if b.stmts.is_empty()));
+                    let empty = if last { " ;" } else { "" };
+                    out.push_str(&format!("\nloc_{:08x}:{empty}\n", addr));
                 }
             }
             StructuredNode::Switch {
@@ -515,249 +513,14 @@ fn emit_block_stmts(
     let ind_str = indentation(indent);
     for stmt in &b.stmts {
         match stmt {
-            IrStmt::Assign { dst, src } => {
-                // Sub-register destination (w0/eax/…) cannot be used as an C
-                // lvalue: `format_expr` renders it as `(uint32_t)x0`, and
-                // `(uint32_t)x0 = …;` is a compile error. Mirror codegen.rs:
-                // assign the wider parent with a zero-extending truncation of
-                // the source, matching ARM64 w-writes / x86-64 32-bit writes.
-                if let IrExpr::Reg(dst_r, _) = dst {
-                    let dst_lower = dst_r.to_lowercase();
-                    if let Some((parent, _)) =
-                        crate::decompiler::codegen::sub_register_info(&dst_lower)
-                    {
-                        let parent_name = param_map.get(&parent).cloned().unwrap_or(parent);
-                        let src_str = codegen.format_expr(
-                            src,
-                            param_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-                        out.push_str(&format!(
-                            "{}{};\n",
-                            ind_str,
-                            crate::decompiler::codegen::sub_register_write(
-                                &dst_lower,
-                                &parent_name,
-                                &src_str
-                            )
-                        ));
-                        continue;
-                    }
-                }
-
-                let dst_str = codegen.format_expr(
-                    dst,
-                    param_map,
-                    func.base_stack_offset,
-                    func.inferred_params.len(),
-                );
-                let mut src_str = codegen.format_expr(
-                    src,
-                    param_map,
-                    func.base_stack_offset,
-                    func.inferred_params.len(),
-                );
-                if dst_str != src_str {
-                    if let Some(p) = func
-                        .inferred_params
-                        .iter()
-                        .find(|p| p.name == dst_str && p.is_ptr)
-                    {
-                        src_str = format!("({}*){}", p.ty.to_c_type(), src_str);
-                    }
-                    if (src_str.contains("sp")
-                        || src_str.contains("x29")
-                        || src_str.contains("esp")
-                        || src_str.contains("ebp")
-                        || src_str.contains("rsp")
-                        || src_str.contains("rbp"))
-                        && !dst_str.contains('*')
-                    {
-                        src_str = format!("(int64_t)(uintptr_t)({})", src_str);
-                    }
-                    // String literals assigned to an integer destination
-                    // (e.g. adrp+add resolved to a .rodata address) must be
-                    // cast to an integer, otherwise the C compiler rejects
-                    // `x1 = "...";` as char* -> int64_t.
-                    if matches!(src, IrExpr::StringLit(_)) && !dst_str.contains('*') {
-                        src_str = format!("(int64_t)(uintptr_t)({})", src_str);
-                    }
-                    // A pointer-cast source (e.g. `(int64_t*)x20`, the JNIEnv
-                    // vtable load) assigned to a scalar register must go
-                    // through uintptr_t, or the C compiler rejects it as a
-                    // pointer -> integer conversion.
-                    if (src_str.contains("*)(")
-                        || (src_str.contains("*)") && !src_str.contains(" *(")))
-                        && !dst_str.contains('*')
-                    {
-                        src_str = format!("(int64_t)(uintptr_t)({})", src_str);
-                    }
-                    // A pointer-typed source register (a pointer param in a
-                    // non-JNI function) assigned to a scalar local must be
-                    // cast down, like `x20 = a0;`.
-                    if !dst_str.contains('*') {
-                        if let Some(p) = func
-                            .inferred_params
-                            .iter()
-                            .find(|p| p.name == src_str && p.is_ptr)
-                        {
-                            src_str = format!("({})(uintptr_t){}", p.ty.to_c_type(), src_str);
-                        }
-                    }
-                    out.push_str(&format!("{}{}{} = {};\n", ind_str, "", dst_str, src_str));
-                }
-            }
-            IrStmt::Store { ptr, val, ty } => {
-                let ptr_type = ty.to_c_type();
-                let ptr_str = codegen.format_expr(
-                    ptr,
-                    param_map,
-                    func.base_stack_offset,
-                    func.inferred_params.len(),
-                );
-                let val_str = codegen.format_expr(
-                    val,
-                    param_map,
-                    func.base_stack_offset,
-                    func.inferred_params.len(),
-                );
-                let needs_paren = (ptr_str.contains('+')
-                    || ptr_str.contains('-')
-                    || ptr_str.contains(' ')
-                    || ptr_str.contains('*'))
-                    && !(ptr_str.starts_with('(') && ptr_str.ends_with(')'));
-                if needs_paren {
-                    if ptr_str.starts_with("a") && (ptr_str.contains('+') || ptr_str.contains('-'))
-                    {
-                        let op = if ptr_str.contains('+') { "+" } else { "-" };
-                        let parts: Vec<&str> = ptr_str.splitn(2, ['+', '-']).collect();
-                        out.push_str(&format!(
-                            "{}*({}*)((uint8_t*)(uintptr_t){} {} {}) = {};\n",
-                            ind_str,
-                            ptr_type,
-                            parts[0].trim(),
-                            op,
-                            parts[1].trim(),
-                            val_str
-                        ));
-                    } else {
-                        out.push_str(&format!(
-                            "{}*({}*)({}) = {};\n",
-                            ind_str, ptr_type, ptr_str, val_str
-                        ));
-                    }
-                } else {
-                    out.push_str(&format!(
-                        "{}*({}*){} = {};\n",
-                        ind_str, ptr_type, ptr_str, val_str
-                    ));
-                }
-            }
-            IrStmt::Call {
-                target,
-                name,
-                args,
-                ret_dst,
-            } => {
-                let proto_args = if args.is_empty() {
-                    "void".to_string()
-                } else {
-                    vec!["uint64_t"; args.len()].join(", ")
-                };
-                let call_name = match (name.as_ref(), target) {
-                    // A "name" that is really a local register (indirect call
-                    // through a callee-saved register holding a vtable entry,
-                    // e.g. `x8`) must become a function-pointer cast, not a
-                    // direct call of a variable.
-                    (Some(n), _) if !is_valid_c_ident(n) => match target {
-                        IrExpr::Const(addr) => {
-                            format!("((void(*)({}))0x{:x})", proto_args, addr)
-                        }
-                        other => {
-                            let inner = codegen.format_expr(
-                                other,
-                                param_map,
-                                func.base_stack_offset,
-                                func.inferred_params.len(),
-                            );
-                            format!("((void(*)({}))(uintptr_t){})", proto_args, inner)
-                        }
-                    },
-                    (Some(n), _) if looks_like_register_name(n) => {
-                        let inner = n.clone();
-                        format!("((int64_t(*)({}))(uintptr_t){})", proto_args, inner)
-                    }
-                    (Some(n), _) => n.clone(),
-                    (None, IrExpr::Const(addr)) => {
-                        format!("((void(*)({}))0x{:x})", proto_args, addr)
-                    }
-                    (None, other) => {
-                        // Indirect call with no resolved name (e.g. the JNI
-                        // vtable `x8` loaded from the JNIEnv): must become a
-                        // function-pointer cast, a bare `x8(...)` is a
-                        // "called object is not a function" error.
-                        let inner = codegen.format_expr(
-                            other,
-                            param_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len(),
-                        );
-                        format!("((int64_t(*)({}))(uintptr_t){})", proto_args, inner)
-                    }
-                };
-                let formatted_args = args
-                    .iter()
-                    .map(|a| {
-                        format!(
-                            "(uint64_t)(uintptr_t){}",
-                            codegen.format_expr(
-                                a,
-                                param_map,
-                                func.base_stack_offset,
-                                func.inferred_params.len(),
-                            )
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if let Some(dst) = ret_dst {
-                    out.push_str(&format!(
-                        "{}{} = {}({});\n",
-                        ind_str,
-                        codegen.format_expr(
-                            dst,
-                            param_map,
-                            func.base_stack_offset,
-                            func.inferred_params.len()
-                        ),
-                        call_name,
-                        formatted_args
-                    ));
-                } else {
-                    out.push_str(&format!("{}{}({});\n", ind_str, call_name, formatted_args));
-                }
+            IrStmt::Assign { .. }
+            | IrStmt::Store { .. }
+            | IrStmt::DivRem { .. }
+            | IrStmt::Call { .. } => {
+                out.push_str(&codegen.statement(stmt, func, param_map, &ind_str));
             }
             IrStmt::Return(v) => {
-                if let Some(val) = v {
-                    let v_str = codegen.format_expr(
-                        val,
-                        param_map,
-                        func.base_stack_offset,
-                        func.inferred_params.len(),
-                    );
-                    out.push_str(&format!("{}return {};\n", ind_str, v_str));
-                } else if func.ret_type != IrType::Void && !func.ret_reg.is_empty() {
-                    let mapped_ret = param_map
-                        .get(&func.ret_reg.to_lowercase())
-                        .cloned()
-                        .unwrap_or_else(|| func.ret_reg.clone());
-                    out.push_str(&format!("{}return {};\n", ind_str, mapped_ret));
-                } else if func.ret_type == IrType::Void {
-                    out.push_str(&format!("{}return;\n", ind_str));
-                } else {
-                    out.push_str(&format!("{}return 0;\n", ind_str));
-                }
+                emit_return(v.as_ref(), &ind_str, out, codegen, func, param_map);
                 break;
             }
             IrStmt::Branch {
@@ -775,32 +538,63 @@ fn emit_block_stmts(
                     ind_str, c_str, target
                 ));
             }
+            // Branches within the function are nodes of their own.
             IrStmt::Branch { cond: None, target } => {
-                out.push_str(&format!("{}goto loc_{:08x};\n", ind_str, target));
+                let note = codegen::c_comment(&format!(
+                    "branch to unmapped address 0x{target:08x} (tail-call / external)"
+                ));
+                out.push_str(&format!("{ind_str}{note}\n"));
+                emit_return(None, &ind_str, out, codegen, func, param_map);
                 break;
             }
-            IrStmt::Asm(s) => {
-                out.push_str(&format!("{}__asm__(\"{}\");\n", ind_str, s));
+            IrStmt::Asm(text) => {
+                out.push_str(&format!("{ind_str}{}\n", codegen::assembly(text)));
             }
             IrStmt::Trap => {
                 out.push_str(&format!("{}__builtin_trap();\n", ind_str));
             }
             IrStmt::IndirectBranch { target } => {
-                // Unrecovered indirect branch (e.g. a tail-call `br x16` that is
-                // a terminator, not a switch). We can't statically resolve the
-                // destination, but dropping it silently would hide a real
-                // control-flow transfer, so render it as an annotated asm line.
-                let t = codegen.format_expr(
+                let text = codegen.format_expr(
                     target,
                     param_map,
                     func.base_stack_offset,
                     func.inferred_params.len(),
                 );
-                out.push_str(&format!("{}/* indirect branch -> {} */\n", ind_str, t));
+                out.push_str(&codegen::leave_through(func, target, &text, &ind_str));
+                break;
             }
-            _ => {}
+            IrStmt::Comment(text) => {
+                out.push_str(&format!("{ind_str}{}\n", codegen::c_comment(text)));
+            }
         }
     }
+}
+
+fn emit_return(
+    v: Option<&IrExpr>,
+    ind_str: &str,
+    out: &mut String,
+    codegen: &CodeGenerator,
+    func: &IrFunction,
+    param_map: &HashMap<String, String>,
+) {
+    let returned = IrExpr::reg(&func.ret_reg, func.ret_type);
+    if func.ret_type == IrType::Void {
+        out.push_str(&format!("{ind_str}return;\n"));
+        return;
+    }
+    let value = match v {
+        Some(value) => value,
+        None if func.ret_reg.is_empty() => &IrExpr::Const(0),
+        None => &returned,
+    };
+    let text = codegen.format_expr(
+        value,
+        param_map,
+        func.base_stack_offset,
+        func.inferred_params.len(),
+    );
+    out.push_str(&format!("{ind_str}return {text};\n"));
 }
 
 fn count_gotos(nodes: &[StructuredNode], count: &mut usize) {
@@ -826,24 +620,6 @@ fn count_gotos(nodes: &[StructuredNode], count: &mut usize) {
             _ => {}
         }
     }
-}
-
-fn has_explicit_return(nodes: &[StructuredNode]) -> bool {
-    nodes.iter().any(|n| match n {
-        StructuredNode::Return(_) => true,
-        // The goto-fallback path puts Return inside a Block's stmt list rather
-        // than as a StructuredNode::Return. Without this, emit_structured_c
-        // appends a second implicit `return` after the fallback already ended
-        // the function -> "return a0; return a0;".
-        StructuredNode::Block(b) => b.stmts.iter().any(|s| matches!(s, IrStmt::Return(_))),
-        StructuredNode::If {
-            then, otherwise, ..
-        } => has_explicit_return(then) && has_explicit_return(otherwise),
-        // A loop containing a return does NOT guarantee the function returns,
-        // so loops are intentionally excluded here (keeps the implicit
-        // trailing return for such functions, avoiding C fall-off errors).
-        _ => false,
-    })
 }
 
 fn collect_local_regs(
@@ -876,92 +652,6 @@ fn collect_local_regs(
             }
             _ => {}
         }
-    }
-}
-
-fn collect_stmt_regs(
-    stmt: &IrStmt,
-    assigned_regs: &mut BTreeMap<String, IrType>,
-    param_map: &HashMap<String, String>,
-) {
-    match stmt {
-        IrStmt::Assign { dst, src } => {
-            collect_expr_regs(dst, assigned_regs, param_map);
-            collect_expr_regs(src, assigned_regs, param_map);
-        }
-        IrStmt::Store { ptr, val, .. } => {
-            collect_expr_regs(ptr, assigned_regs, param_map);
-            collect_expr_regs(val, assigned_regs, param_map);
-        }
-        IrStmt::Call {
-            target,
-            args,
-            ret_dst,
-            ..
-        } => {
-            collect_expr_regs(target, assigned_regs, param_map);
-            for a in args {
-                collect_expr_regs(a, assigned_regs, param_map);
-            }
-            if let Some(r) = ret_dst {
-                collect_expr_regs(r, assigned_regs, param_map);
-            }
-        }
-        IrStmt::Branch { cond: Some(c), .. } => {
-            collect_expr_regs(c, assigned_regs, param_map);
-        }
-        IrStmt::Return(Some(v)) => {
-            collect_expr_regs(v, assigned_regs, param_map);
-        }
-        _ => {}
-    }
-}
-
-fn collect_expr_regs(
-    expr: &IrExpr,
-    assigned_regs: &mut BTreeMap<String, IrType>,
-    param_map: &HashMap<String, String>,
-) {
-    match expr {
-        IrExpr::Reg(r, ty) => {
-            let r_lower = r.to_lowercase();
-            let is_param = param_map.contains_key(&r_lower)
-                || (r_lower.starts_with('a') && r_lower[1..].chars().all(|c| c.is_ascii_digit()));
-            if r_lower.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                && !r_lower.starts_with(|c: char| c.is_ascii_digit())
-                && !r_lower.contains('.')
-                && !r_lower.contains(' ')
-                && !r_lower.contains('+')
-                && !r_lower.contains('-')
-                && !r_lower.contains('[')
-                && !r_lower.contains(']')
-                && !is_param
-            {
-                let exact_ty = CodeGenerator::infer_hardware_reg_type(&r_lower, *ty);
-                assigned_regs.insert(r.clone(), exact_ty);
-            }
-        }
-        IrExpr::Binary(_, lhs, rhs, _) => {
-            collect_expr_regs(lhs, assigned_regs, param_map);
-            collect_expr_regs(rhs, assigned_regs, param_map);
-        }
-        IrExpr::Unary(_, inner, _) => {
-            collect_expr_regs(inner, assigned_regs, param_map);
-        }
-        IrExpr::Load { ptr, .. } => {
-            collect_expr_regs(ptr, assigned_regs, param_map);
-        }
-        IrExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
-            ..
-        } => {
-            collect_expr_regs(cond, assigned_regs, param_map);
-            collect_expr_regs(true_val, assigned_regs, param_map);
-            collect_expr_regs(false_val, assigned_regs, param_map);
-        }
-        _ => {}
     }
 }
 
@@ -1050,76 +740,19 @@ pub fn prune_unused_labels(body: String) -> String {
     result
 }
 
-/// Names that gcc treats as built-ins: declaring them variadically would
-/// conflict, so they get their real libc prototypes instead.
-const LIBC_PROTO: &[(&str, &str)] = &[
-    (
-        "memcpy",
-        "void *memcpy(void *, const void *, unsigned long)",
-    ),
-    (
-        "memmove",
-        "void *memmove(void *, const void *, unsigned long)",
-    ),
-    ("memset", "void *memset(void *, int, unsigned long)"),
-    (
-        "memcmp",
-        "int memcmp(const void *, const void *, unsigned long)",
-    ),
-    ("strlen", "unsigned long strlen(const char *)"),
-    ("strcpy", "char *strcpy(char *, const char *)"),
-    (
-        "strncpy",
-        "char *strncpy(char *, const char *, unsigned long)",
-    ),
-    ("strcat", "char *strcat(char *, const char *)"),
-    ("strcmp", "int strcmp(const char *, const char *)"),
-    (
-        "strncmp",
-        "int strncmp(const char *, const char *, unsigned long)",
-    ),
-];
-
-/// True for plain register-shaped names (x0, w19, q8, v3): a call "name" like
-/// this is an indirect call through a local register, not a symbol.
-fn looks_like_register_name(s: &str) -> bool {
-    let lower = s.to_lowercase();
-    let b = lower.as_bytes();
-    b.len() >= 2
-        && matches!(b[0], b'x' | b'w' | b'q' | b'v' | b'd' | b's' | b'h' | b'b')
-        && b[1..].iter().all(|c| c.is_ascii_digit())
-        && s.chars()
-            .next()
-            .map(|c| c.is_ascii_lowercase())
-            .unwrap_or(false)
-}
-
-/// Collect the names of every called function in the node tree, deduped in
-/// first-appearance order, skipping register-shaped names (those are emitted
-/// as function-pointer casts and need no declaration).
-fn collect_extern_calls(nodes: &[StructuredNode], out: &mut Vec<String>) {
-    for n in nodes {
-        match n {
-            StructuredNode::Block(b) => {
-                for s in &b.stmts {
-                    if let IrStmt::Call { name: Some(nm), .. } = s {
-                        if is_valid_c_ident(nm)
-                            && !looks_like_register_name(nm)
-                            && !out.contains(nm)
-                        {
-                            out.push(nm.clone());
-                        }
-                    }
-                }
-            }
+/// Every block in the node tree, in order.
+fn all_blocks<'a>(nodes: &'a [StructuredNode], out: &mut Vec<&'a IrBlock>) {
+    for node in nodes {
+        match node {
+            StructuredNode::Block(block) => out.push(block),
             StructuredNode::If {
                 then, otherwise, ..
             } => {
-                collect_extern_calls(then, out);
-                collect_extern_calls(otherwise, out);
+                all_blocks(then, out);
+                all_blocks(otherwise, out);
             }
             StructuredNode::While { body, .. } | StructuredNode::DoWhile { body, .. } => {
-                collect_extern_calls(body, out);
+                all_blocks(body, out);
             }
             _ => {}
         }

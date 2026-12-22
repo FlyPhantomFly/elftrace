@@ -6247,8 +6247,8 @@ mod tests {
     #[test]
     fn save_defaults_to_a_patched_copy_of_the_input_name() {
         assert_eq!(
-            default_output_name("/data/app/libpowerampcore.so"),
-            "libpowerampcore_patched.so"
+            default_output_name("/data/app/libexample.so"),
+            "libexample_patched.so"
         );
         assert_eq!(default_output_name("libfoo"), "libfoo_patched");
         assert_eq!(default_output_name(".hidden"), ".hidden_patched");
@@ -6267,13 +6267,13 @@ mod tests {
     fn the_open_file_is_known_by_the_name_the_user_sees() {
         let open = "/data/user/0/io.elftrace.app/cache/input_target.so";
         assert_eq!(
-            name_for_open(open, Some(open), Some("libpowerampcore.so")).as_deref(),
-            Some("libpowerampcore.so")
+            name_for_open(open, Some(open), Some("libexample.so")).as_deref(),
+            Some("libexample.so")
         );
         // Naming another file must not borrow the open file's name, or a saved
         // copy would be mislabelled after whichever binary happens to be open.
         assert_eq!(
-            name_for_open("/cache/other.so", Some(open), Some("libpowerampcore.so")),
+            name_for_open("/cache/other.so", Some(open), Some("libexample.so")),
             None
         );
         assert_eq!(name_for_open(open, Some(open), None), None);
@@ -6328,8 +6328,8 @@ mod tests {
     #[test]
     fn the_default_output_name_uses_the_real_binary_name() {
         assert_eq!(
-            default_output_name("libpowerampcore.so"),
-            "libpowerampcore_patched.so"
+            default_output_name("libexample.so"),
+            "libexample_patched.so"
         );
     }
 }
