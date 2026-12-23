@@ -37,8 +37,11 @@ class RecentFilesTest {
     private val inputs = File(context.cacheDir, "inputs")
     private val pinned = File(context.filesDir, "pinned")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     @Volatile private var open = ""
+
     @Volatile private var used = emptySet<String>()
+
     @Volatile private var reopened = 0
     private val exports = mutableMapOf<String, String>()
     private val recent = RecentFiles(

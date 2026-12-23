@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -87,6 +88,7 @@ import io.elftrace.app.ui.theme.OverflowAction
 import io.elftrace.app.ui.theme.OverflowMenu
 import io.elftrace.app.ui.theme.SegmentedTabs
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.rememberReportingFieldState
 import io.elftrace.app.viewmodel.Loadable
 import io.elftrace.app.viewmodel.NATIVE_LOOKUP
 import io.elftrace.app.viewmodel.PackagePlace
@@ -94,8 +96,6 @@ import io.elftrace.app.viewmodel.PackageTab
 import io.elftrace.app.viewmodel.PackageUiState
 import io.elftrace.app.viewmodel.PagedRows
 import kotlinx.coroutines.flow.distinctUntilChanged
-import androidx.compose.foundation.text.input.TextFieldState
-import io.elftrace.app.ui.theme.rememberReportingFieldState
 
 /** Everything the package screen can ask for. */
 internal class PackageActions(
@@ -471,7 +471,9 @@ private fun ClassesPane(state: PackageUiState, actions: PackageActions) {
     PagedPane(
         rows = state.classes,
         question = state.classFilter,
-        filter = { FilterField(rememberReportingFieldState(state.classFilter, onChange = actions.filterClasses), "Filter by class or package") },
+        filter = {
+            FilterField(rememberReportingFieldState(state.classFilter, onChange = actions.filterClasses), "Filter by class or package")
+        },
         noun = "class" to "classes",
         loadingText = "Unpacking the bytecode",
         filtered = state.classFilter.isNotBlank(),
@@ -774,7 +776,9 @@ private fun StringsPane(state: PackageUiState, actions: PackageActions) {
     PagedPane(
         rows = state.strings,
         question = state.stringFilter,
-        filter = { FilterField(rememberReportingFieldState(state.stringFilter, onChange = actions.filterStrings), "Filter strings") },
+        filter = {
+            FilterField(rememberReportingFieldState(state.stringFilter, onChange = actions.filterStrings), "Filter strings")
+        },
         noun = "string" to "strings",
         loadingText = "Unpacking the bytecode",
         filtered = state.stringFilter.isNotEmpty(),
@@ -1034,8 +1038,11 @@ private fun FactRow(label: String, onClick: (() -> Unit)?, value: @Composable ()
     val row = Modifier
         .fillMaxWidth()
         .then(
-            if (onClick == null) Modifier
-            else Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = 40.dp)
+            if (onClick == null) {
+                Modifier
+            } else {
+                Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = 40.dp)
+            }
         )
         .padding(vertical = 3.dp)
     val title = @Composable { modifier: Modifier ->

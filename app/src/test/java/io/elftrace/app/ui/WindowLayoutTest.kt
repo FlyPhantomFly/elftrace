@@ -1,7 +1,7 @@
 package io.elftrace.app.ui
 
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import io.elftrace.app.topTabLabelColor
 import io.elftrace.app.ui.screens.flowchartPanFor
 import io.elftrace.app.ui.theme.DarkThemeColors

@@ -4,6 +4,7 @@
 # objects are committed so the test suite never needs a cross toolchain.
 # The protector stays ON here on purpose: its prologue is what reads the
 # thread pointer the emulator has to map.
+# shellcheck disable=SC2086  # the flags are meant to split into words
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 flags="-O1 -shared -nostdlib -fPIC -fno-builtin"

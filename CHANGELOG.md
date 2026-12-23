@@ -11,6 +11,7 @@
   RUSTSEC-2026-0387, which concern private keys and did not affect ELFTrace. RSA
   keys from 512 to 16384 bits are still checked; a smaller one is reported as
   unsupported instead of being compared.
+- ShellCheck and ktlint run in CI. The app's sources were formatted once.
 
 ## 3.5.0
 

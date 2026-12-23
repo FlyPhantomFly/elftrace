@@ -68,10 +68,22 @@ internal fun nativeImplementation(
     rows: List<NativeLinkRow>, className: String, name: String, signature: String
 ): NativeLinkRow? = rows
     .filter {
-        it.implemented && it.methodName == name && it.signature == signature &&
+        it.implemented &&
+            it.methodName == name &&
+            it.signature == signature &&
             it.className.replace('.', '/') == className
     }
-    .minByOrNull { listOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86").indexOf(it.abi).let { i -> if (i < 0) 9 else i } }
+    .minByOrNull {
+        listOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86").indexOf(it.abi).let { i ->
+            if (i <
+                0
+            ) {
+                9
+            } else {
+                i
+            }
+        }
+    }
 
 class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -79,11 +91,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     // our own reference for asset loading.
     private val appContext: Application = app
 
-    /// Single-threaded dispatcher for all native (JNI) calls. `ElfContext` and
-    /// its Unicorn engine are not thread-safe; one thread avoids data races and
-    /// concurrent `&`/`&mut` aliasing. Every Hermes call (`disasm`, `decompile`,
-    /// `hex`, `patch`) runs here too, never on the main thread: a 50 KB
-    /// function's HASM takes seconds to produce and would ANR the UI.
+    // / Single-threaded dispatcher for all native (JNI) calls. `ElfContext` and
+    // / its Unicorn engine are not thread-safe; one thread avoids data races and
+    // / concurrent `&`/`&mut` aliasing. Every Hermes call (`disasm`, `decompile`,
+    // / `hex`, `patch`) runs here too, never on the main thread: a 50 KB
+    // / function's HASM takes seconds to produce and would ANR the UI.
     private val nativeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     /**
@@ -124,7 +136,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** One entry of the in-session navigation history. */
     data class NavPoint(val address: Long, val name: String)
 
-    private val _navStack = MutableStateFlow<List<NavPoint>>(emptyList())
+    private val navStack = MutableStateFlow<List<NavPoint>>(emptyList())
 
     private val _canGoBack = MutableStateFlow(false)
     val canGoBack: StateFlow<Boolean> = _canGoBack.asStateFlow()
@@ -210,6 +222,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val isDarkMode = MutableStateFlow(prefs.getBoolean(KEY_DARK_MODE, true)) // Light / Dark mode toggle
 
     val currentFileName = MutableStateFlow("")
+
     /** One-shot error when a binary fails to open, shown as a toast. */
     val openError = MutableStateFlow<String?>(null)
 
@@ -299,9 +312,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val count = if (path.endsWith(".json", ignoreCase = true)) {
-                b.loadScriptJson(path)      // script.json: returns real count
+                b.loadScriptJson(path) // script.json: returns real count
             } else {
-                val status = b.loadGlobalMetadata(path)  // .dat: 0=validated, -1=error
+                val status = b.loadGlobalMetadata(path) // .dat: 0=validated, -1=error
                 if (status < 0) return@launch run { launch(Dispatchers.Main) { onComplete(-1) } }
                 0
             }
@@ -359,12 +372,16 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val KEY_DARK_MODE = "dark_mode"
         const val MAX_BOOKMARKS = 50
+
         /** Callers kept for the Flowchart's ← button; deeper chains are rare. */
         const val MAX_FLOWCHART_NAV = 32
+
         /** Functions requested per page; the native side returns at most this many. */
         const val HERMES_FUNCTION_PAGE = 5000
+
         /** Strings requested for the patch sheet; the table is filtered natively. */
         const val HERMES_STRING_PAGE = 300
+
         /** Jumps kept for the Code back arrow, matching the ELF navigation stack. */
         const val HERMES_NAV_DEPTH = 64
     }
@@ -372,17 +389,17 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _elfInfo = MutableStateFlow<ElfInfo?>(null)
     val elfInfo: StateFlow<ElfInfo?> = _elfInfo.asStateFlow()
 
-    /// `RegisterNatives` rows of the open ELF: a Java `native` method name with
-    /// its signature and the native address it runs at. Empty when there is no
-    /// `JNI_OnLoad` table.
+    // / `RegisterNatives` rows of the open ELF: a Java `native` method name with
+    // / its signature and the native address it runs at. Empty when there is no
+    // / `JNI_OnLoad` table.
     private val _registerNatives = MutableStateFlow<List<RegisterNative>>(emptyList())
     val registerNatives: StateFlow<List<RegisterNative>> = _registerNatives.asStateFlow()
 
     private val _instructions = MutableStateFlow<List<Instruction>>(emptyList())
     val instructions: StateFlow<List<Instruction>> = _instructions.asStateFlow()
 
-    /// Number of reversible patches recorded on the native side. Drives the
-    /// Undo button's enabled state. Refreshed after every patch/undo.
+    // / Number of reversible patches recorded on the native side. Drives the
+    // / Undo button's enabled state. Refreshed after every patch/undo.
     private val _undoDepth = MutableStateFlow(0)
     val undoDepth: StateFlow<Int> = _undoDepth.asStateFlow()
 
@@ -392,22 +409,22 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _flowchartText = MutableStateFlow("")
     val flowchartText: StateFlow<String> = _flowchartText.asStateFlow()
 
-    /// Bumped whenever the loaded code changes. The C text and flowchart are
-    /// built lazily and compare their own build against this.
+    // / Bumped whenever the loaded code changes. The C text and flowchart are
+    // / built lazily and compare their own build against this.
     private val _codeRevision = MutableStateFlow(0L)
     val codeRevision: StateFlow<Long> = _codeRevision.asStateFlow()
 
-    /// Address and revision the published C text / flowchart were built for.
+    // / Address and revision the published C text / flowchart were built for.
     private var decompileBuiltFor: Pair<Long, Long>? = null
     private var flowchartBuiltFor: Pair<Long, Long>? = null
 
-    /// True while the on-demand decompile is running, so the tab can say so
-    /// instead of showing an empty panel.
+    // / True while the on-demand decompile is running, so the tab can say so
+    // / instead of showing an empty panel.
     private val _decompilePending = MutableStateFlow(false)
     val decompilePending: StateFlow<Boolean> = _decompilePending.asStateFlow()
 
-    /// Token for the decompile call that is running right now, or null. The
-    /// screen cancels it with [cancelDecompile].
+    // / Token for the decompile call that is running right now, or null. The
+    // / screen cancels it with [cancelDecompile].
     private val _decompileToken = MutableStateFlow<Long?>(null)
     val decompileToken: StateFlow<Long?> = _decompileToken.asStateFlow()
 
@@ -418,30 +435,30 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _decompileToken.value = null
     }
 
-    /// Token for the emulation call that is running right now, or null. The
-    /// screen cancels it with [cancelEmulation].
+    // / Token for the emulation call that is running right now, or null. The
+    // / screen cancels it with [cancelEmulation].
     private val _emulationToken = MutableStateFlow<Long?>(null)
     val emulationToken: StateFlow<Long?> = _emulationToken.asStateFlow()
 
-    /// Bytes covered by the 256 instructions `disassemble` returns.
+    // / Bytes covered by the 256 instructions `disassemble` returns.
     private val listingBytes = 256L * 4
 
-    /// The text belongs to a function that is being replaced: never reuse it.
+    // / The text belongs to a function that is being replaced: never reuse it.
     private fun invalidateLazyViews() {
         decompileBuiltFor = null
         flowchartBuiltFor = null
     }
 
-    /// The bytes behind the listing, C text and flowchart changed. Decompiling
-    /// is the expensive part of a patch (hundreds of milliseconds on a big
-    /// library, seconds on a phone), so it is not redone here: the screen that
-    /// shows it asks for a rebuild through [requestDecompile] / [requestFlowchart].
+    // / The bytes behind the listing, C text and flowchart changed. Decompiling
+    // / is the expensive part of a patch (hundreds of milliseconds on a big
+    // / library, seconds on a phone), so it is not redone here: the screen that
+    // / shows it asks for a rebuild through [requestDecompile] / [requestFlowchart].
     private fun markCodeChanged() {
         _codeRevision.value += 1
     }
 
-    /// Build the C text for the function on screen when it is missing or stale.
-    /// Cheap to call: it only starts work when the revision moved.
+    // / Build the C text for the function on screen when it is missing or stale.
+    // / Cheap to call: it only starts work when the revision moved.
     fun requestDecompile() {
         val addr = _currentAddress.value
         if (addr == 0L) return
@@ -491,9 +508,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /// The in-house listing, used when the Ghidra backend has nothing to show.
-    /// Only a fallback: painting it while the backend runs makes the panel show
-    /// one decompiler's output and then swap it for the other's.
+    // / The in-house listing, used when the Ghidra backend has nothing to show.
+    // / Only a fallback: painting it while the backend runs makes the panel show
+    // / one decompiler's output and then swap it for the other's.
     private fun inHouseText(b: JNIBridge, addr: Long): String? = try {
         b.decompileInHouse(addr).takeIf { it.isNotBlank() }
     } catch (e: CancellationException) {
@@ -502,7 +519,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
-    /// Build the flowchart for the function on screen when it is missing or stale.
+    // / Build the flowchart for the function on screen when it is missing or stale.
     fun requestFlowchart() {
         val addr = _currentAddress.value
         if (addr == 0L) return
@@ -527,10 +544,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /// Re-read the listing after a patch, unless the changed bytes lie outside
-    /// everything the views were built from: a plugin patch in another function
-    /// used to cost a re-disassembly and a full decompile for nothing.
-    /// [touched] is null when the changed range is unknown, which always refreshes.
+    // / Re-read the listing after a patch, unless the changed bytes lie outside
+    // / everything the views were built from: a plugin patch in another function
+    // / used to cost a re-disassembly and a full decompile for nothing.
+    // / [touched] is null when the changed range is unknown, which always refreshes.
     private suspend fun refreshAfterPatch(touched: List<LongRange>?) {
         val addr = _currentAddress.value
         if (addr == 0L) return
@@ -544,9 +561,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (_flowchartText.value.isNotBlank()) requestFlowchart()
     }
 
-    /// True when bytes in [touched] can change what the screens show for the
-    /// function at [addr]: its listing window, or the symbol's own extent (its
-    /// size, otherwise up to the next symbol). Unknown extent refreshes.
+    // / True when bytes in [touched] can change what the screens show for the
+    // / function at [addr]: its listing window, or the symbol's own extent (its
+    // / size, otherwise up to the next symbol). Unknown extent refreshes.
     private fun touchesFunction(addr: Long, touched: LongRange): Boolean {
         val windowEnd = addr + listingBytes
         if (touched.first < windowEnd && touched.last >= addr) return true
@@ -692,7 +709,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
         val b = newBridge
 
-        _navStack.value = emptyList()
+        navStack.value = emptyList()
         _canGoBack.value = false
 
         // Drop reports from the previous binary so the Plugins tab starts
@@ -1140,7 +1157,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private fun linkedLibraryFile(source: ApkSource, library: String, abi: String): File {
         val out = File(appContext.cacheDir, linkedLibraryName(source.key, library, abi))
         appContext.cacheDir.listFiles { file ->
-            file.name.startsWith("link_") && file != out && file.absolutePath != _bridge.value?.path &&
+            file.name.startsWith("link_") &&
+                file != out &&
+                file.absolutePath != _bridge.value?.path &&
                 file.absolutePath != hermesPath
         }
             ?.sortedByDescending { it.lastModified() }
@@ -1183,8 +1202,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _hermesBusy = MutableStateFlow(false)
     val hermesBusy: StateFlow<Boolean> = _hermesBusy.asStateFlow()
 
-    /// Token for the Hermes decompile call that is running right now, or null.
-    /// The screen cancels it with [cancelHermesDecompile].
+    // / Token for the Hermes decompile call that is running right now, or null.
+    // / The screen cancels it with [cancelHermesDecompile].
     private val _hermesDecompileToken = MutableStateFlow<Long?>(null)
     val hermesDecompileToken: StateFlow<Long?> = _hermesDecompileToken.asStateFlow()
 
@@ -1664,7 +1683,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _flowchartNavHistory.value = emptyList()
             val prevAddr = _currentAddress.value
             if (prevAddr != 0L && prevAddr != address) {
-                _navStack.value = (_navStack.value + NavPoint(prevAddr, _selectedSymbolName.value))
+                navStack.value = (navStack.value + NavPoint(prevAddr, _selectedSymbolName.value))
                     .takeLast(64)
                 _canGoBack.value = true
             }
@@ -1708,11 +1727,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Leave the current function and show the previous one. */
     fun goBack(): Boolean {
-        val stack = _navStack.value
+        val stack = navStack.value
         if (stack.isEmpty()) return false
         val prev = stack.last()
-        _navStack.value = stack.dropLast(1)
-        _canGoBack.value = _navStack.value.isNotEmpty()
+        navStack.value = stack.dropLast(1)
+        _canGoBack.value = navStack.value.isNotEmpty()
         selectFunction(prev.address, prev.name, pushHistory = false)
         syncFlowchartHistoryAfterBack(prev.address)
         return true
@@ -1937,8 +1956,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /// Revert the most recent patch (quick, assemble, plugin, propagate, or hex).
-    /// Returns the reverted address, or -1 if nothing to undo.
+    // / Revert the most recent patch (quick, assemble, plugin, propagate, or hex).
+    // / Returns the reverted address, or -1 if nothing to undo.
     fun undoLastPatch(onComplete: (Long) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: run {
@@ -1958,8 +1977,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /// Suspending variant that always runs on the single native thread.
-    /// Never call JNIBridge native methods directly from the UI thread.
+    // / Suspending variant that always runs on the single native thread.
+    // / Never call JNIBridge native methods directly from the UI thread.
     suspend fun getXrefsFor(address: Long): List<XRefItem> =
         withContext(nativeDispatcher) {
             _bridge.value?.getXrefs(address) ?: emptyList()
@@ -1994,7 +2013,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             var skipped = 0
             val touched = mutableListOf<LongRange>()
             for (addr in addresses) {
-                val res = b.quickPatch(addr, 1 /* NOP */, false)
+                // 1 is NOP.
+                val res = b.quickPatch(addr, 1, false)
                 if (res.success) {
                     recordJournal(addr, "nop-caller", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
                     touched += addr until addr + res.patched_bytes.size
@@ -2011,7 +2031,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /// Suspending variant that always runs on the single native thread.
+    // / Suspending variant that always runs on the single native thread.
     suspend fun getHierarchy(address: Long): CallHierarchy =
         withContext(nativeDispatcher) {
             _bridge.value?.getHierarchy(address) ?: CallHierarchy()
@@ -2088,8 +2108,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     // flow on load failure. Kotlin initializes properties top-to-bottom;
     // declaring the flow after _plugins caused an NPE.
     private val builtInLoadErrorsAccumulator = mutableListOf<String>()
-    private val _builtInLoadErrorsFlow = MutableStateFlow<List<String>>(emptyList())
-    val builtInLoadErrors: StateFlow<List<String>> = _builtInLoadErrorsFlow.asStateFlow()
+    private val builtInLoadErrorsFlow = MutableStateFlow<List<String>>(emptyList())
+    val builtInLoadErrors: StateFlow<List<String>> = builtInLoadErrorsFlow.asStateFlow()
 
     private val _plugins = MutableStateFlow<List<LoadedPlugin>>(defaultBuiltInPlugins())
     val plugins: StateFlow<List<LoadedPlugin>> = _plugins.asStateFlow()
@@ -2149,7 +2169,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
         addHomePlugins(loaded)
         // Publish the collected errors (field set happened during this init).
-        _builtInLoadErrorsFlow.value = builtInLoadErrorsAccumulator.toList()
+        builtInLoadErrorsFlow.value = builtInLoadErrorsAccumulator.toList()
         return loaded
     }
 
@@ -2242,6 +2262,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The plugin running now, and whether the rest of a Run All is wanted. */
     @Volatile private var pluginToken: Long? = null
+
     @Volatile private var pluginsStopped = false
 
     private fun runCancellable(bridge: JNIBridge, json: String): PluginReport {
@@ -2342,8 +2363,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                         seen.add(key)
                     }
                     plugin.copy(
-                        lastReport = if (deduped.size == report.findings.size) report
-                        else report.copy(findings = deduped, total_findings = deduped.size)
+                        lastReport = if (deduped.size == report.findings.size) {
+                            report
+                        } else {
+                            report.copy(findings = deduped, total_findings = deduped.size)
+                        }
                     )
                 } else {
                     plugin

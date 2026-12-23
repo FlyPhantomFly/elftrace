@@ -105,6 +105,11 @@ known vulnerabilities; `fuzz.yml` runs it every night.
 `./gradlew lintDebug` runs Android lint; every finding fails it, here and in
 CI. `app/build.gradle.kts` lists the checks that are off and why.
 
+`./gradlew ktlintCheck` checks the Kotlin style and `./gradlew ktlintFormat`
+fixes most of it; `.editorconfig` lists the rules that are off and why. Shell
+scripts go through ShellCheck (`shellcheck $(git ls-files '*.sh')`, exceptions in
+`.shellcheckrc`). CI runs both.
+
 ## Desktop server
 
 ```sh

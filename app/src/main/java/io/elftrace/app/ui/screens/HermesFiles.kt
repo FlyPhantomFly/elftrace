@@ -3,6 +3,8 @@ package io.elftrace.app.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -12,34 +14,32 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.elftrace.app.ui.rememberWindowLayout
-import io.elftrace.app.ui.theme.Eyebrow
-import io.elftrace.app.ui.theme.FlatRow
-import io.elftrace.app.ui.theme.LocalELFTraceColors
-import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
-import io.elftrace.app.viewmodel.ELFTraceViewModel
-import kotlinx.coroutines.delay
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.RowSelection
 import io.elftrace.app.ui.SelectionAction
 import io.elftrace.app.ui.SelectionBar
 import io.elftrace.app.ui.copyText
-import io.elftrace.app.viewmodel.KeyCommand
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
+import io.elftrace.app.ui.rememberWindowLayout
+import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FilterField
+import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.FocusSearch
+import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
+import io.elftrace.app.viewmodel.ELFTraceViewModel
+import io.elftrace.app.viewmodel.KeyCommand
+import kotlinx.coroutines.delay
 
 /**
  * The function list under the bundle bar in Files.

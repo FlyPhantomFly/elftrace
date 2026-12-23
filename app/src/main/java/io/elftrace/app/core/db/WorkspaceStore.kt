@@ -12,9 +12,9 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.room.withTransaction
 import androidx.room.Upsert
 import androidx.room.migration.Migration
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.File
 import java.security.MessageDigest
@@ -40,7 +40,7 @@ data class SessionRecord(
     /** [KIND_ELF] or [KIND_HERMES]: which way it opens. */
     @ColumnInfo(defaultValue = KIND_ELF) val kind: String = KIND_ELF,
     /** Bytes, 0 when it was last opened by a version that did not note it. */
-    @ColumnInfo(defaultValue = "0") val size: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val size: Long = 0L
 ) {
     val title: String get() = label.ifEmpty { displayName }
 }
@@ -53,14 +53,14 @@ data class SessionNotes(
     @Embedded val session: SessionRecord,
     val renames: Int,
     val bookmarks: Int,
-    val patches: Int,
+    val patches: Int
 )
 
 @Entity(tableName = "renames", primaryKeys = ["fileKey", "address"])
 data class RenameRecord(
     val fileKey: String,
     val address: Long,
-    val name: String,
+    val name: String
 )
 
 @Entity(tableName = "bookmarks")
@@ -70,7 +70,7 @@ data class BookmarkRecord(
     val address: Long,
     val name: String,
     val note: String = "",
-    val created: Long = System.currentTimeMillis(),
+    val created: Long = System.currentTimeMillis()
 )
 
 /** One applied patch. The native undo stack lives in memory only; this is the
@@ -83,7 +83,7 @@ data class JournalRecord(
     val kind: String,
     val original: ByteArray,
     val patched: ByteArray,
-    val created: Long = System.currentTimeMillis(),
+    val created: Long = System.currentTimeMillis()
 ) {
     override fun equals(other: Any?): Boolean = other is JournalRecord && other.id == id
 

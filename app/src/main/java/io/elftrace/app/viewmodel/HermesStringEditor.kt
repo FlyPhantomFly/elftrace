@@ -47,6 +47,7 @@ class HermesStringEditor(
     val state: StateFlow<HermesStringEditState> = _state.asStateFlow()
 
     private var job: Job? = null
+
     @Volatile private var token: Long? = null
 
     fun open(string: HermesString) {

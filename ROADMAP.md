@@ -44,10 +44,7 @@ Nothing at the moment.
 
 ### Medium
 
-42. **Shell and Kotlin style checks.** ShellCheck for `tools/*.sh`, and
-    `ktlint` or Detekt for the app. (Android lint with warnings as errors, and
-    Dependabot for Cargo, Gradle and Actions, are in place; see Done.) Touch
-    `.github/workflows/build.yml`, `tools/`.
+Nothing at the moment.
 
 ## Not planned
 
@@ -66,6 +63,10 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+42. **Shell and Kotlin style checks (the rest of the item).** ShellCheck runs
+    over every script and ktlint over the app, both in CI (`.shellcheckrc`,
+    `.editorconfig`). The app was formatted once with `ktlintFormat`.
 
 48. **The signature crates moved together.** `rsa` 0.10, `p256`, `p384` and
     `p521` 0.14, `sha1` and `sha2` 0.11, `rand` 0.10. `signing.rs` passes its

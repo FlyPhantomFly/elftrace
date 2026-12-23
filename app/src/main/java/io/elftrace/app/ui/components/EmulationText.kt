@@ -118,4 +118,3 @@ private val SENTENCE_STARTERS = setOf(
 )
 
 private fun flatText(text: String): String = text.replace(Regex("\\s+"), " ").trim().trimEnd('.')
-

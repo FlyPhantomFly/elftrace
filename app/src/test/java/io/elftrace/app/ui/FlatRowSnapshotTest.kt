@@ -25,10 +25,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.BottomNavBar
 import io.elftrace.app.ELFTraceTopTabBar
-import io.elftrace.app.viewmodel.Screen
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.viewmodel.Screen
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -260,7 +260,15 @@ class FlatRowSnapshotTest {
                 Color(bitmap.getPixel(x, y)) != DarkThemeColors.border
             )
         }
-        assertEquals("content resumes right under the strip", DarkThemeColors.card, Color(bitmap.getPixel(x, barBottomPx + 8)))
+        assertEquals(
+            "content resumes right under the strip", DarkThemeColors.card,
+            Color(
+                bitmap.getPixel(
+                    x,
+                    barBottomPx + 8
+                )
+            )
+        )
         // The selected tab is marked by its colour alone: no accent bar under it.
         val stripTopPx = maxOf(0, (bar.top.value * density).toInt() - 8)
         (stripTopPx..barBottomPx).forEach { y ->

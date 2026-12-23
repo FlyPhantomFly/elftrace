@@ -22,8 +22,11 @@ class FunctionIdentifierTest {
         IdentifyMatch(0x20, "_Znwm", "operator new(unsigned long)", "body", "libcxx-ndk-arm64"),
         IdentifyMatch(0x30, "SSL_free", "SSL_free", "calls", "openssl-arm64")
     )
+
     @Volatile private var report = IdentifyReport(considered = 9, matches = matches)
+
     @Volatile private var hold: CountDownLatch? = null
+
     @Volatile private var accept = true
     private val named = java.util.Collections.synchronizedList(mutableListOf<Long>())
     private val cancelled = java.util.Collections.synchronizedSet(mutableSetOf<Long>())

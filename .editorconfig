@@ -1,0 +1,20 @@
+root = true
+
+# Read by ktlint (./gradlew ktlintCheck, and ktlintFormat to fix).
+[*.{kt,kts}]
+ktlint_code_style = android_studio
+max_line_length = 120
+ktlint_function_naming_ignore_when_annotated_with = Composable
+# How to break a call or a signature is left to the author: short groups of
+# arguments that belong together stay on one line.
+ktlint_standard_argument-list-wrapping = disabled
+ktlint_standard_parameter-list-wrapping = disabled
+ktlint_standard_function-signature = disabled
+ktlint_standard_class-signature = disabled
+ktlint_standard_statement-wrapping = disabled
+ktlint_standard_function-literal = disabled
+ktlint_standard_function-expression-body = disabled
+# 120 is where ktlintFormat wraps, not a limit that fails the build.
+ktlint_standard_max-line-length = disabled
+# The theme and the Compose runtime are imported whole.
+ktlint_standard_no-wildcard-imports = disabled

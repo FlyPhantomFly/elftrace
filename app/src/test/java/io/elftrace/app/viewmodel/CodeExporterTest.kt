@@ -37,7 +37,9 @@ class CodeExporterTest {
     private val cancelled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
     private val published: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val counted: MutableList<ExportOptions> = Collections.synchronizedList(mutableListOf())
+
     @Volatile private var hold: CountDownLatch? = null
+
     @Volatile private var failure: String? = null
     private var sessions = 0L
 

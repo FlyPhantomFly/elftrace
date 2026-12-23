@@ -25,11 +25,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountTree
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.TextFields
@@ -74,18 +75,16 @@ import io.elftrace.app.core.models.HermesHexPage
 import io.elftrace.app.core.models.HermesRow
 import io.elftrace.app.core.models.HermesString
 import io.elftrace.app.core.models.HermesStringXref
+import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.components.CODE_FONT_SCALE_CAP
 import io.elftrace.app.ui.components.ClampedCodeFontScale
-import io.elftrace.app.ui.theme.*
-import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.copyText
+import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
-import io.elftrace.app.viewmodel.KeyCommand
 import io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome
+import io.elftrace.app.viewmodel.KeyCommand
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 
 /**
  * Hermes bytecode in the Code tab: the selected function's HASM, with a patch
@@ -224,7 +223,6 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                         items(items = dis.rows, key = { it.offset }, contentType = { "hasm" }) { row ->
                             HermesInstructionRow(base = dis.baseOffset, row = row) { editingRow = row }
                         }
-
                     }
                 }
             }
@@ -976,7 +974,13 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = if (total > rows.size) "${rows.size} of ${plural(total, "string")}" else plural(total, "string"),
+                        text = if (total >
+                            rows.size
+                        ) {
+                            "${rows.size} of ${plural(total, "string")}"
+                        } else {
+                            plural(total, "string")
+                        },
                         color = colors.textSecondary,
                         fontSize = 10.5.sp,
                         modifier = Modifier.padding(horizontal = 2.dp)
@@ -1222,11 +1226,13 @@ internal fun HermesFunctionCallsDialog(
                         fontSize = 12.sp
                     )
 
-                    else -> if (empty) Text(
-                        "No function creates a closure here, and this body creates none.",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
+                    else -> if (empty) {
+                        Text(
+                            "No function creates a closure here, and this body creates none.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
 
                 if (!scanning && target.error == null && !empty) {

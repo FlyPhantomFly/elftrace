@@ -10,24 +10,25 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +36,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.google.gson.Gson
 import io.elftrace.app.core.models.LoadedPlugin
 import io.elftrace.app.core.models.PluginFinding
@@ -43,9 +46,6 @@ import io.elftrace.app.core.models.PluginPatch
 import io.elftrace.app.core.models.PluginRule
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.graphics.SolidColor
 
 @Composable
 fun PluginsScreen(viewModel: ELFTraceViewModel) {
@@ -200,63 +200,65 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
         }
 
         val pluginCard: @Composable (LoadedPlugin) -> Unit = { plugin ->
-                PluginCard(
-                    plugin = plugin,
-                    isExpanded = expandedPluginId == plugin.manifest.id,
-                    onToggleExpand = {
-                        val willExpand = expandedPluginId != plugin.manifest.id
-                        viewModel.expandedPluginId.value = if (willExpand) plugin.manifest.id else null
-                        if (willExpand && bridge != null && plugin.lastReport == null) {
-                            viewModel.runPlugin(plugin.manifest.id)
-                        }
-                    },
-                    onRemove = { viewModel.removePlugin(plugin.manifest.id) },
-                    onJumpToAddress = { addr, sym, ruleType ->
-                        val isData = ruleType == "string" || ruleType == "str" ||
-                            ruleType == "byte_pattern" || ruleType == "bytes"
-                        viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")
-                        if (isData) {
-                            // String/byte findings are data in .rodata; disassembling
-                            // them yields garbage, so position the Hex view at the hit.
-                            viewModel.loadHexDump(addr)
-                            viewModel.codeSubTab.value = 3
+            PluginCard(
+                plugin = plugin,
+                isExpanded = expandedPluginId == plugin.manifest.id,
+                onToggleExpand = {
+                    val willExpand = expandedPluginId != plugin.manifest.id
+                    viewModel.expandedPluginId.value = if (willExpand) plugin.manifest.id else null
+                    if (willExpand && bridge != null && plugin.lastReport == null) {
+                        viewModel.runPlugin(plugin.manifest.id)
+                    }
+                },
+                onRemove = { viewModel.removePlugin(plugin.manifest.id) },
+                onJumpToAddress = { addr, sym, ruleType ->
+                    val isData = ruleType == "string" ||
+                        ruleType == "str" ||
+                        ruleType == "byte_pattern" ||
+                        ruleType == "bytes"
+                    viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")
+                    if (isData) {
+                        // String/byte findings are data in .rodata; disassembling
+                        // them yields garbage, so position the Hex view at the hit.
+                        viewModel.loadHexDump(addr)
+                        viewModel.codeSubTab.value = 3
+                    } else {
+                        viewModel.codeSubTab.value = 0
+                    }
+                    viewModel.showCode()
+                },
+                onApplyPatch = { finding ->
+                    val patch = finding.patch ?: return@PluginCard
+                    viewModel.applyPluginPatch(finding.address, patch) { res ->
+                        val msg = if (res.success) {
+                            "Patched 0x${res.address.toString(16)} (${res.patch_type})"
                         } else {
-                            viewModel.codeSubTab.value = 0
+                            "Patch failed: ${res.error}"
                         }
-                        viewModel.showCode()
-                    },
-                    onApplyPatch = { finding ->
-                        val patch = finding.patch ?: return@PluginCard
-                        viewModel.applyPluginPatch(finding.address, patch) { res ->
-                            val msg = if (res.success) {
-                                "Patched 0x${res.address.toString(16)} (${res.patch_type})"
-                            } else {
-                                "Patch failed: ${res.error}"
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onPatchAll = {
-                        if (plugin.manifest.id == "builtin-iap-license") {
-                            // Its rules match generic names (isPremium, etc.),
-                            // so batch-patching deserves one confirmation.
-                            confirmPatchAllFor = plugin
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onPatchAll = {
+                    if (plugin.manifest.id == "builtin-iap-license") {
+                        // Its rules match generic names (isPremium, etc.),
+                        // so batch-patching deserves one confirmation.
+                        confirmPatchAllFor = plugin
+                    } else {
+                        val patchable = plugin.lastReport?.findings?.filter { it.patch != null } ?: emptyList()
+                        if (patchable.isEmpty()) {
+                            Toast.makeText(context, "No patchable findings", Toast.LENGTH_SHORT).show()
                         } else {
-                            val patchable = plugin.lastReport?.findings?.filter { it.patch != null } ?: emptyList()
-                            if (patchable.isEmpty()) {
-                                Toast.makeText(context, "No patchable findings", Toast.LENGTH_SHORT).show()
-                            } else {
-                                viewModel.applyAllPluginPatches(patchable) { applied, skipped ->
-                                    Toast.makeText(
-                                        context,
-                                        "Patched " + applied + (if (skipped > 0) ", skipped " + skipped else ""),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+                            viewModel.applyAllPluginPatches(patchable) { applied, skipped ->
+                                Toast.makeText(
+                                    context,
+                                    "Patched " + applied + (if (skipped > 0) ", skipped " + skipped else ""),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }
                     }
-                )
+                }
+            )
         }
 
         LazyColumn(
@@ -395,7 +397,13 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                             enabled = rulePattern.isNotBlank(),
                             onClick = {
                                 val pat = rulePattern.trim()
-                                val patchObj = if (rulePatch == "none") null else PluginPatch(mode = "quick", value = rulePatch, offset = 0)
+                                val patchObj = if (rulePatch ==
+                                    "none"
+                                ) {
+                                    null
+                                } else {
+                                    PluginPatch(mode = "quick", value = rulePatch, offset = 0)
+                                }
                                 val manifest = PluginManifest(
                                     id = "custom-${System.currentTimeMillis()}",
                                     name = pat,

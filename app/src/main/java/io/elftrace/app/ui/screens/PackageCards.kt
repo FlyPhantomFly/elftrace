@@ -106,8 +106,11 @@ internal fun HermesRow(
                     MetaChip("v${summary.version}")
                     Spacer(Modifier.width(6.dp))
                     MetaChip(
-                        if (summary.roundtrip_identical) "lossless emit verified"
-                        else "read-only, emit not lossless"
+                        if (summary.roundtrip_identical) {
+                            "lossless emit verified"
+                        } else {
+                            "read-only, emit not lossless"
+                        }
                     )
                 }
             }

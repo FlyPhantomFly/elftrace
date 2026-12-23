@@ -2,6 +2,7 @@
 # Rebuild accuracy_*.so, structuring_aarch64.so, onload_aarch64.so and
 # clones_aarch64.so with the NDK clang. They are committed, so the tests need no
 # cross compiler and cannot skip themselves for want of a file.
+# shellcheck disable=SC2086  # the flags are meant to split into words
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 ndk=${ANDROID_NDK_HOME:-$HOME/opt/android-ndk-r29}

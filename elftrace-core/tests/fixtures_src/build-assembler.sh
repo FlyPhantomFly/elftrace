@@ -1,6 +1,7 @@
 #!/bin/sh
 # Rebuild tests/fixtures/assembler.txt: each instruction of assembler.txt with the
 # bytes the NDK's assembler makes of it.
+# shellcheck disable=SC2086  # the flags are meant to split into words
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 ndk=${ANDROID_NDK_ROOT:-/opt/android-ndk-r30}

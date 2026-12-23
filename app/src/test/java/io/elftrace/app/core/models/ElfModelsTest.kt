@@ -1,9 +1,9 @@
 package io.elftrace.app.core.models
 
-import com.google.gson.Gson
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import com.google.gson.Gson
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.interfaceRank
 import io.elftrace.app.core.isCellularInterface
@@ -331,8 +331,6 @@ class EmuJniDispatchTest {
         assertNull(rep.jni)
     }
 }
-
-
 
 /** Emulation labels must follow the image's instruction set, not assume arm64. */
 class EmuArchTest {

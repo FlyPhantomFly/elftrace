@@ -26,7 +26,7 @@ enum class EmuArch(
     val maxArgs: Int,
     val argumentHint: String,
     /** Register the Trace dialog starts from on this ABI. */
-    val traceRegister: String,
+    val traceRegister: String
 ) {
     AARCH64("x0", 8, "Comma-separated x0..x7 values, decimal or 0x hex", "x0"),
     ARM32("r0", 4, "Comma-separated r0..r3 values (Thumb is detected from the symbol table)", "r0"),
@@ -58,6 +58,7 @@ data class ElfInfo(
 ) {
     val emuArch: EmuArch
         get() = EmuArch.of(e_machine)
+
     /** Address inside a section the loader may execute (flags carry `X`). When
      *  the image carries no executable section flags to judge by, treat every
      *  address as a candidate rather than emptying the list. */
@@ -357,7 +358,6 @@ data class LoadedPlugin(
     val isBuiltIn: Boolean = false,
     val lastReport: PluginReport? = null
 )
-
 
 data class EmuImportCall(
     val name: String = "",

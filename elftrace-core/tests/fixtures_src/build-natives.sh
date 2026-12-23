@@ -3,6 +3,7 @@
 # cpp_classes.so / cpp_classes_arm32.so (C++ vtables) with the NDK clang, arm64
 # and armv7 Thumb. The objects are committed so the test suite never needs a
 # cross toolchain. Also builds conditions_*.so, roundtrip_*.so and emu_loader*.so (see below).
+# shellcheck disable=SC2086  # the flags are meant to split into words
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 ndk=${ANDROID_NDK_ROOT:-/opt/android-ndk-r30}

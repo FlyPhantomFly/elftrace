@@ -70,6 +70,10 @@ jobs:
 
       # Lint/format gates run before the NDK download so a style regression
       # fails in seconds instead of after a 700 MB toolchain fetch.
+      # The runner image brings ShellCheck; .shellcheckrc holds the exceptions.
+      - name: Shell script check
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+
       - name: Rust format check
         run: cd elftrace-core && cargo fmt --check
 
@@ -211,6 +215,9 @@ jobs:
 
       - name: Run Kotlin unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Kotlin style (ktlint)
+        run: ./gradlew ktlintCheck --stacktrace
 
       # app/build.gradle.kts makes every warning an error.
       - name: Android lint

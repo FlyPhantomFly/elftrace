@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
@@ -28,7 +29,6 @@ import io.elftrace.app.core.models.DiffFunction
 import io.elftrace.app.core.models.DiffFunctionRef
 import io.elftrace.app.core.models.DiffStringTable
 import io.elftrace.app.ui.theme.*
-import androidx.compose.foundation.text.input.TextFieldState
 
 /**
  * The build-diff sheet: summary counts and the changed/added/removed functions
@@ -500,4 +500,3 @@ private fun DetailText(ref: io.elftrace.app.core.models.DiffDetailRef?, color: C
         overflow = TextOverflow.Ellipsis
     )
 }
-

@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -52,17 +53,16 @@ import io.elftrace.app.core.models.PatchPropagationReport
 import io.elftrace.app.core.models.PatchResult
 import io.elftrace.app.core.models.TraceValueReport
 import io.elftrace.app.core.models.XRefItem
-import io.elftrace.app.ui.components.ClampedCodeFontScale
-import io.elftrace.app.ui.components.EmulationPanel
-import io.elftrace.app.ui.theme.*
-import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.RowSelection
 import io.elftrace.app.ui.SelectionAction
 import io.elftrace.app.ui.SelectionBar
+import io.elftrace.app.ui.components.ClampedCodeFontScale
+import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.copyText
+import io.elftrace.app.ui.theme.*
+import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
-import androidx.compose.ui.platform.LocalWindowInfo
 
 /**
  * One decoded instruction: address, bytes, mnemonic and operands are the
@@ -343,48 +343,48 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
         // Disassembly list with native text selection.
         SelectionContainer(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxSize()) {
-            // The address/bytes/mnemonic/operand columns are fixed dp, so the
-            // system font scale is capped here to keep them aligned.
-            ClampedCodeFontScale {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    flingBehavior = rememberMomentumFlingBehavior(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(
-                        items = instructions,
-                        key = { it.address },
-                        contentType = { "instruction" }
-                    ) { ins ->
-                        InstructionRow(
-                            ins = ins,
-                            isCurrent = selectedInsn?.address == ins.address || ins.address in picked,
-                            onClick = {
-                                picked.click(ins.address, modifiers, order = { instructions.map { it.address } }) {
-                                    selectedInsn = ins
+                // The address/bytes/mnemonic/operand columns are fixed dp, so the
+                // system font scale is capped here to keep them aligned.
+                ClampedCodeFontScale {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        flingBehavior = rememberMomentumFlingBehavior(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(
+                            items = instructions,
+                            key = { it.address },
+                            contentType = { "instruction" }
+                        ) { ins ->
+                            InstructionRow(
+                                ins = ins,
+                                isCurrent = selectedInsn?.address == ins.address || ins.address in picked,
+                                onClick = {
+                                    picked.click(ins.address, modifiers, order = { instructions.map { it.address } }) {
+                                        selectedInsn = ins
+                                    }
                                 }
-                            }
+                            )
+                        }
+                    }
+                }
+                if (instructions.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Eyebrow("NO INSTRUCTIONS")
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Nothing decoded at this address.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                     }
                 }
-            }
-            if (instructions.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Eyebrow("NO INSTRUCTIONS")
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Nothing decoded at this address.",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                }
-            }
             }
         }
 
@@ -413,191 +413,190 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         .padding(horizontal = 20.dp, vertical = 16.dp)
                         .heightIn(max = dialogMaxHeight(0.74f, 460.dp))
                 ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState(), flingBehavior = rememberMomentumFlingBehavior())
-                ) {
-                    // Header: the address over the decoded text, one tap to copy
-                    // the whole line. No eyebrow — the monospace pair is enough.
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 6.dp, top = 8.dp),
-                        verticalAlignment = Alignment.Top
+                            .verticalScroll(rememberScrollState(), flingBehavior = rememberMomentumFlingBehavior())
                     ) {
-                        Column(Modifier.weight(1f).padding(top = 2.dp)) {
-                            Text(
-                                text = "0x${"%08X".format(ins.address)}",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                color = colors.address,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Spacer(Modifier.height(1.dp))
-                            Text(
-                                text = "${ins.mnemonic} ${ins.op_str}".trim(),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.5.sp,
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (!ins.comment.isNullOrBlank()) {
-                                Spacer(Modifier.height(3.dp))
-                                AnnotationText(
-                                    text = ins.comment,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth()
+                        // Header: the address over the decoded text, one tap to copy
+                        // the whole line. No eyebrow — the monospace pair is enough.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 6.dp, top = 8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(Modifier.weight(1f).padding(top = 2.dp)) {
+                                Text(
+                                    text = "0x${"%08X".format(ins.address)}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = colors.address,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Spacer(Modifier.height(1.dp))
+                                Text(
+                                    text = "${ins.mnemonic} ${ins.op_str}".trim(),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 13.5.sp,
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!ins.comment.isNullOrBlank()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    AnnotationText(
+                                        text = ins.comment,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(instructionLine))
+                                    Toast.makeText(context, "Instruction copied", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "Copy instruction",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                clipboardManager.setText(AnnotatedString(instructionLine))
-                                Toast.makeText(context, "Instruction copied", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.ContentCopy,
-                                contentDescription = "Copy instruction",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
 
-                    Spacer(Modifier.height(6.dp))
-                    Eyebrow("PATCH", Modifier.padding(horizontal = 16.dp))
-                    Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Eyebrow("PATCH", Modifier.padding(horizontal = 16.dp))
+                        Spacer(Modifier.height(6.dp))
 
-                    // One segmented bar, four equal cells: the whole patch set
-                    // reads in a single glance instead of four loose chips.
-                    InstructionPatchBar(
-                        presets = patchPresetsFor(isReturnInstruction(ins.mnemonic, ins.op_str)),
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        onPatch = { type, label ->
-                            viewModel.applyQuickPatch(ins.address, type) { res -> patched(res, label) }
-                        }
-                    )
-                    if (editor.ideasFor == ins.address && editor.ideas.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        PatchIdeasBar(
-                            ideas = editor.ideas,
+                        // One segmented bar, four equal cells: the whole patch set
+                        // reads in a single glance instead of four loose chips.
+                        InstructionPatchBar(
+                            presets = patchPresetsFor(isReturnInstruction(ins.mnemonic, ins.op_str)),
                             modifier = Modifier.padding(horizontal = 16.dp),
-                            onPatch = { idea, label ->
-                                viewModel.assemblePatch(ins.address, idea.instruction) { res -> patched(res, label) }
+                            onPatch = { type, label ->
+                                viewModel.applyQuickPatch(ins.address, type) { res -> patched(res, label) }
                             }
                         )
-                    }
+                        if (editor.ideasFor == ins.address && editor.ideas.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            PatchIdeasBar(
+                                ideas = editor.ideas,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                onPatch = { idea, label ->
+                                    viewModel.assemblePatch(ins.address, idea.instruction) { res -> patched(res, label) }
+                                }
+                            )
+                        }
 
-                    val navigateActions = buildList {
-                        if (branchTarget != null) {
+                        val navigateActions = buildList {
+                            if (branchTarget != null) {
+                                add(
+                                    SheetAction("Jump", Icons.Default.ArrowForward) {
+                                        viewModel.selectFunction(branchTarget, "sub_${"%08X".format(branchTarget)}")
+                                        selectedInsn = null
+                                    }
+                                )
+                            }
                             add(
-                                SheetAction("Jump", Icons.Default.ArrowForward) {
-                                    viewModel.selectFunction(branchTarget, "sub_${"%08X".format(branchTarget)}")
+                                SheetAction("Find XREFs", Icons.Default.AccountTree) {
+                                    val target = branchTarget ?: ins.address
+                                    viewModel.loadXrefsFor(target) { list ->
+                                        xrefsList = list
+                                        xrefDialogTitle = "XREFs to 0x${"%08X".format(target)}"
+                                        showXrefDialog = true
+                                    }
                                     selectedInsn = null
                                 }
                             )
                         }
-                        add(
-                            SheetAction("Find XREFs", Icons.Default.AccountTree) {
-                                val target = branchTarget ?: ins.address
-                                viewModel.loadXrefsFor(target) { list ->
-                                    xrefsList = list
-                                    xrefDialogTitle = "XREFs to 0x${"%08X".format(target)}"
-                                    showXrefDialog = true
-                                }
+                        val editActions = listOf(
+                            SheetAction("Assemble", Icons.Default.Build) {
+                                viewModel.instructionEditor.open(ins.address, "${ins.mnemonic} ${ins.op_str}".trim())
+                                selectedInsn = null
+                            },
+                            SheetAction("Rename", Icons.Default.Edit) {
+                                renameInput = symbolName
+                                showRenameDialog = true
                                 selectedInsn = null
                             }
                         )
-                    }
-                    val editActions = listOf(
-                        SheetAction("Assemble", Icons.Default.Build) {
-                            viewModel.instructionEditor.open(ins.address, "${ins.mnemonic} ${ins.op_str}".trim())
-                            selectedInsn = null
-                        },
-                        SheetAction("Rename", Icons.Default.Edit) {
-                            renameInput = symbolName
-                            showRenameDialog = true
-                            selectedInsn = null
-                        }
-                    )
-                    val globalActions = listOf(
-                        SheetAction("Propagate", Icons.Default.CallSplit) {
-                            propagateInsnAddr = ins.address
-                            propagateSeedLabel = "${ins.mnemonic} ${ins.op_str}".trim()
-                            showPropagateDialog = true
-                            selectedInsn = null
-                        },
-                        SheetAction("Frida", Icons.Default.Bolt, colors.primary) {
-                            fridaCode = generateFridaHook(
-                                moduleName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
-                                funcName = symbolName,
-                                address = ins.address
-                            )
-                            showFridaDialog = true
-                            selectedInsn = null
-                        }
-                    )
+                        val globalActions = listOf(
+                            SheetAction("Propagate", Icons.Default.CallSplit) {
+                                propagateInsnAddr = ins.address
+                                propagateSeedLabel = "${ins.mnemonic} ${ins.op_str}".trim()
+                                showPropagateDialog = true
+                                selectedInsn = null
+                            },
+                            SheetAction("Frida", Icons.Default.Bolt, colors.primary) {
+                                fridaCode = generateFridaHook(
+                                    moduleName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
+                                    funcName = symbolName,
+                                    address = ins.address
+                                )
+                                showFridaDialog = true
+                                selectedInsn = null
+                            }
+                        )
 
-                    val documentActions = listOf(
-                        SheetAction("Select", Icons.Default.Checklist, colors.textPrimary) {
-                            picked.toggle(ins.address)
-                            selectedInsn = null
-                        },
-                        SheetAction(
-                            label = if (undoDepth > 0) "Undo ($undoDepth)" else "Undo",
-                            icon = Icons.AutoMirrored.Filled.Undo,
-                            tint = colors.textPrimary,
-                            enabled = undoDepth > 0
+                        val documentActions = listOf(
+                            SheetAction("Select", Icons.Default.Checklist, colors.textPrimary) {
+                                picked.toggle(ins.address)
+                                selectedInsn = null
+                            },
+                            SheetAction(
+                                label = if (undoDepth > 0) "Undo ($undoDepth)" else "Undo",
+                                icon = Icons.AutoMirrored.Filled.Undo,
+                                tint = colors.textPrimary,
+                                enabled = undoDepth > 0
+                            ) {
+                                viewModel.undoLastPatch { addr ->
+                                    Toast.makeText(
+                                        context,
+                                        if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            SheetAction("Export", Icons.Default.SaveAlt, colors.primary) {
+                                viewModel.savePatchedBinary(context) { outcome ->
+                                    when (outcome) {
+                                        is io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Public ->
+                                            Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
+                                        io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Failed ->
+                                            Toast.makeText(context, "Failed to export binary", Toast.LENGTH_SHORT).show()
+                                    }
+                                    selectedInsn = null
+                                }
+                            }
+                        )
+
+                        Spacer(Modifier.height(6.dp))
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            viewModel.undoLastPatch { addr ->
-                                Toast.makeText(
-                                    context,
-                                    if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
-                        SheetAction("Export", Icons.Default.SaveAlt, colors.primary) {
-                            viewModel.savePatchedBinary(context) { outcome ->
-                                when (outcome) {
-                                    is io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Public ->
-                                        Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
-                                    io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Failed ->
-                                        Toast.makeText(context, "Failed to export binary", Toast.LENGTH_SHORT).show()
-                                }
-                                selectedInsn = null
-                            }
+                            SheetActionGrid(
+                                actions = navigateActions + editActions + globalActions,
+                                columns = 3
+                            )
+                            SheetActionGrid(
+                                actions = documentActions,
+                                columns = 3,
+                                tileHeight = 38.dp,
+                                inline = true
+                            )
                         }
-                    )
 
-                    Spacer(Modifier.height(6.dp))
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SheetActionGrid(
-                            actions = navigateActions + editActions + globalActions,
-                            columns = 3
-                        )
-                        SheetActionGrid(
-                            actions = documentActions,
-                            columns = 3,
-                            tileHeight = 38.dp,
-                            inline = true
-                        )
+                        Spacer(Modifier.height(18.dp))
                     }
-
-                    Spacer(Modifier.height(18.dp))
                 }
             }
-        }
-
         }
 
         if (showGotoDialog) {
@@ -648,8 +647,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         }
                     }
                 }
-                }
             }
+        }
 
         if (showXrefDialog) {
             val count = xrefsList.size
@@ -688,7 +687,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                             confirmPatchAll = false
                                             viewModel.patchCallers(callers.map { it.from_address }) { applied, skipped ->
                                                 toast(
-                                                    "Patched " + applied + (if (skipped > 0) ", skipped " + skipped else "")
+                                                    "Patched " + applied +
+                                                        (if (skipped > 0) ", skipped " + skipped else "")
                                                 )
                                             }
                                         }
@@ -710,12 +710,12 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                         colors = CardDefaults.cardColors(containerColor = colors.card),
                                         shape = RoundedCornerShape(8.dp),
                                         modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            viewModel.selectFunction(ref.from_address, ref.caller_func ?: "caller")
-                                            showXrefDialog = false
-                                        }
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                viewModel.selectFunction(ref.from_address, ref.caller_func ?: "caller")
+                                                showXrefDialog = false
+                                            }
                                     ) {
                                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                             Text("[${ref.kind}] in ${ref.caller_func ?: "sub_" + "%06X".format(ref.from_address)}", color = colors.annotation, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Normal)
@@ -1259,7 +1259,7 @@ if (base) {
 } else {
     console.log("[-] Module " + module + " is not loaded yet.");
 }
-""".trimIndent()
+    """.trimIndent()
 }
 
 internal fun isReturnInstruction(mnemonic: String, operands: String): Boolean {
@@ -1366,8 +1366,11 @@ internal fun InstructionPatchBar(
 }
 
 private fun parseBranchTarget(mnemonic: String, opStr: String): Long? {
-    val branch = mnemonic.startsWith('b') || mnemonic.startsWith("cb") || mnemonic.startsWith("tb") ||
-        mnemonic.startsWith('j') || mnemonic == "call"
+    val branch = mnemonic.startsWith('b') ||
+        mnemonic.startsWith("cb") ||
+        mnemonic.startsWith("tb") ||
+        mnemonic.startsWith('j') ||
+        mnemonic == "call"
     if (branch) {
         for (part in opStr.split(',')) {
             val trimmed = part.trim().trimStart('#')
@@ -1473,7 +1476,8 @@ private fun PropagationReviewDialog(
                     )
                     else -> {
                         Text(
-                            "" + r.total_candidates + " found, " + r.skipped + " skipped" + (if (r.truncated) " (capped)" else ""),
+                            "" + r.total_candidates + " found, " + r.skipped + " skipped" +
+                                (if (r.truncated) " (capped)" else ""),
                             color = colors.textSecondary, fontSize = 12.sp
                         )
                         Spacer(Modifier.height(6.dp))

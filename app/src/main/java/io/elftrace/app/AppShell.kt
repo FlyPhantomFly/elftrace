@@ -191,8 +191,11 @@ internal fun BottomNavBar(
             .background(colors.bg)
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(
-                    if (imeVisible) WindowInsetsSides.Horizontal
-                    else WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                    if (imeVisible) {
+                        WindowInsetsSides.Horizontal
+                    } else {
+                        WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                    }
                 )
             )
     ) {

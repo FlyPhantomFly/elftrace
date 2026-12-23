@@ -1,6 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
@@ -43,9 +42,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.elftrace.app.ui.theme.*
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.copyText
+import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
 import kotlin.math.atan2
@@ -70,7 +69,7 @@ internal data class CfgInsn(
     val mnemonic: String,
     val operands: String
 ) {
-    /// Numeric address of [addr] (`0x00001000`), or 0 when the text had none.
+    // / Numeric address of [addr] (`0x00001000`), or 0 when the text had none.
     val address: Long get() = addr.removePrefix("0x").toLongOrNull(16) ?: 0L
 }
 
@@ -79,9 +78,9 @@ internal data class CfgBlock(
     val rangeLabel: String,
     val instructions: List<CfgInsn>,
     val isExit: Boolean = false,
-    /// What the exit hands back, read by the native side from the register that
-    /// feeds w0/x0 (`; returns 0 (false / NULL)` in the text). Null when the
-    /// value cannot be named.
+    // / What the exit hands back, read by the native side from the register that
+    // / feeds w0/x0 (`; returns 0 (false / NULL)` in the text). Null when the
+    // / value cannot be named.
     val returnHint: String? = null
 )
 
@@ -91,22 +90,22 @@ internal data class CfgGraph(
     val edges: List<CfgEdge>
 )
 
-/// Parsed CFG together with its laid-out nodes: one off-thread result, so the
-/// tab never parses twice or shows nodes at a stale width. [forText] says which
-/// text it was built from, so the tab can tell "still parsing" from "empty".
+// / Parsed CFG together with its laid-out nodes: one off-thread result, so the
+// / tab never parses twice or shows nodes at a stale width. [forText] says which
+// / text it was built from, so the tab can tell "still parsing" from "empty".
 private data class CfgView(
     val forText: String,
     val graph: CfgGraph,
     val layouts: Map<Int, NodeLayout>
 )
 
-/// Width a single block needs to fit its own longest instruction line. Sizing
-/// every block by the widest line in the whole graph stretched short blocks (a
-/// two-row entry block ran to 380dp with a wide empty void on the right), so the
-/// width is per block. Monospace 10sp advance is ~6.2dp/char; the addr column is
-/// a fixed 72dp and the mnemonic column is the block's widest mnemonic plus an
-/// 8dp gap, so the operands sit right after the mnemonic instead of behind a
-/// fixed void. The 24dp margin absorbs the card's horizontal padding and border.
+// / Width a single block needs to fit its own longest instruction line. Sizing
+// / every block by the widest line in the whole graph stretched short blocks (a
+// / two-row entry block ran to 380dp with a wide empty void on the right), so the
+// / width is per block. Monospace 10sp advance is ~6.2dp/char; the addr column is
+// / a fixed 72dp and the mnemonic column is the block's widest mnemonic plus an
+// / 8dp gap, so the operands sit right after the mnemonic instead of behind a
+// / fixed void. The 24dp margin absorbs the card's horizontal padding and border.
 private fun nodeWidthFor(block: CfgBlock): Float {
     val maxOperandChars = block.instructions.maxOfOrNull { it.operands.length } ?: 0
     val maxMnemonicChars = block.instructions.maxOfOrNull { it.mnemonic.length } ?: 0
@@ -122,7 +121,7 @@ private fun nodeWidthFor(block: CfgBlock): Float {
 private const val MIN_NODE_WIDTH_DP = 200f
 private const val MAX_NODE_WIDTH_DP = 350f
 
-/// Gap between the mnemonic column and its operands, in dp.
+// / Gap between the mnemonic column and its operands, in dp.
 private const val MNEMONIC_GAP_DP = 8f
 
 private const val RETURN_HINT_PREFIX = "; returns "
@@ -155,17 +154,17 @@ private fun parseFlowchartAddress(operand: String): Long? {
     return null
 }
 
-/// Call targets in [block], first-seen order, duplicates dropped: the footer
-/// shows one chip per distinct callee.
+// / Call targets in [block], first-seen order, duplicates dropped: the footer
+// / shows one chip per distinct callee.
 internal fun flowchartCalleeTargets(block: CfgBlock): List<Long> =
     block.instructions
         .mapNotNull { flowchartJumpTarget(it.mnemonic, it.operands) }
         .distinct()
 
-/// Pan that puts a block's centre on the point the tab opens at (horizontal
-/// centre, upper third) at [scale]. Used both when the canvas draws itself for
-/// the first time and when a block is centred on demand, so an untouched view
-/// and a reset one land in the same place.
+// / Pan that puts a block's centre on the point the tab opens at (horizontal
+// / centre, upper third) at [scale]. Used both when the canvas draws itself for
+// / the first time and when a block is centred on demand, so an untouched view
+// / and a reset one land in the same place.
 internal fun flowchartPanFor(
     x: Float,
     y: Float,
@@ -196,11 +195,11 @@ private val CfgInsnPaddingV = 4.dp
 private val CfgFooterHeight = 24.dp
 private val CfgMinLayerGap = 32.dp
 
-/// Pixel sizes shared by the layout and the cards it places.
-///
-/// The layout used to guess 16dp instruction rows while the card drew them at
-/// 26dp, so a block with a dozen instructions was 150dp taller than reserved and
-/// ran over the layer below, covering its footer labels and the arrows into it.
+// / Pixel sizes shared by the layout and the cards it places.
+// /
+// / The layout used to guess 16dp instruction rows while the card drew them at
+// / 26dp, so a block with a dozen instructions was 150dp taller than reserved and
+// / ran over the layer below, covering its footer labels and the arrows into it.
 internal data class CfgMetrics(
     val nodeWidthPx: Float,
     val hGapPx: Float,
@@ -212,8 +211,8 @@ internal data class CfgMetrics(
     val insnPadPx: Float,
     val footerPx: Float
 ) {
-    /// Height of a block drawn with [insnCount] instructions and, when
-    /// [hasFooter], a footer row.
+    // / Height of a block drawn with [insnCount] instructions and, when
+    // / [hasFooter], a footer row.
     fun blockHeight(insnCount: Int, hasFooter: Boolean): Float {
         val rows = max(0, insnCount)
         val body = insnPadPx * 2f +
@@ -223,9 +222,9 @@ internal data class CfgMetrics(
     }
 }
 
-/// Card heights in dp, grown with the system font scale so a large-text setting
-/// makes the rows taller instead of clipping them. The layout is given the same
-/// figures, so a scaled block still reserves exactly what it draws.
+// / Card heights in dp, grown with the system font scale so a large-text setting
+// / makes the rows taller instead of clipping them. The layout is given the same
+// / figures, so a scaled block still reserves exactly what it draws.
 private data class CfgCardDims(
     val header: Dp,
     val insnRow: Dp,
@@ -356,9 +355,9 @@ internal fun parseCfgText(text: String): CfgGraph {
     )
 }
 
-/// Places every block. Each block is as wide as its own longest instruction line
-/// ([widthPx]), so short blocks stay narrow and long ones fit their operands; a
-/// row is centred on the graph origin using those individual widths.
+// / Places every block. Each block is as wide as its own longest instruction line
+// / ([widthPx]), so short blocks stay narrow and long ones fit their operands; a
+// / row is centred on the graph origin using those individual widths.
 internal fun layoutCfgGraph(
     graph: CfgGraph,
     metrics: CfgMetrics,
@@ -745,9 +744,13 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 CfgEdgeKind.TRUE, CfgEdgeKind.FALSE -> {
                                     val fromCenter = from.x + from.width * 0.5f
                                     val toCenter = to.x + to.width * 0.5f
-                                    if (toCenter < fromCenter) from.x + from.width * 0.3f
-                                    else if (toCenter > fromCenter) from.x + from.width * 0.7f
-                                    else fromCenter
+                                    if (toCenter < fromCenter) {
+                                        from.x + from.width * 0.3f
+                                    } else if (toCenter > fromCenter) {
+                                        from.x + from.width * 0.7f
+                                    } else {
+                                        fromCenter
+                                    }
                                 }
                                 else -> from.x + from.width * 0.5f
                             }
@@ -926,7 +929,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 // Footer: Exit badge, branch chips and callee jump
                                 // chips (one per distinct call target).
                                 val callees = remember(node.block) { flowchartCalleeTargets(node.block) }
-                                if (node.block.isExit || outEdges.isNotEmpty() ||
+                                if (node.block.isExit ||
+                                    outEdges.isNotEmpty() ||
                                     callees.isNotEmpty()
                                 ) {
                                     Row(

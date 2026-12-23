@@ -1,11 +1,12 @@
 package io.elftrace.app.core
 
-import io.elftrace.app.core.models.*
 import com.google.gson.Gson
+import io.elftrace.app.core.models.*
 
 class JNIBridge private constructor(private val nativeHandle: Long, val path: String) : java.io.Closeable {
 
     private val gson = Gson()
+
     @Volatile
     private var isClosed = false
 
@@ -37,12 +38,19 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // In-app MCP server: the same HTTP transport the desktop binary serves,
         // started and stopped from the UI. Returns JSON.
         @JvmStatic private external fun startMcp0(addr: String, token: String): String
+
         @JvmStatic private external fun stopMcp0(): Boolean
+
         @JvmStatic private external fun mcpStatus0(): String
+
         @JvmStatic private external fun setCurrentFile0(path: String?, name: String?)
+
         @JvmStatic private external fun setMcpHomeDir0(path: String?)
+
         @JvmStatic private external fun setBackendDirs0(sleighHome: String?, cacheDir: String?)
+
         @JvmStatic private external fun setPluginsDir0(path: String?)
+
         @JvmStatic private external fun setSignaturesDir0(path: String?)
 
         fun createToken(tool: String): Long = tokenCreate0(tool)
@@ -114,8 +122,11 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // Package screen: the APK summary, and DEX files unpacked once per
         // package and asked about by session. All return JSON.
         @JvmStatic private external fun apkInfo0(path: String): String
+
         @JvmStatic private external fun dexOpen0(paths: Array<String>, token: Long): String
+
         @JvmStatic private external fun dexQuery0(session: Long, query: String, token: Long): String
+
         @JvmStatic private external fun dexClose0(session: Long): Boolean
 
         fun apkInfo(path: String): String = apkInfo0(path)
@@ -126,8 +137,11 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // Code export: runs on a copy of the library ([exportOpen]), so it
         // needs neither the handle nor the native dispatcher. All return JSON.
         @JvmStatic private external fun exportOpen0(handle: Long): String
+
         @JvmStatic private external fun exportCount0(session: Long, options: String, token: Long): String
+
         @JvmStatic private external fun exportRun0(session: Long, options: String, output: String, token: Long): String
+
         @JvmStatic private external fun exportClose0(session: Long): Boolean
 
         fun exportCount(session: Long, options: String, token: Long): String = exportCount0(session, options, token)
@@ -136,23 +150,38 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun exportClose(session: Long): Boolean = exportClose0(session)
 
         @JvmStatic private external fun init0(path: String): Long
+
         @JvmStatic private external fun finalize0(handle: Long)
+
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String
+
         @JvmStatic private external fun disasm0(handle: Long, address: Long, size: Long, thumb: Boolean): String
+
         @JvmStatic private external fun dec0(mode: Int, handle: Long, address: Long, token: Long = 0L): String
+
         @JvmStatic private external fun tokenCreate0(tool: String): Long
+
         @JvmStatic private external fun tokenCancel0(token: Long): Boolean
+
         @JvmStatic private external fun tokenProgress0(token: Long): String
+
         @JvmStatic private external fun strings0(handle: Long): String
+
         @JvmStatic private external fun registerNatives0(handle: Long): String
+
         @JvmStatic private external fun write0(handle: Long, address: Long, bytes: ByteArray): Boolean
+
         @JvmStatic private external fun save0(handle: Long): ByteArray
+
         @JvmStatic private external fun readBytes0(handle: Long, address: Long, length: Int): ByteArray
 
         // Native Cross-References (XREF) & Call Hierarchy
         @JvmStatic private external fun getXrefs(handle: Long, address: Long): String
+
         @JvmStatic private external fun getHierarchy(handle: Long, address: Long): String
+
         @JvmStatic private external fun traceValue0(handle: Long, address: Long, target: String): String
+
         @JvmStatic private external fun pathToOffset0(handle: Long, address: Long): String
 
         // Quick Patcher
@@ -160,10 +189,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         // Unity Il2Cpp Metadata Resolvers
         @JvmStatic private external fun loadScriptJson(handle: Long, path: String): Int
+
         @JvmStatic private external fun loadGlobalMetadata(handle: Long, path: String): Int
 
         // Function Renaming
         @JvmStatic private external fun renameFunction(handle: Long, address: Long, newName: String): Boolean
+
         @JvmStatic private external fun renameFunctions0(handle: Long, names: String): Int
 
         // The bundled and the user's signature libraries against the open file.
@@ -171,11 +202,14 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         // In-Place Instruction Assembler
         @JvmStatic private external fun assemblePatch(handle: Long, address: Long, text: String): String
+
         @JvmStatic private external fun previewPatch(handle: Long, address: Long, text: String): String?
+
         @JvmStatic private external fun patchIdeas(handle: Long, address: Long): String?
 
         // JSON Signature & Patch Plugins
         @JvmStatic private external fun runPlugin(handle: Long, pluginJson: String, token: Long): String
+
         @JvmStatic private external fun applyPluginPatch(handle: Long, address: Long, mode: String, value: String): String
 
         // Patch Propagation (ExactClone / Callers)
@@ -190,6 +224,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         // Undo: revert the most recent in-place patch.
         @JvmStatic private external fun undoLast(handle: Long): Long
+
         @JvmStatic private external fun undoLen(handle: Long): Int
 
         // Function discovery for stripped binaries (recovers sub_XXXXXXXX).
@@ -216,22 +251,39 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // `Java_..._JNIBridge_hbcOpen0_00024app`, which libelftrace.so does not
         // export: an UnsatisfiedLinkError on the first bundle opened.
         @JvmStatic private external fun hbcOpen0(bytes: ByteArray, name: String): Long
+
         @JvmStatic private external fun hbcOpenPath0(path: String, name: String): Long
+
         @JvmStatic private external fun hbcLastError0(): String
+
         @JvmStatic private external fun hbcSummary0(handle: Long): String
+
         @JvmStatic private external fun hbcFunctions0(handle: Long, offset: Int, limit: Int, filter: String): String
+
         @JvmStatic private external fun hbcStrings0(handle: Long, offset: Int, limit: Int, filter: String): String
+
         @JvmStatic private external fun hbcStringXrefs0(handle: Long, stringId: Int): String
+
         @JvmStatic private external fun hbcFunctionCalls0(handle: Long, functionId: Int): String
+
         @JvmStatic private external fun hbcDisasm0(handle: Long, functionId: Int): String
+
         @JvmStatic private external fun hbcDecompile0(handle: Long, functionId: Int, token: Long = 0L): String
+
         @JvmStatic private external fun hbcPatchFunction0(handle: Long, functionId: Int, hasm: String): String
+
         @JvmStatic private external fun hbcPatchString0(handle: Long, stringId: Int, text: String): String
+
         @JvmStatic private external fun hbcPreviewString0(handle: Long, stringId: Int, text: String, token: Long): String
+
         @JvmStatic private external fun hbcDiffBuilds0(handle: Long, otherPath: String, limit: Int, detailLimit: Int, token: Long): String
+
         @JvmStatic private external fun hbcExportOpen0(handle: Long): String
+
         @JvmStatic private external fun hbcHex0(handle: Long, offset: Long, length: Long): String
+
         @JvmStatic private external fun hbcBytes0(handle: Long): ByteArray
+
         @JvmStatic private external fun hbcClose0(handle: Long)
 
         internal fun hbcOpen(bytes: ByteArray, name: String): Long = hbcOpen0(bytes, name)

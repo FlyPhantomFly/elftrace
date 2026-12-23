@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -22,7 +23,6 @@ import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.FunctionIdentifier
 import io.elftrace.app.viewmodel.IdentifyPhase
 import io.elftrace.app.viewmodel.IdentifyState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 
 /** The library function sheet of the Home tab, in its window. */
 @Composable

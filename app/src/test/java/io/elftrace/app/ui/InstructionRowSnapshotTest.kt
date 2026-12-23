@@ -29,6 +29,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -44,10 +45,10 @@ import io.elftrace.app.core.models.PathToOffsetReport
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.screens.InstructionPatchBar
 import io.elftrace.app.ui.screens.InstructionRow
-import io.elftrace.app.ui.screens.isReturnInstruction
-import io.elftrace.app.ui.screens.patchPresetsFor
 import io.elftrace.app.ui.screens.SheetAction
 import io.elftrace.app.ui.screens.SheetActionGrid
+import io.elftrace.app.ui.screens.isReturnInstruction
+import io.elftrace.app.ui.screens.patchPresetsFor
 import io.elftrace.app.ui.theme.ChoiceChip
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
@@ -55,7 +56,6 @@ import io.elftrace.app.ui.theme.LightThemeColors
 import io.elftrace.app.ui.theme.SheetActionTile
 import java.io.File
 import kotlin.math.abs
-import androidx.compose.ui.test.onNodeWithTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule

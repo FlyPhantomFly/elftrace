@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateMapOf
@@ -42,7 +43,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.models.HermesDisassembly
@@ -58,45 +63,41 @@ import io.elftrace.app.core.models.PackageHermesSummary
 import io.elftrace.app.ui.screens.CODE_CHUNK_LINES
 import io.elftrace.app.ui.screens.HASM_MAX_BYTES
 import io.elftrace.app.ui.screens.HASM_MAX_LINES
-import io.elftrace.app.ui.theme.FilterField
+import io.elftrace.app.ui.screens.HEX_COLUMN_WIDTH
+import io.elftrace.app.ui.screens.HermesCallRow
 import io.elftrace.app.ui.screens.HermesCompactValueField
+import io.elftrace.app.ui.screens.HermesFunctionCallsDialog
 import io.elftrace.app.ui.screens.HermesInstructionEditor
 import io.elftrace.app.ui.screens.HermesPatchEditor
 import io.elftrace.app.ui.screens.HermesRow
-import io.elftrace.app.ui.screens.HermesCallRow
-import io.elftrace.app.ui.screens.HermesFunctionCallsDialog
 import io.elftrace.app.ui.screens.HermesStringsEmptyState
 import io.elftrace.app.ui.screens.HermesXrefRow
-import io.elftrace.app.ui.screens.HEX_COLUMN_WIDTH
+import io.elftrace.app.ui.screens.SearchHitActiveBg
+import io.elftrace.app.ui.screens.SearchHitActiveText
 import io.elftrace.app.ui.screens.chunkCode
-import io.elftrace.app.ui.screens.highlightPseudoC
+import io.elftrace.app.ui.screens.chunkStartOffsets
+import io.elftrace.app.ui.screens.dialogWindow
 import io.elftrace.app.ui.screens.findMatches
-import io.elftrace.app.ui.screens.hexLines
 import io.elftrace.app.ui.screens.hasmBytes
 import io.elftrace.app.ui.screens.hasmEditorPane
 import io.elftrace.app.ui.screens.hasmEditorView
 import io.elftrace.app.ui.screens.hasmLines
 import io.elftrace.app.ui.screens.hasmTooLarge
+import io.elftrace.app.ui.screens.hexLines
+import io.elftrace.app.ui.screens.highlightPseudoC
 import io.elftrace.app.ui.screens.lineOf
-import io.elftrace.app.ui.screens.spliceHasmLine
-import io.elftrace.app.ui.screens.dialogWindow
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import io.elftrace.app.ui.screens.chunkStartOffsets
 import io.elftrace.app.ui.screens.revealSearchHit
 import io.elftrace.app.ui.screens.searchHitTint
-import io.elftrace.app.ui.screens.SearchHitActiveBg
-import io.elftrace.app.ui.screens.SearchHitActiveText
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import io.elftrace.app.ui.screens.spliceHasmLine
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
+import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.LightThemeColors
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.pow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -110,7 +111,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
-import androidx.compose.foundation.text.input.TextFieldState
 
 /**
  * Renders the Hermes decompile row on the JVM and taps it open, so the JS
@@ -228,9 +228,9 @@ class HermesDecompileSnapshotTest {
                 "hbcStrings0", "hbcStringXrefs0", "hbcFunctionCalls0", "hbcDisasm0",
                 "hbcDecompile0",
                 "hbcPatchFunction0", "hbcPatchString0", "hbcPreviewString0", "hbcDiffBuilds0", "hbcExportOpen0",
-                "hbcHex0", "hbcBytes0", "hbcClose0",
+                "hbcHex0", "hbcBytes0", "hbcClose0"
             ),
-            nativeNames,
+            nativeNames
         )
     }
 
@@ -940,7 +940,7 @@ class DecompileSearchScrollTest {
     val compose = createComposeRule()
 
     private val text = (0 until 600).joinToString("\n") {
-        if (it == 350) "  call needle()" else "  loc_${it}:"
+        if (it == 350) "  call needle()" else "  loc_$it:"
     }
     private val chunks = chunkCode(text)
     private val starts = chunkStartOffsets(chunks)

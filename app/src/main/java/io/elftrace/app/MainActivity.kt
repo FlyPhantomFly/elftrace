@@ -12,7 +12,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -112,7 +111,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && event.hasModifiers(KeyEvent.META_ALT_ON) &&
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT &&
+            event.hasModifiers(KeyEvent.META_ALT_ON) &&
             viewModel.stepBack()
         ) {
             return true

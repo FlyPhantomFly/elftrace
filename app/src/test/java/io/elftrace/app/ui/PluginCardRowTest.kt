@@ -16,8 +16,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import io.elftrace.app.core.models.LoadedPlugin
 import io.elftrace.app.core.models.PluginFinding
-import io.elftrace.app.core.models.PluginPatch
 import io.elftrace.app.core.models.PluginManifest
+import io.elftrace.app.core.models.PluginPatch
 import io.elftrace.app.core.models.PluginReport
 import io.elftrace.app.core.models.PluginRule
 import io.elftrace.app.ui.screens.PluginCard

@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 /** The engine's half of the library function sheet, so its state can be tested on the JVM. */
 interface IdentifyEngine {
     fun search(token: Long): IdentifyReport
+
     /** Names the functions and keeps the names for the next time the file is opened. */
     suspend fun name(matches: List<IdentifyMatch>): Boolean
     fun newToken(): Long

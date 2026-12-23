@@ -7,11 +7,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -21,21 +27,15 @@ import io.elftrace.app.core.models.StringItem
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.core.models.addressHex
 import io.elftrace.app.core.models.hexQueryOf
-import kotlinx.coroutines.delay
-import io.elftrace.app.ui.theme.*
-import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.RowSelection
 import io.elftrace.app.ui.SelectionAction
 import io.elftrace.app.ui.SelectionBar
 import io.elftrace.app.ui.copyText
+import io.elftrace.app.ui.theme.*
+import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.text.input.TextFieldState
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -68,11 +68,12 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
 
     val filtered = remember(search, stringsList, refFilter, xrefFor) {
         val cleanHex = hexQueryOf(search)
-        val base = if (search.isBlank()) stringsList
-        else {
+        val base = if (search.isBlank()) {
+            stringsList
+        } else {
             stringsList.filter { item ->
                 item.string.contains(search, ignoreCase = true) ||
-                (cleanHex != null && addressHex(item.vaddr).contains(cleanHex, ignoreCase = true))
+                    (cleanHex != null && addressHex(item.vaddr).contains(cleanHex, ignoreCase = true))
             }
         }
         when (refFilter) {
@@ -86,20 +87,20 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
     // list, so the list keeps the height below it.
     val filters: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier = modifier) {
-        FilterField(field, "Filter string or address", Modifier.focusRequester(requester))
+            FilterField(field, "Filter string or address", Modifier.focusRequester(requester))
 
-        Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(6.dp))
 
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            ChoiceChip(label = "All", selected = refFilter == "all", onClick = { refFilter = "all" })
-            ChoiceChip(label = "Referenced", selected = refFilter == "refd", onClick = { refFilter = "refd" })
-            ChoiceChip(label = "Unreferenced", selected = refFilter == "unrefd", onClick = { refFilter = "unrefd" })
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ChoiceChip(label = "All", selected = refFilter == "all", onClick = { refFilter = "all" })
+                ChoiceChip(label = "Referenced", selected = refFilter == "refd", onClick = { refFilter = "refd" })
+                ChoiceChip(label = "Unreferenced", selected = refFilter == "unrefd", onClick = { refFilter = "unrefd" })
+            }
         }
-    }
     }
 
     val picked = remember(fileName) { RowSelection<Long>() }
@@ -174,82 +175,82 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
 
     // XREF dialog for the tapped string.
     if (selectedString != null) {
-            val str = selectedString!!
-            val count = xrefsList.size
-            val titleText = when (count) {
-                0 -> "No Cross-References"
-                1 -> "1 Cross-Reference"
-                else -> "$count Cross-References"
-            }
-            AlertDialog(onDismissRequest = { selectedString = null }) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = colors.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text(titleText, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(4.dp))
-                        Text("\"${str.string}\"", color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 2)
-                        Spacer(Modifier.height(8.dp))
-                        if (xrefsList.isEmpty()) {
-                            Text("No direct instruction references found.", color = colors.textSecondary, fontSize = 12.sp)
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                                flingBehavior = rememberMomentumFlingBehavior(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                items(xrefsList) { ref ->
-                                    FlatRow(
-                                        onClick = {
-                                            viewModel.selectFunction(ref.from_address, ref.caller_func ?: "caller")
-                                            viewModel.codeSubTab.value = 0
-                                            viewModel.showCode()
-                                            selectedString = null
-                                        },
-                                        onClickLabel = "Open ${ref.caller_func ?: "caller"}"
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    "In: ${ref.caller_func ?: "unknown"}",
-                                                    color = colors.primary,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Spacer(Modifier.width(10.dp))
-                                                Text(
-                                                    "0x${"%08X".format(ref.from_address)}",
-                                                    color = colors.address,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 10.sp
-                                                )
-                                            }
+        val str = selectedString!!
+        val count = xrefsList.size
+        val titleText = when (count) {
+            0 -> "No Cross-References"
+            1 -> "1 Cross-Reference"
+            else -> "$count Cross-References"
+        }
+        AlertDialog(onDismissRequest = { selectedString = null }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = colors.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+                    Text(titleText, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text("\"${str.string}\"", color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 2)
+                    Spacer(Modifier.height(8.dp))
+                    if (xrefsList.isEmpty()) {
+                        Text("No direct instruction references found.", color = colors.textSecondary, fontSize = 12.sp)
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                            flingBehavior = rememberMomentumFlingBehavior(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(xrefsList) { ref ->
+                                FlatRow(
+                                    onClick = {
+                                        viewModel.selectFunction(ref.from_address, ref.caller_func ?: "caller")
+                                        viewModel.codeSubTab.value = 0
+                                        viewModel.showCode()
+                                        selectedString = null
+                                    },
+                                    onClickLabel = "Open ${ref.caller_func ?: "caller"}"
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
-                                                ref.instruction,
-                                                color = colors.textPrimary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 10.sp,
+                                                "In: ${ref.caller_func ?: "unknown"}",
+                                                color = colors.primary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                "0x${"%08X".format(ref.from_address)}",
+                                                color = colors.address,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp
                                             )
                                         }
+                                        Text(
+                                            ref.instruction,
+                                            color = colors.textPrimary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
                         }
-                        DialogFooter {
-                            DialogCloseButton(onClick = { selectedString = null })
-                        }
+                    }
+                    DialogFooter {
+                        DialogCloseButton(onClick = { selectedString = null })
                     }
                 }
             }
-}
+        }
+    }
 }
 
 /** Copies the picked strings that [lines] gives and ends the selection. */

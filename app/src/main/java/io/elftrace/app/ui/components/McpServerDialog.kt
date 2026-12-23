@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
@@ -63,7 +62,7 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun McpServerDialog(
-    onDismiss: () -> Unit,
+    onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
@@ -124,8 +123,11 @@ fun McpServerDialog(
             refresh()
             if (!up) {
                 val detail = McpServer.lastStartError
-                val message = if (detail.isNullOrBlank()) "MCP server failed to start"
-                else "MCP server failed to start: $detail"
+                val message = if (detail.isNullOrBlank()) {
+                    "MCP server failed to start"
+                } else {
+                    "MCP server failed to start: $detail"
+                }
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
         }
@@ -144,8 +146,11 @@ fun McpServerDialog(
             scope.launch {
                 val up = awaitRunning(true)
                 McpServer.publishRunning(up)
-                val message = if (up) "New token active — update your MCP clients"
-                else "MCP server failed to restart: ${McpServer.lastStartError.orEmpty()}"
+                val message = if (up) {
+                    "New token active — update your MCP clients"
+                } else {
+                    "MCP server failed to restart: ${McpServer.lastStartError.orEmpty()}"
+                }
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
         } else {
@@ -167,10 +172,12 @@ fun McpServerDialog(
         }
         if (invalid) return
         val restart = running &&
-            (port != McpServer.port(context) ||
-                tokenRequired != McpServer.tokenRequired(context) ||
-                (tokenRequired && lanWanted) != McpServer.lanEnabled(context) ||
-                home != McpServer.homeFolder(context))
+            (
+                port != McpServer.port(context) ||
+                    tokenRequired != McpServer.tokenRequired(context) ||
+                    (tokenRequired && lanWanted) != McpServer.lanEnabled(context) ||
+                    home != McpServer.homeFolder(context)
+                )
         McpServer.setPort(context, port!!)
         McpServer.setTokenRequired(context, tokenRequired)
         McpServer.setLanEnabled(context, tokenRequired && lanWanted)
@@ -272,8 +279,11 @@ fun McpServerDialog(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (showSettings) "Port, home folder and access control for the MCP server."
-                    else "Let an AI agent call ELFTrace tools through the Model Context Protocol.",
+                    if (showSettings) {
+                        "Port, home folder and access control for the MCP server."
+                    } else {
+                        "Let an AI agent call ELFTrace tools through the Model Context Protocol."
+                    },
                     color = colors.textSecondary, fontSize = 12.sp, lineHeight = 16.sp
                 )
                 Spacer(Modifier.height(14.dp))
@@ -426,7 +436,7 @@ private fun ActivitySection() {
     if (activity.open_files.isNotEmpty()) {
         Spacer(Modifier.height(4.dp))
         val files = activity.open_files.joinToString(", ") { file ->
-            file.busy_with?.let { "${file.name} (${it}, ${file.busy_seconds ?: 0}s)" } ?: file.name
+            file.busy_with?.let { "${file.name} ($it, ${file.busy_seconds ?: 0}s)" } ?: file.name
         }
         Text(
             "Open sessions: $files",
@@ -479,8 +489,11 @@ private fun SettingsBody(
         )
     )
     Text(
-        if (portError) "Enter a port from ${McpServer.MIN_PORT} to ${McpServer.MAX_PORT}"
-        else "Available range ${McpServer.MIN_PORT}–${McpServer.MAX_PORT}",
+        if (portError) {
+            "Enter a port from ${McpServer.MIN_PORT} to ${McpServer.MAX_PORT}"
+        } else {
+            "Available range ${McpServer.MIN_PORT}–${McpServer.MAX_PORT}"
+        },
         color = if (portError) RedAccent else colors.textSecondary,
         fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
     )
@@ -551,7 +564,9 @@ private fun SettingsBody(
     // The grant sits in the field's trailing slot, the way COPY sits inside the
     // token box: the field is what needs the permission, and the action no
     // longer dangles under a wrapped sentence.
-    val grantAction: (@Composable () -> Unit)? = if (allFilesGranted) null else {
+    val grantAction: (@Composable () -> Unit)? = if (allFilesGranted) {
+        null
+    } else {
         {
             Text(
                 "GRANT", color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
@@ -583,8 +598,11 @@ private fun SettingsBody(
         )
     )
     Text(
-        if (homeError) "Enter an absolute path without '..', e.g. ${McpServer.DEFAULT_HOME_FOLDER}"
-        else "The AI can read and write here. Everything outside this folder is denied.",
+        if (homeError) {
+            "Enter an absolute path without '..', e.g. ${McpServer.DEFAULT_HOME_FOLDER}"
+        } else {
+            "The AI can read and write here. Everything outside this folder is denied."
+        },
         color = if (homeError) RedAccent else colors.textSecondary,
         fontSize = 10.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp)
     )

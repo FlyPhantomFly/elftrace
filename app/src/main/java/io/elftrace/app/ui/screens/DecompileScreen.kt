@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -21,6 +23,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -35,22 +39,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.ExportPhase
+import io.elftrace.app.viewmodel.KeyCommand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import io.elftrace.app.ui.OnKeyCommand
-import io.elftrace.app.ui.copyText
-import io.elftrace.app.viewmodel.KeyCommand
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 
 private fun cleanPseudoC(raw: String): String {
     if (raw.isBlank()) return raw
@@ -464,7 +464,13 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
             ) {
                 if (searchQuery.isNotBlank()) {
                     Text(
-                        text = if (matchCount > 0) "${currentMatchIdx.coerceIn(0, matchCount - 1) + 1}/$matchCount" else "0",
+                        text = if (matchCount >
+                            0
+                        ) {
+                            "${currentMatchIdx.coerceIn(0, matchCount - 1) + 1}/$matchCount"
+                        } else {
+                            "0"
+                        },
                         color = colors.primary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,

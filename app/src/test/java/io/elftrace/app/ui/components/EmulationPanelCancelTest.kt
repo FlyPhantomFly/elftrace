@@ -38,7 +38,8 @@ class EmulationPanelCancelTest {
                         address = 0x1234,
                         name = "target",
                         arch = EmuArch.AARCH64,
-                        emulate = { _, _, _ -> /* the call never finishes in this test */ },
+                        // The call never finishes in this test.
+                        emulate = { _, _, _ -> },
                         onCancel = { canceled = true },
                         showContext = false
                     )

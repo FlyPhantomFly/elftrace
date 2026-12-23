@@ -33,7 +33,9 @@ class PackageBrowserTest {
     private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val opened: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
     private val cancelled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
+
     @Volatile private var holdOpen: CountDownLatch? = null
+
     @Volatile private var failure: String? = null
 
     private val engine = object : PackageEngine {

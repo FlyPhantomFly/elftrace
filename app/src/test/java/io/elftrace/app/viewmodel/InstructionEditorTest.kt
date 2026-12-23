@@ -23,6 +23,7 @@ import org.junit.Test
 /** The Assemble dialog's state against an engine that records what it is asked. */
 class InstructionEditorTest {
     private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
     @Volatile private var hold: CountDownLatch? = null
 
     private val engine = object : AssemblyEngine {

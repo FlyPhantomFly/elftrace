@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,12 +28,11 @@ import io.elftrace.app.core.models.addressHex
 import io.elftrace.app.core.models.hexQueryOf
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.Eyebrow
+import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
-import androidx.compose.foundation.text.input.TextFieldState
-import io.elftrace.app.ui.theme.FilterField
 
 /**
  * Analysis tab's Emulate pane: pick a function (or recover them in a stripped
@@ -59,8 +59,9 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
             .filter { it.value != 0L && image.isExecutable(it.value) }
             .distinctBy { it.value }
             .sortedBy { it.value }
-        if (filter.isBlank()) all
-        else {
+        if (filter.isBlank()) {
+            all
+        } else {
             val q = hexQueryOf(filter)
             val needle = filter.trim()
             all.filter {
@@ -80,96 +81,98 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
         // it in landscape, where it would otherwise cost the panel its height.
         val picker: @Composable () -> Unit = {
             Column(modifier = Modifier.fillMaxHeight()) {
-            FilterField(field, "Filter function or address")
+                FilterField(field, "Filter function or address")
 
-            Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Eyebrow("${functions.size} FUNCTIONS")
-                Spacer(Modifier.weight(1f))
-                OutlinedButton(
-                    onClick = {
-                        recovering = true
-                        viewModel.recoverFunctions { res ->
-                            recovering = false
-                            val msg = when {
-                                res.error != null -> res.error
-                                res.added == 0 -> "No new functions"
-                                else -> "Recovered ${res.added} new " +
-                                    (if (res.added == 1) "function" else "functions")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Eyebrow("${functions.size} FUNCTIONS")
+                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = {
+                            recovering = true
+                            viewModel.recoverFunctions { res ->
+                                recovering = false
+                                val msg = when {
+                                    res.error != null -> res.error
+                                    res.added == 0 -> "No new functions"
+                                    else ->
+                                        "Recovered ${res.added} new " +
+                                            (if (res.added == 1) "function" else "functions")
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    enabled = info != null && !recovering,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text("Recover Functions", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        },
+                        enabled = info != null && !recovering,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text("Recover Functions", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
-            }
 
-            Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(6.dp))
 
-            when {
-                info == null -> Text(
-                    "Open a binary to emulate its functions.",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-                functions.isEmpty() -> Text(
-                    "No functions matched. Recover Functions finds starts in a stripped binary.",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    flingBehavior = rememberMomentumFlingBehavior(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    items(
-                        items = functions,
-                        key = { it.value },
-                        contentType = { "function" }
-                    ) { fn ->
-                        val isSelected = selected?.value == fn.value
-                        FlatRow(
-                            selected = isSelected,
-                            onClick = { selected = fn },
-                            onClickLabel = "Select ${fn.displayName}"
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = fn.displayName,
-                                    color = if (isSelected) colors.primary else colors.textPrimary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(1.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    info == null -> Text(
+                        "Open a binary to emulate its functions.",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                    functions.isEmpty() -> Text(
+                        "No functions matched. Recover Functions finds starts in a stripped binary.",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        flingBehavior = rememberMomentumFlingBehavior(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(
+                            items = functions,
+                            key = { it.value },
+                            contentType = { "function" }
+                        ) { fn ->
+                            val isSelected = selected?.value == fn.value
+                            FlatRow(
+                                selected = isSelected,
+                                onClick = { selected = fn },
+                                onClickLabel = "Select ${fn.displayName}"
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "0x${"%08X".format(fn.value)}",
-                                        color = colors.address,
+                                        text = fn.displayName,
+                                        color = if (isSelected) colors.primary else colors.textPrimary,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.sp
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    if (fn.size > 0) {
-                                        Spacer(Modifier.width(8.dp))
+                                    Spacer(Modifier.height(1.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            text = plural(fn.size, "byte"),
-                                            color = colors.textSecondary,
+                                            text = "0x${"%08X".format(fn.value)}",
+                                            color = colors.address,
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 10.sp
                                         )
+                                        if (fn.size > 0) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = plural(fn.size, "byte"),
+                                                color = colors.textSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -177,66 +180,65 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
             }
-            }
         }
 
         val detail: @Composable () -> Unit = {
             val target = selected
             if (target != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { selected = null }, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to functions",
-                        tint = colors.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = target.displayName,
-                        color = colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "0x${"%08X".format(target.value)}",
-                        color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        maxLines = 1
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                EmulationPanel(
-                    address = target.value,
-                    name = target.displayName,
-                    arch = info?.emuArch ?: EmuArch.UNKNOWN,
-                    constructorName = info?.constructorFor(target.value)?.displayName,
-                    emulate = viewModel::emulateFunction,
-                    pathToOffset = viewModel::pathToOffset,
-                    onCancel = { viewModel.cancelEmulation() },
-                    showContext = false,
-                    onOpenTrace = { addr, sym ->
-                        viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")
-                        viewModel.codeSubTab.value = 0
-                        viewModel.showCode()
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { selected = null }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to functions",
+                            tint = colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                )
-            }
+                    Spacer(Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = target.displayName,
+                            color = colors.textPrimary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "0x${"%08X".format(target.value)}",
+                            color = colors.textSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    EmulationPanel(
+                        address = target.value,
+                        name = target.displayName,
+                        arch = info?.emuArch ?: EmuArch.UNKNOWN,
+                        constructorName = info?.constructorFor(target.value)?.displayName,
+                        emulate = viewModel::emulateFunction,
+                        pathToOffset = viewModel::pathToOffset,
+                        onCancel = { viewModel.cancelEmulation() },
+                        showContext = false,
+                        onOpenTrace = { addr, sym ->
+                            viewModel.selectFunction(addr, sym ?: "0x${addr.toString(16)}")
+                            viewModel.codeSubTab.value = 0
+                            viewModel.showCode()
+                        }
+                    )
+                }
             }
         }
 

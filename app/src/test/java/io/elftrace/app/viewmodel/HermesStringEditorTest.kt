@@ -23,7 +23,9 @@ import org.junit.Test
 class HermesStringEditorTest {
     private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val cancelled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
+
     @Volatile private var hold: CountDownLatch? = null
+
     @Volatile private var broken = false
 
     private val engine = object : StringPreviewEngine {

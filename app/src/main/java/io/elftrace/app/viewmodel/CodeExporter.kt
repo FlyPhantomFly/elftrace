@@ -6,6 +6,7 @@ import io.elftrace.app.core.ExportProgress
 import io.elftrace.app.core.ExportScope
 import io.elftrace.app.core.models.CodeExportSummary
 import java.io.File
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +21,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
 
 sealed interface ExportPhase {
     data object Choose : ExportPhase

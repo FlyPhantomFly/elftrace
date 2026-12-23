@@ -1,0 +1,2 @@
+# `ls | sort -V` picks the newest SDK folder; their names hold no odd characters.
+disable=SC2012

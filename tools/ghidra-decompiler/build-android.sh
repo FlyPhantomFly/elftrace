@@ -35,7 +35,7 @@ HIDE=()
 LINK_HIDE=()
 if [ "${EXPORT_HIDING:-0}" = "1" ]; then
   HIDE=(-fvisibility=hidden -fvisibility-inlines-hidden)
-  LINK_HIDE=(-Wl,--exclude-libs,ALL -Wl,--version-script="$PWD/exports.map")
+  LINK_HIDE=("-Wl,--exclude-libs,ALL" "-Wl,--version-script=$PWD/exports.map")
 fi
 "$CXX" -std=c++11 -O2 -fPIC "${HIDE[@]}" \
   -I"$D" -I"$SLEIGH_BUILD/include" -c adapter.cc -o adapter_arm64.o

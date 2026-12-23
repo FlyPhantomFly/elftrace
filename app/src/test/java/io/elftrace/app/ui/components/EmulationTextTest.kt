@@ -6,12 +6,12 @@ import io.elftrace.app.core.models.addressHex
 import io.elftrace.app.core.models.hexQueryOf
 import io.elftrace.app.ui.screens.plural
 import io.elftrace.app.ui.screens.pluralNoun
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Locale
 
 class EmulationTextTest {
     @Test

@@ -3,10 +3,10 @@ package io.elftrace.app.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.filled.PlayArrow
@@ -25,10 +25,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.EmuMemoryChange
 import io.elftrace.app.core.models.EmuTraceStep
+import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.PathDecisionPoint
 import io.elftrace.app.core.models.PathToOffsetReport
 import io.elftrace.app.ui.screens.plural
@@ -110,7 +110,7 @@ fun EmulationPanel(
             if (constructorName != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Constructor ${constructorName} available",
+                    text = "Constructor $constructorName available",
                     color = colors.textSecondary,
                     fontSize = 10.sp,
                     maxLines = 1

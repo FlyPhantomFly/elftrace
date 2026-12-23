@@ -155,16 +155,22 @@ private fun Choices(state: CodeExportState, onChoose: ((ExportOptions) -> Export
     Spacer(Modifier.height(10.dp))
     Eyebrow("FILE")
     FlowChips {
-        SelectableChip(if (options.bundle) "JavaScript" else "C listing", options.format == ExportFormat.C, { onChoose { it.copy(format = ExportFormat.C) } })
+        SelectableChip(if (options.bundle) "JavaScript" else "C listing", options.format == ExportFormat.C, {
+            onChoose { it.copy(format = ExportFormat.C) }
+        })
         SelectableChip(
             "JSON project", options.format == ExportFormat.Json,
             { onChoose { it.copy(format = ExportFormat.Json) } }
         )
     }
     Note(
-        if (options.format == ExportFormat.C) "One text file to read or search."
-        else if (options.bundle) "Number, name, place, closures and code of each function, for other tools."
-        else "Name, address, size, calls and code of each function, for other tools."
+        if (options.format == ExportFormat.C) {
+            "One text file to read or search."
+        } else if (options.bundle) {
+            "Number, name, place, closures and code of each function, for other tools."
+        } else {
+            "Name, address, size, calls and code of each function, for other tools."
+        }
     )
 
     if (options.bundle) {
@@ -189,8 +195,11 @@ private fun Choices(state: CodeExportState, onChoose: ((ExportOptions) -> Export
         SelectableChip("Quick", options.quick, { onChoose { it.copy(quick = true) } })
     }
     Note(
-        if (options.quick) "The built-in decompiler: fast, rougher code."
-        else "The code the Code tab shows. A large library can take an hour."
+        if (options.quick) {
+            "The built-in decompiler: fast, rougher code."
+        } else {
+            "The code the Code tab shows. A large library can take an hour."
+        }
     )
 }
 

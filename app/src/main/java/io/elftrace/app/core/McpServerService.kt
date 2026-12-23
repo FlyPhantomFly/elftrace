@@ -16,10 +16,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.elftrace.app.MainActivity
 import io.elftrace.app.R
-import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
 
 /**
  * Keeps the MCP HTTP listener alive while the screen is off, and shows the

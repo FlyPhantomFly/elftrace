@@ -22,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -34,8 +36,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -56,12 +62,18 @@ import io.elftrace.app.core.models.NativeLinkRow
 import io.elftrace.app.core.models.NativeLinksReport
 import io.elftrace.app.core.models.addressHex
 import io.elftrace.app.core.models.hexQueryOf
+import io.elftrace.app.ui.OnKeyCommand
+import io.elftrace.app.ui.RowSelection
+import io.elftrace.app.ui.SelectionAction
+import io.elftrace.app.ui.SelectionBar
 import io.elftrace.app.ui.components.McpServerIcon
 import io.elftrace.app.ui.components.ThemeToggleIcon
+import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import io.elftrace.app.viewmodel.KeyCommand
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -69,18 +81,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import io.elftrace.app.ui.OnKeyCommand
-import io.elftrace.app.ui.RowSelection
-import io.elftrace.app.ui.SelectionAction
-import io.elftrace.app.ui.SelectionBar
-import io.elftrace.app.ui.copyText
-import io.elftrace.app.viewmodel.KeyCommand
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 
 data class ApkSoEntry(val entryName: String, val size: Long, val apkPath: String? = null)
 
@@ -242,9 +242,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                         var nestedEntry = nestedZip.nextEntry
                                         while (nestedEntry != null) {
                                             if (!nestedEntry.isDirectory &&
-                                                (nestedEntry.name.endsWith(".so", ignoreCase = true) ||
-                                                    nestedEntry.name.endsWith(".hbc", ignoreCase = true) ||
-                                                    nestedEntry.name.endsWith(".bundle", ignoreCase = true))
+                                                (
+                                                    nestedEntry.name.endsWith(".so", ignoreCase = true) ||
+                                                        nestedEntry.name.endsWith(".hbc", ignoreCase = true) ||
+                                                        nestedEntry.name.endsWith(".bundle", ignoreCase = true)
+                                                    )
                                             ) {
                                                 val compositeName = "$name!/${nestedEntry.name}"
                                                 soList.add(ApkSoEntry(compositeName, nestedEntry.size.coerceAtLeast(0)))
@@ -380,655 +382,665 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             .background(colors.bg),
         contentAlignment = Alignment.TopCenter
     ) {
-    // The Files screen is built as three sections: the banner, the file cards
-    // and the symbol list. Portrait stacks them in one column; landscape puts
-    // the first two in a left inspector column beside the list, the way a
-    // desktop binary tool arranges the same information.
-    val headerCard: @Composable () -> Unit = {
-        Box(Modifier.fillMaxWidth()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+        // The Files screen is built as three sections: the banner, the file cards
+        // and the symbol list. Portrait stacks them in one column; landscape puts
+        // the first two in a left inspector column beside the list, the way a
+        // desktop binary tool arranges the same information.
+        val headerCard: @Composable () -> Unit = {
+            Box(Modifier.fillMaxWidth()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(color = colors.primary)) { append("ELF") }
+                                    withStyle(SpanStyle(color = colors.textPrimary)) { append("Trace") }
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 20.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.2.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Bytecode & ELF",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                color = colors.textSecondary,
+                                letterSpacing = 0.4.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                mcpRunning = McpServer.isRunning()
+                                showSettingsMenu = true
+                            }, modifier = Modifier.size(38.dp)) {
+                                Icon(
+                                    Icons.Default.Settings,
+                                    contentDescription = "Settings",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    isLoadingApps = true
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        val apps = loadInstalledApps(context.packageManager)
+                                        withContext(Dispatchers.Main) {
+                                            isLoadingApps = false
+                                            if (apps.isEmpty()) {
+                                                Toast.makeText(context, "No installed apps found", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                installedApps = apps
+                                                showInstalledPicker = true
+                                            }
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Text(
+                                    text = "Apps",
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Button(
+                                onClick = { filePicker.launch(arrayOf("*/*")) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primary,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Open",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+                // Anchor at the card's bottom-right corner so the menu opens below the toolbar.
+                Box(Modifier.align(Alignment.BottomEnd).size(1.dp)) {
+                    SettingsMenu(
+                        expanded = showSettingsMenu,
+                        isDark = isDark,
+                        mcpRunning = mcpRunning,
+                        onDismiss = { showSettingsMenu = false },
+                        onToggleTheme = {
+                            showSettingsMenu = false
+                            viewModel.toggleTheme()
+                        },
+                        onOpenMcp = {
+                            showSettingsMenu = false
+                            showMcpDialog = true
+                        },
+                        onOpenLicenses = {
+                            showSettingsMenu = false
+                            showLicenses = true
+                        }
+                    )
+                }
+            }
+        }
+
+        val filePane: @Composable () -> Unit = {
+            Spacer(Modifier.height(8.dp))
+
+            // Recents are a landing shortcut, not a section: they sit above the open
+            // file only when nothing is open, and they carry no card, so the file bar
+            // and the symbol list start at the top of the screen.
+            if (recentSessions.isNotEmpty() && elfInfo == null && hermesSummary == null) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Eyebrow("RECENT", Modifier.weight(1f))
+                        DialogTextButton("Manage", onClick = viewModel.recentFiles::show)
+                    }
+                    // One scrollable line of chips instead of a full row per
+                    // session: the section keeps a fixed height no matter how
+                    // many there are: the pinned files and the last few others.
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(recentSessions, key = { it.fileKey }) { session ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = colors.card,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { openRecent(session) }
+                            ) {
+                                Text(
+                                    text = session.title,
+                                    fontSize = 11.sp,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+            }
+
+            if (showBookmarksDialog) {
+                // Same shape as the other sheets: fixed title and footer, the list
+                // owns the middle and scrolls, and the card never exceeds the cap.
+                Dialog(onDismissRequest = { showBookmarksDialog = false }) {
+                    BoxWithConstraints {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = colors.surface,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = dialogMaxHeight(maxHeight))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    "Bookmarks",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
+                                )
+                                if (bookmarks.isEmpty()) {
+                                    Text(
+                                        "No bookmarks yet. Open a function and tap the star in the Code header.",
+                                        fontSize = 12.sp,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                } else {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 16.dp, vertical = 2.dp)
+                                    ) {
+                                        bookmarks.forEach { bookmark ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        showBookmarksDialog = false
+                                                        viewModel.showCode()
+                                                        viewModel.selectFunction(bookmark.address, bookmark.name)
+                                                    }
+                                                    .padding(vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = bookmark.name,
+                                                        fontSize = 12.sp,
+                                                        color = colors.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "0x%08X".format(bookmark.address),
+                                                        fontSize = 10.sp,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        color = colors.address
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { viewModel.removeBookmark(bookmark.id) },
+                                                    modifier = Modifier.size(26.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Close,
+                                                        contentDescription = "Remove bookmark",
+                                                        tint = colors.textSecondary,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    DialogCloseButton(onClick = { showBookmarksDialog = false })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (elfInfo != null) {
+                val info = elfInfo!!
+                val archName = archLabel(info.e_machine)
+                val depCount = plural(info.libraries.size, "dep")
+                val symCount = plural(info.syms.size, "sym")
+                // One compact bar for the loaded file. Tapping it opens the layout
+                // sheet that holds dependencies, segments, sections and the header
+                // facts; the occasional actions sit under ⋮ so the bar costs 44 dp
+                // instead of a card and the symbol list below keeps the height.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surface)
+                        .clickable(role = Role.Button, onClickLabel = "Open binary layout") {
+                            showBinaryDialog = true
+                        }
+                        .heightIn(min = 44.dp)
+                        .padding(start = 12.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(color = colors.primary)) { append("ELF") }
-                                withStyle(SpanStyle(color = colors.textPrimary)) { append("Trace") }
-                            },
+                            text = currentFileName.ifEmpty { "ELF Header Metadata" },
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 20.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.2.sp,
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            softWrap = false
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Bytecode & ELF",
+                            text = "$archName   $depCount   $symCount",
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
-                            lineHeight = 11.sp,
                             color = colors.textSecondary,
-                            letterSpacing = 0.4.sp,
+                            fontSize = 10.5.sp,
                             maxLines = 1,
-                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            mcpRunning = McpServer.isRunning()
-                            showSettingsMenu = true
-                        }, modifier = Modifier.size(38.dp)) {
-                            Icon(
-                                Icons.Default.Settings,
-                                contentDescription = "Settings",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        OutlinedButton(
-                            onClick = {
-                                isLoadingApps = true
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    val apps = loadInstalledApps(context.packageManager)
-                                    withContext(Dispatchers.Main) {
-                                        isLoadingApps = false
-                                        if (apps.isEmpty()) {
-                                            Toast.makeText(context, "No installed apps found", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            installedApps = apps
-                                            showInstalledPicker = true
-                                        }
+                    Spacer(Modifier.width(6.dp))
+                    OverflowMenu(
+                        contentDescription = "Binary actions",
+                        actions = listOfNotNull(
+                            OverflowAction("Il2Cpp JSON") {
+                                il2cppPicker.launch(arrayOf("application/json", "*/*"))
+                            },
+                            OverflowAction("Bookmarks") { showBookmarksDialog = true },
+                            OverflowAction("Compare Builds") { showBuildDiff = true },
+                            OverflowAction("Recover Functions") {
+                                viewModel.recoverFunctions { res ->
+                                    val msg = when {
+                                        res.error != null -> res.error
+                                        res.added == 0 ->
+                                            "No new functions" +
+                                                (if (res.truncated) " — partial scan" else "")
+                                        else ->
+                                            "Recovered ${res.added} new " +
+                                                (if (res.added == 1) "function" else "functions") +
+                                                (if (res.truncated) " — partial scan" else "")
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            OverflowAction("Library Functions") { viewModel.functionIdentifier.show() },
+                            OverflowAction("Recent Files", onClick = viewModel.recentFiles::show),
+                            OverflowAction("Share") {
+                                shareDocument(
+                                    context,
+                                    viewModel.currentDocumentPath(),
+                                    currentFileName.ifEmpty { "target.so" }
+                                )
+                            },
+                            // Only meaningful while a package is the source, so an
+                            // APK's Java natives cannot be offered over a bare .so.
+                            apkSource?.let {
+                                OverflowAction("Native Links") { showNativeLinks = true }
+                            }
+                        )
+                    )
+                }
+            } else if (hermesSummary != null) {
+                val summary = hermesSummary!!
+                val funcs = plural(summary.functionCount, "func")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surface)
+                        .heightIn(min = 44.dp)
+                        .padding(start = 12.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = summary.file.ifEmpty { currentFileName },
+                            fontFamily = FontFamily.Monospace,
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "HBC v${summary.version}   $funcs   " +
+                                (
+                                    when {
+                                        summary.patches == 1 -> "1 patch"
+                                        summary.patches > 1 -> "${summary.patches} patches"
+                                        else -> "unpatched"
+                                    }
+                                    ),
+                            fontFamily = FontFamily.Monospace,
+                            color = colors.textSecondary,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    OverflowMenu(
+                        contentDescription = "Bundle actions",
+                        actions = listOf(
+                            OverflowAction("Compare Builds") { showBuildDiff = true },
+                            OverflowAction("Export .bundle") {
+                                viewModel.exportHermesBundle(context) { outcome ->
+                                    when (outcome) {
+                                        is ELFTraceViewModel.SaveOutcome.Public ->
+                                            Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
+                                        ELFTraceViewModel.SaveOutcome.Failed ->
+                                            Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Text(
-                                text = "Apps",
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Button(
-                            onClick = { filePicker.launch(arrayOf("*/*")) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.primary,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Open",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-            // Anchor at the card's bottom-right corner so the menu opens below the toolbar.
-            Box(Modifier.align(Alignment.BottomEnd).size(1.dp)) {
-                SettingsMenu(
-                    expanded = showSettingsMenu,
-                    isDark = isDark,
-                    mcpRunning = mcpRunning,
-                    onDismiss = { showSettingsMenu = false },
-                    onToggleTheme = {
-                        showSettingsMenu = false
-                        viewModel.toggleTheme()
-                    },
-                    onOpenMcp = {
-                        showSettingsMenu = false
-                        showMcpDialog = true
-                    },
-                    onOpenLicenses = {
-                        showSettingsMenu = false
-                        showLicenses = true
-                    }
-                )
-            }
-        }
-    }
-
-    val filePane: @Composable () -> Unit = {
-        Spacer(Modifier.height(8.dp))
-
-        // Recents are a landing shortcut, not a section: they sit above the open
-        // file only when nothing is open, and they carry no card, so the file bar
-        // and the symbol list start at the top of the screen.
-        if (recentSessions.isNotEmpty() && elfInfo == null && hermesSummary == null) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Eyebrow("RECENT", Modifier.weight(1f))
-                    DialogTextButton("Manage", onClick = viewModel.recentFiles::show)
-                }
-                // One scrollable line of chips instead of a full row per
-                // session: the section keeps a fixed height no matter how
-                // many there are: the pinned files and the last few others.
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(recentSessions, key = { it.fileKey }) { session ->
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = colors.card,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { openRecent(session) }
-                        ) {
-                            Text(
-                                text = session.title,
-                                fontSize = 11.sp,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-        }
-
-        if (showBookmarksDialog) {
-            // Same shape as the other sheets: fixed title and footer, the list
-            // owns the middle and scrolls, and the card never exceeds the cap.
-            Dialog(onDismissRequest = { showBookmarksDialog = false }) {
-                BoxWithConstraints {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = colors.surface,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = dialogMaxHeight(maxHeight))
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                "Bookmarks",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
-                            )
-                            if (bookmarks.isEmpty()) {
-                                Text(
-                                    "No bookmarks yet. Open a function and tap the star in the Code header.",
-                                    fontSize = 12.sp,
-                                    color = colors.textSecondary,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                            OverflowAction("Recent Files", onClick = viewModel.recentFiles::show),
+                            OverflowAction("Share") {
+                                shareDocument(
+                                    context,
+                                    viewModel.currentDocumentPath(),
+                                    summary.file.ifEmpty { currentFileName.ifEmpty { "bundle.hbc" } }
                                 )
-                            } else {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(horizontal = 16.dp, vertical = 2.dp)
-                                ) {
-                                    bookmarks.forEach { bookmark ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    showBookmarksDialog = false
-                                                    viewModel.showCode()
-                                                    viewModel.selectFunction(bookmark.address, bookmark.name)
-                                                }
-                                                .padding(vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = bookmark.name,
-                                                    fontSize = 12.sp,
-                                                    color = colors.primary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "0x%08X".format(bookmark.address),
-                                                    fontSize = 10.sp,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    color = colors.address
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { viewModel.removeBookmark(bookmark.id) },
-                                                modifier = Modifier.size(26.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Close,
-                                                    contentDescription = "Remove bookmark",
-                                                    tint = colors.textSecondary,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                            }
-                                        }
+                            },
+                            OverflowAction("Close Bundle") { viewModel.closeHermes() }
+                        )
+                    )
+                }
+            }
+        }
+
+        val symbolsPane: @Composable () -> Unit = {
+            if (elfInfo != null) {
+                val info = elfInfo!!
+                Column(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(8.dp))
+
+                    var showSearch by remember { mutableStateOf(false) }
+                    // Counts requests, so asking again focuses the open field again.
+                    var searchFocus by remember { mutableIntStateOf(0) }
+                    OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchFunctions) {
+                        showSearch = true
+                        searchFocus++
+                    }
+
+                    // Filter chips with the search toggle at the right. The strip scrolls
+                    // sideways on a narrow phone so the last chip is never clipped by the
+                    // search button.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(
+                                "all" to "All",
+                                "funcs" to "Functions",
+                                "jni" to "JNI"
+                            ).forEach { (key, label) ->
+                                ChoiceChip(
+                                    label = label,
+                                    selected = symFilter == key,
+                                    onClick = { symFilter = key }
+                                )
+                            }
+                        }
+                        IconButton(onClick = {
+                            showSearch = !showSearch
+                            if (showSearch) searchFocus++ else search.clearText()
+                        }, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                if (showSearch) Icons.Default.Close else Icons.Default.Search,
+                                contentDescription = if (showSearch) "Close Search" else "Search",
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    AnimatedVisibility(visible = showSearch) {
+                        val requester = remember { FocusRequester() }
+                        FocusSearch(requester, search, searchFocus)
+                        FilterField(search, "Search Symbol or Address", Modifier.focusRequester(requester))
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    val filteredSyms = remember(searchQuery, symFilter, info.syms) {
+                        val cleanHex = hexQueryOf(searchQuery)
+                        info.syms.filter { sym ->
+                            val matchesTab = when (symFilter) {
+                                "funcs" -> sym.value != 0L && info.isExecutable(sym.value)
+                                "jni" -> sym.isJni
+                                else -> true
+                            }
+                            val matchesQuery = searchQuery.isBlank() ||
+                                sym.displayName.contains(searchQuery, ignoreCase = true) ||
+                                (cleanHex != null && addressHex(sym.value).contains(cleanHex, ignoreCase = true))
+                            matchesTab && matchesQuery
+                        }.distinctBy { it.value }
+                    }
+
+                    val picked = remember(openFile) { RowSelection<Long>() }
+                    val modifiers = LocalWindowInfo.current.keyboardModifiers
+                    val clipboard = LocalClipboardManager.current
+                    val copyPicked = {
+                        val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
+                        copyText(
+                            context, clipboard,
+                            rows.joinToString("\n") { "0x${"%08X".format(it.value)}  ${it.displayName}" },
+                            "Copied ${plural(rows.size, "function")}"
+                        )
+                        picked.clear()
+                    }
+                    OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
+                    SelectionBar(picked, Modifier.padding(bottom = 4.dp)) {
+                        SelectionAction("Bookmark") {
+                            val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
+                            viewModel.addBookmarks(rows.map { it.value to it.displayName }) { added ->
+                                Toast.makeText(context, "Added ${plural(added, "bookmark")}", Toast.LENGTH_SHORT).show()
+                            }
+                            picked.clear()
+                        }
+                        SelectionAction("Copy", copyPicked)
+                    }
+
+                    // Symbol list.
+                    LazyColumn(
+                        modifier = if (windowLayout.isShort) {
+                            Modifier.fillMaxWidth().height(280.dp)
+                        } else {
+                            Modifier.fillMaxSize()
+                        },
+                        flingBehavior = rememberMomentumFlingBehavior(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        itemsIndexed(
+                            items = filteredSyms,
+                            // The address is the identity: it is unique in an image, so a
+                            // row keeps its state and its slot when the filter changes.
+                            key = { _, sym -> sym.value },
+                            contentType = { _, _ -> "symbol_item" }
+                        ) { _, sym ->
+                            FlatRow(
+                                onClick = {
+                                    picked.click(sym.value, modifiers, order = { filteredSyms.map { it.value } }) {
+                                        viewModel.selectFunction(sym.value, sym.displayName)
+                                        viewModel.codeSubTab.value = 0
+                                        viewModel.showCode()
+                                    }
+                                },
+                                onClickLabel = if (picked.active) "Select ${sym.displayName}" else "Open ${sym.displayName}",
+                                onLongClick = { picked.toggle(sym.value) },
+                                onLongClickLabel = "Select",
+                                selected = sym.value in picked
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = sym.displayName,
+                                        color = if (sym.isJni) colors.primary else colors.textPrimary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    // Fixed gap, not a dot: the column keeps its width when
+                                    // the THUMB chip appears, so the sizes stay in line.
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "0x${"%08X".format(sym.value)}",
+                                            color = colors.address,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            maxLines = 1
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = "${sym.size} B",
+                                            color = colors.textSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                DialogCloseButton(onClick = { showBookmarksDialog = false })
+                                if (info.e_machine == 40 && sym.thumb) {
+                                    Spacer(Modifier.width(10.dp))
+                                    MetaChip("THUMB")
+                                }
                             }
                         }
                     }
                 }
+            } else if (hermesSummary != null) {
+                HermesFunctionList(viewModel)
             }
         }
 
-        if (elfInfo != null) {
-            val info = elfInfo!!
-            val archName = archLabel(info.e_machine)
-            val depCount = plural(info.libraries.size, "dep")
-            val symCount = plural(info.syms.size, "sym")
-            // One compact bar for the loaded file. Tapping it opens the layout
-            // sheet that holds dependencies, segments, sections and the header
-            // facts; the occasional actions sit under ⋮ so the bar costs 44 dp
-            // instead of a card and the symbol list below keeps the height.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surface)
-                    .clickable(role = Role.Button, onClickLabel = "Open binary layout") {
-                        showBinaryDialog = true
-                    }
-                    .heightIn(min = 44.dp)
-                    .padding(start = 12.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = currentFileName.ifEmpty { "ELF Header Metadata" },
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "$archName   $depCount   $symCount",
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.textSecondary,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+        if (packageState.open) {
+            BackHandler { viewModel.packageBrowser.back() }
+            val browser = viewModel.packageBrowser
+            PackageScreen(
+                state = packageState,
+                opening = nativeLinkOpening,
+                actions = remember(viewModel) {
+                    PackageActions(
+                        back = { browser.back() },
+                        selectTab = browser::selectTab,
+                        openClass = browser::openClass,
+                        openMethod = browser::openMethod,
+                        openNative = { descriptor, method ->
+                            viewModel.openNativeMethod(descriptor, method.name, method.signature)
+                        },
+                        openLibrary = { viewModel.openPackageEntry(it.apkPath, it.name) },
+                        showNativeLinks = { showNativeLinks = true },
+                        filterClasses = browser::setClassFilter,
+                        filterStrings = browser::setStringFilter,
+                        findUses = browser::findUses,
+                        loadMore = browser::loadMore,
+                        retry = browser::retry
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                OverflowMenu(
-                    contentDescription = "Binary actions",
-                    actions = listOfNotNull(
-                        OverflowAction("Il2Cpp JSON") {
-                            il2cppPicker.launch(arrayOf("application/json", "*/*"))
-                        },
-                        OverflowAction("Bookmarks") { showBookmarksDialog = true },
-                        OverflowAction("Compare Builds") { showBuildDiff = true },
-                        OverflowAction("Recover Functions") {
-                            viewModel.recoverFunctions { res ->
-                                val msg = when {
-                                    res.error != null -> res.error
-                                    res.added == 0 -> "No new functions" +
-                                        (if (res.truncated) " — partial scan" else "")
-                                    else -> "Recovered ${res.added} new " +
-                                        (if (res.added == 1) "function" else "functions") +
-                                        (if (res.truncated) " — partial scan" else "")
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        OverflowAction("Library Functions") { viewModel.functionIdentifier.show() },
-                        OverflowAction("Recent Files", onClick = viewModel.recentFiles::show),
-                        OverflowAction("Share") {
-                            shareDocument(
-                                context,
-                                viewModel.currentDocumentPath(),
-                                currentFileName.ifEmpty { "target.so" }
-                            )
-                        },
-                        // Only meaningful while a package is the source, so an
-                        // APK's Java natives cannot be offered over a bare .so.
-                        apkSource?.let {
-                            OverflowAction("Native Links") { showNativeLinks = true }
+            )
+        } else {
+            // One column, at a readable measure. When the window is short — a rotated
+            // phone — the column scrolls and the symbol list is capped, so the file
+            // card can never be clipped by the bottom bar again.
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .then(
+                        if (windowLayout.isShort) {
+                            Modifier.verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier
                         }
                     )
-                )
-            }
-        } else if (hermesSummary != null) {
-            val summary = hermesSummary!!
-            val funcs = plural(summary.functionCount, "func")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surface)
-                    .heightIn(min = 44.dp)
-                    .padding(start = 12.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = summary.file.ifEmpty { currentFileName },
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "HBC v${summary.version}   $funcs   " +
-                            (when {
-                                summary.patches == 1 -> "1 patch"
-                                summary.patches > 1 -> "${summary.patches} patches"
-                                else -> "unpatched"
-                            }),
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.textSecondary,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                OverflowMenu(
-                    contentDescription = "Bundle actions",
-                    actions = listOf(
-                        OverflowAction("Compare Builds") { showBuildDiff = true },
-                        OverflowAction("Export .bundle") {
-                            viewModel.exportHermesBundle(context) { outcome ->
-                                when (outcome) {
-                                    is ELFTraceViewModel.SaveOutcome.Public ->
-                                        Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
-                                    ELFTraceViewModel.SaveOutcome.Failed ->
-                                        Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
-                        OverflowAction("Recent Files", onClick = viewModel.recentFiles::show),
-                        OverflowAction("Share") {
-                            shareDocument(
-                                context,
-                                viewModel.currentDocumentPath(),
-                                summary.file.ifEmpty { currentFileName.ifEmpty { "bundle.hbc" } }
-                            )
-                        },
-                        OverflowAction("Close Bundle") { viewModel.closeHermes() }
-                    )
-                )
-            }
-        }
-    }
-
-    val symbolsPane: @Composable () -> Unit = {
-        if (elfInfo != null) {
-            val info = elfInfo!!
-            Column(Modifier.fillMaxWidth()) {
-            Spacer(Modifier.height(8.dp))
-
-            var showSearch by remember { mutableStateOf(false) }
-            // Counts requests, so asking again focuses the open field again.
-            var searchFocus by remember { mutableIntStateOf(0) }
-            OnKeyCommand(viewModel.keyCommands, KeyCommand.SearchFunctions) {
-                showSearch = true
-                searchFocus++
-            }
-
-            // Filter chips with the search toggle at the right. The strip scrolls
-            // sideways on a narrow phone so the last chip is never clipped by the
-            // search button.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf(
-                        "all" to "All",
-                        "funcs" to "Functions",
-                        "jni" to "JNI"
-                    ).forEach { (key, label) ->
-                        ChoiceChip(
-                            label = label,
-                            selected = symFilter == key,
-                            onClick = { symFilter = key }
+                headerCard()
+                if (apkSource != null) {
+                    Spacer(Modifier.height(8.dp))
+                    PackageBar(
+                        state = packageState,
+                        onOpen = { viewModel.packageBrowser.open() },
+                        actions = listOfNotNull(
+                            if (apkSoList.isEmpty()) {
+                                null
+                            } else {
+                                OverflowAction("Libraries") { showApkPicker = true }
+                            },
+                            OverflowAction("Native Links") { showNativeLinks = true },
+                            OverflowAction("Close Package") { viewModel.setApkSource(null) }
                         )
-                    }
-                }
-                IconButton(onClick = {
-                    showSearch = !showSearch
-                    if (showSearch) searchFocus++ else search.clearText()
-                }, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        if (showSearch) Icons.Default.Close else Icons.Default.Search,
-                        contentDescription = if (showSearch) "Close Search" else "Search",
-                        tint = colors.primary,
-                        modifier = Modifier.size(20.dp)
                     )
                 }
+                filePane()
+                symbolsPane()
             }
-
-            Spacer(Modifier.height(4.dp))
-
-            AnimatedVisibility(visible = showSearch) {
-                val requester = remember { FocusRequester() }
-                FocusSearch(requester, search, searchFocus)
-                FilterField(search, "Search Symbol or Address", Modifier.focusRequester(requester))
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            val filteredSyms = remember(searchQuery, symFilter, info.syms) {
-                val cleanHex = hexQueryOf(searchQuery)
-                info.syms.filter { sym ->
-                    val matchesTab = when (symFilter) {
-                        "funcs" -> sym.value != 0L && info.isExecutable(sym.value)
-                        "jni" -> sym.isJni
-                        else -> true
-                    }
-                    val matchesQuery = searchQuery.isBlank() ||
-                        sym.displayName.contains(searchQuery, ignoreCase = true) ||
-                        (cleanHex != null && addressHex(sym.value).contains(cleanHex, ignoreCase = true))
-                    matchesTab && matchesQuery
-                }.distinctBy { it.value }
-            }
-
-            val picked = remember(openFile) { RowSelection<Long>() }
-            val modifiers = LocalWindowInfo.current.keyboardModifiers
-            val clipboard = LocalClipboardManager.current
-            val copyPicked = {
-                val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
-                copyText(
-                    context, clipboard,
-                    rows.joinToString("\n") { "0x${"%08X".format(it.value)}  ${it.displayName}" },
-                    "Copied ${plural(rows.size, "function")}"
-                )
-                picked.clear()
-            }
-            OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
-            SelectionBar(picked, Modifier.padding(bottom = 4.dp)) {
-                SelectionAction("Bookmark") {
-                    val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
-                    viewModel.addBookmarks(rows.map { it.value to it.displayName }) { added ->
-                        Toast.makeText(context, "Added ${plural(added, "bookmark")}", Toast.LENGTH_SHORT).show()
-                    }
-                    picked.clear()
-                }
-                SelectionAction("Copy", copyPicked)
-            }
-
-            // Symbol list.
-            LazyColumn(
-                modifier = if (windowLayout.isShort) {
-                    Modifier.fillMaxWidth().height(280.dp)
-                } else {
-                    Modifier.fillMaxSize()
-                },
-                flingBehavior = rememberMomentumFlingBehavior(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                itemsIndexed(
-                    items = filteredSyms,
-                    // The address is the identity: it is unique in an image, so a
-                    // row keeps its state and its slot when the filter changes.
-                    key = { _, sym -> sym.value },
-                    contentType = { _, _ -> "symbol_item" }
-                ) { _, sym ->
-                    FlatRow(
-                        onClick = {
-                            picked.click(sym.value, modifiers, order = { filteredSyms.map { it.value } }) {
-                                viewModel.selectFunction(sym.value, sym.displayName)
-                                viewModel.codeSubTab.value = 0
-                                viewModel.showCode()
-                            }
-                        },
-                        onClickLabel = if (picked.active) "Select ${sym.displayName}" else "Open ${sym.displayName}",
-                        onLongClick = { picked.toggle(sym.value) },
-                        onLongClickLabel = "Select",
-                        selected = sym.value in picked
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = sym.displayName,
-                                color = if (sym.isJni) colors.primary else colors.textPrimary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            // Fixed gap, not a dot: the column keeps its width when
-                            // the THUMB chip appears, so the sizes stay in line.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "0x${"%08X".format(sym.value)}",
-                                    color = colors.address,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    maxLines = 1
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = "${sym.size} B",
-                                    color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        if (info.e_machine == 40 && sym.thumb) {
-                            Spacer(Modifier.width(10.dp))
-                            MetaChip("THUMB")
-                        }
-                    }
-                }
-            }
-            }
-        } else if (hermesSummary != null) {
-            HermesFunctionList(viewModel)
         }
-    }
 
-    if (packageState.open) {
-        BackHandler { viewModel.packageBrowser.back() }
-        val browser = viewModel.packageBrowser
-        PackageScreen(
-            state = packageState,
-            opening = nativeLinkOpening,
-            actions = remember(viewModel) {
-                PackageActions(
-                    back = { browser.back() },
-                    selectTab = browser::selectTab,
-                    openClass = browser::openClass,
-                    openMethod = browser::openMethod,
-                    openNative = { descriptor, method ->
-                        viewModel.openNativeMethod(descriptor, method.name, method.signature)
-                    },
-                    openLibrary = { viewModel.openPackageEntry(it.apkPath, it.name) },
-                    showNativeLinks = { showNativeLinks = true },
-                    filterClasses = browser::setClassFilter,
-                    filterStrings = browser::setStringFilter,
-                    findUses = browser::findUses,
-                    loadMore = browser::loadMore,
-                    retry = browser::retry
-                )
-            }
-        )
-    } else {
-        // One column, at a readable measure. When the window is short — a rotated
-        // phone — the column scrolls and the symbol list is capped, so the file
-        // card can never be clipped by the bottom bar again.
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .then(
-                    if (windowLayout.isShort) Modifier.verticalScroll(rememberScrollState())
-                    else Modifier
-                )
-        ) {
-            headerCard()
-            if (apkSource != null) {
-                Spacer(Modifier.height(8.dp))
-                PackageBar(
-                    state = packageState,
-                    onOpen = { viewModel.packageBrowser.open() },
-                    actions = listOfNotNull(
-                        if (apkSoList.isEmpty()) null
-                        else OverflowAction("Libraries") { showApkPicker = true },
-                        OverflowAction("Native Links") { showNativeLinks = true },
-                        OverflowAction("Close Package") { viewModel.setApkSource(null) }
-                    )
-                )
-            }
-            filePane()
-            symbolsPane()
-        }
-    }
-
-    // Shown while an APK is scanned or a .so extracted.
+        // Shown while an APK is scanned or a .so extracted.
         if (isScanningApk || isExtractingSo) {
             Dialog(onDismissRequest = {}) {
                 Surface(
@@ -1195,9 +1207,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                             while (entries.hasMoreElements()) {
                                                                 val entry = entries.nextElement()
                                                                 if (!entry.isDirectory &&
-                                                                    (entry.name.endsWith(".so", ignoreCase = true) ||
-                                                                        entry.name.endsWith(".hbc", ignoreCase = true) ||
-                                                                        entry.name.endsWith(".bundle", ignoreCase = true))
+                                                                    (
+                                                                        entry.name.endsWith(".so", ignoreCase = true) ||
+                                                                            entry.name.endsWith(".hbc", ignoreCase = true) ||
+                                                                            entry.name.endsWith(".bundle", ignoreCase = true)
+                                                                        )
                                                                 ) {
                                                                     soList.add(ApkSoEntry(entry.name, entry.size.coerceAtLeast(0), apkPath))
                                                                 }
@@ -1327,8 +1341,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     when (binaryTab) {
                                         0 -> {
                                             val meta = listOf(
-                                                "ARCHITECTURE" to (archLabel(info.e_machine) +
-                                                    "    " + if (info.is_64) "64-bit" else "32-bit"),
+                                                "ARCHITECTURE" to (
+                                                    archLabel(info.e_machine) +
+                                                        "    " + if (info.is_64) "64-bit" else "32-bit"
+                                                    ),
                                                 "ENTRYPOINT" to "0x" + "%08X".format(info.entry),
                                                 "SONAME" to info.soname.ifEmpty { "—" },
                                                 "INTERPRETER" to (info.interpreter ?: "none (no PT_INTERP)")
@@ -1386,7 +1402,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                         viewModel.codeSubTab.value = if (isExec) 0 else 3
                                                         viewModel.showCode()
                                                     }
-                                                } else null
+                                                } else {
+                                                    null
+                                                }
                                             )
                                         }
                                         else -> info.sections.forEach { sec ->
@@ -1406,7 +1424,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                         viewModel.codeSubTab.value = if (isExec) 0 else 3
                                                         viewModel.showCode()
                                                     }
-                                                } else null
+                                                } else {
+                                                    null
+                                                }
                                             )
                                         }
                                     }
@@ -1518,11 +1538,15 @@ internal fun LayoutRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (onClick != null) Modifier.clickable(
-                    role = Role.Button,
-                    onClickLabel = onClickLabel,
-                    onClick = onClick
-                ) else Modifier
+                if (onClick != null) {
+                    Modifier.clickable(
+                        role = Role.Button,
+                        onClickLabel = onClickLabel,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
             )
             .heightIn(min = 44.dp)
             .padding(vertical = 7.dp),
@@ -1590,11 +1614,15 @@ internal fun MetadataRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (onClick != null) Modifier.clickable(
-                    onClickLabel = "Show all dependencies",
-                    role = Role.Button,
-                    onClick = onClick
-                ) else Modifier
+                if (onClick != null) {
+                    Modifier.clickable(
+                        onClickLabel = "Show all dependencies",
+                        role = Role.Button,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
             )
             .heightIn(min = 40.dp)
             .padding(vertical = 9.dp),
@@ -1926,103 +1954,103 @@ internal fun NativeLinksSheet(
         }
     }
     Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = colors.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-            modifier = Modifier
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = dialogMaxHeight())
+    ) {
+        Column(
+            Modifier
                 .fillMaxWidth()
-                .heightIn(max = dialogMaxHeight())
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
-            ) {
-                Text(
-                    text = "Native Links",
-                    color = colors.primary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = report?.let {
-                        buildString {
-                            append(label)
-                            append("   ")
-                            append(it.declared)
-                            append(" native   ")
-                            append(it.resolved)
-                            append(" linked")
-                            if (it.unresolved > 0) append("   ${it.unresolved} missing")
-                        }
-                    } ?: label,
-                    color = colors.textSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
-                FilterField(filter, "Filter class, method or library")
-                Spacer(Modifier.height(8.dp))
-                when {
-                    loading -> Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = colors.primary,
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Scanning native links",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp
-                        )
+            Text(
+                text = "Native Links",
+                color = colors.primary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = report?.let {
+                    buildString {
+                        append(label)
+                        append("   ")
+                        append(it.declared)
+                        append(" native   ")
+                        append(it.resolved)
+                        append(" linked")
+                        if (it.unresolved > 0) append("   ${it.unresolved} missing")
                     }
-                    error != null -> {
-                        Text(
-                            text = error,
-                            color = colors.fault,
-                            fontSize = 11.5.sp,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                        DialogTextButton("Retry", tint = colors.primary, onClick = onRetry)
-                    }
-                    report == null -> Unit
-                    rows.isEmpty() -> Text(
-                        text = if (query.isBlank()) {
-                            "No native methods declared in this APK."
-                        } else {
-                            "No match for \"${query.trim()}\"."
-                        },
-                        color = colors.textSecondary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 16.dp)
+                } ?: label,
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(10.dp))
+            FilterField(filter, "Filter class, method or library")
+            Spacer(Modifier.height(8.dp))
+            when {
+                loading -> Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = colors.primary,
+                        strokeWidth = 2.5.dp
                     )
-                    else -> LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        items(rows, key = { it.key }) { row ->
-                            NativeLinkRowView(
-                                row = row,
-                                opening = opening,
-                                onClick = { onOpen(row) }
-                            )
-                        }
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Scanning native links",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
                 }
-                DialogFooter {
-                    DialogCloseButton(onClick = onDismiss)
+                error != null -> {
+                    Text(
+                        text = error,
+                        color = colors.fault,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                    DialogTextButton("Retry", tint = colors.primary, onClick = onRetry)
+                }
+                report == null -> Unit
+                rows.isEmpty() -> Text(
+                    text = if (query.isBlank()) {
+                        "No native methods declared in this APK."
+                    } else {
+                        "No match for \"${query.trim()}\"."
+                    },
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(vertical = 16.dp)
+                )
+                else -> LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(rows, key = { it.key }) { row ->
+                        NativeLinkRowView(
+                            row = row,
+                            opening = opening,
+                            onClick = { onOpen(row) }
+                        )
+                    }
                 }
             }
+            DialogFooter {
+                DialogCloseButton(onClick = onDismiss)
+            }
         }
+    }
 }
 
 /** The class path is wider than the row, so the package prefix is cut and the class name is kept. */

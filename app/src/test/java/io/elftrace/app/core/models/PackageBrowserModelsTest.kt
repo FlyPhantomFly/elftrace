@@ -63,8 +63,9 @@ class PackageBrowserModelsTest {
         val unchecked = part("s.apk").unchecked()
         assertEquals("unsupported", mergePackageSummaries(listOf(base, unchecked)).signing.verdict)
         val wrong = part("t.apk", verified = false)
-        for (parts in listOf(listOf(base.unchecked(), wrong), listOf(base, unchecked, wrong)))
+        for (parts in listOf(listOf(base.unchecked(), wrong), listOf(base, unchecked, wrong))) {
             assertEquals("unverified", mergePackageSummaries(parts).signing.verdict)
+        }
     }
 
     @Test

@@ -62,7 +62,8 @@ class RecentFilesSheetTest {
         hasCopy = copy, open = open
     )
 
-    private val pinned = file("index.android.bundle", 26 * hour, 15_663_592, pinned = true, label = "Shop 4.2", kind = KIND_HERMES)
+    private val pinned =
+        file("index.android.bundle", 26 * hour, 15_663_592, pinned = true, label = "Shop 4.2", kind = KIND_HERMES)
     private val open = file("libflutter.so", 0, 11_400_000, names = 21_548, marks = 2, open = true)
     private val lost = file("libsecurity_guard.so", 72 * hour, 812_000, names = 12, patches = 1, copy = false)
     private val state = RecentFilesState(

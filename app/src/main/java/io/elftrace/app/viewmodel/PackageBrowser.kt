@@ -250,7 +250,8 @@ class PackageBrowser(
                 if (state.classDetail.value?.descriptor != place.descriptor) loadClass(place)
             is PackagePlace.MethodPage -> {
                 val code = state.code.value
-                if (code?.descriptor != place.descriptor || code.name != place.name ||
+                if (code?.descriptor != place.descriptor ||
+                    code.name != place.name ||
                     code.signature != place.signature
                 ) {
                     loadCode(more = false)

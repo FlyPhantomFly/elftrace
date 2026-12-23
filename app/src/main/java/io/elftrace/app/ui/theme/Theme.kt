@@ -13,7 +13,7 @@ private val DarkScheme = darkColorScheme(
     background = DarkThemeColors.bg,
     surface = DarkThemeColors.surface,
     onBackground = DarkThemeColors.textPrimary,
-    onSurface = DarkThemeColors.textPrimary,
+    onSurface = DarkThemeColors.textPrimary
 )
 
 private val LightScheme = lightColorScheme(
@@ -21,7 +21,7 @@ private val LightScheme = lightColorScheme(
     background = LightThemeColors.bg,
     surface = LightThemeColors.surface,
     onBackground = LightThemeColors.textPrimary,
-    onSurface = LightThemeColors.textPrimary,
+    onSurface = LightThemeColors.textPrimary
 )
 
 @OptIn(ExperimentalFoundationApi::class)

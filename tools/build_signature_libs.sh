@@ -98,7 +98,7 @@ build_libcxx_ndk() {
   local ndk lib so
   for ndk in "$SDK"/ndk/*; do
     lib=$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android
-    [ -f "$lib/libc++_static.a" ] && [ -f "$lib/libc++abi.a" ] || continue
+    if [ ! -f "$lib/libc++_static.a" ] || [ ! -f "$lib/libc++abi.a" ]; then continue; fi
     so=$WORK/libcxx-ndk-$(basename "$ndk").so
     whole "$so" "$lib/libc++_static.a" "$lib/libc++abi.a"
     add libcxx-ndk "$so"
