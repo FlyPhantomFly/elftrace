@@ -95,6 +95,24 @@ class Screen:
         adb(f"input {self.input_flag} swipe {width // 2} {height * 3 // 4} "
             f"{width // 2} {height * 2 // 5} 400")
 
+    def tap_tab(self, text, beside):
+        """Taps a tab that a narrow screen may hide; the row scrolls sideways."""
+        # To the end of the row first, then back to its start.
+        for start, end in [(3, 1)] * 2 + [(1, 3)] * 3:
+            nodes = self.nodes()
+            hit = next((b for shown, b in nodes if shown == text), None)
+            if hit:
+                self.tap_at(hit)
+                time.sleep(1)
+                return
+            row = next((b for shown, b in nodes if shown == beside), None)
+            if row:
+                y = (row[1] + row[3]) // 2
+                width = max(b[2] for _, b in nodes)
+                adb(f"input {self.input_flag} swipe {width * start // 4} {y} {width * end // 4} {y} 400")
+            time.sleep(1)
+        self.find(text, seconds=1)
+
     def back(self):
         adb(f"input {self.input_flag} keyevent 4")
         time.sleep(1)
@@ -164,17 +182,17 @@ def main():
         return "class, code, uses and back"
 
     def declared():
-        ui.tap("Components")
+        ui.tap_tab("Components", beside="Classes")
         ui.find("Reachable 2")
         ui.tap("MainActivity")
         ui.find("fixture://open")
-        ui.tap("Resources")
+        ui.tap_tab("Resources", beside="Components")
         ui.find("string/app_name")
         ui.find("ELFTrace fixture")
         return "a reachable activity with its link, and a named string"
 
     def security():
-        ui.tap("About")
+        ui.tap_tab("About", beside="Components")
         ui.tap("libjni_sample.so", scroll=6)
         ui.tap("Analysis", seconds=60)
         ui.tap("Security")
