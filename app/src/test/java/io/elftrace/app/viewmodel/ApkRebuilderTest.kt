@@ -18,6 +18,7 @@ class ApkRebuilderTest {
     private var there = Existing.Other
     private var hold: CompletableDeferred<Unit>? = null
     private var failure: String? = null
+    private var saves = true
     private val built = RebuiltPackage("com.example", listOf(File("base.apk")))
     private val origin = PackageOrigin(ApkSource("Example", listOf("/base.apk")), "/base.apk", "lib/arm64-v8a/liba.so")
     private val rebuilder = ApkRebuilder(
@@ -31,7 +32,7 @@ class ApkRebuilderTest {
                 return built
             }
             override fun existing(rebuilt: RebuiltPackage) = there
-            override fun save(rebuilt: RebuiltPackage, label: String) = "Download/$label.apk"
+            override fun save(rebuilt: RebuiltPackage, label: String) = if (saves) "Download/$label.apk" else throw IOException("disk full")
             override suspend fun install(rebuilt: RebuiltPackage) = failure
             override fun askToUninstall(packageName: String) { asked += "uninstall $packageName" }
             override fun discard() { asked += "discard" }
@@ -47,15 +48,32 @@ class ApkRebuilderTest {
         rebuilder.build()
         assertEquals(built to Existing.Other, state.built to state.existing)
         rebuilder.uninstall()
+        assertEquals("a copy is safe before the original can go", "Download/Example.apk", state.savedTo)
         there = Existing.None
         rebuilder.lookAgain()
         assertEquals(Existing.None, state.existing)
-        rebuilder.save()
-        assertEquals("Download/Example.apk", state.savedTo)
         there = Existing.Ours
         rebuilder.install()
         assertTrue(state.installed)
         assertEquals(listOf("build", "uninstall com.example"), asked)
+    }
+
+    @Test
+    fun `without a saved copy the original is not touched`() {
+        saves = false
+        rebuilder.show(origin)
+        rebuilder.build()
+        rebuilder.uninstall()
+        assertEquals("disk full", state.error)
+        assertEquals(listOf("build"), asked)
+    }
+
+    @Test
+    fun `files that Android moved are found by their name`() {
+        val now = listOf("/new/base.apk", "/new/split.apk")
+        assertEquals("/new/split.apk", currentPath("/old/split.apk", now))
+        assertEquals("/new/base.apk", currentPath(null, now))
+        assertNull(currentPath("/old/gone.apk", now))
     }
 
     @Test

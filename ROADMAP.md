@@ -110,7 +110,7 @@ Considered and left out, so they are not proposed again without a new reason:
     styles and arrays spelled out, over all splits.
 
 55. **Every installed app in the picker.** With a search field and the system
-    apps apart (`core/InstalledApps.kt`, `ui/screens/InstalledAppsDialog.kt`);
+    apps apart (`core/InstalledApp.kt`, `ui/screens/InstalledAppsDialog.kt`);
     needs `QUERY_ALL_PACKAGES`.
 
 57. **All the emulation inputs in the app.** A buffer, Java strings and objects,

@@ -21,6 +21,7 @@ import io.elftrace.app.core.InstalledApp
 import io.elftrace.app.core.PackageInstall.Existing
 import io.elftrace.app.core.RebuiltPackage
 import io.elftrace.app.core.installedApps
+import io.elftrace.app.core.installedPaths
 import io.elftrace.app.ui.components.MoreInputs
 import io.elftrace.app.ui.screens.InstalledAppsCard
 import io.elftrace.app.ui.screens.RebuildCard
@@ -128,6 +129,8 @@ class RebuildAndAppsTest {
         val apps = installedApps(context.packageManager, context.packageName).associateBy { it.pkg }
         assertEquals(listOf("/data/app/com.example.keyboard/base.apk", "/data/app/split.apk"), apps["com.example.keyboard"]?.apkPaths)
         assertEquals(true, apps["com.example.core"]?.system)
+        assertEquals(listOf("/data/app/com.example.core/base.apk"), installedPaths(context.packageManager, "com.example.core"))
+        assertEquals(null, installedPaths(context.packageManager, "com.example.gone"))
         assertEquals(null, apps[context.packageName])
     }
 

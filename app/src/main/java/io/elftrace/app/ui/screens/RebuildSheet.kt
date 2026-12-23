@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.elftrace.app.core.PackageInstall.Existing
@@ -44,7 +45,11 @@ fun RebuildSheet(rebuilder: ApkRebuilder) {
     val state by rebuilder.state.collectAsState()
     val shown = state ?: return
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { rebuilder.lookAgain() }
-    Dialog(onDismissRequest = { if (shown.working == null) rebuilder.close() }) {
+    // A stray tap must not throw away a finished app.
+    Dialog(
+        onDismissRequest = { if (shown.working == null) rebuilder.close() },
+        properties = DialogProperties(dismissOnClickOutside = false)
+    ) {
         RebuildCard(shown, rebuilder::build, rebuilder::install, rebuilder::uninstall, rebuilder::save, rebuilder::close)
     }
 }
@@ -94,7 +99,8 @@ internal fun RebuildCard(
                         if (state.existing == Existing.Other) {
                             Say(
                                 "The original is installed, and Android does not replace it with a copy that has another " +
-                                    "signature. Uninstall it first. That deletes its data on this device.",
+                                    "signature. Uninstall it first. That deletes its data on this device; a copy of the " +
+                                    "rebuilt app is saved to Downloads before.",
                                 colors.annotation
                             )
                         }

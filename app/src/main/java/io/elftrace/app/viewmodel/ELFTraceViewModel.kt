@@ -27,6 +27,7 @@ import io.elftrace.app.core.db.KIND_ELF
 import io.elftrace.app.core.db.KIND_HERMES
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
+import io.elftrace.app.core.installedPaths
 import io.elftrace.app.core.models.*
 import java.io.File
 import java.io.FileOutputStream
@@ -705,7 +706,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (bytes.isEmpty()) throw IOException("The open file could not be read")
                 val apks = materializeApk(origin.source).map(::File)
-                val apk = origin.apk ?: apks.firstOrNull()?.path ?: throw IOException("The package is no longer readable")
+                val apk = currentPath(origin.apk, apks.map { it.path }) ?: throw IOException("The package is no longer readable")
                 return ApkBuilder.build(
                     apks, PackageMember(apk, origin.member), bytes, RebuildKey.get(), folder, progress, check
                 )
@@ -1061,7 +1062,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val abi = entryName.substringBeforeLast('/').substringAfterLast('/')
                 val target = linkedLibraryFile(source, name, abi)
-                val apk = apkPath ?: materializeApk(source).firstOrNull()
+                val apk = currentPath(apkPath, materializeApk(source))
                 if (apk == null || !extractEntry(apk, entryName, target)) {
                     openError.value = "$entryName is not in the package"
                 } else {
@@ -1171,6 +1172,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      */
     @Synchronized
     private fun materializeApk(source: ApkSource): List<String> {
+        if (source.paths.all { File(it).exists() } && source.paths.isNotEmpty()) return source.paths
+        if (source.packageName != null) {
+            return installedPaths(appContext.packageManager, source.packageName)
+                ?: throw IOException("${source.label} is no longer installed")
+        }
         if (source.paths.isNotEmpty()) return source.paths
         val uri = source.uri ?: return emptyList()
         val out = File(appContext.cacheDir, apkCacheName(uri, source.label))
@@ -2765,6 +2771,10 @@ internal fun apkCacheName(uri: String, label: String): String {
         .take(24)
     return "apk_$digest.apk"
 }
+
+/** Android moves an app's files when it is installed again; their names stay. */
+internal fun currentPath(apk: String?, paths: List<String>): String? =
+    if (apk == null) paths.firstOrNull() else paths.find { it == apk } ?: paths.find { File(it).name == File(apk).name }
 
 private fun safeFilePart(text: String) = text.replace(Regex("[^A-Za-z0-9._-]"), "_")
 

@@ -163,6 +163,25 @@ def main():
         ui.find("Methods (")
         return "class, code, uses and back"
 
+    def declared():
+        ui.tap("Components")
+        ui.find("Reachable 2")
+        ui.tap("MainActivity")
+        ui.find("fixture://open")
+        ui.tap("Resources")
+        ui.find("string/app_name")
+        ui.find("ELFTrace fixture")
+        return "a reachable activity with its link, and a named string"
+
+    def security():
+        ui.tap("About")
+        ui.tap("libjni_sample.so", scroll=6)
+        ui.tap("Analysis", seconds=60)
+        ui.tap("Security")
+        ui.find("Entropy of the whole file")
+        ui.find(".text", scroll=6)
+        return "a verdict and the entropy per section"
+
     def plugins():
         ui.tap("Plugins")
         ui.find("CI home folder plugin", scroll=40)
@@ -171,6 +190,8 @@ def main():
     ok = step("open an APK from another app on the package screen", open_package)
     if ok:
         step("browse from a class to its code and to a use", browse)
+        step("show what the package declares and names", declared)
+        step("check its library on the Security tab", security)
     step("the Plugins tab loads plugins from the home folder", plugins)
     step("the app is still running", lambda: adb(f"pidof {APP}").strip() or 1 / 0)
     if a.json:

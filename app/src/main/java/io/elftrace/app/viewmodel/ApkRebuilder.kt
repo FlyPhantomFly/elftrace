@@ -95,13 +95,16 @@ class ApkRebuilder(
         change { copy(installed = failure == null, error = failure, existing = existing) }
     }
 
-    fun uninstall() {
-        val name = _state.value?.built?.packageName ?: return
-        try {
-            engine.askToUninstall(name)
-        } catch (e: Exception) {
-            change { copy(error = e.message ?: "Android could not open the question") }
+    /**
+     * The original may be the only copy of the app on this device, and the
+     * rebuilt one goes when the sheet closes: so that is saved first.
+     */
+    fun uninstall() = withBuilt("Saving a copy") { origin, built ->
+        if (_state.value?.savedTo == null) {
+            val path = withContext(io) { engine.save(built, origin.source.label) }
+            change { copy(savedTo = path) }
         }
+        engine.askToUninstall(built.packageName)
     }
 
     /** The user is back from another screen, where the old app may have been removed. */
