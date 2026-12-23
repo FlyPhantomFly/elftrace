@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Updated libraries: `object`, `flate2`, `memchr` and `cpp_demangle` in the
+  engine, Compose, AndroidX Core, Kotlin and the Android build tools in the app.
+- The build uses Gradle's open-source cache, and the nightly fuzz run names its
+  Rust version, so updating the pinned action cannot change it.
+
 ## 3.5.0
 
 ### Access and limits

@@ -58,9 +58,9 @@ const-random 0.1.20
 const-random-macro 0.1.18
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/const-random-macro/0.1.18
-cpp_demangle 0.5.1
+cpp_demangle 0.6.0
     License: MIT OR Apache-2.0
-    Source:  https://crates.io/crates/cpp_demangle/0.5.1
+    Source:  https://crates.io/crates/cpp_demangle/0.6.0
 cpufeatures 0.2.17
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/cpufeatures/0.2.17
@@ -103,9 +103,9 @@ elliptic-curve 0.13.8
 ff 0.13.1
     License: MIT/Apache-2.0
     Source:  https://crates.io/crates/ff/0.13.1
-flate2 1.1.9
+flate2 1.1.11
     License: MIT OR Apache-2.0
-    Source:  https://crates.io/crates/flate2/1.1.9
+    Source:  https://crates.io/crates/flate2/1.1.11
 generic-array 0.14.7
     License: MIT
     Source:  https://crates.io/crates/generic-array/0.14.7
@@ -157,15 +157,15 @@ lock_api 0.4.14
 log 0.4.35
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/log/0.4.35
-memchr 2.8.3
+memchr 2.8.4
     License: Unlicense OR MIT
-    Source:  https://crates.io/crates/memchr/2.8.3
+    Source:  https://crates.io/crates/memchr/2.8.4
 memmap2 0.9.12
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/memmap2/0.9.12
-miniz_oxide 0.8.9
+miniz_oxide 0.9.1
     License: MIT OR Zlib OR Apache-2.0
-    Source:  https://crates.io/crates/miniz_oxide/0.8.9
+    Source:  https://crates.io/crates/miniz_oxide/0.9.1
 num-bigint-dig 0.8.6
     License: MIT/Apache-2.0
     Source:  https://crates.io/crates/num-bigint-dig/0.8.6
@@ -178,9 +178,9 @@ num-iter 0.1.46
 num-traits 0.2.19
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/num-traits/0.2.19
-object 0.41.0
+object 0.41.1
     License: Apache-2.0 OR MIT
-    Source:  https://crates.io/crates/object/0.41.0
+    Source:  https://crates.io/crates/object/0.41.1
 once_cell 1.21.4
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/once_cell/1.21.4
@@ -391,28 +391,28 @@ androidx.collection:collection-jvm 1.6.0
 androidx.collection:collection-ktx 1.6.0
     License: Apache-2.0
     Source:  Maven, group androidx.collection
-androidx.compose.animation:animation 1.13.0
+androidx.compose.animation:animation 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.animation
-androidx.compose.animation:animation-android 1.13.0
+androidx.compose.animation:animation-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.animation
-androidx.compose.animation:animation-core 1.13.0
+androidx.compose.animation:animation-core 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.animation
-androidx.compose.animation:animation-core-android 1.13.0
+androidx.compose.animation:animation-core-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.animation
-androidx.compose.foundation:foundation 1.13.0
+androidx.compose.foundation:foundation 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.foundation
-androidx.compose.foundation:foundation-android 1.13.0
+androidx.compose.foundation:foundation-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.foundation
-androidx.compose.foundation:foundation-layout 1.13.0
+androidx.compose.foundation:foundation-layout 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.foundation
-androidx.compose.foundation:foundation-layout-android 1.13.0
+androidx.compose.foundation:foundation-layout-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.foundation
 androidx.compose.material3:material3 1.5.0
@@ -439,82 +439,82 @@ androidx.compose.material:material-icons-extended 1.7.8
 androidx.compose.material:material-icons-extended-android 1.7.8
     License: Apache-2.0
     Source:  Maven, group androidx.compose.material
-androidx.compose.material:material-ripple 1.13.0
+androidx.compose.material:material-ripple 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.material
-androidx.compose.material:material-ripple-android 1.13.0
+androidx.compose.material:material-ripple-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.material
-androidx.compose.runtime:runtime 1.13.0
+androidx.compose.runtime:runtime 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.runtime
-androidx.compose.runtime:runtime-android 1.13.0
+androidx.compose.runtime:runtime-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.runtime
-androidx.compose.runtime:runtime-annotation 1.13.0
+androidx.compose.runtime:runtime-annotation 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.runtime
-androidx.compose.runtime:runtime-annotation-android 1.13.0
+androidx.compose.runtime:runtime-annotation-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.runtime
-androidx.compose.runtime:runtime-retain 1.13.0
+androidx.compose.runtime:runtime-retain 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.runtime
-androidx.compose.runtime:runtime-retain-android 1.13.0
+androidx.compose.runtime:runtime-retain-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.runtime
-androidx.compose.runtime:runtime-saveable 1.13.0
+androidx.compose.runtime:runtime-saveable 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.runtime
-androidx.compose.runtime:runtime-saveable-android 1.13.0
+androidx.compose.runtime:runtime-saveable-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.runtime
-androidx.compose.ui:ui 1.13.0
+androidx.compose.ui:ui 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-android 1.13.0
+androidx.compose.ui:ui-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-geometry 1.13.0
+androidx.compose.ui:ui-geometry 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-geometry-android 1.13.0
+androidx.compose.ui:ui-geometry-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-graphics 1.13.0
+androidx.compose.ui:ui-graphics 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-graphics-android 1.13.0
+androidx.compose.ui:ui-graphics-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-text 1.13.0
+androidx.compose.ui:ui-text 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-text-android 1.13.0
+androidx.compose.ui:ui-text-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-unit 1.13.0
+androidx.compose.ui:ui-unit 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-unit-android 1.13.0
+androidx.compose.ui:ui-unit-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-util 1.13.0
+androidx.compose.ui:ui-util 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose.ui:ui-util-android 1.13.0
+androidx.compose.ui:ui-util-android 1.13.1
     License: Apache-2.0
     Source:  Maven, group androidx.compose.ui
-androidx.compose:compose-bom 2026.11.01
+androidx.compose:compose-bom 2026.12.00
     License: Apache-2.0
     Source:  Maven, group androidx.compose
 androidx.concurrent:concurrent-futures 1.1.0
     License: Apache-2.0
     Source:  Maven, group androidx.concurrent
-androidx.core:core 1.19.1
+androidx.core:core 1.20.0
     License: Apache-2.0
     Source:  Maven, group androidx.core
-androidx.core:core-ktx 1.19.1
+androidx.core:core-ktx 1.20.0
     License: Apache-2.0
     Source:  Maven, group androidx.core
 androidx.core:core-viewtree 1.0.0
@@ -670,10 +670,10 @@ com.google.errorprone:error_prone_annotations 2.50.0
 com.google.guava:listenablefuture 1.0
     License: Apache-2.0
     Source:  Maven, group com.google.guava
-org.jetbrains.kotlin:kotlin-stdlib 2.4.10
+org.jetbrains.kotlin:kotlin-stdlib 2.5.0
     License: Apache-2.0
     Source:  Maven, group org.jetbrains.kotlin
-org.jetbrains.kotlin:kotlin-stdlib-common 2.4.10
+org.jetbrains.kotlin:kotlin-stdlib-common 2.5.0
     License: Apache-2.0
     Source:  Maven, group org.jetbrains.kotlin
 org.jetbrains.kotlinx:kotlinx-coroutines-android 1.9.0
@@ -985,13 +985,13 @@ bitflags 2.13.2 (LICENSE-APACHE)
 cfg-if 1.0.5 (LICENSE-APACHE)
 const-random 0.1.20 (LICENSE-APACHE)
 const-random-macro 0.1.18 (LICENSE-APACHE)
-cpp_demangle 0.5.1 (LICENSE-APACHE)
+cpp_demangle 0.6.0 (LICENSE-APACHE)
 crossbeam-deque 0.8.8 (LICENSE-APACHE)
 crossbeam-epoch 0.9.21 (LICENSE-APACHE)
 crossbeam-utils 0.8.23 (LICENSE-APACHE)
 either 1.19.0 (LICENSE-APACHE)
 ff 0.13.1 (LICENSE-APACHE)
-flate2 1.1.9 (LICENSE-APACHE)
+flate2 1.1.11 (LICENSE-APACHE)
 group 0.13.0 (LICENSE-APACHE)
 jni 0.21.1 (LICENSE-APACHE)
 lazy_static 1.5.1 (LICENSE-APACHE)
@@ -1001,7 +1001,7 @@ num-bigint-dig 0.8.6 (LICENSE-APACHE)
 num-integer 0.1.47 (LICENSE-APACHE)
 num-iter 0.1.46 (LICENSE-APACHE)
 num-traits 0.2.19 (LICENSE-APACHE)
-object 0.41.0 (LICENSE-APACHE)
+object 0.41.1 (LICENSE-APACHE)
 once_cell 1.21.4 (LICENSE-APACHE)
 parking_lot 0.12.5 (LICENSE-APACHE)
 parking_lot_core 0.9.12 (LICENSE-APACHE)
@@ -1249,7 +1249,7 @@ DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 aho-corasick 1.1.5 (COPYING)
-memchr 2.8.3 (COPYING)
+memchr 2.8.4 (COPYING)
 ==============================================================================
 
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -1258,7 +1258,7 @@ You may use this code under the terms of either license.
 
 ==============================================================================
 aho-corasick 1.1.5 (LICENSE-MIT)
-memchr 2.8.3 (LICENSE-MIT)
+memchr 2.8.4 (LICENSE-MIT)
 ==============================================================================
 
 The MIT License (MIT)
@@ -1285,7 +1285,7 @@ THE SOFTWARE.
 
 ==============================================================================
 aho-corasick 1.1.5 (UNLICENSE)
-memchr 2.8.3 (UNLICENSE)
+memchr 2.8.4 (UNLICENSE)
 ==============================================================================
 
 This is free and unencumbered software released into the public domain.
@@ -2841,7 +2841,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-cpp_demangle 0.5.1 (LICENSE-MIT)
+cpp_demangle 0.6.0 (LICENSE-MIT)
 ==============================================================================
 
 Copyright (c) 2015 The Rust Project Developers
@@ -3643,7 +3643,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-flate2 1.1.9 (LICENSE-MIT)
+flate2 1.1.11 (LICENSE-MIT)
 ==============================================================================
 
 Copyright (c) 2014-2026 Alex Crichton
@@ -4853,7 +4853,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-miniz_oxide 0.8.9 (LICENSE)
+miniz_oxide 0.9.1 (LICENSE)
 ==============================================================================
 
 MIT License
@@ -4883,7 +4883,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-miniz_oxide 0.8.9 (LICENSE-APACHE.md)
+miniz_oxide 0.9.1 (LICENSE-APACHE.md)
 portable-atomic 1.15.0 (LICENSE-APACHE)
 rhai 1.27.0 (LICENSE-APACHE.txt)
 ==============================================================================
@@ -5066,7 +5066,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 
 ==============================================================================
-miniz_oxide 0.8.9 (LICENSE-MIT.md)
+miniz_oxide 0.9.1 (LICENSE-MIT.md)
 ==============================================================================
 
 MIT License
@@ -5095,7 +5095,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-miniz_oxide 0.8.9 (LICENSE-ZLIB.md)
+miniz_oxide 0.9.1 (LICENSE-ZLIB.md)
 ==============================================================================
 
 Copyright 2013-2014 RAD Game Tools and Valve Software
@@ -5114,7 +5114,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ==============================================================================
-object 0.41.0 (LICENSE-MIT)
+object 0.41.1 (LICENSE-MIT)
 ==============================================================================
 
 Copyright (c) 2015 The Gimli Developers

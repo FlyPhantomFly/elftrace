@@ -7,6 +7,22 @@ updates:
     schedule: { interval: weekly }
     ignore:
       - dependency-name: hbc-decomp
+      # These share traits and only build when all of them move together, with
+      # changes in signing.rs (ROADMAP.md). Security updates still come.
+      - dependency-name: rsa
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: p256
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: p384
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: p521
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: sha1
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: sha2
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: rand
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       cargo:
         update-types: [minor, patch]
