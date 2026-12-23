@@ -40,11 +40,44 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-Nothing at the moment.
+50. **Hermes edits that last.** Edits to a bundle are lost when it is closed,
+    while those to a library come back, and there is no undo. Keep them in the
+    same journal, replay them on open, undo the last one. Touch
+    `viewmodel/`, `core/db/WorkspaceStore.kt`, `HermesCodeScreen.kt`.
+
+51. **Search the whole file in the Hex tab.** It looks only at the 2 KB on
+    screen. Search everything that is mapped, for bytes with wildcards or for
+    text, and step through the matches. Touch `HexScreen.kt`, `jni_bridge.rs`,
+    the search behind `find_pattern`.
+
+52. **Names in decompiled code that can be tapped.** Open the function, rename
+    it, or see who uses it. The code is plain text today. Touch
+    `DecompileScreen.kt`.
 
 ### Medium
 
-Nothing at the moment.
+53. **A security tab for a library.** Packers, root, emulator and debugger
+    checks, and entropy per section: `security_scan` and `entropy` exist for MCP
+    clients only.
+
+54. **A components tab for a package.** Activities, services, receivers and
+    providers, and which of them other apps can reach (`apk_components`).
+
+55. **All installed apps in the picker.** Only apps with a launcher icon are
+    listed. The rest needs `QUERY_ALL_PACKAGES`.
+
+56. **A resources tab for a package.** Search by name or id (`apk_resources`).
+
+57. **The rest of the emulation form.** Input bytes, string arguments, setup
+    calls and Java values, which `emulate_function` takes already.
+
+58. **Notes on functions and bookmarks.** `BookmarkRecord.note` is stored and
+    exported, but no screen writes or shows it.
+
+59. **A patched library or bundle back into its APK.** Replace the entry, align,
+    sign with a key made on the device, and install. The signature differs from
+    the original's, so that one has to be uninstalled first. Plan it as a
+    project of its own.
 
 ### Low
 
