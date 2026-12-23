@@ -214,6 +214,13 @@ data class PatchPropagationReport(
     val error: String? = null
 )
 
+/** Where a byte search hit, lowest address first. */
+data class ByteMatches(
+    val matches: List<Long> = emptyList(),
+    val truncated: Boolean = false,
+    val error: String? = null
+)
+
 data class SecurityFinding(
     val category: String = "",
     val name: String = "",

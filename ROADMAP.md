@@ -40,11 +40,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-51. **Search the whole file in the Hex tab.** It looks only at the 2 KB on
-    screen. Search everything that is mapped, for bytes with wildcards or for
-    text, and step through the matches. Touch `HexScreen.kt`, `jni_bridge.rs`,
-    the search behind `find_pattern`.
-
 52. **Names in decompiled code that can be tapped.** Open the function, rename
     it, or see who uses it. The code is plain text today. Touch
     `DecompileScreen.kt`.
@@ -110,6 +105,10 @@ Considered and left out, so they are not proposed again without a new reason:
     when the bundle is opened, exported with the notes, and the last one can be
     taken back (`viewmodel/HermesEdits.kt`). An edit over 1 MB compressed lasts
     until the bundle is closed, and the screen says so.
+
+51. **Search the whole file in the Hex tab.** Bytes with wildcards or text, in
+    everything the library maps, up to 1000 matches to step through
+    (`src/pattern.rs`, shared with `find_pattern`).
 
 42. **Shell and Kotlin style checks (the rest of the item).** ShellCheck runs
     over every script and ktlint over the app, both in CI (`.shellcheckrc`,

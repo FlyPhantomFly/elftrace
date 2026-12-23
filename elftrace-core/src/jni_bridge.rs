@@ -544,6 +544,12 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_readBytes0(
         // tool that silent-wrong-data behaviour is worse than an empty result.
         let offset = match ctx.vaddr_to_offset(address as u64) {
             Some(off) => off as usize,
+            // Address 0 means "unknown" to the analysis, but a library maps its
+            // file header there and the Hex tab can show it.
+            None if address == 0 => match ctx.vaddr_to_offset(1) {
+                Some(1) => 0,
+                _ => return empty_byte_array(&env),
+            },
             None => return empty_byte_array(&env),
         };
 
@@ -2215,6 +2221,41 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_identifyFunctions0(
                 let report = crate::signatures::identify(ctx, &file, false);
                 crate::request::check()?;
                 serde_json::to_value(report).map_err(|e| e.to_string())
+            })
+        };
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// Search everything the open library maps: `pattern::FileMatches`. `query` is a
+/// byte pattern with wildcards, or plain text when `text` is set.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_findBytes0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    query: JString,
+    text: jboolean,
+    limit: jint,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let query: String = match env.get_string(&query) {
+            Ok(query) => query.into(),
+            Err(_) => return jstring_or_null(env, r#"{"error":"unreadable text"}"#.to_string()),
+        };
+        let result = if handle == 0 {
+            Err("no library is open".to_string())
+        } else {
+            let ctx = &*(handle as *const ElfContext);
+            crate::request::with_token(token.max(0) as u64, || {
+                let pattern = if text != 0 {
+                    crate::pattern::from_text(&query)?
+                } else {
+                    crate::pattern::parse(&query)?
+                };
+                let found = crate::pattern::find_mapped(ctx, &pattern, limit.max(1) as usize)?;
+                serde_json::to_value(found).map_err(|e| e.to_string())
             })
         };
         jstring_or_null(env, package_json(result))

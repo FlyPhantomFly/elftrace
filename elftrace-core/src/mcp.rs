@@ -33,6 +33,7 @@ use crate::elf_parser::{arch_name, ElfContext};
 use crate::emulator::{self, EmulationOptions, JavaEnv};
 use crate::hermes::HermesBundle;
 use crate::model::{CodeIns, SymsDTO};
+use crate::pattern;
 
 /// Newest protocol revision that opens with `initialize`. The one after it,
 /// [`STATELESS_VERSION`], has no handshake and is served by [`stateless`].
@@ -2673,83 +2674,12 @@ fn tool_function_info(host: &Host, args: &Value) -> Result<String, String> {
     .to_string())
 }
 
-/// One token of a wildcard pattern: byte value, byte mask, and bits that must
-/// be clear — enough to express `ff`, `f?` / `?f` nibble wildcards and `??`.
-struct PatternByte {
-    value: u8,
-    mask: u8,
-}
-
-fn parse_pattern(pattern: &str) -> Result<Vec<PatternByte>, String> {
-    let mut out = Vec::new();
-    let mut tokens: Vec<String> = pattern.split_whitespace().map(str::to_string).collect();
-    // A single compact token like "ff0301d1" is also accepted.
-    if tokens.len() == 1 && tokens[0].len() > 2 && !tokens[0].contains('?') {
-        let compact = &tokens[0];
-        if !compact.len().is_multiple_of(2) || !compact.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err("pattern: a compact pattern needs an even number of hex digits".into());
-        }
-        tokens = (0..compact.len())
-            .step_by(2)
-            .map(|i| compact[i..i + 2].to_string())
-            .collect();
-    }
-    for token in tokens {
-        if token.len() != 2 {
-            return Err(format!(
-                "pattern: '{token}' is not a byte; write two characters, e.g. ff, f?, ?f or ??"
-            ));
-        }
-        let mut value = 0u8;
-        let mut mask = 0u8;
-        for (index, ch) in token.chars().enumerate() {
-            let shift = if index == 0 { 4 } else { 0 };
-            if let Some(digit) = ch.to_digit(16) {
-                value |= (digit as u8) << shift;
-                mask |= 0x0f << shift;
-            } else if ch != '?' {
-                return Err(format!("pattern: '{token}' has a non-hex character '{ch}'"));
-            }
-        }
-        out.push(PatternByte { value, mask });
-    }
-    if out.is_empty() {
-        return Err("pattern: give at least one byte".into());
-    }
-    Ok(out)
-}
-
-fn pattern_matches(haystack: &[u8], pattern: &[PatternByte]) -> bool {
-    haystack.len() >= pattern.len()
-        && pattern
-            .iter()
-            .zip(haystack)
-            .all(|(want, byte)| byte & want.mask == want.value & want.mask)
-}
-
-/// The longest run of bytes a pattern gives in full: `(position, bytes)`.
-fn longest_fixed_run(pattern: &[PatternByte]) -> (usize, Vec<u8>) {
-    let mut best = (0, Vec::new());
-    let mut run = Vec::new();
-    for (index, byte) in pattern.iter().enumerate() {
-        if byte.mask == 0xff {
-            run.push(byte.value);
-            if run.len() > best.1.len() {
-                best = (index + 1 - run.len(), run.clone());
-            }
-        } else {
-            run.clear();
-        }
-    }
-    best
-}
-
 fn tool_find_pattern(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let pattern = optional_string(args, "pattern").ok_or_else(|| {
         "find_pattern needs a 'pattern' argument, e.g. 'ff 03 01 d1 ?? ?? ?? ??'".to_string()
     })?;
-    let parsed = parse_pattern(&pattern)?;
+    let parsed = pattern::parse(&pattern)?;
     let section = optional_string(args, "section").unwrap_or_else(|| ".text".to_string());
     let max = optional_usize(args, "max", 16)?.clamp(1, 128);
     let ctx_guard = host.context(&path)?;
@@ -2773,41 +2703,16 @@ fn tool_find_pattern(host: &Host, args: &Value) -> Result<String, String> {
         .min(ctx.raw.len());
     let data = ctx.raw.get(offset..end).unwrap_or(&[]);
 
-    // Search for the longest run without wildcards, then check the rest.
-    let (anchor_at, anchor) = longest_fixed_run(&parsed);
-    let mut matches = Vec::new();
-    let mut truncated = false;
-    let mut index = 0usize;
-    // In steps, so a cancel is seen on a huge section.
-    const STEP: usize = 16 << 20;
-    'scan: while index + parsed.len() <= data.len() {
-        crate::request::check()?;
-        crate::request::progress(index as u64, data.len() as u64, "scanning");
-        let until = index
-            .saturating_add(STEP)
-            .min(data.len() - parsed.len() + 1);
-        let hits: Box<dyn Iterator<Item = usize>> = if anchor.is_empty() {
-            Box::new(index..until)
-        } else {
-            let window = &data[index + anchor_at..until - 1 + anchor_at + anchor.len()];
-            let from = index;
-            Box::new(crate::scanner::find_overlapping(window, &anchor).map(move |hit| from + hit))
-        };
-        for hit in hits {
-            if !pattern_matches(&data[hit..], &parsed) {
-                continue;
-            }
-            if matches.len() == max {
-                truncated = true;
-                break 'scan;
-            }
-            matches.push(json!({
+    let (hits, truncated) = pattern::find(data, &parsed, max)?;
+    let matches: Vec<Value> = hits
+        .iter()
+        .map(|&hit| {
+            json!({
                 "address": hex(sec.vaddr.wrapping_add(hit as u64)),
                 "section_offset": hex(hit as u64),
-            }));
-        }
-        index = until;
-    }
+            })
+        })
+        .collect();
 
     Ok(json!({
         "pattern": pattern,
@@ -6995,35 +6900,6 @@ mod tests {
         assert!(export_name("../libx.so").is_err());
         assert!(export_name("Download/libx.so").is_err());
         assert!(export_name(".").is_err());
-    }
-
-    #[test]
-    fn patterns_accept_bytes_nibble_wildcards_and_compact_hex() {
-        let pat = parse_pattern("ff 03 ?? f?").expect("valid pattern");
-        assert_eq!(pat.len(), 4);
-        assert_eq!((pat[0].value, pat[0].mask), (0xff, 0xff));
-        assert_eq!((pat[1].value, pat[1].mask), (0x03, 0xff));
-        assert_eq!(pat[2].mask, 0x00, "?? must match anything");
-        assert_eq!((pat[3].value, pat[3].mask), (0xf0, 0xf0));
-        assert!(pattern_matches(&[0xff, 0x03, 0x00, 0xf9], &pat));
-        assert!(!pattern_matches(&[0xff, 0x03, 0x00, 0x08], &pat));
-
-        let compact = parse_pattern("ff0301d1").expect("compact hex");
-        assert_eq!(compact.len(), 4);
-        assert_eq!(compact[3].value, 0xd1);
-
-        assert!(
-            parse_pattern("ff 03 zz").is_err(),
-            "non-hex must be refused"
-        );
-        assert!(
-            parse_pattern("ff 0").is_err(),
-            "a short token must be refused"
-        );
-        assert!(
-            parse_pattern("   ").is_err(),
-            "an empty pattern must be refused"
-        );
     }
 
     #[test]

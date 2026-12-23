@@ -40,7 +40,8 @@ newer).
 - **Code export** — decompile one function, what it calls or a whole library
   into a C listing or a JSON project.
 - **Patching and saving** — patch instructions or data in memory, undo,
-  rename functions, and save a patched ELF image. The assembler takes arm64,
+  rename functions, and save a patched ELF image. The hex view searches the whole
+  library for text or bytes with wildcards. The assembler takes arm64,
   ARM, Thumb, x86 and x86-64 and previews the change; a branch can be forced
   or inverted and a call left out with one tap.
 - **Recent files** — names, bookmarks and patches are kept per file and come

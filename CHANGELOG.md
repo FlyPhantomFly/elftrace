@@ -5,6 +5,9 @@
 - **Edits to a Hermes bundle are kept.** They were lost when the bundle was
   closed. They now come back when it is opened again, as a library's patches do,
   and the last one can be undone.
+- **The Hex tab searches the whole library.** It looked only at the 2 KB on
+  screen. It takes bytes with wildcards or text and steps through the matches.
+  It also shows the file header at address 0.
 - Updated libraries: `object`, `flate2`, `memchr`, `cpp_demangle` and `libc` in
   the engine, Compose, AndroidX Core, Kotlin and the Android build tools in the app.
 - The build uses Gradle's open-source cache, and the nightly fuzz run names its

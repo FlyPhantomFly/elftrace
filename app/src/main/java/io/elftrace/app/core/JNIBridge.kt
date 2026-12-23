@@ -200,6 +200,15 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         // The bundled and the user's signature libraries against the open file.
         @JvmStatic private external fun identifyFunctions0(handle: Long, token: Long): String
 
+        // Bytes or text anywhere the open file maps, edits included.
+        @JvmStatic private external fun findBytes0(
+            handle: Long,
+            query: String,
+            text: Boolean,
+            limit: Int,
+            token: Long
+        ): String
+
         // In-Place Instruction Assembler
         @JvmStatic private external fun assemblePatch(handle: Long, address: Long, text: String): String
 
@@ -486,6 +495,14 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         if (names.isEmpty()) return true
         val json = gson.toJson(names.map { (address, name) -> listOf(address, name) })
         return renameFunctions0(handle, json) == names.size
+    }
+
+    /** [query] is a byte pattern (`ff 03 ?? f?`), or plain text when [text] is set. */
+    fun findBytes(query: String, text: Boolean, limit: Int, token: Long): ByteMatches = try {
+        gson.fromJson(findBytes0(handle, query, text, limit, token), ByteMatches::class.java)
+            ?: ByteMatches(error = "Empty reply")
+    } catch (e: Exception) {
+        ByteMatches(error = e.message ?: "The reply could not be read")
     }
 
     fun identifyFunctions(token: Long): IdentifyReport = try {

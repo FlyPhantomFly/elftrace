@@ -48,7 +48,6 @@ import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,8 +68,17 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
 
     val momentumFling = rememberMomentumFlingBehavior()
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
     var dialogMode by remember { mutableStateOf("goto") } // "goto" or "search"
+    val search by viewModel.byteSearch.state.collectAsState()
+    var findText by remember { mutableStateOf(false) }
+    // The dialog closes on a match; without one it says so and stays.
+    var finding by remember { mutableStateOf(false) }
+    LaunchedEffect(search.searching, finding) {
+        if (finding && !search.searching) {
+            finding = false
+            if (search.current != null) showGotoDialog = false
+        }
+    }
 
     // Break raw bytes into rows of 8, which is what fits a phone column.
     val bytesPerRow = 8
@@ -83,6 +91,14 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
             list.add(HexRow(address = rowAddr, bytes = chunk))
         }
         list
+    }
+    LaunchedEffect(search.current, rows) {
+        val at = search.current ?: return@LaunchedEffect
+        val index = rows.indexOfFirst { at in it.address until it.address + it.bytes.size }
+        if (index < 0) return@LaunchedEffect
+        selectedRow = rows[index]
+        // The ruler is pinned above the list, so row n is item n.
+        listState.animateScrollToItem(index)
     }
 
     Column(
@@ -171,6 +187,10 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
         }
 
         Spacer(Modifier.height(4.dp))
+        if (search.matches.isNotEmpty()) {
+            HexFindBar(search, onStep = viewModel.byteSearch::step, onClose = viewModel.byteSearch::close)
+            Spacer(Modifier.height(4.dp))
+        }
 
         // 8-byte rows, edge to edge: the zebra stripes and the column rules run
         // the full width, with no card around them.
@@ -436,6 +456,10 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             )
                         }
 
+                        if (dialogMode == "search") {
+                            HexFindOptions(search, findText) { findText = it }
+                        }
+
                         OutlinedTextField(
                             value = gotoAddressInput,
                             onValueChange = { gotoAddressInput = it },
@@ -444,7 +468,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                     when (dialogMode) {
                                         "goto" -> "Address / Offset"
                                         "calc" -> "Hex / Dec / Expr (+ -)"
-                                        else -> "Hex or ASCII"
+                                        else -> if (findText) "Text, exactly as written" else "Bytes, ? for any digit"
                                     },
                                     fontSize = 12.sp
                                 )
@@ -454,7 +478,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                     when (dialogMode) {
                                         "goto" -> "e.g. 0x2A35C"
                                         "calc" -> "e.g. 0xaa8e8 - 0x10000 or 12345"
-                                        else -> "e.g. 7F 45 4C 46 or JNI_OnLoad"
+                                        else -> if (findText) "e.g. JNI_OnLoad" else "e.g. FF 03 ?? D1"
                                     },
                                     fontSize = 12.sp
                                 )
@@ -550,49 +574,9 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                             Toast.makeText(context, "Invalid expression", Toast.LENGTH_SHORT).show()
                                         }
                                     } else {
-                                        val query = gotoAddressInput.trim()
-                                        if (query.isEmpty()) {
-                                            Toast.makeText(context, "Enter hex bytes or text", Toast.LENGTH_SHORT).show()
-                                            return@DialogPrimaryButton
-                                        }
-                                        val hexClean = query.replace(" ", "")
-                                        val isHex = hexClean.length >= 2 &&
-                                            hexClean.length % 2 == 0 &&
-                                            hexClean.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
-                                        val needle = if (isHex) {
-                                            ByteArray(hexClean.length / 2) { idx ->
-                                                hexClean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
-                                            }
-                                        } else {
-                                            query.toByteArray(Charsets.UTF_8)
-                                        }
-                                        var matchIdx = -1
-                                        for (i in 0..(hexBytes.size - needle.size)) {
-                                            var ok = true
-                                            for (j in needle.indices) {
-                                                if (hexBytes[i + j] != needle[j]) {
-                                                    ok = false
-                                                    break
-                                                }
-                                            }
-                                            if (ok) {
-                                                matchIdx = i
-                                                break
-                                            }
-                                        }
-                                        if (matchIdx >= 0) {
-                                            val rowIdx = matchIdx / bytesPerRow
-                                            if (rowIdx in rows.indices) {
-                                                selectedRow = rows[rowIdx]
-                                                coroutineScope.launch {
-                                                    // The ruler is pinned above the list, so row n is item n.
-                                                    listState.animateScrollToItem(rowIdx)
-                                                }
-                                            }
-                                            showGotoDialog = false
-                                        } else {
-                                            Toast.makeText(context, "Not found in current 2 KB window", Toast.LENGTH_SHORT).show()
-                                        }
+                                        val query = if (findText) gotoAddressInput else gotoAddressInput.trim()
+                                        viewModel.byteSearch.start(query, findText, from = startAddress)
+                                        finding = true
                                     }
                                 }
                             )

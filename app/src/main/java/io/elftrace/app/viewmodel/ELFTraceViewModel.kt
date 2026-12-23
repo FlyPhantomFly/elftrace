@@ -555,6 +555,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     // / used to cost a re-disassembly and a full decompile for nothing.
     // / [touched] is null when the changed range is unknown, which always refreshes.
     private suspend fun refreshAfterPatch(touched: List<LongRange>?) {
+        withContext(Dispatchers.Main) { byteSearch.again() }
         val addr = _currentAddress.value
         if (addr == 0L) return
         if (touched != null && touched.none { touchesFunction(addr, it) }) return
@@ -649,6 +650,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         instructionEditor.reset()
         stringEditor.close()
         functionIdentifier.close()
+        byteSearch.close()
         clearBuildDiff()
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         val store = this.store
@@ -701,6 +703,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
         currentFileName.value = name
         // Addresses found in the previous library mean nothing in this one.
+        withContext(Dispatchers.Main) { byteSearch.close() }
         _stringXrefs.value = emptyList()
         clearBuildDiff()
         // We are already on the single native thread, so no lock is needed.
@@ -847,6 +850,26 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             override fun newToken() = JNIBridge.createToken("hbc_patch_string")
             override fun cancel(token: Long) {
                 JNIBridge.cancelToken(token)
+            }
+        },
+        io = nativeDispatcher
+    )
+
+    /** The Hex tab's search. */
+    val byteSearch = ByteSearch(
+        scope = viewModelScope,
+        engine = object : ByteSearchEngine {
+            override fun find(query: String, text: Boolean, limit: Int, token: Long) =
+                _bridge.value?.findBytes(query, text, limit, token) ?: ByteMatches(error = "No library is open")
+
+            override fun newToken() = JNIBridge.createToken("find_pattern")
+            override fun cancel(token: Long) {
+                JNIBridge.cancelToken(token)
+            }
+
+            override fun show(address: Long) {
+                val start = _hexStartAddress.value
+                if (address !in start until start + _hexBytes.value.size) loadHexDump(address)
             }
         },
         io = nativeDispatcher
@@ -1399,6 +1422,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val summary = if (replay.applied > 0) b.summary() else opening
 
             // One document at a time: drop the ELF view before installing this.
+            withContext(Dispatchers.Main) { byteSearch.close() }
             clearHermesStringXrefs()
             val elf = _bridge.value
             _bridge.value = null

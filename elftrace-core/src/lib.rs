@@ -39,6 +39,7 @@ pub mod mcp;
 pub mod model;
 pub mod output_schema;
 pub mod patcher;
+pub mod pattern;
 pub mod plugins;
 pub mod propagation;
 pub mod request;
