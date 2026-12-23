@@ -46,6 +46,20 @@ Nothing at the moment.
 
 Nothing at the moment.
 
+### Low
+
+The Android app comes first; the desktop server is kept working, not extended.
+
+49. **macOS builds that do not depend on luck.** GitHub often has no free
+    `macos-15` runner and cancels the job before it starts, so `macos.yml` is
+    apart from `build.yml` and a release can go out without the macOS archive.
+    The macOS server was last built and tested at `dcda578`, so not yet with the
+    signature crates of item 48 or `libc` 0.2.192. Get a green run of
+    `macos.yml` first. Then find a runner that is there when needed (another
+    image, a self-hosted Mac), make the archive part of the release again, and
+    list it in `SHA256SUMS`. Touch `.github/workflows/macos.yml`,
+    `.github/workflows/build.yml`.
+
 ## Not planned
 
 Considered and left out, so they are not proposed again without a new reason:

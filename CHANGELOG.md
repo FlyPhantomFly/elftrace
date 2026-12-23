@@ -11,6 +11,8 @@
   RUSTSEC-2026-0387, which concern private keys and did not affect ELFTrace. RSA
   keys from 512 to 16384 bits are still checked; a smaller one is reported as
   unsupported instead of being compared.
+- The macOS server is built by its own workflow, so a missing Mac runner cannot
+  hold up a release. Its archive and checksum file are attached when it is ready.
 - ShellCheck and ktlint run in CI. The app's sources were formatted once.
 
 ## 3.5.0

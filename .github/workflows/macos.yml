@@ -1,0 +1,94 @@
+name: Build for macOS
+
+# Apart from build.yml because GitHub often has no free Mac runner and cancels
+# the job (ROADMAP.md, item 49). A failure here is still a failure of this
+# workflow, but it neither fails the main build nor holds up a release. On a tag
+# the archive is attached to the release afterwards; when no runner was free,
+# "Re-run failed jobs" on the tag's run attaches it later.
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Desktop server (macos-arm64)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check that the version is the tag's
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python3 tools/check_version.py --tag "$GITHUB_REF_NAME"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.93.1
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: elftrace-core
+          shared-key: "elftrace-desktop-macos-arm64"
+
+      - name: Build and pack
+        run: tools/build_desktop.sh "$RUNNER_TEMP/desktop"
+
+      - name: Test the archive
+        run: python3 tools/desktop_smoke.py "$RUNNER_TEMP"/desktop/elftrace-mcp-*-macos-arm64.tar.gz
+
+      - name: Write its checksum
+        run: |
+          cd "$RUNNER_TEMP/desktop"
+          for archive in *.tar.gz; do shasum -a 256 "$archive" > "$archive.sha256"; done
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-macos-arm64
+          path: |
+            ${{ runner.temp }}/desktop/*.tar.gz
+            ${{ runner.temp }}/desktop/*.tar.gz.sha256
+          if-no-files-found: error
+
+  attach:
+    name: Attach to the release (tags only)
+    needs: macos
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download the archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: desktop-macos-arm64
+          path: desktop
+
+      # build.yml publishes the release after its emulator test.
+      - name: Wait for the release and attach the archive
+        run: |
+          set -euo pipefail
+          (cd desktop && sha256sum -c ./*.sha256)
+          for _ in $(seq 1 120); do
+            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" desktop/* --clobber
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::no release for $GITHUB_REF_NAME after two hours; re-run this job once it is published"
+          exit 1

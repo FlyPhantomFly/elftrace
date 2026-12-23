@@ -120,7 +120,8 @@ python3 tools/desktop_smoke.py elftrace-core/target/desktop/elftrace-mcp-*.tar.g
 The test unpacks the archive into an empty folder and starts it through a
 symlink with an environment that names nothing of ELFTrace: Ghidra, plugins,
 signatures, the Hermes worker, HTTP and the license list. The `desktop` job of
-CI does both on Linux x86-64, Linux arm64 and macOS arm64.
+CI does both on Linux x86-64 and arm64 (`build.yml`) and on macOS arm64
+(`macos.yml`, apart because a Mac runner is often not available).
 
 ## Fuzzing
 

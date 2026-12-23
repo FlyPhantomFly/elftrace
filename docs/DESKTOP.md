@@ -16,7 +16,8 @@ ln -s ~/.local/share/elftrace-mcp-*/elftrace-mcp ~/.local/bin/elftrace-mcp
 elftrace-mcp --version
 ```
 
-`SHA256SUMS` of the release has the checksums. The Linux build needs glibc 2.35
+`SHA256SUMS` of the release has the checksums; the macOS archive has its own
+`.sha256` file and can arrive later than the rest. The Linux build needs glibc 2.35
 or newer (Ubuntu 22.04, Debian 12). The macOS build is not notarized; if macOS
 blocks it, run `xattr -dr com.apple.quarantine` on the folder.
 
