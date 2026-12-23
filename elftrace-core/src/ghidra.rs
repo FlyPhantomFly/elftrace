@@ -945,7 +945,7 @@ fn arch_id(arch: object::Architecture) -> Option<&'static str> {
 /// `.plt.sec` stubs at `16 * i`, a classic image has stubs at `.plt + 16 * (i +
 /// 1)`, and PIE builds add `.plt.got`. So rather than assume a stride, match each
 /// relocation's GOT slot to the stub that jumps through it: `ff 25 rel32`.
-fn x86_plt_stubs(obj: &object::File) -> Vec<(u64, String)> {
+pub(crate) fn x86_plt_stubs(obj: &object::File) -> Vec<(u64, String)> {
     use object::{Object, ObjectSection, ObjectSymbol};
     // 64-bit ELF uses `.rela.plt` (24-byte RELA); i386 keeps the addend in the
     // GOT and therefore uses `.rel.plt` (8-byte REL).

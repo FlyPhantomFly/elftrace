@@ -109,10 +109,60 @@ pub fn decode_arm64_branch_insn(
     None
 }
 
+/// What refers to `target_vaddr`. A library calls its own exported functions
+/// through an import stub, so for one of those the calls to its stubs count
+/// too; such an item keeps the stub as its `to_address`.
+pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
+    let mut refs = refs_to(ctx, target_vaddr);
+    for stub in own_stubs(ctx, target_vaddr) {
+        refs.extend(refs_to(ctx, stub));
+    }
+    refs.sort_by_key(|r| r.from_address);
+    refs
+}
+
+/// The import stubs that lead back to the function this library exports at `address`.
+fn own_stubs(ctx: &ElfContext, address: u64) -> Vec<u64> {
+    use object::{Object, ObjectSymbol};
+    let Ok(obj) = object::File::parse(&*ctx.raw) else {
+        return Vec::new();
+    };
+    // A Thumb function's symbol has the low bit set.
+    let mask = if obj.architecture() == object::Architecture::Arm {
+        !1
+    } else {
+        !0
+    };
+    let names: std::collections::HashSet<&str> = obj
+        .dynamic_symbols()
+        .filter(|s| s.is_definition() && s.address() & mask == address & mask)
+        .filter_map(|s| s.name().ok())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut stubs: Vec<u64> = ctx
+        .plt_stubs()
+        .filter(|(_, name)| names.contains(name))
+        .map(|(stub, _)| stub)
+        .chain(
+            crate::ghidra::x86_plt_stubs(&obj)
+                .into_iter()
+                .filter(|(_, name)| names.contains(name.as_str()))
+                .map(|(stub, _)| stub),
+        )
+        .filter(|stub| *stub != 0 && stub & mask != address & mask)
+        .collect();
+    stubs.sort_unstable();
+    stubs.dedup();
+    stubs
+}
+
 /// On-demand targeted XREF scanner:
 /// Only finds callers to `target_vaddr`.
 /// Allocates ZERO memory for unrelated instructions in massive binaries like Chrome.
-pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
+fn refs_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
     let mut refs = Vec::new();
     let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
 
