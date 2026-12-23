@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Updated libraries: `object`, `flate2`, `memchr` and `cpp_demangle` in the
-  engine, Compose, AndroidX Core, Kotlin and the Android build tools in the app.
+- Updated libraries: `object`, `flate2`, `memchr`, `cpp_demangle` and `libc` in
+  the engine, Compose, AndroidX Core, Kotlin and the Android build tools in the app.
 - The build uses Gradle's open-source cache, and the nightly fuzz run names its
   Rust version, so updating the pinned action cannot change it.
 - The crates that check APK signatures are current (`rsa` 0.10, the elliptic

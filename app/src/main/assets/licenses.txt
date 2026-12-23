@@ -148,9 +148,9 @@ jni-sys 0.4.1
 jni-sys-macros 0.4.1
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/jni-sys-macros/0.4.1
-libc 0.2.191
+libc 0.2.192
     License: MIT OR Apache-2.0
-    Source:  https://crates.io/crates/libc/0.2.191
+    Source:  https://crates.io/crates/libc/0.2.192
 lock_api 0.4.14
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/lock_api/0.4.14
@@ -4230,7 +4230,7 @@ DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 itoa 1.0.19 (LICENSE-APACHE)
-libc 0.2.191 (LICENSE-APACHE)
+libc 0.2.192 (LICENSE-APACHE)
 proc-macro2 1.0.107 (LICENSE-APACHE)
 quote 1.0.47 (LICENSE-APACHE)
 rustversion 1.0.23 (LICENSE-APACHE)
@@ -4475,7 +4475,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-libc 0.2.191 (LICENSE-MIT)
+libc 0.2.192 (LICENSE-MIT)
 ==============================================================================
 
 Copyright (c) The Rust Project Developers
