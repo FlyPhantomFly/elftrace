@@ -6,6 +6,11 @@
   engine, Compose, AndroidX Core, Kotlin and the Android build tools in the app.
 - The build uses Gradle's open-source cache, and the nightly fuzz run names its
   Rust version, so updating the pinned action cannot change it.
+- The crates that check APK signatures are current (`rsa` 0.10, the elliptic
+  curves 0.14, the hashes 0.11). This closes RUSTSEC-2023-0071 and
+  RUSTSEC-2026-0387, which concern private keys and did not affect ELFTrace. RSA
+  keys from 512 to 16384 bits are still checked; a smaller one is reported as
+  unsupported instead of being compared.
 
 ## 3.5.0
 

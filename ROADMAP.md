@@ -49,15 +49,6 @@ Nothing at the moment.
     Dependabot for Cargo, Gradle and Actions, are in place; see Done.) Touch
     `.github/workflows/build.yml`, `tools/`.
 
-43. **Move the signature crates together.** `rsa` 0.10, `p256`, `p384` and
-    `p521` 0.14, `sha1` and `sha2` 0.11 and `rand` 0.10 only build as a set.
-    `rsa` 0.10 refuses keys under 1024 bits and signatures over 1024 bytes
-    unless asked, so `signing.rs` has to pass its own limits, with a test for a
-    small and a 16384-bit key. Wait until hermes-decomp uses `sha1` and `sha2`
-    0.11 too, or the app carries both versions. Dependabot leaves them alone
-    until then, except for security updates. Touch `src/signing.rs`,
-    `tests/apk_tests.rs`, `.github/dependabot.yml`.
-
 ## Not planned
 
 Considered and left out, so they are not proposed again without a new reason:
@@ -73,6 +64,13 @@ Considered and left out, so they are not proposed again without a new reason:
   resources and are never installed on a device.
 
 ## Done
+
+### Unreleased
+
+48. **The signature crates moved together.** `rsa` 0.10, `p256`, `p384` and
+    `p521` 0.14, `sha1` and `sha2` 0.11, `rand` 0.10. `signing.rs` passes its
+    own limits, so 512 to 16384 bit RSA keys are still checked; OpenSSL made the
+    signatures the test uses. hermes-decomp takes the same hash crates.
 
 ### 3.5.0
 

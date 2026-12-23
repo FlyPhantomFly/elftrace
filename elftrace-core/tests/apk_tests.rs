@@ -285,9 +285,9 @@ fn a_dex_entry_that_is_not_a_dex_is_skipped() {
     assert_eq!(summary.dex_files, vec!["classes.dex"]);
 }
 
-fn test_key() -> &'static rsa::RsaPrivateKey {
-    static KEY: std::sync::OnceLock<rsa::RsaPrivateKey> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).expect("test key"))
+fn test_key() -> &'static rsa::PrivateKey {
+    static KEY: std::sync::OnceLock<rsa::PrivateKey> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| rsa::PrivateKey::new(&mut rand::rng(), 2048).expect("test key"))
 }
 
 fn length_prefixed(bytes: &[u8]) -> Vec<u8> {
@@ -378,14 +378,14 @@ fn certificate(spki: &[u8]) -> Vec<u8> {
     certificate_with(spki, true)
 }
 
-fn cert_of(key: &rsa::RsaPrivateKey) -> Vec<u8> {
+fn cert_of(key: &rsa::PrivateKey) -> Vec<u8> {
     use rsa::pkcs8::EncodePublicKey;
     certificate(key.to_public_key().to_public_key_der().unwrap().as_bytes())
 }
 
 /// Sign `zip` the way apksigner does for v2 with RSA PKCS#1 v1.5 / SHA-256
 /// (algorithm 0x0103), using `cert` as the signer certificate.
-fn signed_apk(zip: &[u8], key: &rsa::RsaPrivateKey, cert: &[u8]) -> Vec<u8> {
+fn signed_apk(zip: &[u8], key: &rsa::PrivateKey, cert: &[u8]) -> Vec<u8> {
     signed_apk_as(zip, key, cert, V2, &[])
 }
 
@@ -393,7 +393,7 @@ fn signed_apk(zip: &[u8], key: &rsa::RsaPrivateKey, cert: &[u8]) -> Vec<u8> {
 /// `(id, value)` pairs that follow the certificates.
 fn signed_apk_as(
     zip: &[u8],
-    key: &rsa::RsaPrivateKey,
+    key: &rsa::PrivateKey,
     cert: &[u8],
     scheme: u32,
     attributes: &[(u32, u32)],
@@ -407,7 +407,7 @@ fn signed_apk_as(
 
 fn signed_apk_with(
     zip: &[u8],
-    key: &rsa::RsaPrivateKey,
+    key: &rsa::PrivateKey,
     cert: &[u8],
     scheme: u32,
     attributes: &[(u32, Vec<u8>)],
@@ -539,7 +539,7 @@ fn a_certificate_without_names_still_yields_its_key() {
 #[test]
 fn a_borrowed_certificate_does_not_verify() {
     // The attacker's key signs correctly but the certificate is the vendor's.
-    let vendor = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
+    let vendor = rsa::PrivateKey::new(&mut rand::rng(), 1024).unwrap();
     for scheme in [V2, V3] {
         let signing = signing_of(&signed_apk_as(
             &sample(),
@@ -563,7 +563,8 @@ fn verifies_keys_on_the_larger_curves() {
     macro_rules! check {
         ($curve:ident) => {{
             use $curve::ecdsa::signature::hazmat::PrehashSigner;
-            let secret = $curve::SecretKey::random(&mut rand::thread_rng());
+            use $curve::elliptic_curve::Generate;
+            let secret = $curve::SecretKey::generate_from_rng(&mut rand::rng());
             let spki = secret.public_key().to_public_key_der().unwrap();
             let key = $curve::ecdsa::SigningKey::from_slice(&secret.to_bytes()).unwrap();
             let size = secret.to_bytes().len();
@@ -661,7 +662,7 @@ fn a_v2_block_that_names_a_missing_v3_signature_does_not_verify() {
 }
 
 /// A proof of rotation over `keys`, oldest first, as apksigner writes it.
-fn rotation_proof(keys: &[&rsa::RsaPrivateKey]) -> Vec<u8> {
+fn rotation_proof(keys: &[&rsa::PrivateKey]) -> Vec<u8> {
     use rsa::signature::{SignatureEncoding, Signer};
     let algorithm = 0x0103u32.to_le_bytes();
     let mut proof = 1u32.to_le_bytes().to_vec();
@@ -689,7 +690,7 @@ fn rotation_proof(keys: &[&rsa::RsaPrivateKey]) -> Vec<u8> {
 #[test]
 fn a_rotated_key_reports_its_lineage() {
     const PROOF: u32 = 0x3ba0_6f8c;
-    let old = &rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
+    let old = &rsa::PrivateKey::new(&mut rand::rng(), 1024).unwrap();
     let key = test_key();
     let sign = |proof: Vec<u8>| {
         signing_of(&signed_apk_with(
@@ -1023,12 +1024,12 @@ mod v1_jar {
         base64(&sha2::Sha256::digest(data))
     }
 
-    fn signed_data(key: &rsa::RsaPrivateKey, cert: &[u8], message: &[u8]) -> Vec<u8> {
+    fn signed_data(key: &rsa::PrivateKey, cert: &[u8], message: &[u8]) -> Vec<u8> {
         signed_data_as(key, cert, message, &OID_SHA256_WITH_RSA)
     }
 
     fn signed_data_as(
-        key: &rsa::RsaPrivateKey,
+        key: &rsa::PrivateKey,
         cert: &[u8],
         message: &[u8],
         signature_oid: &[u8],
@@ -1134,7 +1135,7 @@ mod v1_jar {
         ]);
         let sf = signature_file(&manifest);
         let key = test_key();
-        let other = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
+        let other = rsa::PrivateKey::new(&mut rand::rng(), 1024).unwrap();
         let chain = [super::cert_of(&other), super::cert_of(key)].concat();
         let signing = check(&packed(
             &manifest,

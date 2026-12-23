@@ -30,20 +30,20 @@ libc = "0.2"
 # APK support: read and inflate the deflated entries of a zip container.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # APK signing block: verify v2/v3 content digests and the signer signature.
-sha2 = "0.10"
+sha2 = "0.11"
 # JAR (v1) signatures of old packages, and the signature field of a DEX header.
-sha1 = { version = "0.10", features = ["oid"] }
-rsa = { version = "0.9", features = ["sha2"] }
-p256 = { version = "0.13", features = ["ecdsa"] }
-p384 = { version = "0.13", features = ["ecdsa"] }
-p521 = { version = "0.13", features = ["ecdsa"] }
+sha1 = { version = "0.11", features = ["oid"] }
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+p256 = { version = "0.14", features = ["ecdsa"] }
+p384 = { version = "0.14", features = ["ecdsa"] }
+p521 = { version = "0.14", features = ["ecdsa"] }
 unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_aarch64", "arch_x86"] }
 # Hermes bytecode (.hbc / index.android.bundle): HBC parsing, HASM disassembly,
 # JS decompilation and HASM/string patch write-back. Not on crates.io, so pinned
 # to a rev for reproducible builds. Pinned to a fork commit (upstream
 # ad4c924 + the HBC v99 large-header fix, SymbioticSec/hermes-decomp#36)
 # until upstream merges it; then pin upstream's merge commit instead.
-hbc-decomp = { git = "https://github.com/FlyPhantomFly/hermes-decomp.git", rev = "ca6ea146232b25410f2a8a77fe5f70d0934ba8f6" }
+hbc-decomp = { git = "https://github.com/FlyPhantomFly/hermes-decomp.git", rev = "9b1260a4f5a5d7db7e50debf9f12286887c1a8af" }
 # hbc-decomp builds its global pool itself with 64 MB worker stacks; declaring
 # rayon here lets hermes.rs pre-build that pool with a phone-sized thread count
 # and stack so the dep's build_global() becomes a no-op.
@@ -54,7 +54,7 @@ parking_lot = { version = "0.12", features = ["arc_lock"] }
 
 [dev-dependencies]
 # Sign a synthetic APK in the signature tests, so they need no binary fixture.
-rand = "0.8"
+rand = "0.10"
 
 [profile.release]
 # Remove internal symbol names (Rust function/type names).

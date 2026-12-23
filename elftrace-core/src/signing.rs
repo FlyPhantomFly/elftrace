@@ -233,8 +233,13 @@ impl<'a> Content<'a> {
     }
 }
 
-/// An RSA key of up to 16384 bits. The `rsa` crate's own decoder stops at 4096.
-fn rsa_key(spki: &[u8]) -> Option<rsa::RsaPublicKey> {
+/// RSA key sizes a signature is checked with, in bits. The `rsa` crate's own
+/// limits (1024 to 8192) are for keys worth trusting; here an old or an unusual
+/// key must still tell whether its signature is right.
+const RSA_KEY_BITS: std::ops::RangeInclusive<usize> = 512..=16384;
+
+/// An RSA key of a size in [`RSA_KEY_BITS`].
+fn rsa_key(spki: &[u8]) -> Option<rsa::PublicKey> {
     const RSA_ENCRYPTION: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
     let (0x30, _, body, _) = der_at(spki, 0)? else {
         return None;
@@ -260,12 +265,28 @@ fn rsa_key(spki: &[u8]) -> Option<rsa::RsaPublicKey> {
     let (0x02, _, exponent, _) = der_at(numbers, next)? else {
         return None;
     };
-    rsa::RsaPublicKey::new_with_max_size(
-        rsa::BigUint::from_bytes_be(modulus),
-        rsa::BigUint::from_bytes_be(exponent),
-        16384,
+    rsa::PublicKey::new_with_size_limits(
+        rsa::BoxedUint::from_be_slice_vartime(modulus),
+        rsa::BoxedUint::from_be_slice_vartime(exponent),
+        RSA_KEY_BITS,
     )
     .ok()
+}
+
+/// Check an RSASSA-PSS signature whose salt is as long as the digest.
+fn verify_pss<D: sha2::Digest + sha2::digest::FixedOutputReset>(
+    key: rsa::PublicKey,
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
+    use rsa::signature::Verifier;
+    rsa::pss::Signature::from_bytes_with_max_len(signature, RSA_KEY_BITS.end() / 8).is_ok_and(
+        |signature| {
+            rsa::pss::VerifyingKey::<D>::new(key)
+                .verify(message, &signature)
+                .is_ok()
+        },
+    )
 }
 
 /// Check an ECDSA signature over `digest` on whichever NIST curve the key is
@@ -276,7 +297,7 @@ fn verify_ecdsa(spki: &[u8], digest: &[u8], signature: &[u8]) -> Option<bool> {
             use $curve::ecdsa::signature::hazmat::PrehashVerifier;
             if let Ok(key) = $curve::PublicKey::from_public_key_der(spki) {
                 let key = $curve::ecdsa::VerifyingKey::from_sec1_bytes(
-                    key.to_encoded_point(false).as_bytes(),
+                    key.to_sec1_point(false).as_bytes(),
                 );
                 let signature = $curve::ecdsa::Signature::from_der(signature);
                 // A curve takes the leftmost bytes of a digest and rejects a
@@ -290,7 +311,7 @@ fn verify_ecdsa(spki: &[u8], digest: &[u8], signature: &[u8]) -> Option<bool> {
             }
         }};
     }
-    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    use p256::elliptic_curve::sec1::ToSec1Point;
     use p256::pkcs8::DecodePublicKey;
     curve!(p256, 32);
     curve!(p384, 48);
@@ -304,23 +325,14 @@ fn verify_signature(
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), String> {
-    use rsa::signature::Verifier;
     use sha2::Digest;
     let unsupported = |what: &str| format!("{UNSUPPORTED} {what} (algorithm 0x{algorithm:04x})");
     let ok = match algorithm {
         0x0101..=0x0104 => {
             let key = rsa_key(public_key).ok_or_else(|| unsupported("this RSA key"))?;
             match algorithm {
-                0x0101 => rsa::pss::Signature::try_from(signature).is_ok_and(|signature| {
-                    rsa::pss::VerifyingKey::<sha2::Sha256>::new(key)
-                        .verify(message, &signature)
-                        .is_ok()
-                }),
-                0x0102 => rsa::pss::Signature::try_from(signature).is_ok_and(|signature| {
-                    rsa::pss::VerifyingKey::<sha2::Sha512>::new(key)
-                        .verify(message, &signature)
-                        .is_ok()
-                }),
+                0x0101 => verify_pss::<sha2::Sha256>(key, message, signature),
+                0x0102 => verify_pss::<sha2::Sha512>(key, message, signature),
                 0x0103 => key
                     .verify(
                         rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
@@ -418,7 +430,7 @@ fn stripping_protection(signed_data: &[u8]) -> Option<u32> {
         .and_then(|record| read_u32(record, 4))
 }
 
-fn sha256_hex(der: &[u8]) -> String {
+pub(crate) fn sha256_hex(der: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(der)
         .iter()
@@ -1157,4 +1169,51 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
     }
     signing.signer_sha256 = certificate.map(|der| sha256_hex(&der));
     signing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_signature;
+
+    /// Signatures made with OpenSSL (tests/fixtures/rsa/README.md) by a key
+    /// below and one above the sizes the `rsa` crate takes by default.
+    #[test]
+    fn rsa_keys_of_unusual_sizes_are_checked() {
+        const MESSAGE: &[u8] = b"ELFTrace signature check";
+        const SMALL: &[u8] = include_bytes!("../tests/fixtures/rsa/512.spki");
+        const LARGE: &[u8] = include_bytes!("../tests/fixtures/rsa/16384.spki");
+        let cases: [(&[u8], u32, &[u8]); 4] = [
+            (
+                SMALL,
+                0x0103,
+                include_bytes!("../tests/fixtures/rsa/512.pkcs1"),
+            ),
+            (
+                LARGE,
+                0x0103,
+                include_bytes!("../tests/fixtures/rsa/16384.pkcs1"),
+            ),
+            (
+                LARGE,
+                0x0101,
+                include_bytes!("../tests/fixtures/rsa/16384.pss"),
+            ),
+            (
+                LARGE,
+                0x0102,
+                include_bytes!("../tests/fixtures/rsa/16384.pss512"),
+            ),
+        ];
+        for (key, algorithm, signature) in cases {
+            let name = format!("{} byte signature, 0x{algorithm:04x}", signature.len());
+            assert_eq!(
+                verify_signature(key, algorithm, MESSAGE, signature),
+                Ok(()),
+                "{name}"
+            );
+            let error = verify_signature(key, algorithm, b"another message", signature)
+                .expect_err("the message was changed");
+            assert!(error.contains("does not verify"), "{name}: {error}");
+        }
+    }
 }

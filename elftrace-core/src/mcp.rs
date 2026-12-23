@@ -3638,10 +3638,7 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
             )
         })?;
         write_file(std::path::Path::new(target), bytes)?;
-        let sha256 = {
-            use sha2::{Digest, Sha256};
-            format!("{:x}", Sha256::digest(bytes))
-        };
+        let sha256 = crate::signing::sha256_hex(bytes);
         file_note = json!({
             "output_file": target,
             "output_bytes": bytes.len(),
