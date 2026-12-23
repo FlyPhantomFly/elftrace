@@ -20,6 +20,18 @@
 - The macOS server is built by its own workflow, so a missing Mac runner cannot
   hold up a release. Its archive and checksum file are attached when it is ready.
 - ShellCheck and ktlint run in CI. The app's sources were formatted once.
+- **Function names in decompiled code can be tapped** to open or rename the
+  function, see who uses it, or write a note. The title above the code offers
+  the same.
+- **Notes on functions.** They show above the code and in the bookmark list, and
+  are part of the notes export.
+- **A Security tab for libraries:** packers, root, emulator and debugger checks,
+  cipher tables, and entropy per section. A finding opens in the hex view.
+- **Components and Resources tabs for packages:** what an app declares and which
+  parts other apps can reach; named resources with their values, by name, id or
+  type.
+- A mistyped argument of an emulation is now reported in the app instead of being
+  left out.
 
 ## 3.5.0
 

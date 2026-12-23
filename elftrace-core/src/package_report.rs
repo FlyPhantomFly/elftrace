@@ -2,7 +2,7 @@
 //! `apk_resources` tools and the app's package screen read the same rows.
 
 use crate::manifest::Manifest;
-use crate::resources::{Table, Value as Resource};
+use crate::resources::{Name, Table, Value as Resource};
 use serde_json::{json, Value};
 
 /// Which components to list; an empty choice lists them all.
@@ -49,6 +49,8 @@ pub struct ResourceQuery {
     pub filter: Option<String>,
     pub type_name: Option<String>,
     pub offset: usize,
+    /// Values as text to read, in `text`, instead of `value`.
+    pub as_text: bool,
 }
 
 /// Named resources of a table with their values, bags spelled out.
@@ -56,6 +58,20 @@ pub fn resources(table: &Table, query: &ResourceQuery, limit: usize) -> Result<V
     let counts = table.type_counts();
     let mut error = None;
     let mut truncated = false;
+    let row = |id: u32, name: Option<&Name>, value: Option<&Resource>| {
+        let mut row = json!({
+            "id": format!("0x{id:08x}"),
+            "package": name.map(|name| &name.package),
+            "type": name.map(|name| &name.type_name),
+            "name": name.map(|name| &name.name),
+        });
+        if query.as_text {
+            row["text"] = json!(value.map(|value| text(table, value)));
+        } else {
+            row["value"] = json!(value.map(|value| spelled(table, value)));
+        }
+        row
+    };
     let rows: Vec<Value> = match &query.id {
         Some(text) => {
             let id = parse_id(text)?;
@@ -65,13 +81,7 @@ pub fn resources(table: &Table, query: &ResourceQuery, limit: usize) -> Result<V
                     Vec::new()
                 }
                 // A table with its names stripped still resolves values.
-                (name, value) => vec![json!({
-                    "id": format!("0x{id:08x}"),
-                    "package": name.map(|name| &name.package),
-                    "type": name.map(|name| &name.type_name),
-                    "name": name.map(|name| &name.name),
-                    "value": value.as_ref().map(|value| spelled(table, value)),
-                })],
+                (name, value) => vec![row(id, name, value.as_ref())],
             }
         }
         None => {
@@ -86,15 +96,7 @@ pub fn resources(table: &Table, query: &ResourceQuery, limit: usize) -> Result<V
             found
                 .into_iter()
                 .skip(query.offset)
-                .map(|resource| {
-                    json!({
-                        "id": format!("0x{:08x}", resource.id),
-                        "package": resource.package,
-                        "type": resource.type_name,
-                        "name": resource.name,
-                        "value": resource.value.as_ref().map(|value| spelled(table, value)),
-                    })
-                })
+                .map(|found| row(found.id, table.name_of(found.id), found.value.as_ref()))
                 .collect()
         }
     };
@@ -122,6 +124,41 @@ fn spelled(table: &Table, value: &Resource) -> Value {
         "parent": bag.parent.map(|id| table.item_name(id)),
         "items": items,
     }})
+}
+
+/// Items of an array or a style shown as text before the rest is only counted.
+const TEXT_ITEMS: usize = 100;
+
+fn text(table: &Table, value: &Resource) -> String {
+    let named = |mark: char, id: u32| match table.name_of(id) {
+        Some(name) => format!("{mark}{}/{}", name.type_name, name.name),
+        None => format!("{mark}0x{id:08x}"),
+    };
+    match value {
+        Resource::Ref(id) => named('@', *id),
+        Resource::Attribute(id) => named('?', *id),
+        Resource::Bag(bag) => {
+            let mut lines: Vec<String> = bag
+                .items
+                .iter()
+                .take(TEXT_ITEMS)
+                .map(|item| {
+                    let value = match &item.value {
+                        Resource::Bag(inner) => {
+                            crate::plural(inner.items.len() as u64, "item", "items")
+                        }
+                        value => text(table, value),
+                    };
+                    format!("{} = {value}", table.item_name(item.key))
+                })
+                .collect();
+            if bag.items.len() > TEXT_ITEMS {
+                lines.push(format!("and {} more", bag.items.len() - TEXT_ITEMS));
+            }
+            lines.join("\n")
+        }
+        other => other.display(),
+    }
 }
 
 /// A resource id as `0x7f010000` (hex) or `2130903040` (decimal).
@@ -201,5 +238,40 @@ mod tests {
         );
         assert!(by_id("0x7fffffff").unwrap()["error"].is_string());
         assert!(by_id("lots").is_err());
+    }
+
+    #[test]
+    fn values_read_as_text() {
+        use crate::resources::{Bag, BagItem};
+        let (package, bytes) = sample();
+        let table = crate::apk::resource_table(&package, &bytes).unwrap();
+        let id = table.id_of("string", "app_name").unwrap();
+        assert_eq!(text(&table, &Resource::Ref(id)), "@string/app_name");
+        assert_eq!(text(&table, &Resource::Attribute(1)), "?0x00000001");
+        let items = vec![
+            BagItem {
+                key: id,
+                value: Resource::Dimension("16dp".into())
+            };
+            TEXT_ITEMS + 2
+        ];
+        let bag = text(
+            &table,
+            &Resource::Bag(Bag {
+                parent: None,
+                items,
+            }),
+        );
+        let line = format!("{} = 16dp", table.item_name(id));
+        assert!(bag.starts_with(&line), "{bag}");
+        assert!(bag.ends_with("\nand 2 more"), "{bag}");
+        let query = ResourceQuery {
+            filter: Some("app_name".into()),
+            as_text: true,
+            ..Default::default()
+        };
+        let row = &resources(&table, &query, 5).unwrap()["resources"][0];
+        assert_eq!(row["text"], "ELFTrace fixture");
+        assert!(row.get("value").is_none());
     }
 }

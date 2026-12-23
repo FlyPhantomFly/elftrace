@@ -215,7 +215,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     val codeSubTab = MutableStateFlow(0) // 0: Disasm, 1: Decompile, 2: Flowchart, 3: Hex View
 
-    val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate
+    val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate, 2: Security
 
     // Plugins tab scroll position and expanded card live here, not in the screen:
     // jumping to a finding swaps PluginsScreen out of composition, which would
@@ -555,7 +555,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     // / used to cost a re-disassembly and a full decompile for nothing.
     // / [touched] is null when the changed range is unknown, which always refreshes.
     private suspend fun refreshAfterPatch(touched: List<LongRange>?) {
-        withContext(Dispatchers.Main) { byteSearch.again() }
+        withContext(Dispatchers.Main) {
+            byteSearch.again()
+            securityCheck.clear()
+        }
         val addr = _currentAddress.value
         if (addr == 0L) return
         if (touched != null && touched.none { touchesFunction(addr, it) }) return
@@ -651,6 +654,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         stringEditor.close()
         functionIdentifier.close()
         byteSearch.close()
+        securityCheck.clear()
         clearBuildDiff()
         try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
         val store = this.store
@@ -703,7 +707,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
         currentFileName.value = name
         // Addresses found in the previous library mean nothing in this one.
-        withContext(Dispatchers.Main) { byteSearch.close() }
+        withContext(Dispatchers.Main) {
+            byteSearch.close()
+            securityCheck.clear()
+        }
         _stringXrefs.value = emptyList()
         clearBuildDiff()
         // We are already on the single native thread, so no lock is needed.
@@ -848,6 +855,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     ?: HermesStringPreview(error = "No Hermes bundle is open")
 
             override fun newToken() = JNIBridge.createToken("hbc_patch_string")
+            override fun cancel(token: Long) {
+                JNIBridge.cancelToken(token)
+            }
+        },
+        io = nativeDispatcher
+    )
+
+    /** The Security tab. */
+    val securityCheck = SecurityCheck(
+        scope = viewModelScope,
+        engine = object : SecurityEngine {
+            override fun check(token: Long) =
+                _bridge.value?.security(token) ?: SecurityReport(error = "No library is open")
+
+            override fun newToken() = JNIBridge.createToken("security_scan")
             override fun cancel(token: Long) {
                 JNIBridge.cancelToken(token)
             }
@@ -1422,7 +1444,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val summary = if (replay.applied > 0) b.summary() else opening
 
             // One document at a time: drop the ELF view before installing this.
-            withContext(Dispatchers.Main) { byteSearch.close() }
+            withContext(Dispatchers.Main) {
+                byteSearch.close()
+                securityCheck.clear()
+            }
             clearHermesStringXrefs()
             val elf = _bridge.value
             _bridge.value = null
@@ -1956,6 +1981,23 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The user's note on a function. A note needs a bookmark, so a first one adds it. */
+    fun setNote(address: Long, name: String, note: String) {
+        if (sessionKey.isEmpty() || address == 0L) return
+        viewModelScope.launch(nativeDispatcher) {
+            when {
+                _bookmarks.value.any { it.address == address } -> store.setNote(sessionKey, address, note)
+                note.isEmpty() -> return@launch
+                _bookmarks.value.size >= MAX_BOOKMARKS -> {
+                    openError.value = "Bookmark limit reached ($MAX_BOOKMARKS) — remove one to add another"
+                    return@launch
+                }
+                else -> store.addBookmark(sessionKey, address, name, note)
+            }
+            _bookmarks.value = store.bookmarks(sessionKey)
+        }
+    }
+
     /** Bookmarks several functions; [onAdded] gets how many were new. */
     fun addBookmarks(rows: List<Pair<Long, String>>, onAdded: (Int) -> Unit) {
         if (sessionKey.isEmpty()) return
@@ -2178,7 +2220,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val ok = b.renameFunction(address, newName)
             if (ok) {
                 if (sessionKey.isNotEmpty()) store.saveRename(sessionKey, address, newName)
-                _selectedSymbolName.value = newName
+                // Decompiled code names other functions too.
+                if (address == _currentAddress.value) _selectedSymbolName.value = newName
                 val info = b.getInfo()
                 _elfInfo.value = info
             }

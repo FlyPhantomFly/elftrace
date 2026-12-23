@@ -109,6 +109,8 @@ internal class PackageActions(
     val showNativeLinks: () -> Unit = {},
     val filterClasses: (String) -> Unit = {},
     val filterStrings: (String) -> Unit = {},
+    val filterResources: (String) -> Unit = {},
+    val chooseResourceType: (String?) -> Unit = {},
     val findUses: (DexTarget, exact: Boolean) -> Unit = { _, _ -> },
     val loadMore: () -> Unit = {},
     val retry: () -> Unit = {}
@@ -118,7 +120,9 @@ private val TABS = listOf(
     PackageTab.Overview to "About",
     PackageTab.Classes to "Classes",
     PackageTab.Strings to "Strings",
-    PackageTab.Uses to "Uses"
+    PackageTab.Uses to "Uses",
+    PackageTab.Components to "Components",
+    PackageTab.Resources to "Resources"
 )
 
 /**
@@ -141,7 +145,8 @@ internal fun PackageScreen(state: PackageUiState, opening: String?, actions: Pac
         ELFTraceTopTabBar(
             selectedTabIndex = TABS.indexOfFirst { it.first == place.tab },
             tabs = TABS.map { it.second },
-            onTabSelected = { actions.selectTab(TABS[it].first) }
+            onTabSelected = { actions.selectTab(TABS[it].first) },
+            scrollable = true
         )
         // Each place keeps its scroll position while links are followed from it.
         val places = rememberSaveableStateHolder()
@@ -162,6 +167,10 @@ internal fun PackageScreen(state: PackageUiState, opening: String?, actions: Pac
                         PackageTab.Classes -> ClassesPane(state, actions)
                         PackageTab.Strings -> StringsPane(state, actions)
                         PackageTab.Uses -> UsesPane(state, actions)
+                        PackageTab.Components -> LoadedPane(state.components, "Reading the manifest", actions) {
+                            ComponentsPane(it, actions)
+                        }
+                        PackageTab.Resources -> ResourcesPane(state, actions)
                     }
                 }
             }
@@ -922,7 +931,7 @@ private fun <T> LoadedPane(
 
 /** A filter over a list that grows as it is scrolled. */
 @Composable
-private fun <T> PagedPane(
+internal fun <T> PagedPane(
     rows: PagedRows<T>,
     /** What the rows answer; another question starts at the top again. */
     question: String,

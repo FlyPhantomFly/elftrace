@@ -1,8 +1,12 @@
 package io.elftrace.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -123,7 +127,7 @@ internal fun AnalysisPane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
     val analysisTab by viewModel.analysisSubTab.collectAsState()
     // A bundle is not an address-mapped image, so there is nothing to emulate:
     // Strings stays and Emulate is not offered.
-    val analysisTabs = if (hermesActive) listOf("Strings") else listOf("Strings", "Emulate")
+    val analysisTabs = if (hermesActive) listOf("Strings") else listOf("Strings", "Emulate", "Security")
     LaunchedEffect(hermesActive) {
         if (hermesActive) viewModel.analysisSubTab.value = 0
     }
@@ -136,7 +140,11 @@ internal fun AnalysisPane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
             onTabSelected = { viewModel.analysisSubTab.value = it }
         )
         states.SaveableStateProvider("analysis$pane") {
-            if (pane == 0) StringsScreen(viewModel) else EmulateScreen(viewModel)
+            when (pane) {
+                0 -> StringsScreen(viewModel)
+                1 -> EmulateScreen(viewModel)
+                else -> SecurityScreen(viewModel)
+            }
         }
     }
 }
@@ -296,18 +304,24 @@ private val navDestinations = listOf(
 fun ELFTraceTopTabBar(
     selectedTabIndex: Int,
     tabs: List<String>,
-    onTabSelected: (Int) -> Unit
+    onTabSelected: (Int) -> Unit,
+    /** For more tabs than fit side by side: each as wide as its name. */
+    scrollable: Boolean = false
 ) {
     val colors = LocalELFTraceColors.current
-    Row(modifier = Modifier.fillMaxWidth().background(colors.bg)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.bg)
+            .then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+    ) {
         tabs.forEachIndexed { index, title ->
             val selected = selectedTabIndex == index
             // Hand-rolled instead of Material's `Tab`, which always draws a
             // rectangular ripple and its own indicator. A tab is a view switch,
             // so the label colour is the whole feedback.
             Box(
-                modifier = Modifier
-                    .weight(1f)
+                modifier = (if (scrollable) Modifier.keepInView(selected) else Modifier.weight(1f))
                     .height(TopTabHeight)
                     .selectable(
                         selected = selected,
@@ -320,6 +334,7 @@ fun ELFTraceTopTabBar(
             ) {
                 Text(
                     text = title,
+                    modifier = if (scrollable) Modifier.padding(horizontal = 14.dp) else Modifier,
                     color = topTabLabelColor(selected, colors),
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     fontSize = 11.5.sp,
@@ -330,6 +345,19 @@ fun ELFTraceTopTabBar(
             }
         }
     }
+}
+
+/** Scrolls the row so that the chosen tab can be read. */
+@Composable
+private fun Modifier.keepInView(selected: Boolean): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(selected) {
+        if (!selected) return@LaunchedEffect
+        // On the first frame the row has no size to scroll in yet.
+        withFrameNanos { }
+        requester.bringIntoView()
+    }
+    return bringIntoViewRequester(requester)
 }
 
 /** Slim enough to hand the pixels back to the code, tall enough for a thumb. */

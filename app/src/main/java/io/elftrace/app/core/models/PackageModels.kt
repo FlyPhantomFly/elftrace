@@ -98,3 +98,37 @@ data class NativeLinksReport(
     val errors: List<String> = emptyList(),
     val error: String? = null
 )
+
+/** One `<intent-filter>`; the engine writes each accepted link or type as text. */
+data class PackageIntentFilter(
+    val actions: List<String> = emptyList(),
+    val categories: List<String> = emptyList(),
+    val data: List<String> = emptyList()
+)
+
+/** One declared component and who can reach it. */
+data class PackageComponent(
+    /** `activity`, `activity-alias`, `service`, `receiver` or `provider`. */
+    val kind: String = "",
+    val name: String = "",
+    /** What Android treats it as, also when the manifest does not say. */
+    @SerializedName("effective_exported") val exported: Boolean = false,
+    val permission: String? = null,
+    @SerializedName("read_permission") val readPermission: String? = null,
+    @SerializedName("write_permission") val writePermission: String? = null,
+    val process: String? = null,
+    val authorities: List<String> = emptyList(),
+    @SerializedName("intent_filters") val intentFilters: List<PackageIntentFilter> = emptyList(),
+    @SerializedName("deep_links") val deepLinks: List<String> = emptyList(),
+    val launcher: Boolean = false,
+    /** Reasons for a second look, never a proven weakness. */
+    val concerns: List<String> = emptyList()
+)
+
+/** One named resource; [text] is its default value as text to read. */
+data class PackageResource(
+    val id: String = "",
+    val type: String? = null,
+    val name: String? = null,
+    val text: String? = null
+)

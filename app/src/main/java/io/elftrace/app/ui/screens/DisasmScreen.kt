@@ -61,6 +61,7 @@ import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
 
@@ -149,7 +150,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val undoDepth by viewModel.undoDepth.collectAsState()
     val canGoBack by viewModel.canGoBack.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
-    val isBookmarked = bookmarks.any { it.address == currentAddr }
+    val bookmark = bookmarks.firstOrNull { it.address == currentAddr }
+    val isBookmarked = bookmark != null
+    var asked by remember { mutableStateOf<CodeName?>(null) }
+    asked?.let { FunctionDialog(viewModel, it) { asked = null } }
 
     var selectedInsn by remember { mutableStateOf<Instruction?>(null) }
     var xrefsList by remember { mutableStateOf<List<XRefItem>>(emptyList()) }
@@ -275,7 +279,12 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(
+                        enabled = elfInfo != null && currentAddr != 0L,
+                        onClickLabel = "Rename, find uses or add a note"
+                    ) { asked = CodeName(currentAddr, symbolName) }
             )
             Spacer(Modifier.width(8.dp))
             Text(
@@ -296,6 +305,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.size(17.dp)
                 )
             }
+        }
+        if (!bookmark?.note.isNullOrEmpty()) {
+            NoteLine(bookmark.note, Modifier.padding(top = 4.dp)) { asked = CodeName(currentAddr, symbolName) }
         }
 
         Spacer(Modifier.height(4.dp))

@@ -1660,8 +1660,9 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkResources0(
                     filter: text("filter").map(Into::into),
                     type_name: text("type").map(Into::into),
                     offset: query["offset"].as_u64().unwrap_or(0) as usize,
+                    as_text: true,
                 },
-                query["limit"].as_u64().unwrap_or(200).clamp(1, 2000) as usize,
+                query["limit"].as_u64().unwrap_or(200).clamp(1, 100_000) as usize,
             )
         })();
         jstring_or_null(env, package_json(result))

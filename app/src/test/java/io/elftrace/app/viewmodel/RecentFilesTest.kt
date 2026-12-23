@@ -212,6 +212,15 @@ class RecentFilesTest {
     }
 
     @Test
+    fun `a note stays with its bookmark`() = runBlocking {
+        val key = opened("a.so")
+        store.addBookmark(key, 0x10, "start")
+        store.setNote(key, 0x10, "the entry")
+        store.setNote(key, 0x20, "no bookmark here")
+        assertEquals(listOf(0x10L to "the entry"), store.bookmarks(key).map { it.address to it.note })
+    }
+
+    @Test
     fun `the edits of a bundle are exported as text`() = runBlocking {
         val key = opened("a.hbc", KIND_HERMES)
         val edits = HermesEdits(store).also { it.restore(key) { null } }

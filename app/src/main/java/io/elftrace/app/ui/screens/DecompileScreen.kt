@@ -1,6 +1,7 @@
 package io.elftrace.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,8 +32,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +45,8 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.viewmodel.CodeName
+import io.elftrace.app.viewmodel.CodeNames
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.ExportPhase
 import io.elftrace.app.viewmodel.KeyCommand
@@ -73,7 +78,7 @@ private fun cleanPseudoC(raw: String): String {
 internal const val CODE_CHUNK_LINES = 120
 
 private val codeTokenRegex = Regex(
-    """(//[^\n]*|/\*[^\n]*?\*/)|("(?:\\.|[^"\\])*")|\b(if|else|goto|return|while|for|do|switch|case|break|continue|__asm__)\b|\b(loc_[0-9a-fA-F]+)\b"""
+    """(//[^\n]*|/\*[^\n]*?\*/)|("(?:\\.|[^"\\])*")|\b(if|else|goto|return|while|for|do|switch|case|break|continue|__asm__)\b|\b(loc_[0-9a-fA-F]+)\b|\b([A-Za-z_$][\w$]*)"""
 )
 
 /** The decompiled document, already split into blocks of [CODE_CHUNK_LINES]. */
@@ -183,13 +188,16 @@ internal fun searchHitTint(colors: ELFTraceColors): Color =
 /**
  * Pseudo-C with token colours and search hits. [activeStart] is the chunk-local
  * offset of the current hit (or -1): it gets the solid amber highlight the eye
- * lands on, while the other hits stay a faint tint.
+ * lands on, while the other hits stay a faint tint. A function in [names] is a
+ * link to [onName].
  */
 internal fun highlightPseudoC(
     code: String,
     searchQuery: String,
     colors: ELFTraceColors,
-    activeStart: Int = -1
+    activeStart: Int = -1,
+    names: CodeNames? = null,
+    onName: (CodeName) -> Unit = {}
 ): AnnotatedString {
     val commentColor = colors.textSecondary
     val stringColor = GreenAccent.copy(alpha = 0.85f)
@@ -208,6 +216,17 @@ internal fun highlightPseudoC(
             }
             if (style != null) {
                 addStyle(style, m.range.first, m.range.last + 1)
+            }
+            m.groups[5]?.let { word -> names?.find(word.value) }?.let { name ->
+                addLink(
+                    LinkAnnotation.Clickable(
+                        tag = name.name,
+                        styles = TextLinkStyles(SpanStyle(color = colors.primary)),
+                        linkInteractionListener = { onName(name) }
+                    ),
+                    m.range.first,
+                    m.range.last + 1
+                )
             }
         }
 
@@ -275,6 +294,16 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val displayTitle = remember(symbolName, currentAddr) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
     }
+
+    // The functions the code names, each a link to what can be done with it.
+    val info by viewModel.elfInfo.collectAsState()
+    val names by produceState<CodeNames?>(null, info) {
+        value = info?.let { withContext(Dispatchers.Default) { CodeNames.of(it) } }
+    }
+    val bookmarks by viewModel.bookmarks.collectAsState()
+    val note = bookmarks.firstOrNull { it.address == currentAddr }?.note.orEmpty()
+    var asked by remember(info == null) { mutableStateOf<CodeName?>(null) }
+    asked?.let { FunctionDialog(viewModel, it) { asked = null } }
 
     // Cleaning pseudo-C, splitting lines and indexing matches all walk the whole
     // document, so they run off the main thread: a 50 KB Hermes function
@@ -373,6 +402,10 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
+                    .clickable(
+                        enabled = elfOpen && currentAddr != 0L,
+                        onClickLabel = "Rename, find uses or add a note"
+                    ) { asked = CodeName(currentAddr, displayTitle) }
                     .padding(end = 8.dp)
             )
 
@@ -454,6 +487,10 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        if (note.isNotEmpty() && elfOpen) {
+            NoteLine(note, Modifier.padding(top = 4.dp)) { asked = CodeName(currentAddr, displayTitle) }
+        }
+
         if (showSearch) {
             Spacer(Modifier.height(4.dp))
             FilterField(
@@ -518,8 +555,8 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         itemsIndexed(code.chunks, key = { index, _ -> index }) { index, chunk ->
                             val localActive = if (index == activeChunk) activeLocal else -1
                             Text(
-                                text = remember(chunk, searchQuery, colors, localActive) {
-                                    highlightPseudoC(chunk, searchQuery, colors, localActive)
+                                text = remember(chunk, searchQuery, colors, localActive, names) {
+                                    highlightPseudoC(chunk, searchQuery, colors, localActive, names) { asked = it }
                                 },
                                 color = colors.operands,
                                 fontFamily = FontFamily.Monospace,

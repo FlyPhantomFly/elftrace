@@ -4,11 +4,14 @@ import io.elftrace.app.core.DexPage
 import io.elftrace.app.core.DexTarget
 import io.elftrace.app.core.PackageEngine
 import io.elftrace.app.core.PackageEngineException
+import io.elftrace.app.core.ResourcePage
 import io.elftrace.app.core.models.DexClass
 import io.elftrace.app.core.models.DexCode
 import io.elftrace.app.core.models.DexInstruction
 import io.elftrace.app.core.models.DexReference
 import io.elftrace.app.core.models.DexString
+import io.elftrace.app.core.models.PackageComponent
+import io.elftrace.app.core.models.PackageResource
 import io.elftrace.app.core.models.PackageSummary
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -92,6 +95,17 @@ class PackageBrowserTest {
         ): DexPage<DexReference> {
             note("uses ${target.text} $exact $offset")
             return DexPage(listOf(DexReference(descriptor = "Luser;", method = "m")), -1, false)
+        }
+
+        override fun components(path: String): List<PackageComponent> {
+            note("components $path")
+            if ("split" in path) throw PackageEngineException("the package has no AndroidManifest.xml at its root")
+            return listOf(PackageComponent("activity", "Main"))
+        }
+
+        override fun resources(paths: List<String>, filter: String, type: String?, offset: Int): ResourcePage {
+            note("resources $paths '$filter' $type $offset")
+            return ResourcePage(DexPage(List(2) { PackageResource("$filter${offset + it}") }, -1, offset == 0), mapOf("string" to 4))
         }
 
         override fun newToken(): Long = ++tokens
@@ -266,5 +280,41 @@ class PackageBrowserTest {
         on { setSource(null) }
         on { open() }
         assertFalse("nothing to open", state.open)
+    }
+
+    @Test
+    fun componentsAndResourcesNeedNoBytecode() {
+        on {
+            setSource(ApkSource("demo", listOf("/a.apk", "/split.apk")))
+            open()
+            selectTab(PackageTab.Components)
+        }
+        waitFor("components") { state.components.value != null }
+        assertEquals(listOf("Main"), state.components.value?.map { it.name })
+        on { selectTab(PackageTab.Resources) }
+        waitFor("resources") { state.resources.rows.size == 2 }
+        assertEquals(mapOf("string" to 4), state.resourceTypes)
+        on { loadMore() }
+        waitFor("more resources") { state.resources.rows.size == 4 }
+        on { setResourceType("string") }
+        waitFor("one type") { "resources [/a.apk, /split.apk] '' string 0" in asked }
+        on { setResourceFilter(" app ") }
+        waitFor("a name") { state.resources.rows.firstOrNull()?.id == "app0" }
+        assertFalse("open" in asked)
+        // Coming back asks nothing again.
+        val before = asked.size
+        on { selectTab(PackageTab.Components) }
+        on { selectTab(PackageTab.Resources) }
+        assertEquals(before, asked.size)
+    }
+
+    @Test
+    fun aPackageWithoutAnyManifestSaysSo() {
+        on {
+            setSource(ApkSource("demo", listOf("/split.apk")))
+            open()
+            selectTab(PackageTab.Components)
+        }
+        waitFor("the reason") { state.components.error != null }
     }
 }

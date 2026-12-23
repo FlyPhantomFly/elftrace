@@ -129,7 +129,13 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun dexClose0(session: Long): Boolean
 
+        @JvmStatic private external fun apkComponents0(path: String): String
+
+        @JvmStatic private external fun apkResources0(path: String, query: String): String
+
         fun apkInfo(path: String): String = apkInfo0(path)
+        fun apkComponents(path: String): String = apkComponents0(path)
+        fun apkResources(path: String, query: String): String = apkResources0(path, query)
         fun dexOpen(paths: List<String>, token: Long): String = dexOpen0(paths.toTypedArray(), token)
         fun dexQuery(session: Long, query: String, token: Long): String = dexQuery0(session, query, token)
         fun dexClose(session: Long): Boolean = dexClose0(session)
@@ -210,6 +216,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         ): String
 
         // In-Place Instruction Assembler
+        @JvmStatic private external fun security0(handle: Long, token: Long): String
+
         @JvmStatic private external fun assemblePatch(handle: Long, address: Long, text: String): String
 
         @JvmStatic private external fun previewPatch(handle: Long, address: Long, text: String): String?
@@ -503,6 +511,13 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             ?: ByteMatches(error = "Empty reply")
     } catch (e: Exception) {
         ByteMatches(error = e.message ?: "The reply could not be read")
+    }
+
+    fun security(token: Long): SecurityReport = try {
+        Gson().fromJson(security0(handle, token), SecurityReport::class.java)
+            ?: SecurityReport(error = "The engine gave no answer")
+    } catch (e: Exception) {
+        SecurityReport(error = e.message ?: "The library could not be checked")
     }
 
     fun identifyFunctions(token: Long): IdentifyReport = try {

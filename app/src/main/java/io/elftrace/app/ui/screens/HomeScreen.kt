@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -72,6 +73,7 @@ import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ApkSource
+import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
 import java.io.File
@@ -141,6 +143,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val search = remember(openFile) { TextFieldState() }
     val searchQuery = search.text.toString()
     var showBookmarksDialog by remember { mutableStateOf(false) }
+    var askedBookmark by remember { mutableStateOf<CodeName?>(null) }
+    askedBookmark?.let { FunctionDialog(viewModel, it) { askedBookmark = null } }
     var showNativeLinks by remember { mutableStateOf(false) }
     var showBuildDiff by remember { mutableStateOf(false) }
     var diffPath by remember { mutableStateOf<String?>(null) }
@@ -622,6 +626,30 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                         fontFamily = FontFamily.Monospace,
                                                         color = colors.address
                                                     )
+                                                    if (bookmark.note.isNotEmpty()) {
+                                                        Text(
+                                                            text = bookmark.note,
+                                                            fontSize = 11.5.sp,
+                                                            lineHeight = 15.sp,
+                                                            color = colors.textPrimary,
+                                                            maxLines = 3,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        showBookmarksDialog = false
+                                                        askedBookmark = CodeName(bookmark.address, bookmark.name)
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Edit,
+                                                        contentDescription = "Note or name of ${bookmark.name}",
+                                                        tint = colors.textSecondary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
                                                 }
                                                 IconButton(
                                                     onClick = { viewModel.removeBookmark(bookmark.id) },
@@ -996,6 +1024,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         showNativeLinks = { showNativeLinks = true },
                         filterClasses = browser::setClassFilter,
                         filterStrings = browser::setStringFilter,
+                        filterResources = browser::setResourceFilter,
+                        chooseResourceType = browser::setResourceType,
                         findUses = browser::findUses,
                         loadMore = browser::loadMore,
                         retry = browser::retry

@@ -4706,7 +4706,7 @@ fn tool_apk_resources(_host: &Host, args: &Value) -> Result<String, String> {
         id: optional_string(args, "id"),
         filter: optional_string(args, "filter"),
         type_name: optional_string(args, "type"),
-        offset: 0,
+        ..Default::default()
     };
     let limit = optional_usize(args, "limit", 200)?.min(2000);
     let mut value = crate::package_report::resources(&table, &query, limit)?;

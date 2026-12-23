@@ -7,6 +7,8 @@ import io.elftrace.app.core.models.DexClass
 import io.elftrace.app.core.models.DexCode
 import io.elftrace.app.core.models.DexReference
 import io.elftrace.app.core.models.DexString
+import io.elftrace.app.core.models.PackageComponent
+import io.elftrace.app.core.models.PackageResource
 import io.elftrace.app.core.models.PackageSummary
 import io.elftrace.app.core.models.mergePackageSummaries
 import kotlinx.coroutines.CancellationException
@@ -24,7 +26,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class PackageTab { Overview, Classes, Strings, Uses }
+enum class PackageTab { Overview, Classes, Strings, Uses, Components, Resources }
 
 /** Where the user is inside the package screen. */
 sealed interface PackagePlace {
@@ -84,7 +86,14 @@ data class PackageUiState(
     val strings: PagedRows<DexString> = PagedRows(),
     /** The search [uses] holds the answer to. */
     val usesQuery: UsesQuery? = null,
-    val uses: PagedRows<DexReference> = PagedRows()
+    val uses: PagedRows<DexReference> = PagedRows(),
+    val components: Loadable<List<PackageComponent>> = Loadable(),
+    val resourceFilter: String = "",
+    /** The one type to list, or null for all of them. */
+    val resourceType: String? = null,
+    /** Named resources by type. */
+    val resourceTypes: Map<String, Int> = emptyMap(),
+    val resources: PagedRows<PackageResource> = PagedRows()
 ) {
     val place: PackagePlace get() = history.last()
 }
@@ -122,7 +131,7 @@ class PackageBrowser(
 
     private class Session(val opened: Deferred<Result<Long>>, val token: Long)
 
-    private enum class Slot { Overview, Classes, ClassDetail, Code, Strings, Uses }
+    private enum class Slot { Overview, Classes, ClassDetail, Code, Strings, Uses, Components, Resources }
     private class Running(val job: Job, val token: Long)
 
     /** A new package (or none) replaces everything on the screen. */
@@ -151,7 +160,9 @@ class PackageBrowser(
                 strings = it.strings.settled(),
                 uses = it.uses.settled(),
                 classDetail = it.classDetail.settled(),
-                code = it.code.settled()
+                code = it.code.settled(),
+                components = it.components.settled(),
+                resources = it.resources.settled()
             )
         }
         releaseSession()
@@ -207,6 +218,16 @@ class PackageBrowser(
         loadStrings(more = false, wait = TYPING_MS)
     }
 
+    fun setResourceFilter(text: String) {
+        _state.update { it.copy(resourceFilter = text) }
+        loadResources(more = false, wait = TYPING_MS)
+    }
+
+    fun setResourceType(type: String?) {
+        _state.update { it.copy(resourceType = type) }
+        loadResources(more = false)
+    }
+
     /** The list on screen was scrolled to its end. */
     fun loadMore() {
         val state = _state.value
@@ -218,7 +239,8 @@ class PackageBrowser(
                 PackageTab.Classes -> if (state.classes.more) loadClasses(more = true)
                 PackageTab.Strings -> if (state.strings.more) loadStrings(more = true)
                 PackageTab.Uses -> if (state.uses.more) loadUses(more = true)
-                PackageTab.Overview -> Unit
+                PackageTab.Resources -> if (state.resources.more) loadResources(more = true)
+                PackageTab.Overview, PackageTab.Components -> Unit
             }
         }
     }
@@ -232,6 +254,8 @@ class PackageBrowser(
             place.tab == PackageTab.Overview -> loadOverview()
             place.tab == PackageTab.Classes -> loadClasses(more = false)
             place.tab == PackageTab.Strings -> loadStrings(more = false)
+            place.tab == PackageTab.Components -> loadComponents()
+            place.tab == PackageTab.Resources -> loadResources(more = false)
             else -> loadUses(more = false)
         }
     }
@@ -264,6 +288,10 @@ class PackageBrowser(
             is PackagePlace.Root -> when (place.tab) {
                 PackageTab.Classes -> if (state.classes.unasked) loadClasses(more = false)
                 PackageTab.Strings -> if (state.strings.unasked) loadStrings(more = false)
+                PackageTab.Components -> with(state.components) {
+                    if (value == null && !loading && error == null) loadComponents()
+                }
+                PackageTab.Resources -> if (state.resources.unasked) loadResources(more = false)
                 else -> Unit
             }
         }
@@ -278,6 +306,21 @@ class PackageBrowser(
                 mergePackageSummaries(found.map(engine::summary))
             }
             _state.update { it.copy(overview = Loadable(summary)) }
+        }
+    }
+
+    private fun loadComponents() {
+        val from = source ?: return
+        _state.update { it.copy(components = Loadable(loading = true)) }
+        start(Slot.Components, failed = { error -> copy(components = Loadable(error = error)) }) {
+            val found = withContext(io) {
+                val read = paths(from).ifEmpty { error("Could not read ${from.label}") }
+                    .map { runCatching { engine.components(it) } }
+                // A split can come without a readable manifest; the app cannot.
+                if (read.none { it.isSuccess }) read.first().getOrThrow()
+                read.flatMap { it.getOrDefault(emptyList()) }.distinctBy { it.kind to it.name }
+            }
+            _state.update { it.copy(components = Loadable(found)) }
         }
     }
 
@@ -319,13 +362,34 @@ class PackageBrowser(
         Slot.Classes, more, wait,
         read = { it.classes },
         write = { copy(classes = it) }
-    ) { session, offset, token -> engine.classes(session, _state.value.classFilter.trim(), offset, token) }
+    ) { offset, token ->
+        val session = session()
+        withContext(io) { engine.classes(session, _state.value.classFilter.trim(), offset, token) }
+    }
 
     private fun loadStrings(more: Boolean, wait: Long = 0) = loadRows(
         Slot.Strings, more, wait,
         read = { it.strings },
         write = { copy(strings = it) }
-    ) { session, offset, token -> engine.strings(session, _state.value.stringFilter, offset, token) }
+    ) { offset, token ->
+        val session = session()
+        withContext(io) { engine.strings(session, _state.value.stringFilter, offset, token) }
+    }
+
+    /** The resource table is read from the package itself, not from its bytecode. */
+    private fun loadResources(more: Boolean, wait: Long = 0) = loadRows(
+        Slot.Resources, more, wait,
+        read = { it.resources },
+        write = { copy(resources = it) }
+    ) { offset, _ ->
+        val from = source ?: error("No package is open")
+        val now = _state.value
+        val page = withContext(io) {
+            engine.resources(paths(from), now.resourceFilter.trim(), now.resourceType, offset)
+        }
+        _state.update { it.copy(resourceTypes = page.types) }
+        page.rows
+    }
 
     private fun loadUses(more: Boolean) {
         val query = _state.value.usesQuery ?: return
@@ -333,7 +397,10 @@ class PackageBrowser(
             Slot.Uses, more, wait = 0,
             read = { it.uses },
             write = { copy(uses = it) }
-        ) { session, offset, token -> engine.uses(session, query.target, query.exact, offset, token) }
+        ) { offset, token ->
+            val session = session()
+            withContext(io) { engine.uses(session, query.target, query.exact, offset, token) }
+        }
     }
 
     private fun <T> loadRows(
@@ -342,7 +409,8 @@ class PackageBrowser(
         wait: Long,
         read: (PackageUiState) -> PagedRows<T>,
         write: PackageUiState.(PagedRows<T>) -> PackageUiState,
-        fetch: (session: Long, offset: Int, token: Long) -> DexPage<T>
+        /** Runs on the main thread; the engine call inside goes to [io]. */
+        fetch: suspend (offset: Int, token: Long) -> DexPage<T>
     ) {
         val now = read(_state.value)
         if (more && now.loading) return
@@ -352,8 +420,7 @@ class PackageBrowser(
         val before = if (more) now.rows else emptyList()
         start(slot, failed = { error -> write(PagedRows(before, error = error)) }) { token ->
             delay(wait)
-            val session = session()
-            val page = withContext(io) { fetch(session, before.size, token) }
+            val page = fetch(before.size, token)
             _state.update { it.write(PagedRows(before + page.rows, page.total, page.more)) }
         }
     }

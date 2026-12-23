@@ -40,29 +40,13 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-52. **Names in decompiled code that can be tapped.** Open the function, rename
-    it, or see who uses it. The code is plain text today. Touch
-    `DecompileScreen.kt`.
-
 ### Medium
-
-53. **A security tab for a library.** Packers, root, emulator and debugger
-    checks, and entropy per section: `security_scan` and `entropy` exist for MCP
-    clients only.
-
-54. **A components tab for a package.** Activities, services, receivers and
-    providers, and which of them other apps can reach (`apk_components`).
 
 55. **All installed apps in the picker.** Only apps with a launcher icon are
     listed. The rest needs `QUERY_ALL_PACKAGES`.
 
-56. **A resources tab for a package.** Search by name or id (`apk_resources`).
-
 57. **The rest of the emulation form.** Input bytes, string arguments, setup
     calls and Java values, which `emulate_function` takes already.
-
-58. **Notes on functions and bookmarks.** `BookmarkRecord.note` is stored and
-    exported, but no screen writes or shows it.
 
 59. **A patched library or bundle back into its APK.** Replace the entry, align,
     sign with a key made on the device, and install. The signature differs from
@@ -118,6 +102,25 @@ Considered and left out, so they are not proposed again without a new reason:
     `p521` 0.14, `sha1` and `sha2` 0.11, `rand` 0.10. `signing.rs` passes its
     own limits, so 512 to 16384 bit RSA keys are still checked; OpenSSL made the
     signatures the test uses. hermes-decomp takes the same hash crates.
+
+52. **Names in decompiled code that can be tapped.** Open the function, rename
+    it, note something or see who uses it; the title of the function on screen
+    offers the same (`viewmodel/CodeNames.kt`, `ui/screens/CodeNameDialog.kt`).
+    Imports have no address and stay plain text.
+
+58. **Notes on functions and bookmarks.** Written from the same dialog, shown
+    above the code and in the bookmark list. A note bookmarks its function.
+
+53. **A Security tab for a library.** Beside Strings and Emulate: packer, root,
+    emulator, debugger and cipher findings, and entropy per section; a row opens
+    the hex view (`viewmodel/SecurityCheck.kt`, `ui/screens/SecurityScreen.kt`).
+
+54. **A Components tab for a package.** Filtered by kind, reach, name, link or
+    authority; a row shows who can start it and opens its class
+    (`ui/screens/PackageDeclared.kt`, `src/package_report.rs`).
+
+56. **A Resources tab for a package.** By name, id or type, with references,
+    styles and arrays spelled out, over all splits.
 
 ### 3.5.0
 

@@ -166,6 +166,9 @@ interface WorkspaceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addBookmark(bookmark: BookmarkRecord): Long
 
+    @Query("UPDATE bookmarks SET note = :note WHERE fileKey = :fileKey AND address = :address")
+    suspend fun setNote(fileKey: String, address: Long, note: String)
+
     @Query("DELETE FROM bookmarks WHERE fileKey = :fileKey AND address = :address")
     suspend fun removeBookmark(fileKey: String, address: Long)
 
@@ -300,6 +303,9 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
 
     suspend fun addBookmark(fileKey: String, address: Long, name: String, note: String = "") =
         db.dao().addBookmark(BookmarkRecord(fileKey = fileKey, address = address, name = name, note = note))
+
+    suspend fun setNote(fileKey: String, address: Long, note: String) =
+        db.dao().setNote(fileKey, address, note)
 
     suspend fun removeBookmark(fileKey: String, address: Long) =
         db.dao().removeBookmark(fileKey, address)
