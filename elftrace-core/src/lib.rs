@@ -38,6 +38,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod model;
 pub mod output_schema;
+pub mod package_report;
 pub mod patcher;
 pub mod pattern;
 pub mod plugins;

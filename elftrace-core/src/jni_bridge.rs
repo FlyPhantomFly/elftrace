@@ -849,40 +849,13 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
             let ctx = &*(handle as *const ElfContext);
             let args_json: serde_json::Value =
                 serde_json::from_str(&args_text).unwrap_or(serde_json::Value::Null);
-            // Register values arrive as numbers or "0x..." strings.
-            let arg_u64 = |v: &serde_json::Value| -> Option<u64> {
-                if let Some(n) = v.as_u64() {
-                    return Some(n);
+            let mut options = match crate::mcp::emulation_options(&args_json) {
+                Ok(options) => options,
+                Err(e) => {
+                    let json = serde_json::json!({ "error": e }).to_string();
+                    return env.new_string(json).unwrap().as_raw() as jstring;
                 }
-                v.as_str().and_then(|s| {
-                    let s = s.trim();
-                    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-                        u64::from_str_radix(hex, 16).ok()
-                    } else {
-                        s.parse::<u64>().ok()
-                    }
-                })
             };
-            let mut options = crate::emulator::EmulationOptions::default();
-            if let Some(list) = args_json.get("args").and_then(|v| v.as_array()) {
-                options.args = list.iter().filter_map(&arg_u64).collect();
-            }
-            if let Some(s) = args_json
-                .get("stack_string")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-            {
-                options.stack_string = Some(s.to_string());
-            }
-            options.construct_this = args_json
-                .get("construct_this")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            options.synthetic_this = args_json
-                .get("synthetic_this")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            options.stop_at = args_json.get("stop_at").and_then(&arg_u64);
             options.memory_diff = true;
             let json = match crate::emulator::emulate_function(
                 &ctx.raw[..],
@@ -908,6 +881,9 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                         )));
                     }
                     if let Some(note) = &run.construct_note {
+                        warnings.push(serde_json::json!(note));
+                    }
+                    if let Some(note) = &run.setup_note {
                         warnings.push(serde_json::json!(note));
                     }
                     if let Some(note) = &run.lock_note {
@@ -959,7 +935,11 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                             .collect::<Vec<_>>(),
                         "memory_dropped": run.memory.as_ref().map_or(0, |memory| memory.dropped),
                         "strings": run.strings,
-                        "return_string": run.return_string,
+                        "return_string": run.return_string.as_ref().or(run.return_jstring.as_ref()),
+                        "output": run.output.as_ref().map(|bytes| {
+                            bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                        }),
+                        "output_address": run.output_address,
                         "constructed": run.constructed,
                         "jni": run.jni.as_ref().map(|jni| serde_json::json!({
                             "table": jni.table,
@@ -1655,50 +1635,34 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkBatch0(
     })
 }
 
-/// Named resources of a package (`resources.arsc`), for the Package screen:
-/// counts per type plus rows matching a filter, with the value already in text.
+/// A page of named resources (`package_report::resources`) for the package
+/// screen. `query` is `{"id"|"filter"|"type", "offset", "limit"}`.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkResources0(
     mut env: JNIEnv,
     _class: JClass,
     path: JString,
-    filter: JString,
-    kind: JString,
-    limit: jint,
+    query: JString,
 ) -> jstring {
     guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
         let result = (|| {
             let path = path_arg(env, &path)?;
-            let filter = path_arg(env, &filter)?;
-            let kind = path_arg(env, &kind)?;
+            let query: serde_json::Value =
+                serde_json::from_str(&path_arg(env, &query)?).map_err(|e| e.to_string())?;
+            let text = |key: &str| query[key].as_str().filter(|s| !s.is_empty());
             let bytes = read_bytes(&path)?;
             let package = crate::apk::open(&path, &bytes)?;
             let table = crate::apk::resource_table(&package, &bytes)?;
-            let types = table.type_counts();
-            let named: usize = types.values().sum();
-            let rows: Vec<serde_json::Value> = table
-                .list(
-                    (!filter.is_empty()).then_some(filter.as_str()),
-                    (!kind.is_empty()).then_some(kind.as_str()),
-                    limit.clamp(1, 2000) as usize,
-                )
-                .into_iter()
-                .map(|resource| {
-                    serde_json::json!({
-                        "id": format!("0x{:08x}", resource.id),
-                        "package": resource.package,
-                        "type": resource.type_name,
-                        "name": resource.name,
-                        "value": resource.value.as_ref().map(|value| value.display()),
-                    })
-                })
-                .collect();
-            Ok(serde_json::json!({
-                "total": table.entry_count(),
-                "named": named,
-                "types": types,
-                "resources": rows,
-            }))
+            crate::package_report::resources(
+                &table,
+                &crate::package_report::ResourceQuery {
+                    id: text("id").map(Into::into),
+                    filter: text("filter").map(Into::into),
+                    type_name: text("type").map(Into::into),
+                    offset: query["offset"].as_u64().unwrap_or(0) as usize,
+                },
+                query["limit"].as_u64().unwrap_or(200).clamp(1, 2000) as usize,
+            )
         })();
         jstring_or_null(env, package_json(result))
     })
@@ -1789,61 +1753,51 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexClose0(
     guard_value(0, || crate::dex_query::close(session as u64).into())
 }
 
-/// Declared components with who can reach them, for the Package screen.
+/// Every declared component of one APK (`package_report::components`); the
+/// package screen filters them itself.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkComponents0(
     mut env: JNIEnv,
     _class: JClass,
     path: JString,
-    kind: JString,
-    filter: JString,
-    exported_only: jboolean,
-    limit: jint,
 ) -> jstring {
     guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
-        let result = (|| {
-            let path = path_arg(env, &path)?;
-            let kind = path_arg(env, &kind)?;
-            let filter = path_arg(env, &filter)?;
+        let result = path_arg(env, &path).and_then(|path| {
             let bytes = read_bytes(&path)?;
             let package = crate::apk::open(&path, &bytes)?;
             let facts = crate::apk::manifest(&package, &bytes)?;
-            let kind = (!kind.is_empty()).then(|| kind.to_ascii_lowercase());
-            let filter = (!filter.is_empty()).then(|| filter.to_ascii_lowercase());
-            let mut matched: Vec<&crate::manifest::Component> = facts
-                .components
-                .iter()
-                .filter(|component| match &kind {
-                    Some(kind) => component.kind == *kind,
-                    None => true,
-                })
-                .filter(|component| match &filter {
-                    Some(text) => {
-                        component.name.to_ascii_lowercase().contains(text)
-                            || component
-                                .deep_links
-                                .iter()
-                                .chain(&component.authorities)
-                                .any(|item| item.to_ascii_lowercase().contains(text))
-                    }
-                    None => true,
-                })
-                .filter(|component| exported_only == 0 || component.effective_exported)
-                .collect();
-            let total = matched.len();
-            matched.truncate(limit.clamp(1, 1000) as usize);
-            let rows: Vec<serde_json::Value> = matched
-                .iter()
-                .map(|component| serde_json::to_value(component).unwrap_or(serde_json::Value::Null))
-                .collect();
-            Ok(serde_json::json!({
-                "total": total,
-                "returned": rows.len(),
-                "truncated": rows.len() < total,
-                "surface": facts.surface,
-                "components": rows,
-            }))
-        })();
+            Ok(crate::package_report::components(
+                &facts,
+                &Default::default(),
+                20_000,
+            ))
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// The open library's security scan and the entropy of its sections:
+/// `{"scan": ScanReport, "entropy": EntropyReport}`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_security0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = if handle == 0 {
+            Err("no library is open".to_string())
+        } else {
+            let ctx = &*(handle as *const ElfContext);
+            crate::request::with_token(token.max(0) as u64, || {
+                let scan = crate::scanner::scan_security(ctx);
+                crate::request::check()?;
+                let entropy = crate::scanner::calculate_entropy_report(ctx);
+                crate::request::check()?;
+                Ok(serde_json::json!({ "scan": scan, "entropy": entropy }))
+            })
+        };
         jstring_or_null(env, package_json(result))
     })
 }

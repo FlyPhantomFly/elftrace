@@ -3269,19 +3269,8 @@ fn tool_hbc_save(host: &Host, args: &Value) -> Result<String, String> {
 /// Run one function in the emulator. This is the only tool that executes the
 /// image, so the parsed bytes are handed over read-only and every limit comes
 /// from the caller (or the emulator's own caps).
-fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let symbol = optional_string(args, "symbol").filter(|s| !s.trim().is_empty());
-    let address = match args.get("address") {
-        None | Some(Value::Null) => None,
-        _ => Some(address_arg(args, "address")?),
-    };
-    if address.is_none() && symbol.is_none() {
-        return Err(
-            "give 'address' (e.g. 0x1a2b) or 'symbol' (a function name); use list_symbols to find one"
-                .to_string(),
-        );
-    }
+/// The inputs of a run, as `emulate_function` and the app's form name them.
+pub(crate) fn emulation_options(args: &Value) -> Result<EmulationOptions, String> {
     let register_args = u64_list(args, "args")?;
     let output_from = match args.get("output_from") {
         None | Some(Value::Null) => None,
@@ -3313,30 +3302,6 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
     if output_from.is_some() && output_len.is_some() {
         return Err(
             "give 'output_len' (reads the input buffer) or 'output_from' (reads any address), not both"
-                .to_string(),
-        );
-    }
-    // Same home-folder rule as every other write path: a bare name lands in
-    // the home folder, a full path must already lie inside it.
-    let output_out = match optional_string(args, "output_out")
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-    {
-        Some(raw) => {
-            let target = resolve_path(&raw, "output_out")?;
-            if same_file(&path, &target) {
-                return Err(
-                    "refusing to overwrite the input file; choose another output_out path"
-                        .to_string(),
-                );
-            }
-            Some(target)
-        }
-        None => None,
-    };
-    if output_out.is_some() && output_from.is_none() && output_len.is_none() {
-        return Err(
-            "output_out writes what a run reads back, so give 'output_from' or 'output_len' too"
                 .to_string(),
         );
     }
@@ -3408,7 +3373,7 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
             )
         }
     };
-    let options = EmulationOptions {
+    Ok(EmulationOptions {
         args: register_args,
         string_args,
         object_args,
@@ -3458,8 +3423,47 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
                 args: Vec::new(),
             }),
         },
-    };
+    })
+}
 
+fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let symbol = optional_string(args, "symbol").filter(|s| !s.trim().is_empty());
+    let address = match args.get("address") {
+        None | Some(Value::Null) => None,
+        _ => Some(address_arg(args, "address")?),
+    };
+    if address.is_none() && symbol.is_none() {
+        return Err(
+            "give 'address' (e.g. 0x1a2b) or 'symbol' (a function name); use list_symbols to find one"
+                .to_string(),
+        );
+    }
+    let options = emulation_options(args)?;
+    // Same home-folder rule as every other write path: a bare name lands in
+    // the home folder, a full path must already lie inside it.
+    let output_out = match optional_string(args, "output_out")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => {
+            let target = resolve_path(&raw, "output_out")?;
+            if same_file(&path, &target) {
+                return Err(
+                    "refusing to overwrite the input file; choose another output_out path"
+                        .to_string(),
+                );
+            }
+            Some(target)
+        }
+        None => None,
+    };
+    if output_out.is_some() && options.output_from.is_none() && options.output_len.is_none() {
+        return Err(
+            "output_out writes what a run reads back, so give 'output_from' or 'output_len' too"
+                .to_string(),
+        );
+    }
     let ctx_guard = host.context(&path)?;
 
     let ctx = &*ctx_guard;
@@ -4694,80 +4698,20 @@ fn tool_apk_native_links(_host: &Host, args: &Value) -> Result<String, String> {
 }
 
 /// A resource value as JSON; a bag's items carry their name instead of a key.
-fn resource_value(table: &crate::resources::Table, value: &crate::resources::Value) -> Value {
-    let crate::resources::Value::Bag(bag) = value else {
-        return json!(value);
-    };
-    let items: Vec<Value> = bag
-        .items
-        .iter()
-        .map(|item| json!({"name": table.item_name(item.key), "value": item.value}))
-        .collect();
-    json!({"kind": "bag", "value": {
-        "parent": bag.parent.map(|id| table.item_name(id)),
-        "items": items,
-    }})
-}
-
 fn tool_apk_resources(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let (package, bytes) = read_package(&path)?;
     let table = crate::apk::resource_table(&package, &bytes)?;
-    let search = optional_string(args, "filter");
-    let type_filter = optional_string(args, "type");
-    let limit = optional_usize(args, "limit", 200)?.min(2000);
-    let counts = table.type_counts();
-
-    let mut error = None;
-    let mut truncated = false;
-    let rows: Vec<serde_json::Value> = match optional_string(args, "id") {
-        Some(text) => match parse_resource_id(&text) {
-            Ok(id) => match (table.name_of(id), table.get(id)) {
-                (None, None) => {
-                    error = Some(format!("no resource with id 0x{id:08x} in this table"));
-                    Vec::new()
-                }
-                // A table with its names stripped still resolves values.
-                (name, value) => vec![serde_json::json!({
-                    "id": format!("0x{id:08x}"),
-                    "package": name.map(|name| &name.package),
-                    "type": name.map(|name| &name.type_name),
-                    "name": name.map(|name| &name.name),
-                    "value": value.as_ref().map(|value| resource_value(&table, value)),
-                })],
-            },
-            Err(reason) => return Err(reason),
-        },
-        None => {
-            let mut found = table.list(search.as_deref(), type_filter.as_deref(), limit + 1);
-            truncated = found.len() > limit;
-            found.truncate(limit);
-            found
-        }
-        .into_iter()
-        .map(|resource| {
-            serde_json::json!({
-                "id": format!("0x{:08x}", resource.id),
-                "package": resource.package,
-                "type": resource.type_name,
-                "name": resource.name,
-                "value": resource.value.as_ref().map(|value| resource_value(&table, value)),
-            })
-        })
-        .collect(),
+    let query = crate::package_report::ResourceQuery {
+        id: optional_string(args, "id"),
+        filter: optional_string(args, "filter"),
+        type_name: optional_string(args, "type"),
+        offset: 0,
     };
-
-    let value = serde_json::json!({
-        "path": path,
-        "total": table.entry_count(),
-        "named": counts.values().sum::<usize>(),
-        "types": counts,
-        "returned": rows.len(),
-        "truncated": truncated,
-        "resources": rows,
-        "error": error,
-    });
-    serde_json::to_string(&value).map_err(|e| e.to_string())
+    let limit = optional_usize(args, "limit", 200)?.min(2000);
+    let mut value = crate::package_report::resources(&table, &query, limit)?;
+    value["path"] = json!(path);
+    Ok(value.to_string())
 }
 
 fn dex_page(args: &Value, limit: usize, most: usize) -> Result<crate::dex_query::Page, String> {
@@ -4837,71 +4781,19 @@ fn tool_apk_icon(_host: &Host, args: &Value) -> Result<String, String> {
     serde_json::to_string(&icon).map_err(|error| error.to_string())
 }
 
-/// Declared components with the attributes that decide who can reach them.
-/// `concerns` only lists review leads, never a proven vulnerability.
 fn tool_apk_components(_host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let (package, bytes) = read_package(&path)?;
     let facts = crate::apk::manifest(&package, &bytes)?;
-    let kind = optional_string(args, "kind").map(|k| k.trim().to_ascii_lowercase());
-    let search = optional_string(args, "filter").map(|f| f.to_ascii_lowercase());
-    let exported_only = optional_bool(args, "exported_only", false);
-    let limit = optional_usize(args, "limit", 200)?.min(1000);
-
-    let mut matched: Vec<&crate::manifest::Component> = facts
-        .components
-        .iter()
-        .filter(|component| match &kind {
-            Some(kind) => component.kind == *kind,
-            None => true,
-        })
-        .filter(|component| match &search {
-            Some(text) => {
-                component.name.to_ascii_lowercase().contains(text)
-                    || component
-                        .deep_links
-                        .iter()
-                        .any(|link| link.to_ascii_lowercase().contains(text))
-                    || component
-                        .authorities
-                        .iter()
-                        .any(|a| a.to_ascii_lowercase().contains(text))
-            }
-            None => true,
-        })
-        .filter(|component| !exported_only || component.effective_exported)
-        .collect();
-
-    let total = matched.len();
-    matched.truncate(limit);
-    let rows: Vec<serde_json::Value> = matched
-        .iter()
-        .map(|component| serde_json::to_value(component).unwrap_or(serde_json::Value::Null))
-        .collect();
-
-    let value = serde_json::json!({
-        "path": path,
-        "package": facts.package,
-        "total": total,
-        "returned": rows.len(),
-        "truncated": rows.len() < total,
-        "surface": facts.surface,
-        "components": rows,
-    });
-    serde_json::to_string(&value).map_err(|e| e.to_string())
-}
-
-/// A resource id as `0x7f010000` (hex) or `2130903040` (decimal).
-fn parse_resource_id(text: &str) -> Result<u32, String> {
-    let trimmed = text.trim();
-    let parsed = match trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-    {
-        Some(hex) => u32::from_str_radix(hex, 16),
-        None => trimmed.parse::<u32>(),
+    let query = crate::package_report::ComponentQuery {
+        kind: optional_string(args, "kind"),
+        filter: optional_string(args, "filter"),
+        exported_only: optional_bool(args, "exported_only", false),
     };
-    parsed.map_err(|_| format!("'{text}' is not a resource id: use 0x7f010000 or a decimal id"))
+    let limit = optional_usize(args, "limit", 200)?.min(1000);
+    let mut value = crate::package_report::components(&facts, &query, limit);
+    value["path"] = json!(path);
+    Ok(value.to_string())
 }
 
 fn tool_triage_constant(host: &Host, args: &Value) -> Result<String, String> {
