@@ -523,7 +523,7 @@ fn execute_rhai_script(
     engine.register_fn("get_xrefs", move |addr: i64| -> HostResult<Array> {
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
         scans.spend(ctx_ref.raw.len())?;
-        let refs = find_callers_to(ctx_ref, addr as u64);
+        let refs = find_callers_to(ctx_ref, addr as u64)?;
         let mut out = Array::new();
         for r in refs.into_iter().take(MAX_MATCHES_PER_RULE) {
             let mut m = Map::new();
@@ -681,7 +681,7 @@ fn execute_rhai_script(
         let ctx_ref = unsafe { &*(ctx_ptr as *const ElfContext) };
         scans.spend(ctx_ref.raw.len())?;
         let mut seen = std::collections::BTreeMap::new();
-        for r in find_callers_to(ctx_ref, addr as u64) {
+        for r in find_callers_to(ctx_ref, addr as u64)? {
             let range = crate::decompiler::find_function_range(ctx_ref, r.from_address);
             if range.size > 0 {
                 seen.entry(range.start).or_insert(range.name);

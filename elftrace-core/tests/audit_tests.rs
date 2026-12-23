@@ -159,7 +159,7 @@ fn test_callers_and_hierarchy_accuracy() {
     let ctx = ElfContext::open(&elf_path).expect("Should open valid ELF");
     let info = ctx.get_info().unwrap();
     if let Some(first_sym) = info.syms.first() {
-        let hierarchy = elftrace::get_hierarchy(&ctx, first_sym.value);
+        let hierarchy = elftrace::get_hierarchy(&ctx, first_sym.value).unwrap();
         assert_eq!(hierarchy.function_address, first_sym.value);
     }
 }

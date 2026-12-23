@@ -730,7 +730,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_getXrefs(
     let target_vaddr = address as u64;
 
     guard_jstring(&mut env, "{\"target_address\":0,\"refs\":[]}", |env| {
-        let refs = crate::xref::find_callers_to(ctx, target_vaddr);
+        let refs = crate::xref::find_callers_to(ctx, target_vaddr).unwrap_or_default();
         let resp = crate::xref::XRefResponse {
             target_address: target_vaddr,
             refs,
@@ -763,8 +763,9 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_getHierarchy(
         &mut env,
         "{\"function_address\":0,\"function_name\":\"\",\"callers\":[],\"callees\":[]}",
         |env| {
-            let hierarchy = crate::xref::get_hierarchy(ctx, target_vaddr);
-            let json = serde_json::to_string(&hierarchy).unwrap_or_else(|_| "{}".to_string());
+            let json = crate::xref::get_hierarchy(ctx, target_vaddr)
+                .and_then(|hierarchy| serde_json::to_string(&hierarchy).map_err(|e| e.to_string()))
+                .unwrap_or_else(|_| "{}".to_string());
             env.new_string(json).unwrap().as_raw() as jstring
         },
     )
@@ -1587,49 +1588,6 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkInfo0(
         let result = path_arg(env, &path).and_then(|path| {
             let bytes = read_bytes(&path)?;
             crate::apk::summarize(&path, &bytes)
-        });
-        jstring_or_null(env, package_json(result))
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkIcon0(
-    mut env: JNIEnv,
-    _class: JClass,
-    path: JString,
-) -> jstring {
-    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
-        let result = path_arg(env, &path).and_then(|path| {
-            let bytes = read_bytes(&path)?;
-            let package = crate::apk::open(&path, &bytes)?;
-            crate::apk::icon(&package, &bytes)
-        });
-        jstring_or_null(env, package_json(result))
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_apkBatch0(
-    mut env: JNIEnv,
-    _class: JClass,
-    directory: JString,
-    recursive: jboolean,
-    filter: JString,
-    limit: jint,
-) -> jstring {
-    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
-        let result = path_arg(env, &directory).and_then(|directory| {
-            let filter = env
-                .get_string(&filter)
-                .map(|text| text.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let batch = crate::batch::scan(
-                &directory,
-                recursive != 0,
-                Some(filter.as_str()).filter(|text| !text.is_empty()),
-                limit.max(1) as usize,
-            )?;
-            Ok(batch)
         });
         jstring_or_null(env, package_json(result))
     })

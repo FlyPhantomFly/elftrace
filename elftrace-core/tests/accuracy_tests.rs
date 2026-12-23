@@ -2053,13 +2053,14 @@ fn callers_through_the_own_import_stub_are_found() {
     for arch in ["aarch64", "armv7a", "x86_64", "i686"] {
         for level in ["O0", "O2"] {
             let (ctx, address) = function(&format!("accuracy_{arch}_{level}.so"), "no_arguments");
-            let refs = elftrace::find_callers_to(&ctx, address);
+            let refs = elftrace::find_callers_to(&ctx, address).unwrap();
             assert!(!refs.is_empty(), "{arch} {level}: no caller found");
             assert!(refs.iter().all(|r| r.kind == "Call" || r.kind == "Jump"));
             // The stub's own callers stay what they were.
             let stub = refs[0].to_address;
             assert_ne!(stub, address, "{arch} {level}");
             let direct: Vec<u64> = elftrace::find_callers_to(&ctx, stub)
+                .unwrap()
                 .iter()
                 .map(|r| r.from_address)
                 .collect();

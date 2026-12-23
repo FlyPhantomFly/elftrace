@@ -35,7 +35,7 @@
 - **Rebuild App:** puts a patched library or Hermes bundle back into the app it
   came from, splits included, signs it with a key made on the device, and
   installs it or saves it to Downloads. The app is not touched before Android has
-  asked. Needs the permissions to request installing and uninstalling apps.
+  asked, and the copy is saved before the original can be uninstalled. Needs the permissions to request installing and uninstalling apps.
 - **All installed apps can be opened,** not only those with a launcher icon, with
   a search field and the system apps on their own tab. Needs the permission to
   see all packages.
@@ -46,6 +46,9 @@
 - **Callers of an exported function are complete:** a library calls its own
   exported functions through an import stub, and xrefs, the call hierarchy and
   patching callers now follow it, on all four architectures.
+- A cancel stops `xrefs`, `call_hierarchy` and the plugin functions `get_xrefs`
+  and `callers` at once. Before, a stopped search could end as a shorter list on
+  x86, and patching the callers would have taken it for the whole one.
 - Rules and scripts made on the Plugins screen are kept between starts; before,
   they were gone although the app had said "Saved".
 - Opening another file closes the export, patch and string sheets about the

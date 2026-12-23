@@ -1,5 +1,6 @@
 package io.elftrace.app.core
 
+import android.annotation.SuppressLint
 import com.android.apksig.ApkSigner
 import com.android.apksig.apk.ApkUtils
 import com.android.apksig.util.DataSources
@@ -36,8 +37,7 @@ object ApkBuilder {
         folder.deleteRecursively()
         if (!folder.mkdirs()) throw IOException("There is no room to work in")
         // One unsigned part at a time, beside the signed ones.
-        val needed = apks.sumOf { it.length() } * 2 + bytes.size
-        if (folder.usableSpace < needed) throw IOException("Not enough free space: this needs ${needed / 1_000_000} MB")
+        requireRoom(folder, apks.sumOf { it.length() } * 2 + bytes.size)
 
         val bundle = File(target.apk).takeIf { "!/" in target.member && holdsApks(it) }
         val parts = if (bundle != null) unpack(bundle, folder, progress, check) else apks.map { it.name to it }
@@ -70,6 +70,12 @@ object ApkBuilder {
         zip.getEntry("AndroidManifest.xml") == null && zip.entries().asSequence().any { isApk(it.name) }
     }
 
+    /** Only a check: space that Android could free by clearing other apps' caches is not counted. */
+    @SuppressLint("UsableSpace")
+    private fun requireRoom(folder: File, needed: Long) {
+        if (folder.usableSpace < needed) throw IOException("Not enough free space: this needs ${needed / 1_000_000} MB")
+    }
+
     private fun isApk(name: String) = name.endsWith(".apk", ignoreCase = true)
 
     private fun unpack(bundle: File, folder: File, progress: (String) -> Unit, check: () -> Unit): List<Pair<String, File>> {
@@ -78,6 +84,8 @@ object ApkBuilder {
             val all = zip.entries().asSequence().filter { !it.isDirectory && isApk(it.name) }.toList()
             // bundletool puts complete APKs for old devices beside the splits.
             val splits = all.filter { it.name.startsWith("splits/") }.ifEmpty { all }
+            // Twice: unpacked, and then signed.
+            requireRoom(folder, splits.sumOf { it.size.coerceAtLeast(0) } * 2)
             splits.mapIndexed { index, entry ->
                 check()
                 // The name in the bundle is only a label here, never a path.

@@ -112,14 +112,21 @@ class PackageInstall(private val context: Context) {
                             when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                                     val question = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-                                    question?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                    // Without its question the answer would never come.
+                                    val asked = runCatching {
+                                        context.startActivity(question!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                    if (asked.isFailure) finish("Android could not open its question")
                                 }
-                                else -> {
-                                    context.unregisterReceiver(this)
-                                    val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                                    if (waiting.isActive) waiting.resume(installFailure(status, reason))
-                                }
+                                else -> finish(
+                                    installFailure(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+                                )
                             }
+                        }
+
+                        private fun finish(failure: String?) {
+                            context.unregisterReceiver(this)
+                            if (waiting.isActive) waiting.resume(failure)
                         }
                     }
                     val action = "${context.packageName}.INSTALL_$id"

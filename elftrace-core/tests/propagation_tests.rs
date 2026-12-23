@@ -234,6 +234,7 @@ fn a_nop_covers_the_whole_instruction() {
             .into_iter()
             .find_map(|address| {
                 elftrace::xref::find_callers_to(&ctx, address)
+                    .unwrap()
                     .into_iter()
                     .find(|r| {
                         elftrace::decompiler::find_function_range(&ctx, r.from_address).thumb

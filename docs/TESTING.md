@@ -158,7 +158,8 @@ copies the app's own libraries and three fixtures into `<home>/ci-smoke`, the
 scratch folder the tests read from, and a plugin into `<home>/plugins`. Then
 `tools/device_smoke.py` checks the server (16 checks with `--cancel`) and
 `tools/device_ui.py` drives the app: an APK opened from another app, the
-package screen, and the Plugins tab. `UI_DISPLAY=none` skips the screens, and
+package screen with its tabs, the Security tab of its library, and the Plugins
+tab. `UI_DISPLAY=none` skips the screens, and
 `UI_DISPLAY=<id>` runs them on a second display (`scrcpy --new-display`) while
 the phone's own stays untouched. The script removes its files and the port
 forward on exit, including after a failure, and fails fast if the

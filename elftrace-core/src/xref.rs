@@ -109,16 +109,28 @@ pub fn decode_arm64_branch_insn(
     None
 }
 
+/// Linkers make one or two stubs per function; a crafted file can make thousands,
+/// and each costs a pass over the code.
+const MAX_OWN_STUBS: usize = 8;
+
+/// True once per megabyte of a scan, when the request it runs for should end.
+fn stop_scan(at: usize) -> bool {
+    at & 0xf_ffff < 8 && crate::request::stopped()
+}
+
 /// What refers to `target_vaddr`. A library calls its own exported functions
 /// through an import stub, so for one of those the calls to its stubs count
-/// too; such an item keeps the stub as its `to_address`.
-pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
+/// too; such an item keeps the stub as its `to_address`. Cancellable: a stopped
+/// scan is an error, never a short list.
+pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Result<Vec<XRefItem>, String> {
     let mut refs = refs_to(ctx, target_vaddr);
     for stub in own_stubs(ctx, target_vaddr) {
+        crate::request::check()?;
         refs.extend(refs_to(ctx, stub));
     }
+    crate::request::check()?;
     refs.sort_by_key(|r| r.from_address);
-    refs
+    Ok(refs)
 }
 
 /// The import stubs that lead back to the function this library exports at `address`.
@@ -156,6 +168,7 @@ fn own_stubs(ctx: &ElfContext, address: u64) -> Vec<u64> {
         .collect();
     stubs.sort_unstable();
     stubs.dedup();
+    stubs.truncate(MAX_OWN_STUBS);
     stubs
 }
 
@@ -340,6 +353,9 @@ fn refs_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
                     // Fast direct 4-byte ARM64 hardware decoding
                     let mut i = 0;
                     while i + 4 <= data.len() {
+                        if stop_scan(i) {
+                            break;
+                        }
                         let word = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
                         let from_addr = sec_vaddr + i as u64;
 
@@ -370,6 +386,9 @@ fn refs_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
                     // Thumb-2 32-bit BL / BLX scan (2-byte aligned)
                     let mut i = 0usize;
                     while i + 4 <= data.len() {
+                        if stop_scan(i) {
+                            break;
+                        }
                         let hw1 = u16::from_le_bytes(data[i..i + 2].try_into().unwrap());
                         let hw2 = u16::from_le_bytes(data[i + 2..i + 4].try_into().unwrap());
                         if (hw1 & 0xF800) == 0xF000 && (hw2 & 0xC000) == 0xC000 {
@@ -409,6 +428,9 @@ fn refs_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
                     // ARM32 32-bit BL / BLX scan (4-byte aligned)
                     let mut j = 0usize;
                     while j + 4 <= data.len() {
+                        if stop_scan(j) {
+                            break;
+                        }
                         let word = u32::from_le_bytes(data[j..j + 4].try_into().unwrap());
                         let from_addr = sec_vaddr + j as u64;
                         let is_arm_bl = (word & 0x0F00_0000) == 0x0B00_0000
@@ -539,6 +561,9 @@ fn collect_data_refs(
     for (base, data) in data_regions {
         let mut off = 0usize;
         while off + ptr_size <= data.len() {
+            if stop_scan(off) {
+                break;
+            }
             let value = if ptr_size == 8 {
                 u64::from_le_bytes(data[off..off + 8].try_into().unwrap())
             } else {
@@ -588,6 +613,9 @@ fn scan_data_refs_aarch64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'st
     let mut seq: u32 = 0;
     let mut i = 0usize;
     while i + 4 <= data.len() {
+        if stop_scan(i) {
+            break;
+        }
         seq += 1;
         let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
         let addr = base + i as u64;
@@ -942,6 +970,9 @@ fn scan_pool_words_arm32(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'sta
     let want = target as u32;
     let mut i = ((4 - (base & 3)) & 3) as usize;
     while i + 4 <= data.len() {
+        if stop_scan(i) {
+            break;
+        }
         let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
         if word == want {
             out.push((base + i as u64, "Pointer", format!(".word   #0x{word:08x}")));
@@ -995,6 +1026,9 @@ fn scan_data_refs_x86_64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'sta
     let mut out = Vec::new();
     let mut i = 0usize;
     while i + 7 <= data.len() {
+        if stop_scan(i) {
+            break;
+        }
         if data[i] == 0x48
             && (data[i + 1] == 0x8D || data[i + 1] == 0x8B)
             && (data[i + 2] & 0xC7) == 0x05
@@ -1021,14 +1055,14 @@ fn scan_data_refs_x86_64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'sta
 }
 
 /// Extracts the Call Hierarchy (Callers & Callees) for a specific function on demand
-pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> CallHierarchy {
+pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> Result<CallHierarchy, String> {
     let fn_range = crate::decompiler::find_function_range(ctx, address);
-    CallHierarchy {
+    Ok(CallHierarchy {
         function_address: address,
         function_name: fn_range.name,
-        callers: find_callers_to(ctx, address),
+        callers: find_callers_to(ctx, address)?,
         callees: callees(ctx, address),
-    }
+    })
 }
 
 /// What the function at `address` calls, by address: functions, import stubs
@@ -1626,7 +1660,7 @@ mod tests {
         // adrp x0, page ; add x0, x0, #off — the .rodata string load.
         let add_str = rodata_string(&f, "xref add string");
         let use_add = symbol(&f, "use_add");
-        let refs = find_callers_to(&ctx, add_str);
+        let refs = find_callers_to(&ctx, add_str).unwrap();
         assert_eq!(refs.len(), 1, "refs for 0x{add_str:x}: {refs:?}");
         assert_eq!(refs[0].kind, "Data");
         assert_eq!(refs[0].to_address, add_str);
@@ -1638,7 +1672,7 @@ mod tests {
         // adrp x8, page ; ldrb w0, [x8, #off] — the string read in place.
         let buf_str = symbol(&f, "string_ref_buf");
         let use_ldr = symbol(&f, "use_ldr");
-        let refs = find_callers_to(&ctx, buf_str);
+        let refs = find_callers_to(&ctx, buf_str).unwrap();
         assert_eq!(refs.len(), 1, "refs for 0x{buf_str:x}: {refs:?}");
         assert_eq!(refs[0].kind, "Data");
         assert!(refs[0].instruction.starts_with("ldrb"), "{:?}", refs[0]);
@@ -1648,14 +1682,14 @@ mod tests {
         // R_AARCH64_RELATIVE addend in .data.rel.ro pointing at the string.
         let table_str = rodata_string(&f, "xref table string");
         let table = symbol(&f, "string_ref_tbl");
-        let refs = find_callers_to(&ctx, table_str);
+        let refs = find_callers_to(&ctx, table_str).unwrap();
         assert_eq!(refs.len(), 1, "refs for 0x{table_str:x}: {refs:?}");
         assert_eq!(refs[0].kind, "Pointer");
         assert_eq!(refs[0].from_address, table);
         assert_eq!(refs[0].caller_func.as_deref(), Some("string_ref_tbl"));
 
         // An address that belongs to no section still answers empty.
-        assert!(find_callers_to(&ctx, 0xdead_0000).is_empty());
+        assert!(find_callers_to(&ctx, 0xdead_0000).unwrap().is_empty());
     }
 
     #[test]
@@ -1665,6 +1699,7 @@ mod tests {
             let f = object::File::parse(&*raw).unwrap();
             let callees = |name: &str| -> Vec<(String, usize)> {
                 get_hierarchy(&ctx, symbol(&f, name))
+                    .unwrap()
                     .callees
                     .iter()
                     .map(|c| (c.target_name.clone(), c.call_count))
@@ -1873,7 +1908,7 @@ mod tests {
     fn arm32_string_references_resolve_to_their_function() {
         let ctx = ElfContext::from_bytes(arm32_fixture()).unwrap();
         let target = ARM32_RODATA_ADDR + ARM32_STRING_OFF;
-        let refs = find_callers_to(&ctx, target);
+        let refs = find_callers_to(&ctx, target).unwrap();
         let got: Vec<(u64, &str, Option<&str>)> = refs
             .iter()
             .map(|r| (r.from_address, r.kind.as_str(), r.caller_func.as_deref()))

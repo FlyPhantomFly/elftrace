@@ -1782,7 +1782,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             // What these asked of the old bundle no longer holds.
-            stringEditor.close()
+            withContext(Dispatchers.Main) { stringEditor.close() }
             clearHermesStringXrefs()
             clearHermesCalls()
             clearBuildDiff()

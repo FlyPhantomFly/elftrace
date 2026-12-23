@@ -107,7 +107,7 @@ private fun Hint(text: String) =
 
 @Composable
 private fun Field(
-    label: String, value: String, placeholder: String, modifier: Modifier = Modifier.fillMaxWidth(), onChange: (String) -> Unit
+    label: String, value: String, placeholder: String, modifier: Modifier = Modifier, onChange: (String) -> Unit
 ) {
     val colors = LocalELFTraceColors.current
     OutlinedTextField(
@@ -116,7 +116,7 @@ private fun Field(
         label = { Text(label, maxLines = 1) },
         placeholder = { Text(placeholder, maxLines = 1) },
         singleLine = true,
-        modifier = modifier,
+        modifier = modifier.fillMaxWidth(),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = colors.primary,
             unfocusedBorderColor = colors.border,

@@ -21,7 +21,8 @@ newer).
   the app shows elapsed time and a Cancel button while a run is in flight.
 - **Emulation** — run a function under Unicorn with argument and memory
   setup against a small simulated system (syscalls, memory mapping, threads,
-  time, JNI), and see what it returned, called and changed in memory.
+  time, JNI), and see what it returned, called and changed in memory. The app
+  takes buffers, Java strings and objects, and a call to make first.
 - **Hermes / HBC** — bundle info, functions, strings, HASM disassembly,
   JavaScript decompilation, string/function xrefs and calls, a diff of two
   bundles, export as JavaScript with a source map for stack traces, and
@@ -37,13 +38,14 @@ newer).
   own: signature verdict and key history, packers and frameworks, archive
   oddities, and the bytecode from class to method to instruction, with a jump
   from a `native` method to the library function behind it; the components and
-  who can reach them; the resources and their values.
+  who can reach them; the resources and their values. Every installed app can be
+  picked from a searchable list.
 - **Rebuild an app** with a patched library or bundle in place, signed on the
   device, and install it.
 - **Code export** — decompile one function, what it calls or a whole library
   into a C listing or a JSON project.
 - **Patching and saving** — patch instructions or data in memory, undo,
-  rename functions, and save a patched ELF image. The hex view searches the whole
+  rename functions, note something on them, and save a patched ELF image. The hex view searches the whole
   library for text or bytes with wildcards. The assembler takes arm64,
   ARM, Thumb, x86 and x86-64 and previews the change; a branch can be forced
   or inverted and a call left out with one tap.

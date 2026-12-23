@@ -522,7 +522,11 @@ pub fn propagate_callers(
         );
     }
 
-    let refs = crate::xref::find_callers_to(ctx, ctx.code_address(seed_addr));
+    // Patching the callers found before a cancel would leave the rest as they were.
+    let refs = match crate::xref::find_callers_to(ctx, ctx.code_address(seed_addr)) {
+        Ok(refs) => refs,
+        Err(e) => return PatchPropagationReport::error(seed_addr, mode, opts.dry_run, e),
+    };
     let e_machine = ctx.get_info().map(|info| info.e_machine).unwrap_or(183);
     let is_nop = |thumb: bool| {
         crate::patcher::quick_patch_bytes(e_machine, QuickPatchType::Nop, thumb)

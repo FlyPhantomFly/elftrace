@@ -4059,7 +4059,7 @@ fn tool_xrefs(host: &Host, args: &Value) -> Result<String, String> {
     let address = address_arg(args, "address")?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    let refs: Vec<Value> = crate::xref::find_callers_to(ctx, address)
+    let refs: Vec<Value> = crate::xref::find_callers_to(ctx, address)?
         .iter()
         .map(xref_json)
         .collect();
@@ -4086,7 +4086,7 @@ fn tool_call_hierarchy(host: &Host, args: &Value) -> Result<String, String> {
     let address = address_arg(args, "address")?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    let hierarchy = crate::xref::get_hierarchy(ctx, address);
+    let hierarchy = crate::xref::get_hierarchy(ctx, address)?;
     let callers: Vec<Value> = hierarchy.callers.iter().map(xref_json).collect();
     let callees: Vec<Value> = hierarchy
         .callees
