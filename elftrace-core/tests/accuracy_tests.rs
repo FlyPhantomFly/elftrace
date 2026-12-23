@@ -2068,3 +2068,23 @@ fn callers_through_the_own_import_stub_are_found() {
         }
     }
 }
+
+/// GNU ld puts the import stubs before the code, so the first symbol of a name
+/// is the stub of a function the library itself exports.
+#[test]
+fn a_name_means_the_function_and_not_its_import_stub() {
+    for file in ["x86_sample.so", "x86_sample32.so"] {
+        let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+        let ctx = ElfContext::open(&path).unwrap();
+        let named: Vec<u64> = ctx
+            .syms_map
+            .values()
+            .filter(|sym| sym.sym == "helper")
+            .map(|sym| sym.value)
+            .collect();
+        assert!(named.len() == 2, "{file}: {named:x?}");
+        assert!(ctx.plt_stubs().any(|(stub, _)| stub == named[0]), "{file}");
+        assert_eq!(ctx.find_symbol("helper").unwrap().value, named[1], "{file}");
+        assert!(ctx.find_symbol("no such name").is_none());
+    }
+}

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.6.0
+
+### The app
 
 - **Edits to a Hermes bundle are kept.** They were lost when the bundle was
   closed. They now come back when it is opened again, as a library's patches do,
@@ -8,18 +10,6 @@
 - **The Hex tab searches the whole library.** It looked only at the 2 KB on
   screen. It takes bytes with wildcards or text and steps through the matches.
   It also shows the file header at address 0.
-- Updated libraries: `object`, `flate2`, `memchr`, `cpp_demangle` and `libc` in
-  the engine, Compose, AndroidX Core, Kotlin and the Android build tools in the app.
-- The build uses Gradle's open-source cache, and the nightly fuzz run names its
-  Rust version, so updating the pinned action cannot change it.
-- The crates that check APK signatures are current (`rsa` 0.10, the elliptic
-  curves 0.14, the hashes 0.11). This closes RUSTSEC-2023-0071 and
-  RUSTSEC-2026-0387, which concern private keys and did not affect ELFTrace. RSA
-  keys from 512 to 16384 bits are still checked; a smaller one is reported as
-  unsupported instead of being compared.
-- The macOS server is built by its own workflow, so a missing Mac runner cannot
-  hold up a release. Its archive and checksum file are attached when it is ready.
-- ShellCheck and ktlint run in CI. The app's sources were formatted once.
 - **Function names in decompiled code can be tapped** to open or rename the
   function, see who uses it, or write a note. The title above the code offers
   the same.
@@ -43,16 +33,36 @@
   strings and objects, a call to make first, and the app a Context answers for.
 - Opening a library of an app no longer writes over the open one when both have
   the same file name.
+- Rules and scripts made on the Plugins screen are kept between starts; before,
+  they were gone although the app had said "Saved".
+- Opening another file closes the export, patch and string sheets about the
+  previous one, and Native Links is only offered for a library of the package.
+
+### Analysis
+
 - **Callers of an exported function are complete:** a library calls its own
   exported functions through an import stub, and xrefs, the call hierarchy and
   patching callers now follow it, on all four architectures.
 - A cancel stops `xrefs`, `call_hierarchy` and the plugin functions `get_xrefs`
   and `callers` at once. Before, a stopped search could end as a shorter list on
   x86, and patching the callers would have taken it for the whole one.
-- Rules and scripts made on the Plugins screen are kept between starts; before,
-  they were gone although the app had said "Saved".
-- Opening another file closes the export, patch and string sheets about the
-  previous one, and Native Links is only offered for a library of the package.
+- `emulate_function` and `triage_constant` given a name run the function and not
+  the import stub of the same name, which GNU-linked libraries put first.
+
+### Build and libraries
+
+- Updated libraries: `object`, `flate2`, `memchr`, `cpp_demangle` and `libc` in
+  the engine, Compose, AndroidX Core, Kotlin and the Android build tools in the app.
+- The build uses Gradle's open-source cache, and the nightly fuzz run names its
+  Rust version, so updating the pinned action cannot change it.
+- The crates that check APK signatures are current (`rsa` 0.10, the elliptic
+  curves 0.14, the hashes 0.11). This closes RUSTSEC-2023-0071 and
+  RUSTSEC-2026-0387, which concern private keys and did not affect ELFTrace. RSA
+  keys from 512 to 16384 bits are still checked; a smaller one is reported as
+  unsupported instead of being compared.
+- The macOS server is built by its own workflow, so a missing Mac runner cannot
+  hold up a release. Its archive and checksum file are attached when it is ready.
+- ShellCheck and ktlint run in CI. The app's sources were formatted once.
 
 ## 3.5.0
 

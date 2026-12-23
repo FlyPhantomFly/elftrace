@@ -22,11 +22,15 @@ class CodeNames private constructor(private val info: ElfInfo, private val addre
         private val UNNAMED = Regex("sub_([0-9A-Fa-f]{8,15})")
 
         /** Walks every symbol, so not on the main thread. */
-        fun of(info: ElfInfo): CodeNames = CodeNames(
-            info,
-            info.syms
-                .filter { it.value != 0L && it.sym.isNotEmpty() && info.isExecutable(it.value) }
-                .associate { it.sym to it.value }
-        )
+        fun of(info: ElfInfo): CodeNames {
+            val stubs = info.sections.filter { it.name.startsWith(".plt") }
+                .map { it.vaddr until it.vaddr + it.size }
+            val named = info.syms.filter { it.value != 0L && it.sym.isNotEmpty() && info.isExecutable(it.value) }
+            // An exported function shares its name with the stub the library calls
+            // it through, and with a Thumb one in the code. The last entry wins:
+            // the function, which comes before what the linker added.
+            val (stub, function) = named.partition { sym -> stubs.any { sym.value in it } }
+            return CodeNames(info, (stub + function.asReversed()).associate { it.sym to it.value })
+        }
     }
 }

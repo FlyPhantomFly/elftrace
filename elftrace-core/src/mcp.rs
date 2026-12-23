@@ -3469,14 +3469,9 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
     let ctx = &*ctx_guard;
     let address = match (address, &symbol) {
         (Some(address), _) => address,
-        (None, Some(name)) => ctx
-            .syms_map
-            .values()
-            .find(|sym| sym.sym == *name)
-            .map(|sym| sym.value)
-            .ok_or_else(|| {
-                format!("no symbol named '{name}' in {path}; use list_symbols or an address")
-            })?,
+        (None, Some(name)) => ctx.find_symbol(name).map(|sym| sym.value).ok_or_else(|| {
+            format!("no symbol named '{name}' in {path}; use list_symbols or an address")
+        })?,
         (None, None) => unreachable!("checked above"),
     };
     reject_undefined_import(ctx, address)?;
@@ -4825,9 +4820,7 @@ fn tool_triage_constant(host: &Host, args: &Value) -> Result<String, String> {
     let address = match (address, &symbol) {
         (Some(address), _) => address,
         (None, Some(name)) => ctx
-            .syms_map
-            .values()
-            .find(|sym| sym.sym == *name)
+            .find_symbol(name)
             .map(|sym| sym.value)
             .ok_or_else(|| format!("no symbol named '{name}' in {path}"))?,
         (None, None) => unreachable!("checked above"),

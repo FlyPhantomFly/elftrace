@@ -1772,6 +1772,21 @@ impl ElfContext {
             .map(|(name, _)| name.as_str())
     }
 
+    /// The function or data called `name`. A library that calls its own exported
+    /// function has the name twice, once on an import stub: the stub is only the
+    /// answer when there is nothing else.
+    pub fn find_symbol(&self, name: &str) -> Option<&SymsDTO> {
+        let stubs: std::collections::HashSet<u64> = self
+            .plt_stubs()
+            .filter(|(_, import)| *import == name)
+            .map(|(address, _)| address)
+            .collect();
+        self.syms_map
+            .values()
+            .filter(|sym| sym.sym == name)
+            .min_by_key(|sym| stubs.contains(&sym.value))
+    }
+
     /// `(PLT stub address, import name)` for every stub the relocation scan
     /// decoded. The Ghidra bridge names these so `bl <plt>` is a call to an
     /// import instead of a jump into unnamed data.

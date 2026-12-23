@@ -33,6 +33,8 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   finish the pass over the file they are in.
 - **Host tests.** CI installs `gcc-aarch64-linux-gnu`. Without it (as on the
   development machine), `tools/host_test.sh` provides NDK-clang shims.
+- **Rebuild App.** It is offered while the app knows the package a file came
+  from: open the library from its package, not from Recent Files.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
   and compressed request bodies are refused (`415`) rather than decoded.
 
@@ -70,7 +72,7 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
-### Unreleased
+### 3.6.0
 
 50. **Hermes edits that last.** They are kept in the patch journal, made again
     when the bundle is opened, exported with the notes, and the last one can be

@@ -34,6 +34,23 @@ class CodeNamesTest {
     }
 
     @Test
+    fun `an exported function wins over its import stub, wherever the linker put it`() {
+        for (plt in listOf(0x0800L, 0x3000L)) {
+            val names = CodeNames.of(
+                ElfInfo(
+                    syms = listOf(SymsDTO(sym = "f", value = 0x1100), SymsDTO(sym = "f", value = plt), SymsDTO(sym = "puts", value = plt + 16)),
+                    sections = listOf(
+                        ElfSectionDTO(name = ".text", vaddr = 0x1000, size = 0x1000, flags = "AX"),
+                        ElfSectionDTO(name = ".plt", vaddr = plt, size = 0x40, flags = "AX")
+                    )
+                )
+            )
+            assertEquals(0x1100L, names.find("f")?.address)
+            assertEquals("an import only has its stub", plt + 16, names.find("puts")?.address)
+        }
+    }
+
+    @Test
     fun `only the names in code become links`() {
         val asked = mutableListOf<CodeName>()
         val code = "/* _ZN3app4initEv */\nint x = _ZN3app4initEv(\"sub_00001100\"); // sub_00001100\n  sub_00001F40(x);"
