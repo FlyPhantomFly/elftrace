@@ -212,6 +212,17 @@ class RecentFilesTest {
     }
 
     @Test
+    fun `the edits of a bundle are exported as text`() = runBlocking {
+        val key = opened("a.hbc", KIND_HERMES)
+        val edits = HermesEdits(store).also { it.restore(key) { null } }
+        edits.record(HermesEdit(HermesEdit.Kind.STRING, 2, "earth"))
+        recent.export(file(key))
+        until { it.message != null }
+        val patch = JsonParser.parseString(exports.getValue("a.hbc.notes.json")).asJsonObject["patches"]
+        assertEquals("""[{"kind":"hbc-string","id":2,"text":"earth"}]""", patch.toString())
+    }
+
+    @Test
     fun `the notes of an older version are kept`() = runBlocking {
         val file = context.getDatabasePath("old.db").also { it.parentFile?.mkdirs() }
         android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->

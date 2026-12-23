@@ -25,7 +25,8 @@ newer).
 - **Hermes / HBC** — bundle info, functions, strings, HASM disassembly,
   JavaScript decompilation, string/function xrefs and calls, a diff of two
   bundles, export as JavaScript with a source map for stack traces, and
-  patching with a preview and saving of a bundle.
+  patching with a preview, undo and saving of a bundle. Edits are kept with the
+  file.
 - **APK support** — APKs and split bundles (`.apks`, `.xapk`, `.apkm`): list
   and extract entries, verify the signature, inspect the manifest, components,
   resources, icon and native library links, recognise packers and frameworks,

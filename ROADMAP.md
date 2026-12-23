@@ -40,11 +40,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-50. **Hermes edits that last.** Edits to a bundle are lost when it is closed,
-    while those to a library come back, and there is no undo. Keep them in the
-    same journal, replay them on open, undo the last one. Touch
-    `viewmodel/`, `core/db/WorkspaceStore.kt`, `HermesCodeScreen.kt`.
-
 51. **Search the whole file in the Hex tab.** It looks only at the 2 KB on
     screen. Search everything that is mapped, for bytes with wildcards or for
     text, and step through the matches. Touch `HexScreen.kt`, `jni_bridge.rs`,
@@ -110,6 +105,11 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+50. **Hermes edits that last.** They are kept in the patch journal, made again
+    when the bundle is opened, exported with the notes, and the last one can be
+    taken back (`viewmodel/HermesEdits.kt`). An edit over 1 MB compressed lasts
+    until the bundle is closed, and the screen says so.
 
 42. **Shell and Kotlin style checks (the rest of the item).** ShellCheck runs
     over every script and ktlint over the app, both in CI (`.shellcheckrc`,

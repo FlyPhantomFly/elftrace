@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Edits to a Hermes bundle are kept.** They were lost when the bundle was
+  closed. They now come back when it is opened again, as a library's patches do,
+  and the last one can be undone.
 - Updated libraries: `object`, `flate2`, `memchr`, `cpp_demangle` and `libc` in
   the engine, Compose, AndroidX Core, Kotlin and the Android build tools in the app.
 - The build uses Gradle's open-source cache, and the nightly fuzz run names its

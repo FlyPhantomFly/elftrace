@@ -173,7 +173,10 @@ interface WorkspaceDao {
     suspend fun bookmarks(fileKey: String): List<BookmarkRecord>
 
     @Insert
-    suspend fun appendJournal(entry: JournalRecord)
+    suspend fun appendJournal(entry: JournalRecord): Long
+
+    @Query("DELETE FROM journal WHERE id = :id")
+    suspend fun removeJournal(id: Long)
 
     @Query("DELETE FROM journal WHERE id = (SELECT id FROM journal WHERE fileKey = :fileKey AND address = :address ORDER BY id DESC LIMIT 1)")
     suspend fun removeLatestJournalAt(fileKey: String, address: Long)
@@ -303,15 +306,18 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
 
     suspend fun bookmarks(fileKey: String): List<BookmarkRecord> = db.dao().bookmarks(fileKey)
 
+    /** Returns the new row, for [removeJournal]. */
     suspend fun appendJournal(
         fileKey: String,
         address: Long,
         kind: String,
         original: ByteArray,
         patched: ByteArray
-    ) = db.dao().appendJournal(
+    ): Long = db.dao().appendJournal(
         JournalRecord(fileKey = fileKey, address = address, kind = kind, original = original, patched = patched)
     )
+
+    suspend fun removeJournal(id: Long) = db.dao().removeJournal(id)
 
     suspend fun removeLatestJournalAt(fileKey: String, address: Long) =
         db.dao().removeLatestJournalAt(fileKey, address)

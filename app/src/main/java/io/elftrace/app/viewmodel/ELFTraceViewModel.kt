@@ -116,6 +116,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** The same for a bundle, which has no session of names and patches. */
     private var hermesKey: String = ""
 
+    /** The open bundle's edits; only used on the native thread. */
+    private val hermesEdits = HermesEdits(store)
+    private val _hermesEditCount = MutableStateFlow(HermesEditCount())
+    val hermesEditCount: StateFlow<HermesEditCount> = _hermesEditCount.asStateFlow()
+
     /** The files the app remembers and the sheet that manages them. */
     val recentFiles = RecentFiles(
         scope = viewModelScope,
@@ -126,6 +131,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         inUse = { (listOfNotNull(currentDocumentPath()) + _apkSource.value?.paths.orEmpty()).toSet() },
         reopen = {
             _bridge.value?.path?.let { loadElf(it, currentFileName.value, knownKey = sessionKey) }
+                ?: hermesPath?.let { loadHermes(it, currentFileName.value, knownKey = hermesKey) }
         },
         publish = { name, bytes -> BinaryExport.toDownloads(app, name, bytes) }
     )
@@ -745,6 +751,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
         hermesKey = ""
+        hermesEdits.close()
+        _hermesEditCount.value = hermesEdits.count
         if (sessionKey.isNotEmpty()) {
             store.touchSession(sessionKey, path, currentFileName.value, KIND_ELF, File(path).length())
         }
@@ -1217,6 +1225,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _hermesStrings = MutableStateFlow<List<HermesString>>(emptyList())
     val hermesStrings: StateFlow<List<HermesString>> = _hermesStrings.asStateFlow()
 
+    @Volatile private var hermesStringQuery = ""
     private val _hermesStringTotal = MutableStateFlow(0)
     val hermesStringTotal: StateFlow<Int> = _hermesStringTotal.asStateFlow()
 
@@ -1331,6 +1340,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * query returns the head of the table, which is enough for the patch sheet.
      */
     fun loadHermesStrings(query: String = "") {
+        hermesStringQuery = query
         _hermesStringsLoading.value = true
         viewModelScope.launch(nativeDispatcher) {
             try {
@@ -1372,13 +1382,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val b = opened.getOrThrow()
-            val summary = b.summary()
-            if (summary.error != null) {
+            val opening = b.summary()
+            if (opening.error != null) {
                 b.close()
-                _hermesError.value = summary.error
+                _hermesError.value = opening.error
                 _hermesBusy.value = false
                 return@launch
             }
+            val key = knownKey ?: runCatching { WorkspaceStore.fileKey(File(path)) }.getOrDefault("")
+            val replay = hermesEdits.restore(key) { b.make(it) }
+            _hermesEditCount.value = hermesEdits.count
+            if (replay.refused > 0) {
+                _hermesError.value =
+                    "${replay.refused} of ${replay.refused + replay.applied} saved edits could not be made again"
+            }
+            val summary = if (replay.applied > 0) b.summary() else opening
 
             // One document at a time: drop the ELF view before installing this.
             clearHermesStringXrefs()
@@ -1426,7 +1444,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _hermesBusy.value = false
             page.items.firstOrNull()?.let { selectHermesFunction(it.id) }
 
-            hermesKey = knownKey ?: runCatching { WorkspaceStore.fileKey(File(path)) }.getOrDefault("")
+            hermesKey = key
             if (hermesKey.isNotEmpty()) {
                 store.touchSession(hermesKey, path, name, KIND_HERMES, File(path).length())
             }
@@ -1575,6 +1593,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _hermesSummary.value = _hermesSummary.value?.let {
                     it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
                 }
+                recordHermesEdit(HermesEdit(HermesEdit.Kind.FUNCTION, id, hasm))
                 val dis = b.disassembly(id).takeIf { it.error == null }
                 dis?.let { _hermesDisasm.value = it }
                 refreshHermesAfterPatch(b, dis)
@@ -1582,6 +1601,64 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 _hermesError.value = error
             }
+        }
+    }
+
+    private fun HermesBridge.make(edit: HermesEdit): String? = when (edit.kind) {
+        HermesEdit.Kind.STRING -> patchString(edit.id, edit.text)
+        HermesEdit.Kind.FUNCTION -> patchFunction(edit.id, edit.text)
+    }.error
+
+    private suspend fun recordHermesEdit(edit: HermesEdit) {
+        hermesEdits.record(edit)
+        _hermesEditCount.value = hermesEdits.count
+        recentFiles.refresh()
+    }
+
+    /**
+     * Take back the last edit: the file is opened again and the edits before it
+     * are made again. [onDone] runs on the main thread with null, or the reason.
+     */
+    fun undoHermesEdit(onDone: (String?) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val old = hermesBridge
+            val path = hermesPath
+            if (old == null || path == null) {
+                launch(Dispatchers.Main) { onDone("No Hermes bundle is open") }
+                return@launch
+            }
+            _hermesBusy.value = true
+            val fresh = HermesBridge.openPath(path, old.name).getOrElse { failure ->
+                _hermesBusy.value = false
+                launch(Dispatchers.Main) { onDone(failure.message ?: "The file could not be opened again") }
+                return@launch
+            }
+            val refused = hermesEdits.undo { fresh.make(it) }
+            if (refused != null) {
+                fresh.close()
+                _hermesBusy.value = false
+                launch(Dispatchers.Main) { onDone(refused) }
+                return@launch
+            }
+            // What these asked of the old bundle no longer holds.
+            stringEditor.close()
+            clearHermesStringXrefs()
+            clearHermesCalls()
+            clearBuildDiff()
+            hermesBridge = fresh
+            old.close()
+            _hermesEditCount.value = hermesEdits.count
+            _hermesSummary.value = fresh.summary()
+            _hermesBusy.value = false
+            launch(Dispatchers.Main) { onDone(null) }
+            _hermesHex.value?.let { loadHermesHex(it.offset) }
+            loadHermesStrings(hermesStringQuery)
+            val id = _hermesSelected.value?.id
+            val dis = id?.let { fresh.disassembly(it) }?.takeIf { it.error == null }
+            dis?.let { _hermesDisasm.value = it }
+            refreshHermesAfterPatch(fresh, dis)
+            id?.let { _hermesJs.value = fresh.decompile(it) }
+            recentFiles.refresh()
         }
     }
 
@@ -1604,6 +1681,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 _hermesSummary.value = _hermesSummary.value?.let {
                     it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
                 }
+                recordHermesEdit(HermesEdit(HermesEdit.Kind.STRING, id, text))
                 refreshHermesAfterPatch(b, null)
             } else {
                 _hermesError.value = error
@@ -1666,6 +1744,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             try { b?.close() } catch (_: Throwable) {}
             try { JNIBridge.setCurrentFile(null) } catch (_: Throwable) {}
             hermesKey = ""
+            hermesEdits.close()
+            _hermesEditCount.value = hermesEdits.count
             recentFiles.refresh()
         }
     }

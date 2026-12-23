@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
@@ -82,6 +83,7 @@ import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome
+import io.elftrace.app.viewmodel.HermesEditCount
 import io.elftrace.app.viewmodel.KeyCommand
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -119,6 +121,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     var editing by remember { mutableStateOf(false) }
     var editingRow by remember { mutableStateOf<HermesRow?>(null) }
     var patchingString by remember { mutableStateOf(false) }
+    val edits by viewModel.hermesEditCount.collectAsState()
 
     val dis = disasm
     val clipboard = LocalClipboardManager.current
@@ -209,6 +212,11 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                     }
                 }
             )
+            HermesEditsLine(edits, enabled = !busy) {
+                viewModel.undoHermesEdit { reason ->
+                    Toast.makeText(context, reason ?: "Took back the last edit", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         Spacer(Modifier.height(6.dp))
 
@@ -1624,6 +1632,36 @@ internal fun HermesCodeActionRow(
             enabled = !busy,
             modifier = Modifier.weight(1f),
             onClick = onExport
+        )
+    }
+}
+
+/** What was changed in the open bundle, and the way back. Nothing without edits. */
+@Composable
+internal fun HermesEditsLine(edits: HermesEditCount, enabled: Boolean, onUndo: () -> Unit) {
+    if (edits.total == 0) return
+    val colors = LocalELFTraceColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("${plural(edits.total, "edit")} in this bundle", color = colors.textSecondary, fontSize = 12.sp)
+            if (edits.unsaved > 0) {
+                Text(
+                    "${edits.unsaved} too large to be kept. Export the bundle before you close it.",
+                    color = colors.fault,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        HermesAction(
+            label = "Undo",
+            icon = Icons.AutoMirrored.Filled.Undo,
+            enabled = enabled,
+            onClick = onUndo
         )
     }
 }

@@ -170,7 +170,9 @@ class RecentFiles(
                     linkedMapOf("address" to hex(it.address), "name" to it.name, "note" to it.note)
                 },
                 "patches" to store.journal(key).map {
-                    linkedMapOf(
+                    HermesEdits.decode(it)?.let { edit ->
+                        linkedMapOf("kind" to edit.kind.journal, "id" to edit.id, "text" to edit.text)
+                    } ?: linkedMapOf(
                         "address" to hex(it.address),
                         "original" to hex(it.original),
                         "patched" to hex(it.patched)
