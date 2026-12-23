@@ -45,6 +45,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
     val info by viewModel.elfInfo.collectAsState()
+    val origin by viewModel.origin.collectAsState()
     // Keyed on the open binary, like the Strings queries: a filter typed for one
     // file must not follow you into the next one.
     val fileName by viewModel.currentFileName.collectAsState()
@@ -229,6 +230,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         arch = info?.emuArch ?: EmuArch.UNKNOWN,
                         constructorName = info?.constructorFor(target.value)?.displayName,
                         emulate = viewModel::emulateFunction,
+                        app = origin?.app,
                         pathToOffset = viewModel::pathToOffset,
                         onCancel = { viewModel.cancelEmulation() },
                         showContext = false,

@@ -26,7 +26,7 @@ CORE = pathlib.Path(__file__).resolve().parent.parent / "elftrace-core"
 # Group prefixes of the app's Java and Kotlin libraries, all Apache-2.0. A new
 # group fails until someone looks up its license.
 APACHE_GROUPS = ("androidx.", "org.jetbrains", "com.google.code.gson", "com.google.guava",
-                 "com.google.errorprone", "org.jspecify")
+                 "com.google.errorprone", "org.jspecify", "com.android.tools.build")
 LICENSE_FILE = re.compile(r"(licen[sc]e|copying|copyright|notice|unlicense)", re.I)
 
 

@@ -99,6 +99,8 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                // The suites do not share anything, so a few run side by side.
+                it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
                 val home = System.getenv("HOME") ?: System.getProperty("user.home")
                 it.systemProperty("maven.repo.local", File(home, ".m2/repository").absolutePath)
             }
@@ -129,6 +131,9 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     implementation("com.google.code.gson:gson:2.15.0")
+
+    // Signs and aligns a rebuilt app, the code behind Google's own apksigner.
+    implementation("com.android.tools.build:apksig:9.5.3")
 
     val roomVersion = "2.8.5"
     implementation("androidx.room:room-runtime:$roomVersion")

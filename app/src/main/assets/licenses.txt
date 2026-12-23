@@ -649,6 +649,9 @@ androidx.window:window-core 1.5.0
 androidx.window:window-core-android 1.5.0
     License: Apache-2.0
     Source:  Maven, group androidx.window
+com.android.tools.build:apksig 9.5.3
+    License: Apache-2.0
+    Source:  Maven, group com.android.tools.build
 com.google.code.gson:gson 2.15.0
     License: Apache-2.0
     Source:  Maven, group com.google.code.gson

@@ -34,6 +34,8 @@ import io.elftrace.app.core.models.PathToOffsetReport
 import io.elftrace.app.ui.screens.plural
 import io.elftrace.app.ui.theme.ELFTraceColors
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.viewmodel.EmulationForm
+import io.elftrace.app.viewmodel.JavaApp
 
 /** Trace rows shown before `Show all`; the full trace is capped at 200 anyway. */
 private const val TRACE_PREVIEW_ROWS = 8
@@ -67,6 +69,8 @@ fun EmulationPanel(
     onOpenTrace: ((Long, String?) -> Unit)? = null,
     /** Static decision-point path to an offset. Absent = no Target field. */
     pathToOffset: ((Long, (PathToOffsetReport) -> Unit) -> Unit)? = null,
+    /** The app the library belongs to, when it is known. */
+    app: JavaApp? = null,
     /** Draw the `symbol · address` line under the result title. Off when the
      *  screen above already shows both in its back-bar. */
     showContext: Boolean = true,
@@ -79,6 +83,9 @@ fun EmulationPanel(
     var argsInput by remember(address) { mutableStateOf("") }
     var stringInput by remember(address) { mutableStateOf("") }
     var targetInput by remember(address) { mutableStateOf("") }
+    // The other inputs; the app stays the same from one function to the next.
+    var more by remember(address, app) { mutableStateOf(EmulationForm(app = app ?: JavaApp())) }
+    var moreOpen by remember { mutableStateOf(false) }
     var pathLoading by remember(address) { mutableStateOf(false) }
     var pathReport by remember(address) { mutableStateOf<PathToOffsetReport?>(null) }
     var running by remember(address) { mutableStateOf(false) }
@@ -117,23 +124,11 @@ fun EmulationPanel(
                 )
             }
             Spacer(Modifier.height(10.dp))
+            val form = more.copy(args = argsInput, stackString = stringInput, stopAt = parseOffset(targetInput))
+            val problem = form.problem()
             val start: (Boolean) -> Unit = { withObject ->
                 running = true
-                val args = argsInput.split(',')
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                val obj = org.json.JSONObject()
-                if (args.isNotEmpty()) {
-                    obj.put("args", org.json.JSONArray(args))
-                }
-                if (stringInput.isNotBlank()) {
-                    obj.put("stack_string", stringInput)
-                }
-                parseOffset(targetInput)?.let { obj.put("stop_at", it) }
-                if (withObject) {
-                    obj.put("construct_this", true)
-                }
-                emulate(address, obj.toString()) { rep ->
+                emulate(address, form.toJson(withObject)) { rep ->
                     running = false
                     report = rep
                 }
@@ -197,6 +192,8 @@ fun EmulationPanel(
                     color = colors.textSecondary,
                     fontSize = 10.sp
                 )
+                MoreInputs(form, moreOpen, { moreOpen = it }) { more = it }
+                if (problem != null) Text(problem, color = colors.fault, fontSize = 11.sp)
                 if (pathToOffset != null) {
                     Spacer(Modifier.height(12.dp))
                     PanelLabel("TARGET", colors)
@@ -386,7 +383,7 @@ fun EmulationPanel(
                     label = if (running) "Running" else "Run",
                     colors = colors,
                     running = running,
-                    enabled = !running,
+                    enabled = !running && problem == null,
                     onClick = { start(false) }
                 )
             }
@@ -491,6 +488,7 @@ private fun EmuResultBody(
             EmuResultRow("JNI ${jni.table}", vmNote, colors, showLabel = first)
             jni.refused?.let { EmuResultRow("JNI stop", it, colors) }
         }
+        current.output?.let { EmuResultRow("Buffer", bufferText(it), colors) }
         current.return_string?.let {
             EmuResultRow("Return string", "\"$it\"", colors)
         }

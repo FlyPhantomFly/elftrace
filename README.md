@@ -38,6 +38,8 @@ newer).
   oddities, and the bytecode from class to method to instruction, with a jump
   from a `native` method to the library function behind it; the components and
   who can reach them; the resources and their values.
+- **Rebuild an app** with a patched library or bundle in place, signed on the
+  device, and install it.
 - **Code export** — decompile one function, what it calls or a whole library
   into a C listing or a JSON project.
 - **Patching and saving** — patch instructions or data in memory, undo,

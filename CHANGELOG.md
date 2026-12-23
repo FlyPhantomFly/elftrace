@@ -32,6 +32,24 @@
   type.
 - A mistyped argument of an emulation is now reported in the app instead of being
   left out.
+- **Rebuild App:** puts a patched library or Hermes bundle back into the app it
+  came from, splits included, signs it with a key made on the device, and
+  installs it or saves it to Downloads. The app is not touched before Android has
+  asked. Needs the permissions to request installing and uninstalling apps.
+- **All installed apps can be opened,** not only those with a launcher icon, with
+  a search field and the system apps on their own tab. Needs the permission to
+  see all packages.
+- **More emulation inputs in the app:** a buffer (shown again after the run), Java
+  strings and objects, a call to make first, and the app a Context answers for.
+- Opening a library of an app no longer writes over the open one when both have
+  the same file name.
+- **Callers of an exported function are complete:** a library calls its own
+  exported functions through an import stub, and xrefs, the call hierarchy and
+  patching callers now follow it, on all four architectures.
+- Rules and scripts made on the Plugins screen are kept between starts; before,
+  they were gone although the app had said "Saved".
+- Opening another file closes the export, patch and string sheets about the
+  previous one, and Native Links is only offered for a library of the package.
 
 ## 3.5.0
 

@@ -118,3 +118,16 @@ private val SENTENCE_STARTERS = setOf(
 )
 
 private fun flatText(text: String): String = text.replace(Regex("\\s+"), " ").trim().trimEnd('.')
+
+/** Bytes as text when they read as text, else as hex; long ones are cut. */
+internal fun bufferText(hex: String): String {
+    val bytes = hex.chunked(2).mapNotNull { it.toIntOrNull(16) }
+    val text = bytes.dropLastWhile { it == 0 }
+    if (text.isNotEmpty() && text.all { it in 0x20..0x7E }) {
+        return "\"" + String(CharArray(text.size) { text[it].toChar() }) + "\""
+    }
+    val shown = bytes.take(BUFFER_SHOWN).joinToString(" ") { byte -> byte.toString(16).padStart(2, '0') }
+    return if (bytes.size > BUFFER_SHOWN) "$shown … (${bytes.size} bytes)" else shown
+}
+
+private const val BUFFER_SHOWN = 256

@@ -57,8 +57,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import io.elftrace.app.core.InputCache
+import io.elftrace.app.core.InstalledApp
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.db.SessionRecord
+import io.elftrace.app.core.installedApps
 import io.elftrace.app.core.models.NativeLinkRow
 import io.elftrace.app.core.models.NativeLinksReport
 import io.elftrace.app.core.models.addressHex
@@ -85,8 +87,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class ApkSoEntry(val entryName: String, val size: Long, val apkPath: String? = null)
-
-data class InstalledApp(val label: String, val pkg: String, val apkPaths: List<String>)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,6 +122,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val nativeLinksLoading by viewModel.nativeLinksLoading.collectAsState()
     val nativeLinksError by viewModel.nativeLinksError.collectAsState()
     val nativeLinkOpening by viewModel.nativeLinkOpening.collectAsState()
+    val origin by viewModel.origin.collectAsState()
     val nativeLinkJump by viewModel.nativeLinkJump.collectAsState()
     val incomingFile by viewModel.incomingFile.collectAsState()
     val packageState by viewModel.packageBrowser.state.collectAsState()
@@ -162,12 +163,15 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
     var apkSoList by remember { mutableStateOf<List<ApkSoEntry>>(emptyList()) }
     var showApkPicker by remember { mutableStateOf(false) }
-    var selectedApkUri by remember { mutableStateOf<Uri?>(null) }
     var isScanningApk by remember { mutableStateOf(false) }
     var isExtractingSo by remember { mutableStateOf(false) }
     var showInstalledPicker by remember { mutableStateOf(false) }
-    var installedApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
-    var isLoadingApps by remember { mutableStateOf(false) }
+    var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
+    LaunchedEffect(showInstalledPicker) {
+        if (showInstalledPicker) {
+            apps = withContext(Dispatchers.IO) { installedApps(context.packageManager, context.packageName) }
+        }
+    }
     var symFilter by remember { mutableStateOf("all") } // "all", "funcs", "jni"
     var showBinaryDialog by remember { mutableStateOf(false) }
     var showMcpDialog by remember { mutableStateOf(false) }
@@ -272,7 +276,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     viewModel.setApkSource(ApkSource(label = fileName, uri = selectedUri.toString()))
                     if (soList.isNotEmpty()) {
                         apkSoList = soList.sortedByDescending { it.size }
-                        selectedApkUri = selectedUri
                         showApkPicker = true
                     } else {
                         // Nothing to pick, but the bytecode is worth reading.
@@ -287,6 +290,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     val tempFile = InputCache.storeUri(context, selectedUri, fileName)
                     withContext(Dispatchers.Main) {
                         isScanningApk = false
+                        viewModel.setApkSource(null)
                         viewModel.loadElf(tempFile.absolutePath, fileName)
                     }
                 } catch (e: CancellationException) {
@@ -335,6 +339,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(context, "Failed to read file: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -446,19 +452,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             Spacer(Modifier.width(4.dp))
                             OutlinedButton(
                                 onClick = {
-                                    isLoadingApps = true
-                                    coroutineScope.launch(Dispatchers.IO) {
-                                        val apps = loadInstalledApps(context.packageManager)
-                                        withContext(Dispatchers.Main) {
-                                            isLoadingApps = false
-                                            if (apps.isEmpty()) {
-                                                Toast.makeText(context, "No installed apps found", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                installedApps = apps
-                                                showInstalledPicker = true
-                                            }
-                                        }
-                                    }
+                                    showInstalledPicker = true
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -753,11 +747,11 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     currentFileName.ifEmpty { "target.so" }
                                 )
                             },
-                            // Only meaningful while a package is the source, so an
-                            // APK's Java natives cannot be offered over a bare .so.
-                            apkSource?.let {
+                            // Only for a library of the package on this screen.
+                            origin?.takeIf { it.source.key == apkSource?.key }?.let {
                                 OverflowAction("Native Links") { showNativeLinks = true }
-                            }
+                            },
+                            origin?.let { from -> OverflowAction("Rebuild App") { viewModel.rebuilder.show(from) } }
                         )
                     )
                 }
@@ -802,7 +796,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     Spacer(Modifier.width(6.dp))
                     OverflowMenu(
                         contentDescription = "Bundle actions",
-                        actions = listOf(
+                        actions = listOfNotNull(
                             OverflowAction("Compare Builds") { showBuildDiff = true },
                             OverflowAction("Export .bundle") {
                                 viewModel.exportHermesBundle(context) { outcome ->
@@ -822,6 +816,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     summary.file.ifEmpty { currentFileName.ifEmpty { "bundle.hbc" } }
                                 )
                             },
+                            origin?.let { from -> OverflowAction("Rebuild App") { viewModel.rebuilder.show(from) } },
                             OverflowAction("Close Bundle") { viewModel.closeHermes() }
                         )
                     )
@@ -1100,10 +1095,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        RebuildSheet(viewModel.rebuilder)
+
         // Pick a native library found in the APK.
-        // Entries from an installed app carry an apkPath and selectedApkUri is
-        // null, so the guard accepts either source.
-        if (showApkPicker && (selectedApkUri != null || apkSoList.any { it.apkPath != null })) {
+        if (showApkPicker && apkSoList.isNotEmpty()) {
             Dialog(onDismissRequest = { showApkPicker = false }) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -1129,33 +1124,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable {
-                                            coroutineScope.launch(Dispatchers.IO) {
-                                                withContext(Dispatchers.Main) { isExtractingSo = true }
-                                                val extracted = File(context.cacheDir, "extracted_$simpleName")
-                                                val ok = if (entry.apkPath != null) {
-                                                    extractSoFromFile(entry.apkPath, entry.entryName, extracted)
-                                                } else {
-                                                    extractSoFromUri(context, selectedApkUri!!, entry.entryName, extracted)
-                                                }
-                                                withContext(Dispatchers.Main) {
-                                                    isExtractingSo = false
-                                                    if (ok) {
-                                                        showApkPicker = false
-                                                        val isBundle = simpleName.endsWith(".hbc", ignoreCase = true) ||
-                                                            simpleName.endsWith(".bundle", ignoreCase = true)
-                                                        if (isBundle) {
-                                                            viewModel.loadHermes(extracted.absolutePath, simpleName)
-                                                        } else {
-                                                            viewModel.loadElf(extracted.absolutePath, simpleName)
-                                                        }
-                                                    } else {
-                                                        // A failed stream extraction can leave a
-                                                        // truncated .so behind; never keep it.
-                                                        extracted.delete()
-                                                        Toast.makeText(context, "Failed to extract $simpleName", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                }
-                                            }
+                                            showApkPicker = false
+                                            isExtractingSo = true
+                                            viewModel.openPackageEntry(entry.apkPath, entry.entryName) { isExtractingSo = false }
                                         }
                                 ) {
                                     Row(
@@ -1193,91 +1164,43 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         // Installed apps: scan the app's APKs for native libraries.
         if (showInstalledPicker) {
             Dialog(onDismissRequest = { showInstalledPicker = false }) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text(
-                            text = "Installed Apps",
-                            color = colors.primary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Tap an app to list its native libraries",
-                            color = colors.textSecondary,
-                            fontSize = 11.sp
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        if (isLoadingApps) {
-                            Text("Loading…", color = colors.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(vertical = 16.dp))
-                        }
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            items(installedApps, key = { it.pkg }) { app ->
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = colors.card),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            coroutineScope.launch(Dispatchers.IO) {
-                                                withContext(Dispatchers.Main) { isScanningApk = true }
-                                                val soList = mutableListOf<ApkSoEntry>()
-                                                try {
-                                                    for (apkPath in app.apkPaths) {
-                                                        java.util.zip.ZipFile(apkPath).use { zip ->
-                                                            val entries = zip.entries()
-                                                            while (entries.hasMoreElements()) {
-                                                                val entry = entries.nextElement()
-                                                                if (!entry.isDirectory &&
-                                                                    (
-                                                                        entry.name.endsWith(".so", ignoreCase = true) ||
-                                                                            entry.name.endsWith(".hbc", ignoreCase = true) ||
-                                                                            entry.name.endsWith(".bundle", ignoreCase = true)
-                                                                        )
-                                                                ) {
-                                                                    soList.add(ApkSoEntry(entry.name, entry.size.coerceAtLeast(0), apkPath))
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                } catch (_: Exception) {}
-                                                withContext(Dispatchers.Main) {
-                                                    isScanningApk = false
-                                                    viewModel.setApkSource(ApkSource(label = app.label, paths = app.apkPaths))
-                                                    if (soList.isNotEmpty()) {
-                                                        apkSoList = soList.sortedByDescending { it.size }
-                                                        selectedApkUri = null
-                                                        showInstalledPicker = false
-                                                        showApkPicker = true
-                                                    } else {
-                                                        apkSoList = emptyList()
-                                                        showInstalledPicker = false
-                                                        viewModel.packageBrowser.open()
-                                                    }
-                                                }
-                                            }
+                InstalledAppsCard(apps, onCancel = { showInstalledPicker = false }, onOpen = { app ->
+                    showInstalledPicker = false
+                    coroutineScope.launch(Dispatchers.IO) {
+                        withContext(Dispatchers.Main) { isScanningApk = true }
+                        val soList = mutableListOf<ApkSoEntry>()
+                        try {
+                            for (apkPath in app.apkPaths) {
+                                java.util.zip.ZipFile(apkPath).use { zip ->
+                                    val entries = zip.entries()
+                                    while (entries.hasMoreElements()) {
+                                        val entry = entries.nextElement()
+                                        if (!entry.isDirectory &&
+                                            (
+                                                entry.name.endsWith(".so", ignoreCase = true) ||
+                                                    entry.name.endsWith(".hbc", ignoreCase = true) ||
+                                                    entry.name.endsWith(".bundle", ignoreCase = true)
+                                                )
+                                        ) {
+                                            soList.add(ApkSoEntry(entry.name, entry.size.coerceAtLeast(0), apkPath))
                                         }
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                        Text(app.label, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(app.pkg, color = colors.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
-                        }
-                        DialogFooter {
-                            DialogSecondaryButton(label = "Cancel", onClick = { showInstalledPicker = false })
+                        } catch (_: Exception) {}
+                        withContext(Dispatchers.Main) {
+                            isScanningApk = false
+                            viewModel.setApkSource(ApkSource(label = app.label, paths = app.apkPaths, packageName = app.pkg))
+                            if (soList.isNotEmpty()) {
+                                apkSoList = soList.sortedByDescending { it.size }
+                                showApkPicker = true
+                            } else {
+                                apkSoList = emptyList()
+                                viewModel.packageBrowser.open()
+                            }
                         }
                     }
-                }
+                })
             }
         }
 
@@ -1684,74 +1607,6 @@ internal fun MetadataRow(
 }
 
 /**
- * Stream-extracts only the requested .so from an APK/ZIP Uri; the archive
- * itself is never copied to storage.
- */
-private fun extractSoFromUri(context: Context, uri: Uri, entryName: String, outFile: File): Boolean {
-    return try {
-        if (entryName.contains("!/")) {
-            // Composite entry ("base.apk!/lib/arm64-v8a/libx.so") inside an .xapk/zip.
-            // A ZipInputStream cannot be wrapped around another ZipInputStream (the
-            // outer stream has already consumed the nested entry's local header), so
-            // first buffer ONLY the nested .apk entry to a temp file, then scan that
-            // fresh, seekable-from-zero zip for the requested .so.
-            val parts = entryName.split("!/", limit = 2)
-            val outerName = parts[0]
-            val innerName = parts[1]
-            val nestedTmp = File(context.cacheDir, "nested_${System.nanoTime()}.apk")
-            try {
-                var foundNested = false
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val zip = ZipInputStream(stream)
-                    var entry = zip.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory && entry.name == outerName) {
-                            FileOutputStream(nestedTmp).use { out -> zip.copyTo(out) }
-                            foundNested = true
-                            break
-                        }
-                        entry = zip.nextEntry
-                    }
-                }
-                if (!foundNested) return false
-
-                // Now scan the buffered nested APK with a fresh ZipInputStream.
-                nestedTmp.inputStream().use { nestedStream ->
-                    val nestedZip = ZipInputStream(nestedStream)
-                    var nestedEntry = nestedZip.nextEntry
-                    while (nestedEntry != null) {
-                        if (!nestedEntry.isDirectory && nestedEntry.name == innerName) {
-                            FileOutputStream(outFile).use { output -> nestedZip.copyTo(output) }
-                            return true
-                        }
-                        nestedEntry = nestedZip.nextEntry
-                    }
-                }
-                false
-            } finally {
-                nestedTmp.delete()
-            }
-        } else {
-            // Plain entry directly inside the picked APK/zip.
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val zip = ZipInputStream(stream)
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory && entry.name == entryName) {
-                        FileOutputStream(outFile).use { output -> zip.copyTo(output) }
-                        return true
-                    }
-                    entry = zip.nextEntry
-                }
-            }
-            false
-        }
-    } catch (_: Exception) {
-        false
-    }
-}
-
-/**
  * Hand the open cached document to another app through the app's FileProvider.
  * The receiver gets a temporary read grant on the cache URI; nothing outside
  * cacheDir is ever offered.
@@ -1805,56 +1660,6 @@ private suspend fun copyForDiff(context: Context, uri: Uri): File? =
             ?.forEach { it.delete() }
         out
     }
-
-/**
- * Enumerates launchable installed apps with their APK paths. Readable without
- * any permission: an app's own sourceDir/splitSourceDirs stay accessible to
- * other apps on Android 11+ even without <queries> entries — only the *list*
- * of other apps needs the queries declaration, which the manifest carries.
- */
-private fun loadInstalledApps(pm: android.content.pm.PackageManager): List<InstalledApp> {
-    val intent = android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
-        addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-    }
-    val resolved = pm.queryIntentActivities(intent, 0)
-    return resolved.asSequence()
-        .map { it.activityInfo.applicationInfo }
-        .filterNotNull()
-        .distinctBy { it.packageName }
-        .filter { it.packageName != "io.elftrace.app" }
-        .map { appInfo ->
-            val paths = buildList {
-                appInfo.sourceDir?.let { add(it) }
-                appInfo.splitSourceDirs?.let { addAll(it.filterNotNull()) }
-            }
-            InstalledApp(
-                label = pm.getApplicationLabel(appInfo).toString(),
-                pkg = appInfo.packageName,
-                apkPaths = paths
-            )
-        }
-        .filter { it.apkPaths.isNotEmpty() }
-        .sortedBy { it.label.lowercase() }
-        .toList()
-}
-
-/**
- * Extracts a .so entry straight from an installed APK path with ZipFile
- * (random access — no full-archive copy).
- */
-private fun extractSoFromFile(apkPath: String, entryName: String, outFile: File): Boolean {
-    return try {
-        java.util.zip.ZipFile(apkPath).use { zip ->
-            val entry = zip.getEntry(entryName) ?: return false
-            zip.getInputStream(entry).use { input ->
-                outFile.outputStream().use { output -> input.copyTo(output) }
-            }
-            true
-        }
-    } catch (_: Exception) {
-        false
-    }
-}
 
 /** The gear's menu: a dropdown below the header card, clear of the toolbar buttons. */
 @Composable

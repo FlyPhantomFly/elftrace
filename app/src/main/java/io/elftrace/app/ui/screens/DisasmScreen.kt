@@ -147,6 +147,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
     val elfInfo by viewModel.elfInfo.collectAsState()
+    val origin by viewModel.origin.collectAsState()
     val undoDepth by viewModel.undoDepth.collectAsState()
     val canGoBack by viewModel.canGoBack.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
@@ -1208,6 +1209,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         arch = elfInfo?.emuArch ?: EmuArch.UNKNOWN,
                         constructorName = elfInfo?.constructorFor(currentAddr)?.displayName,
                         emulate = viewModel::emulateFunction,
+                        app = origin?.app,
                         pathToOffset = viewModel::pathToOffset,
                         onRunningChange = { emulateRunning = it },
                         onCancel = { viewModel.cancelEmulation() },

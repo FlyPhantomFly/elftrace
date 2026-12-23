@@ -42,17 +42,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### Medium
 
-55. **All installed apps in the picker.** Only apps with a launcher icon are
-    listed. The rest needs `QUERY_ALL_PACKAGES`.
-
-57. **The rest of the emulation form.** Input bytes, string arguments, setup
-    calls and Java values, which `emulate_function` takes already.
-
-59. **A patched library or bundle back into its APK.** Replace the entry, align,
-    sign with a key made on the device, and install. The signature differs from
-    the original's, so that one has to be uninstalled first. Plan it as a
-    project of its own.
-
 ### Low
 
 The Android app comes first; the desktop server is kept working, not extended.
@@ -60,11 +49,9 @@ The Android app comes first; the desktop server is kept working, not extended.
 49. **macOS builds that do not depend on luck.** GitHub often has no free
     `macos-15` runner and cancels the job before it starts, so `macos.yml` is
     apart from `build.yml` and a release can go out without the macOS archive.
-    The macOS server was last built and tested at `dcda578`, so not yet with the
-    signature crates of item 48 or `libc` 0.2.192. Get a green run of
-    `macos.yml` first. Then find a runner that is there when needed (another
-    image, a self-hosted Mac), make the archive part of the release again, and
-    list it in `SHA256SUMS`. Touch `.github/workflows/macos.yml`,
+    The macOS server was last built and tested at `a62f24d`. Find a runner that
+    is there when needed (another image, a self-hosted Mac), make the archive
+    part of the release again, and list it in `SHA256SUMS`. Touch `.github/workflows/macos.yml`,
     `.github/workflows/build.yml`.
 
 ## Not planned
@@ -121,6 +108,19 @@ Considered and left out, so they are not proposed again without a new reason:
 
 56. **A Resources tab for a package.** By name, id or type, with references,
     styles and arrays spelled out, over all splits.
+
+55. **Every installed app in the picker.** With a search field and the system
+    apps apart (`core/InstalledApps.kt`, `ui/screens/InstalledAppsDialog.kt`);
+    needs `QUERY_ALL_PACKAGES`.
+
+57. **All the emulation inputs in the app.** A buffer, Java strings and objects,
+    a call to make first, and the app a Context answers for, behind More Inputs
+    (`viewmodel/EmulationForm.kt`, `ui/components/EmulationInputs.kt`).
+
+59. **Rebuild an app with a changed library or bundle.** The other members keep
+    their bytes, all splits are signed with a key from the Android Keystore, and
+    Android asks before it installs or removes anything (`core/ApkRewriter.kt`,
+    `core/ApkBuilder.kt`, `core/PackageInstall.kt`, `viewmodel/ApkRebuilder.kt`).
 
 ### 3.5.0
 

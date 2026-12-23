@@ -491,6 +491,8 @@ data class EmulationReport(
     val memory_dropped: Long = 0,
     val strings: List<String> = emptyList(),
     val return_string: String? = null,
+    /** The input buffer after the run, as hex. */
+    val output: String? = null,
     /** Object the class constructor built and passed as this/self, when asked for. */
     val constructed: Long? = null,
     /** The JNI table handed to a JNI entry point, absent when the function got none. */

@@ -7,6 +7,7 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.elftrace.app.core.ApkBuilder
 import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.CodeExportException
 import io.elftrace.app.core.HermesBridge
@@ -16,6 +17,11 @@ import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.NativeCodeExportEngine
 import io.elftrace.app.core.NativePackageEngine
+import io.elftrace.app.core.PackageInstall
+import io.elftrace.app.core.PackageMember
+import io.elftrace.app.core.PluginShelf
+import io.elftrace.app.core.RebuildKey
+import io.elftrace.app.core.RebuiltPackage
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.KIND_ELF
 import io.elftrace.app.core.db.KIND_HERMES
@@ -24,13 +30,17 @@ import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.models.*
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,7 +65,9 @@ sealed class Screen {
 data class ApkSource(
     val label: String,
     val paths: List<String> = emptyList(),
-    val uri: String? = null
+    val uri: String? = null,
+    /** Known for an installed app. */
+    val packageName: String? = null
 ) {
     val key: String get() = paths.joinToString("|") + "|" + (uri ?: "")
 }
@@ -130,8 +142,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         openKey = { sessionKey.ifEmpty { hermesKey } },
         inUse = { (listOfNotNull(currentDocumentPath()) + _apkSource.value?.paths.orEmpty()).toSet() },
         reopen = {
-            _bridge.value?.path?.let { loadElf(it, currentFileName.value, knownKey = sessionKey) }
-                ?: hermesPath?.let { loadHermes(it, currentFileName.value, knownKey = hermesKey) }
+            _bridge.value?.path?.let { loadElf(it, currentFileName.value, knownKey = sessionKey, origin = _origin.value) }
+                ?: hermesPath?.let { loadHermes(it, currentFileName.value, knownKey = hermesKey, origin = _origin.value) }
         },
         publish = { name, bytes -> BinaryExport.toDownloads(app, name, bytes) }
     )
@@ -668,12 +680,79 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadElf(path: String, fileName: String = "", knownKey: String? = null) {
-        viewModelScope.launch(nativeDispatcher) { openElf(path, fileName, knownKey) }
+    fun loadElf(path: String, fileName: String = "", knownKey: String? = null, origin: PackageOrigin? = null) {
+        viewModelScope.launch(nativeDispatcher) { openElf(path, fileName, knownKey, origin) }
     }
+
+    /** The package the open document was taken from, while that is known. */
+    private val _origin = MutableStateFlow<PackageOrigin?>(null)
+    val origin: StateFlow<PackageOrigin?> = _origin.asStateFlow()
+
+    /** The sheet that puts the open document back into its package. */
+    val rebuilder = ApkRebuilder(
+        scope = viewModelScope,
+        engine = object : RebuildEngine {
+            private val installs = PackageInstall(app)
+            private val folder = File(app.cacheDir, "rebuilt")
+
+            override suspend fun build(
+                origin: PackageOrigin, progress: (String) -> Unit, check: () -> Unit
+            ): RebuiltPackage {
+                val bytes = withContext(nativeDispatcher) {
+                    // The question was about this document; another may be open by now.
+                    if (_origin.value != origin) throw IOException("The file is no longer open")
+                    _bridge.value?.saveBinary() ?: hermesBridge?.export() ?: ByteArray(0)
+                }
+                if (bytes.isEmpty()) throw IOException("The open file could not be read")
+                val apks = materializeApk(origin.source).map(::File)
+                val apk = origin.apk ?: apks.firstOrNull()?.path ?: throw IOException("The package is no longer readable")
+                return ApkBuilder.build(
+                    apks, PackageMember(apk, origin.member), bytes, RebuildKey.get(), folder, progress, check
+                )
+            }
+
+            override fun existing(rebuilt: RebuiltPackage) =
+                installs.existing(rebuilt.packageName, RebuildKey.get().certificate)
+
+            override fun save(rebuilt: RebuiltPackage, label: String): String {
+                val name = safeFilePart(rebuilt.packageName) + "_rebuilt"
+                rebuilt.files.singleOrNull()?.let { return BinaryExport.toDownloads(app, "$name.apk", it) }
+                val bundle = File(folder, "$name.apks")
+                ZipOutputStream(bundle.outputStream().buffered()).use { zip ->
+                    zip.setLevel(0)
+                    rebuilt.files.forEach { file ->
+                        zip.putNextEntry(ZipEntry(file.name))
+                        file.inputStream().use { it.copyTo(zip) }
+                    }
+                }
+                return try {
+                    BinaryExport.toDownloads(app, bundle.name, bundle)
+                } finally {
+                    bundle.delete()
+                }
+            }
+
+            override suspend fun install(rebuilt: RebuiltPackage) = installs.install(rebuilt)
+            override fun askToUninstall(packageName: String) = installs.askToUninstall(packageName)
+            override fun discard() {
+                folder.deleteRecursively()
+            }
+        },
+        io = Dispatchers.IO
+    )
 
     /** The file behind the open document, for sharing it with another app. */
     fun currentDocumentPath(): String? = _bridge.value?.path ?: hermesPath
+
+    /** What the sheets show is about the previous document. Runs on the main thread. */
+    private fun closeDocumentSheets() {
+        codeExporter.close()
+        instructionEditor.reset()
+        stringEditor.close()
+        functionIdentifier.close()
+        byteSearch.close()
+        securityCheck.clear()
+    }
 
     /**
      * The work behind [loadElf], suspended on the native thread so callers that
@@ -681,7 +760,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
      * Returns false when the file is not a readable ELF; the reason is already
      * in [openError] for the UI.
      */
-    private suspend fun openElf(path: String, fileName: String, knownKey: String?): Boolean {
+    private suspend fun openElf(
+        path: String, fileName: String, knownKey: String?, origin: PackageOrigin? = null
+    ): Boolean {
         val name = fileName.ifEmpty { File(path).name }
         // Open first: when it fails, the document on screen stays as it is.
         val newBridge = JNIBridge.open(path) ?: run {
@@ -702,15 +783,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesHex.value = null
         clearHermesStringXrefs()
         clearHermesCalls()
-        stringEditor.close()
-        functionIdentifier.close()
 
         currentFileName.value = name
+        _origin.value = origin
         // Addresses found in the previous library mean nothing in this one.
-        withContext(Dispatchers.Main) {
-            byteSearch.close()
-            securityCheck.clear()
-        }
+        withContext(Dispatchers.Main) { closeDocumentSheets() }
         _stringXrefs.value = emptyList()
         clearBuildDiff()
         // We are already on the single native thread, so no lock is needed.
@@ -975,28 +1052,33 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens a library or Hermes bundle listed on the package screen. */
-    fun openPackageEntry(apkPath: String, entryName: String) {
-        val source = _apkSource.value ?: return
+    fun openPackageEntry(apkPath: String?, entryName: String, onDone: () -> Unit = {}) {
+        val source = _apkSource.value ?: return onDone()
+        val origin = PackageOrigin(source, apkPath, entryName)
         val name = entryName.substringAfterLast('/')
         viewModelScope.launch(nativeDispatcher) {
             _nativeLinkOpening.value = entryName
             try {
                 val abi = entryName.substringBeforeLast('/').substringAfterLast('/')
                 val target = linkedLibraryFile(source, name, abi)
-                if (!extractEntry(apkPath, entryName, target)) {
+                val apk = apkPath ?: materializeApk(source).firstOrNull()
+                if (apk == null || !extractEntry(apk, entryName, target)) {
                     openError.value = "$entryName is not in the package"
                 } else {
                     if (name.endsWith(".hbc", true) || name.endsWith(".bundle", true)) {
-                        loadHermes(target.absolutePath, name)
-                    } else if (!openElf(target.absolutePath, name, null)) {
+                        loadHermes(target.absolutePath, name, origin = origin)
+                    } else if (!openElf(target.absolutePath, name, null, origin)) {
                         return@launch
                     }
                     withContext(Dispatchers.Main) { packageBrowser.close() }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 openError.value = "Could not open $name: ${e.message}"
             } finally {
                 _nativeLinkOpening.value = null
+                withContext(NonCancellable + Dispatchers.Main) { onDone() }
             }
         }
     }
@@ -1059,17 +1141,22 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val target = linkedLibraryFile(source, row.library, row.abi)
                 // An installed app keeps its libraries in a split of their own.
-                if (apkPaths.none { extractLibrary(it, row.abi, row.library, target) }) {
+                val origin = apkPaths.firstNotNullOfOrNull { apk ->
+                    extractLibrary(apk, row.abi, row.library, target)?.let { PackageOrigin(source, apk, it) }
+                }
+                if (origin == null) {
                     openError.value = "lib/${row.abi}/${row.library} is not in the package"
                     return@launch
                 }
                 val alreadyOpen = _bridge.value?.path == target.absolutePath
-                if (alreadyOpen || openElf(target.absolutePath, row.library, null)) {
+                if (alreadyOpen || openElf(target.absolutePath, row.library, null, origin)) {
                     selectFunction(row.address, row.symbol.ifEmpty { row.methodName })
                     codeSubTab.value = 0
                     showCode()
                     _nativeLinkJump.value += 1
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 openError.value = "Could not open ${row.library}: ${e.message}"
             } finally {
@@ -1145,7 +1232,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         )
     )
 
-    private fun extractLibrary(apkPath: String, abi: String, library: String, out: File): Boolean =
+    /** Unpacks a library; returns its full name in the package, null without one. */
+    private fun extractLibrary(apkPath: String, abi: String, library: String, out: File): String? =
         try {
             ZipFile(apkPath).use { zip ->
                 val entry = zip.getEntry("lib/$abi/$library")
@@ -1156,21 +1244,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     zip.getInputStream(entry).use { bytes ->
                         FileOutputStream(part).use { bytes.copyTo(it) }
                     }
-                    if (!part.renameTo(out)) return false
+                    if (part.length() == 0L || !part.renameTo(out)) return null
                 } finally {
                     part.delete()
                 }
+                entry.name
             }
-            out.length() > 0L
         } catch (_: Exception) {
-            false
+            null
         }
 
     /** One member by its full name, `split.apk!/lib/…` for a split bundle. */
     private fun extractEntry(apkPath: String, name: String, out: File): Boolean {
         ZipFile(apkPath).use { zip ->
             val split = zip.getEntry(name.substringBefore("!/")).takeIf { "!/" in name }
-            if (split != null) return extractFromSplit(zip, name.substringAfter("!/"), out, split.name)
+            if (split != null) return extractFromSplit(zip, name.substringAfter("!/"), out, split.name) != null
             val entry = zip.getEntry(name) ?: return false
             val part = File(out.absolutePath + ".part")
             try {
@@ -1185,7 +1273,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** The library inside one of the APKs a bundle (.apks, .xapk, .apkm) holds. */
     private fun extractFromSplit(
         bundle: ZipFile, name: String, out: File, only: String? = null
-    ): Boolean {
+    ): String? {
         val part = File(out.absolutePath + ".part")
         try {
             for (split in bundle.entries()) {
@@ -1196,11 +1284,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                         val entry = zip.nextEntry ?: break
                         if (entry.name != name) continue
                         FileOutputStream(part).use { zip.copyTo(it) }
-                        return part.renameTo(out)
+                        return if (part.renameTo(out)) "${split.name}!/$name" else null
                     }
                 }
             }
-            return false
+            return null
         } finally {
             part.delete()
         }
@@ -1415,7 +1503,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesError.value = null
     }
 
-    fun loadHermes(path: String, fileName: String = "", knownKey: String? = null) {
+    fun loadHermes(path: String, fileName: String = "", knownKey: String? = null, origin: PackageOrigin? = null) {
         viewModelScope.launch(nativeDispatcher) {
             val name = fileName.ifBlank { File(path).name }
             _hermesBusy.value = true
@@ -1444,10 +1532,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val summary = if (replay.applied > 0) b.summary() else opening
 
             // One document at a time: drop the ELF view before installing this.
-            withContext(Dispatchers.Main) {
-                byteSearch.close()
-                securityCheck.clear()
-            }
+            withContext(Dispatchers.Main) { closeDocumentSheets() }
             clearHermesStringXrefs()
             val elf = _bridge.value
             _bridge.value = null
@@ -1477,6 +1562,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             try { old?.close() } catch (_: Throwable) {}
 
             currentFileName.value = name
+            _origin.value = origin
             _hermesSummary.value = summary
             _hermesSelected.value = null
             _hermesDisasm.value = null
@@ -1770,6 +1856,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Drop the bundle and go back to no document. */
     fun closeHermes() {
         hermesPath = null
+        _origin.value = null
         _hermesSummary.value = null
         _hermesFunctions.value = emptyList()
         _hermesFunctionTotal.value = 0
@@ -2249,6 +2336,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val gson = com.google.gson.Gson()
+    private val pluginShelf = PluginShelf(File(app.filesDir, "plugins"))
 
     // Both must be declared before _plugins: defaultBuiltInPlugins() (the
     // _plugins initializer) writes to the accumulator and publishes into the
@@ -2315,6 +2403,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         addHomePlugins(loaded)
+        pluginShelf.all().forEach { raw ->
+            val manifest = runCatching { gson.fromJson(raw, PluginManifest::class.java) }.getOrNull() ?: return@forEach
+            loaded.removeAll { it.manifest.id == manifest.id }
+            loaded.add(0, LoadedPlugin(manifest = manifest, rawJson = raw, enabled = true, isBuiltIn = false))
+        }
         // Publish the collected errors (field set happened during this init).
         builtInLoadErrorsFlow.value = builtInLoadErrorsAccumulator.toList()
         return loaded
@@ -2383,6 +2476,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 m to gson.toJson(m)
             }
+            pluginShelf.save(manifest.id, finalJson)
             val newPlugin = LoadedPlugin(
                 manifest = manifest,
                 rawJson = finalJson,
@@ -2404,6 +2498,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removePlugin(id: String) {
+        pluginShelf.remove(id)
         _plugins.value = _plugins.value.filterNot { it.manifest.id == id && !it.isBuiltIn }
     }
 

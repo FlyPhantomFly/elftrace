@@ -231,4 +231,11 @@ class EmulationTextTest {
             Locale.setDefault(previous)
         }
     }
+
+    @Test
+    fun `a buffer reads as text when it is text`() {
+        assertEquals("\"hi\"", bufferText("68690000"))
+        assertEquals("68 00 69", bufferText("680069"))
+        assertEquals("00 00", bufferText("0000"))
+    }
 }

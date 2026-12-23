@@ -20,3 +20,6 @@
 -repackageclasses 'io.elftrace.app.internal'
 -allowaccessmodification
 -dontusemixedcaseclassnames
+
+# apksig reads its certificate structures through annotations on their fields.
+-keep class com.android.apksig.internal.** { *; }
