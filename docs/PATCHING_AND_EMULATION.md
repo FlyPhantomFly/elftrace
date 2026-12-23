@@ -1,0 +1,133 @@
+# Running and patching code
+
+## Run a function
+
+The emulator runs a single function on a simulated processor. It answers
+questions such as "what does this return for this input?" or "what text does this
+build?" without starting the app it came from.
+
+You can start it in two places: the **Run** button above the disassembly, or
+**Analysis**, then **Emulate**.
+
+### Inputs
+
+All inputs are optional.
+
+| Field | What to enter |
+|---|---|
+| **Arguments** | Numbers separated by commas, decimal or hex, such as `0x1, 100`. They fill the registers the function reads its parameters from. |
+| **Stack string** | Text the function should receive. ELFTrace puts it in memory and passes a pointer to it as the first parameter. |
+| **Offset** | An address inside the function, for example from a crash report. **Path** lists the decisions needed to get there, and **Run** stops when it arrives. |
+
+**More Inputs** holds the ones you need less often:
+
+| Field | What to enter |
+|---|---|
+| **Buffer** | Bytes or text put in memory and passed as the first parameter. The result shows what the function left in it. |
+| **Add Java String**, **Add Java Object** | A value for a parameter of a native method. Parameters count from 0, and a method's own first parameter is number 2. |
+| **Call first** | A function to run beforehand in the same memory, such as one that sets things up. |
+| **Package name**, **Path of its APK** | The answers a function gets if it asks which app it is in. |
+
+### Reading the result
+
+| Line | Meaning |
+|---|---|
+| **Return** | The value the function gave back |
+| **Return string** | The text at that value, if it points to text |
+| **Imports** | Outside functions it called, and how often |
+| **Writes** and **Memory Changes** | What it changed in memory |
+| **Trace** | The route it took |
+| **Notes** | Anything ELFTrace had to assume |
+
+Read the notes. If the emulator had to guess a value, the result may not match a
+real device.
+
+A function that needs files, a network connection or a running Android app may
+stop early. That is a limit of emulation, not necessarily a fault in the file.
+
+## Patch a function
+
+A *patch* replaces instructions with different ones. ELFTrace applies patches to
+its copy in memory, so you can experiment freely.
+
+Tap an instruction in **Disasm**.
+
+### One-tap patches
+
+Under **PATCH**:
+
+| Button | Effect at the tapped instruction |
+|---|---|
+| **NOP** | Do nothing. The instruction is skipped. |
+| **False** | Return false (0) from the function |
+| **True** | Return true (1) from the function |
+| **Void** | Return without setting a value |
+
+To force a whole function's answer, apply **True** or **False** to its *first*
+instruction. Returning from the middle of a function can leave the processor's
+stack in a bad state and crash the program, so only do that if you know the code
+allows it.
+
+On a conditional branch you are also offered **Always**, **Never** and
+**Invert**, which decide which way the program goes. On a call you are offered
+**Skip**, **Skip, return 0** and **Skip, return 1**, which leave the call out and
+pretend it gave that answer.
+
+### Write your own instructions
+
+Tap **Assemble** and type one or more instructions, separated by semicolons:
+
+```
+mov w0, #1; ret
+```
+
+You see the old code, the new code and the bytes before you apply anything. If
+the new code is shorter than the instruction it replaces, the gap is filled with
+`nop`.
+
+ELFTrace assembles the common integer, memory, branch and call instructions for
+ARM (32 and 64-bit) and x86. It does not assemble floating point or vector
+instructions. For those you can type the raw bytes in hex.
+
+### Several places at once
+
+**Select** starts a selection, so you can tap more rows and **NOP** them
+together. **Propagate** looks for other copies of the same code, which compilers
+often create, and lets you review them before patching.
+
+## Undo
+
+Tap an instruction and choose **Undo**. The number beside it is how many patches
+can be undone.
+
+## Save the patched library
+
+Tap an instruction and choose **Export**. ELFTrace writes a new file, named like
+`libname_patched.so`, to your Download folder.
+
+## Putting a change back into an app
+
+ELFTrace can put a patched library, or a changed
+[Hermes bundle](HERMES.md), back into the app it came from. The file has to have
+been opened from that app or package, through **Apps** or **Open**.
+
+1. Make your patch.
+2. On the **Files** screen, open the menu on the file card and choose
+   **Rebuild App**.
+3. Tap **Rebuild**. ELFTrace makes a copy of the app with your file in it and
+   signs it with a key that it keeps on your phone. Split apps are rebuilt with
+   all their parts.
+4. Choose **Save to Downloads** to keep the file, or **Install**. Android asks
+   you to confirm an install, and may first ask you to allow ELFTrace to
+   install apps.
+
+Read this before you install:
+
+- **The copy has a new signature.** Apps that check their signature may refuse to
+  run, and signing in with a Google account or push messages can stop working.
+- **Android will not replace the original** with a copy signed differently. You
+  have to uninstall the original first, which **deletes its data** on the phone.
+  ELFTrace saves the rebuilt app to Downloads before you do.
+- After the first install, later rebuilds update the copy and keep its data.
+
+Patch only software you own or have permission to modify.

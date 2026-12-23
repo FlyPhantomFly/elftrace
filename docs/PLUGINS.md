@@ -14,6 +14,11 @@ screen in the app).
 2. The bundled manifests (`app/src/main/assets/plugins`, unpacked into app
    storage at start).
 
+The Plugins screen in the app reads this folder when the app starts, so restart
+the app after adding or changing a file there. It needs "All files access" to
+read it. Rules and scripts made on that screen are kept inside the app, and never
+appear in this folder.
+
 A home plugin whose `id` matches a bundled one replaces it. `list_plugins`
 shows the bundled entry with `"overridden": true` and the home one with
 `"source": "home"`. Pass `dir` to `list_plugins` to list one folder only.

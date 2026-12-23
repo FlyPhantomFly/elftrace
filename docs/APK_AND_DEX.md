@@ -1,0 +1,92 @@
+# APK and DEX
+
+An **APK** is the file that installs an Android app. It is a zip archive holding
+the app's code, its resources and a signature. The Java and Kotlin code is
+compiled into **DEX** files, and any native code into `.so` libraries.
+
+## Open a package
+
+Use **Open** for a file, or **Apps** for something already installed. If the
+package contains libraries or bundles, ELFTrace offers them in a list. Pick one
+to analyse it, or tap **Open Package**.
+
+The package also stays available as a bar at the top of the Files screen while
+you study one of its libraries. Tap it to go back to the package.
+
+The package screen has six tabs: **About**, **Classes**, **Strings**, **Uses**,
+**Components** and **Resources**.
+
+## About
+
+The first tab summarises the app.
+
+**Signature.** Says whether the package's signature checks out, and shows the
+fingerprint of the certificate. "Signature verified" means the contents match
+what that certificate signed. It does not tell you who owns the certificate.
+To know that, compare the fingerprint with a copy you trust.
+
+**Basics.** Package name, version, the Android versions it supports and the
+screen that opens first.
+
+**Built with.** Packers, protections and frameworks that ELFTrace recognises from
+the names of files in the package. A *packer* hides or encrypts an app's code.
+Treat these as hints.
+
+**Manifest.** The *manifest* is the app's description of itself. This section
+points out things worth a look, such as parts of the app that other apps can
+start. These are leads, not proof of a security problem.
+
+**Archive oddities.** Unusual zip structure that a normal build does not produce
+and that is sometimes used to confuse analysis tools.
+
+## Classes
+
+Browse the app's Java and Kotlin classes. Tap a class to see its fields and
+methods, and tap a method to read its **bytecode**: the instructions of
+Android's virtual machine. ELFTrace shows bytecode; it does not turn it back into
+Java.
+
+Many apps shorten their names before release, so you may see classes called `a`
+or `b`.
+
+A method marked **native** has no bytecode. Tap it to jump to the function in a
+`.so` library that implements it.
+
+## Strings and Uses
+
+**Strings** lists the text constants in the code. Tap one to find where it is
+used.
+
+**Uses** answers "where is this used?" for a method, field, class or string. Part
+of a name is enough. For example, `Cipher->getInstance` finds code that sets up
+encryption.
+
+## Components
+
+An app is made of *components*: **activities** (screens), **services**
+(background work), **receivers** (they listen for events) and **providers** (they
+share data). This tab lists them.
+
+**Reachable** narrows the list to those other apps can use, which is where to
+start when you check an app's security. Tap one to see any permission it asks
+for, the links it answers, and **Open the class** to read its code.
+
+## Resources
+
+*Resources* are the named values and files packed with the app, such as its text,
+colours and images. Filter by name, or by a number such as `0x7f010000` if you
+found one in the code.
+
+## Native links
+
+**Native Links**, a button under the libraries on the **About** tab, matches
+every `native` method in the Java code to the library function behind it. It is
+the quickest way from the Java side of an app to its native side. Methods with no
+implementation are marked.
+
+## Limits
+
+- Packages with more than 512 MB of unpacked DEX are refused.
+- ELFTrace cannot edit DEX files. It can
+  [put a changed library or Hermes bundle back](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app)
+  into an app.

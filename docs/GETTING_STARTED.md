@@ -1,0 +1,118 @@
+# Getting started
+
+This page takes you from installing ELFTrace to reading your first function.
+
+## What you need
+
+- An Android phone or tablet with a 64-bit ARM processor (arm64-v8a). Almost
+  every phone from the last several years has one.
+- Android 7.0 or newer.
+
+You do not need root.
+
+No phone? The [desktop server](DESKTOP.md) runs the same engine on Linux and
+macOS. It has no screens of its own, so you use it through an AI client.
+
+## Install
+
+1. Download `ELFTrace_<version>.apk` from the
+   [releases page](https://github.com/FlyPhantomFly/elftrace/releases).
+2. Open the downloaded file on your phone.
+3. If Android asks, allow your browser or file manager to install apps, then
+   tap **Install**.
+
+To check the download, compare its SHA-256 checksum with the one in the
+release's `SHA256SUMS` file.
+
+## Open a file
+
+There are three ways to get a file into ELFTrace.
+
+**From storage.** On the **Files** screen, tap **Open** and pick a file.
+
+**From an installed app.** Tap **Apps** and choose an app. The list has a filter
+box and two tabs, **Installed** and **System**. ELFTrace then shows the native
+libraries and React Native bundles inside the app you picked.
+
+**From another app.** Share a file to ELFTrace, or choose ELFTrace under "Open
+with", from a file manager or chat app.
+
+ELFTrace understands:
+
+| File | What it is |
+|---|---|
+| `.so` and other ELF files | Compiled native code |
+| `.apk` | An Android app package |
+| `.apks`, `.xapk`, `.apkm` | An app split into several APKs and bundled together |
+| `.hbc`, `index.android.bundle` | Compiled JavaScript from a React Native app |
+
+When you open a package, ELFTrace asks which library or bundle inside it you
+want. Choose one, or tap **Open Package** to look at the package itself.
+
+ELFTrace always works on its own copy of a file. Your original is never
+changed. The one way to change an installed app is
+[Rebuild App](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app), and
+Android asks you before it does anything.
+
+## Find your way around
+
+There are four screens, listed along the bottom of the window. On a tablet or
+other wide window they run down the left side.
+
+| Screen | What you do there |
+|---|---|
+| **Files** | Open files and browse the list of functions |
+| **Code** | Read one function: **Disasm**, **Decompile**, **Flowchart** and **Hex** |
+| **Analysis** | Search the text in a file (**Strings**), run functions (**Emulate**) and check a library (**Security**) |
+| **Plugins** | Run ready-made searches, such as looking for root detection |
+
+The **Settings** button (the gear on the Files screen) switches between day and
+night colours, opens the MCP server and lists the licences.
+
+## Read your first function
+
+1. Open any `.so` file. If you don't have one handy, tap **Apps**, pick an app
+   and choose one of its libraries.
+2. On the **Files** screen you now see a list of names with addresses. These are
+   the file's *symbols*, mostly functions. Tap the **Functions** filter.
+3. Tap a name. The **Code** screen opens on **Disasm**, which shows the
+   processor instructions.
+4. Tap **Decompile**. ELFTrace rewrites the instructions as something close to C,
+   which is much easier to read.
+
+Do not worry if the list shows names like `sub_1a2b40`, or very few names at
+all. Many libraries are *stripped*, meaning the names were removed before
+release. [Native libraries](NATIVE_LIBRARIES.md#when-names-are-missing) shows how
+to get some of them back.
+
+## Coming back later
+
+When no file is open, the Files screen lists what you used lately under
+**Recent**. Your function names, notes, bookmarks and patches for a library are
+kept and return when you open it again, and so are your edits to a Hermes bundle.
+Tap **Manage** (or choose **Recent Files** from the menu on the file card) to pin,
+rename or remove entries, export your notes, and free the space used by cached
+copies.
+
+## Keyboard shortcuts
+
+With a physical keyboard:
+
+| Keys | Action |
+|---|---|
+| Ctrl+1 to Ctrl+4 | Files, Code, Analysis, Plugins |
+| Ctrl+O | Open a file |
+| Ctrl+F | Search the list or the code |
+| Ctrl+G | Go to an address |
+| Ctrl+C | Copy the selected rows, or all the code |
+| Ctrl+E | Assemble over the selected instruction |
+| Ctrl+D | Bookmark the function |
+| Alt+Left | Back to the previous function |
+
+Meta+/ shows the list on screen.
+
+## Next
+
+- [Your first exercise](FIRST_EXERCISE.md): find a hidden password and change how
+  a program behaves.
+- [Native libraries](NATIVE_LIBRARIES.md): the full guide to reading code.
