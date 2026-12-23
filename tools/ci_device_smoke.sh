@@ -23,7 +23,7 @@ WORK=$HOME_DIR/ci-smoke
 PLUGIN=$HOME_DIR/plugins/ci-home-plugin.json
 FIXTURES=$HERE/../elftrace-core/tests/fixtures
 FORWARDED=0
-# shellcheck disable=SC2317  # run by the trap
+# shellcheck disable=SC2317,SC2329  # run by the trap; the code depends on the version
 cleanup() {
   adb shell "rm -rf $WORK $PLUGIN" >/dev/null 2>&1 || true
   if [ "$FORWARDED" = "1" ]; then
