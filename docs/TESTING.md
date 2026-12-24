@@ -195,6 +195,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 3.6.1 | 708/708 | 360/360 | phone smoke 16/16, screens 6/6; by script: callers, run, decompiled code, star and rename from the middle of a function, names in Compare Builds, the kept list filter |
 | 3.6.0 | 707/707 | 359/359 | phone smoke 16/16, screens 6/6; by script: bundle edits kept and undone, whole-file hex search, names in decompiled code, notes, Security tab, installed apps, a Java string in an emulation, and an app rebuilt, signed, uninstalled and installed through Android's own questions |
 | 3.5.0 | 698/698 | 295/295 | phone smoke 16/16, screens 4/4; targeted 18/18 (61 tools, token refused with 401, bundled signature libraries, export, build diff, emulator system calls on five targets, resources and prompts); 25 cold starts without a crash; keyboard, multi-select, Recent Files and Licenses by hand |
 | 3.4.0 | 579/579 | 169/169 | phone smoke 7/7; targeted 15/15 (58 tools, `dex_*` tools, signature check, 1,404 emulator runs of the round-trip fixtures on five architectures against the host, 264 functions decompiled) |

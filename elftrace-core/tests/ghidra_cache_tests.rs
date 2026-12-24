@@ -84,6 +84,14 @@ fn decompiled_listings_are_cached_per_image_key_and_helper_is_introspectable() {
     let second = ghidra::decompile(&ctx, addr, &name).expect("cached listing");
     assert_eq!(first, second, "a cache hit returns the same annotated text");
 
+    // An address inside the function asks for the function, not for the rest of it.
+    let inside = elftrace::decompiler::decompile_to_c(&ctx, addr + 4);
+    assert_eq!(first, inside);
+    assert_eq!(
+        first,
+        elftrace::decompiler::decompile_to_c_structured(&ctx, addr + 4)
+    );
+
     // A rename changes the symbol edition and the name: the listing is made
     // again and the image reloaded with the new symbol table.
     assert_eq!(ctx.rename_function(addr, "renamed_add"), addr);

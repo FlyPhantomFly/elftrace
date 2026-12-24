@@ -172,7 +172,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             apps = withContext(Dispatchers.IO) { installedApps(context.packageManager, context.packageName) }
         }
     }
-    var symFilter by remember { mutableStateOf("all") } // "all", "funcs", "jni"
+    val symFilter by viewModel.symbolFilter.collectAsState()
     var showBinaryDialog by remember { mutableStateOf(false) }
     var showMcpDialog by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
@@ -860,7 +860,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 ChoiceChip(
                                     label = label,
                                     selected = symFilter == key,
-                                    onClick = { symFilter = key }
+                                    onClick = { viewModel.symbolFilter.value = key }
                                 )
                             }
                         }
@@ -1648,16 +1648,18 @@ private suspend fun copyForDiff(context: Context, uri: Uri): File? =
         val safe = name.substringAfterLast('/').substringAfterLast('\\')
             .ifEmpty { "compare.so" }
         val dir = File(context.cacheDir, "diff").apply { mkdirs() }
-        val out = File(dir, "${System.nanoTime()}_$safe")
+        // A folder for each copy, so the file keeps the name the sheet shows.
+        val folder = File(dir, "${System.nanoTime()}").apply { mkdirs() }
+        val out = File(folder, safe)
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(out).use { output -> input.copyTo(output) }
         } ?: return@withContext null
         // Keep the most recent copy plus one; more than that is rarely useful.
         dir.listFiles()
-            ?.filter { it.isFile && it != out }
+            ?.filter { it != folder }
             ?.sortedByDescending { it.lastModified() }
             ?.drop(1)
-            ?.forEach { it.delete() }
+            ?.forEach { it.deleteRecursively() }
         out
     }
 

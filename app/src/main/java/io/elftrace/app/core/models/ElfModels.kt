@@ -72,6 +72,19 @@ data class ElfInfo(
         return !sawExecutable
     }
 
+    /** Start of the function [address] lies in, or [address] itself outside every
+     *  known one. The engine's `find_function_range` goes by the same rule. */
+    fun functionStart(address: Long): Long {
+        val at = if (emuArch == EmuArch.ARM32) address and 1L.inv() else address
+        var start = Long.MAX_VALUE
+        for (sym in syms) {
+            if (sym.value == 0L || sym.sym.startsWith("$")) continue
+            if (sym.value == at) return at
+            if (sym.value < at && at - sym.value < sym.size) start = minOf(start, sym.value)
+        }
+        return if (start == Long.MAX_VALUE) address else start
+    }
+
     /** Argument-less constructor of the class that owns [address], or null.
      *  Mirrors the emulator's own lookup: a C++ method shares its class prefix
      *  with `<class>C1Ev` / `<class>C2Ev`, and the name has to continue there

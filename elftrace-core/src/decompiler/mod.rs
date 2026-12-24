@@ -97,6 +97,13 @@ pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
     }
 }
 
+/// Where the native backend starts reading: the start of the function that
+/// `address` lies in, as it takes any address for the start of one. It reads
+/// the mode from an odd ARM32 address, so that bit stays.
+fn backend_entry(ctx: &ElfContext, address: u64, range: &FunctionRange) -> u64 {
+    range.start | (address ^ ctx.code_address(address))
+}
+
 /// Best-effort bounded linear scan for a function terminator (ret / bx lr /
 /// pop {pc}). Returns `fallback` bytes if no terminator is found or the
 /// address is not resolvable. Keeps size-0 / unknown symbols from decoding
@@ -163,9 +170,8 @@ fn scan_function_extent(ctx: &ElfContext, address: u64, thumb: bool, fallback: u
 /// decode.
 pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
     let range = find_function_range(ctx, address);
-    // Pass the address as the caller gave it: an odd one is a Thumb pointer, and
-    // the backend reads the bit as the mode before normalising.
-    if let Some(text) = crate::ghidra::decompile(ctx, address, &range.name) {
+    let entry = backend_entry(ctx, address, &range);
+    if let Some(text) = crate::ghidra::decompile(ctx, entry, &range.name) {
         return text;
     }
     decompile_to_c_in_house(ctx, address)
@@ -250,7 +256,8 @@ pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
     // in-house engine stays as the fallback for other architectures and for
     // hosts without the shared object.
     let fn_range = find_function_range(ctx, address);
-    if let Some(text) = crate::ghidra::decompile(ctx, address, &fn_range.name) {
+    let entry = backend_entry(ctx, address, &fn_range);
+    if let Some(text) = crate::ghidra::decompile(ctx, entry, &fn_range.name) {
         return text;
     }
     decompile_to_c_structured_in_house(ctx, address)

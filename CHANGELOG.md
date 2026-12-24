@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.6.1
+
+- **A reference that opens the middle of a function no longer hides the rest.**
+  After such a jump, **Calls** listed no callers, **Run** started halfway through
+  the function, **Decompile** showed only the part from there on, and a new name
+  went to the wrong address. All of them now take the whole function, and so do
+  the MCP tools `decompile` and `call_hierarchy`.
+- **Compare Builds shows the names of the two files.** It showed those of the
+  app's cached copies.
+- **The Files list keeps its Functions or JNI filter** while you look at other
+  screens. Opening another library shows everything again.
+
 ## 3.6.0
 
 ### The app

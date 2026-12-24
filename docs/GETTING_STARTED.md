@@ -105,7 +105,7 @@ With a physical keyboard:
 | Ctrl+F | Search the list or the code |
 | Ctrl+G | Go to an address |
 | Ctrl+C | Copy the selected rows, or all the code |
-| Ctrl+E | Assemble over the selected instruction |
+| Ctrl+E | Assemble over the one instruction you picked with **Select** |
 | Ctrl+D | Bookmark the function |
 | Alt+Left | Back to the previous function |
 

@@ -1055,12 +1055,13 @@ fn scan_data_refs_x86_64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'sta
 }
 
 /// Extracts the Call Hierarchy (Callers & Callees) for a specific function on demand
+/// Of the function `address` lies in, which need not be its first instruction.
 pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> Result<CallHierarchy, String> {
     let fn_range = crate::decompiler::find_function_range(ctx, address);
     Ok(CallHierarchy {
-        function_address: address,
+        function_address: fn_range.start,
         function_name: fn_range.name,
-        callers: find_callers_to(ctx, address)?,
+        callers: find_callers_to(ctx, fn_range.start)?,
         callees: callees(ctx, address),
     })
 }
@@ -1690,6 +1691,22 @@ mod tests {
 
         // An address that belongs to no section still answers empty.
         assert!(find_callers_to(&ctx, 0xdead_0000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn call_hierarchy_from_inside_a_function_is_the_functions_own() {
+        let (ctx, raw) = fixture("diff_v1.so");
+        let f = object::File::parse(&*raw).unwrap();
+        let start = symbol(&f, "diff_helper");
+        let at = |address| {
+            let found = get_hierarchy(&ctx, address).unwrap();
+            let callers: Vec<u64> = found.callers.iter().map(|c| c.from_address).collect();
+            (found.function_address, callers)
+        };
+        let (function, callers) = at(start);
+        assert_eq!(function, start);
+        assert!(!callers.is_empty());
+        assert_eq!(at(start + 4), (start, callers));
     }
 
     #[test]

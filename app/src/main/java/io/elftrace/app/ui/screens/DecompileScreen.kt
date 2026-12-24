@@ -301,7 +301,11 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
         value = info?.let { withContext(Dispatchers.Default) { CodeNames.of(it) } }
     }
     val bookmarks by viewModel.bookmarks.collectAsState()
-    val note = bookmarks.firstOrNull { it.address == currentAddr }?.note.orEmpty()
+    val functionAddr = remember(info, currentAddr) { info?.functionStart(currentAddr) ?: currentAddr }
+    val note = (
+        bookmarks.firstOrNull { it.address == currentAddr }
+            ?: bookmarks.firstOrNull { it.address == functionAddr }
+        )?.note.orEmpty()
     var asked by remember(info == null) { mutableStateOf<CodeName?>(null) }
     asked?.let { FunctionDialog(viewModel, it) { asked = null } }
 
@@ -405,7 +409,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     .clickable(
                         enabled = elfOpen && currentAddr != 0L,
                         onClickLabel = "Rename, find uses or add a note"
-                    ) { asked = CodeName(currentAddr, displayTitle) }
+                    ) { asked = CodeName(functionAddr, displayTitle) }
                     .padding(end = 8.dp)
             )
 
@@ -488,7 +492,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
         }
 
         if (note.isNotEmpty() && elfOpen) {
-            NoteLine(note, Modifier.padding(top = 4.dp)) { asked = CodeName(currentAddr, displayTitle) }
+            NoteLine(note, Modifier.padding(top = 4.dp)) { asked = CodeName(functionAddr, displayTitle) }
         }
 
         if (showSearch) {

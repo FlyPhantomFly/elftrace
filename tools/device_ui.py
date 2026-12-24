@@ -36,6 +36,8 @@ class Screen:
         self.dump_flag = f"--display-id {display}" if display else ""
         self.input_flag = f"-d {display}" if display else ""
         self.start_flag = f"--display {display}" if display else ""
+        size = re.findall(r"(\d+)x(\d+)", adb(f"wm size {self.input_flag}")) if display else []
+        self.spare_spot = (int(size[-1][0]) // 5, int(size[-1][1]) - 50) if size else None
 
     def nodes(self):
         """(text, bounds) of everything the app shows; nothing from others."""
@@ -53,6 +55,10 @@ class Screen:
             elif attr("resource-id") == "android:id/aerr_wait":
                 self.keep_waiting(bounds)
         self.others = sorted(set(re.findall(r' package="([^"]*)"', xml)) - {APP})
+        if not found and self.spare_spot:
+            # uiautomator reads the display with the focus. When the phone's own
+            # screen has it, a tap beside the system bar's buttons takes it back.
+            adb(f"input {self.input_flag} tap {self.spare_spot[0]} {self.spare_spot[1]}")
         return found
 
     def keep_waiting(self, bounds):

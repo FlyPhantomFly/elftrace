@@ -23,6 +23,24 @@ class ElfModelsTest {
 
     private val gson = Gson()
 
+    @Test
+    fun `an address inside a function leads to its start`() {
+        val syms = listOf(
+            SymsDTO(sym = "imported", value = 0, size = 0x9000),
+            SymsDTO(sym = "first", value = 0x1000, size = 0x20),
+            SymsDTO(sym = "second", value = 0x1020, size = 0x10),
+            SymsDTO(sym = "$" + "x", value = 0x1008),
+            SymsDTO(sym = "unsized", value = 0x2000)
+        )
+        val info = ElfInfo(e_machine = 183, syms = syms)
+        assertEquals(0x1000L, info.functionStart(0x1008))
+        assertEquals(0x1000L, info.functionStart(0x101C))
+        assertEquals(0x1020L, info.functionStart(0x1020))
+        assertEquals("nothing known there", 0x1030L, info.functionStart(0x1030))
+        assertEquals(0x2004L, info.functionStart(0x2004))
+        assertEquals("a Thumb pointer", 0x1020L, ElfInfo(e_machine = 40, syms = syms).functionStart(0x1025))
+    }
+
     // SymsDTO derived properties
 
     @Test

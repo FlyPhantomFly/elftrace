@@ -151,7 +151,11 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val undoDepth by viewModel.undoDepth.collectAsState()
     val canGoBack by viewModel.canGoBack.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
+    // A reference opens the listing inside a function; what acts on the function
+    // takes its start.
+    val functionAddr = remember(elfInfo, currentAddr) { elfInfo?.functionStart(currentAddr) ?: currentAddr }
     val bookmark = bookmarks.firstOrNull { it.address == currentAddr }
+        ?: bookmarks.firstOrNull { it.address == functionAddr }
     val isBookmarked = bookmark != null
     var asked by remember { mutableStateOf<CodeName?>(null) }
     asked?.let { FunctionDialog(viewModel, it) { asked = null } }
@@ -285,7 +289,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     .clickable(
                         enabled = elfInfo != null && currentAddr != 0L,
                         onClickLabel = "Rename, find uses or add a note"
-                    ) { asked = CodeName(currentAddr, symbolName) }
+                    ) { asked = CodeName(functionAddr, symbolName) }
             )
             Spacer(Modifier.width(8.dp))
             Text(
@@ -296,7 +300,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 maxLines = 1
             )
             IconButton(
-                onClick = { viewModel.toggleBookmark(currentAddr, symbolName) },
+                onClick = { viewModel.toggleBookmark(bookmark?.address ?: functionAddr, symbolName) },
                 modifier = Modifier.size(30.dp)
             ) {
                 Icon(
@@ -308,7 +312,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             }
         }
         if (!bookmark?.note.isNullOrEmpty()) {
-            NoteLine(bookmark.note, Modifier.padding(top = 4.dp)) { asked = CodeName(currentAddr, symbolName) }
+            NoteLine(bookmark.note, Modifier.padding(top = 4.dp)) { asked = CodeName(functionAddr, symbolName) }
         }
 
         Spacer(Modifier.height(4.dp))
@@ -1149,7 +1153,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text("Rename Function", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
-                        Text("Enter new name for 0x${"%08X".format(currentAddr)}:", color = colors.textSecondary, fontSize = 11.sp)
+                        Text("Enter new name for 0x${"%08X".format(functionAddr)}:", color = colors.textSecondary, fontSize = 11.sp)
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             value = renameInput,
@@ -1172,7 +1176,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 onClick = {
                                     val newName = renameInput.trim()
                                     if (newName.isNotEmpty()) {
-                                        viewModel.renameFunction(currentAddr, newName) { ok ->
+                                        viewModel.renameFunction(functionAddr, newName) { ok ->
                                             Toast.makeText(context, if (ok) "Function renamed" else "Rename failed", Toast.LENGTH_SHORT).show()
                                         }
                                         showRenameDialog = false
@@ -1204,10 +1208,10 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     EmulationPanel(
-                        address = currentAddr,
+                        address = functionAddr,
                         name = shortTitle,
                         arch = elfInfo?.emuArch ?: EmuArch.UNKNOWN,
-                        constructorName = elfInfo?.constructorFor(currentAddr)?.displayName,
+                        constructorName = elfInfo?.constructorFor(functionAddr)?.displayName,
                         emulate = viewModel::emulateFunction,
                         app = origin?.app,
                         pathToOffset = viewModel::pathToOffset,

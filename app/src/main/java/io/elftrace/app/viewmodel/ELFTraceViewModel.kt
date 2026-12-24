@@ -226,6 +226,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _currentScreen = MutableStateFlow<Screen>(Screen.Files)
     val currentScreen: StateFlow<Screen> = _currentScreen.asStateFlow()
 
+    /** Files list filter: "all", "funcs" or "jni". Kept until another library opens. */
+    val symbolFilter = MutableStateFlow("all")
     val codeSubTab = MutableStateFlow(0) // 0: Disasm, 1: Decompile, 2: Flowchart, 3: Hex View
 
     val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate, 2: Security
@@ -636,7 +638,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         val route = routeShortcut(
             shortcut, currentScreen.value, codeSubTab.value, analysisSubTab.value, open, codeBeside
         ) ?: return false
-        if (shortcut == Shortcut.Bookmark) toggleBookmark(currentAddress.value, selectedSymbolName.value)
+        if (shortcut == Shortcut.Bookmark) toggleFunctionBookmark()
         route.codeTab?.let { codeSubTab.value = it }
         route.screen?.let(::navigateTo)
         route.command?.let(keyCommands::send)
@@ -787,6 +789,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
         currentFileName.value = name
         _origin.value = origin
+        symbolFilter.value = "all"
         // Addresses found in the previous library mean nothing in this one.
         withContext(Dispatchers.Main) { closeDocumentSheets() }
         _stringXrefs.value = emptyList()
@@ -2060,6 +2063,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The star of the function on screen, whichever of its addresses is open. */
+    private fun toggleFunctionBookmark() {
+        val at = _currentAddress.value
+        val marked = _bookmarks.value.any { it.address == at }
+        val address = if (marked) at else _elfInfo.value?.functionStart(at) ?: at
+        toggleBookmark(address, _selectedSymbolName.value)
+    }
+
     fun toggleBookmark(address: Long, name: String) {
         if (sessionKey.isEmpty() || address == 0L) return
         viewModelScope.launch(nativeDispatcher) {
@@ -2314,7 +2325,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             if (ok) {
                 if (sessionKey.isNotEmpty()) store.saveRename(sessionKey, address, newName)
                 // Decompiled code names other functions too.
-                if (address == _currentAddress.value) _selectedSymbolName.value = newName
+                val shown = _currentAddress.value
+                if (address == (_elfInfo.value?.functionStart(shown) ?: shown)) _selectedSymbolName.value = newName
                 val info = b.getInfo()
                 _elfInfo.value = info
             }
@@ -2576,7 +2588,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 ?: BuildDiffReport(error = "No file is open")
             // Replaced or closed while the engine was busy.
             ensureActive()
-            _buildDiff.value = report.takeIf { it.error == null }
+            // The open file is a cached copy, named by its content.
+            val named = report.copy(new = report.new.copy(path = currentFileName.value))
+            _buildDiff.value = named.takeIf { it.error == null }
             _buildDiffError.value = report.error
             _buildDiffLoading.value = false
         }
