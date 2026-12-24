@@ -25,6 +25,9 @@ object InputCache {
     const val KEPT = RECENT_LIMIT
 
     internal const val FOLDER = "inputs"
+
+    /** For a script on its way to [InputShelf]: among the [KEPT] it would push out a library. */
+    internal const val SCRIPT_FOLDER = "scripts"
     private const val BUFFER = 64 * 1024
 
     /** The Hermes bytecode header magic (`0x1f1903c103bc1fc6`, little endian). */
@@ -161,8 +164,8 @@ object InputCache {
     }
 
     /** Copies [input] into the cache and returns the file it landed in. */
-    fun store(context: Context, input: InputStream, displayName: String): File {
-        val dir = File(context.cacheDir, FOLDER).apply { mkdirs() }
+    fun store(context: Context, input: InputStream, displayName: String, folder: String = FOLDER): File {
+        val dir = File(context.cacheDir, folder).apply { mkdirs() }
         val part = File(dir, "${System.nanoTime()}.part")
         try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -194,8 +197,8 @@ object InputCache {
     }
 
     /** Copies [uri] into the cache under its provider display name. */
-    fun storeUri(context: Context, uri: Uri, displayName: String): File =
-        openStream(context, uri).use { input -> store(context, input, displayName) }
+    fun storeUri(context: Context, uri: Uri, displayName: String, folder: String = FOLDER): File =
+        openStream(context, uri).use { input -> store(context, input, displayName, folder) }
 
     /** Deletes every copy except the [keep] most recently used. */
     fun prune(dir: File, keep: Int = KEPT) {

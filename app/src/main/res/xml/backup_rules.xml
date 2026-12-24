@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 11 and older auto backup: same rule as data_extraction_rules.xml,
-     the MCP access token never leaves the device. -->
+     the MCP access token never leaves the device and the
+     Unity scripts are too big for the backup. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="mcp_server.xml" />
+    <exclude domain="file" path="il2cpp" />
 </full-backup-content>

@@ -95,7 +95,7 @@ data class JournalRecord(
  * for the whole app: the screen shows this many chips after the pinned ones,
  * the database trims to it (the query below spells it out, Room cannot take a
  * constant), and `InputCache` keeps this many copies on disk so every chip can
- * reopen. A pinned file, or one with names, bookmarks or patches, stays until
+ * reopen. A pinned file, or one with names, bookmarks, patches or a script, stays until
  * the user removes it.
  */
 const val RECENT_LIMIT = 5
@@ -111,9 +111,10 @@ interface WorkspaceDao {
             "AND fileKey NOT IN (SELECT fileKey FROM sessions ORDER BY lastOpened DESC LIMIT 5) " +
             "AND fileKey NOT IN (SELECT fileKey FROM renames) " +
             "AND fileKey NOT IN (SELECT fileKey FROM bookmarks) " +
-            "AND fileKey NOT IN (SELECT fileKey FROM journal)"
+            "AND fileKey NOT IN (SELECT fileKey FROM journal) " +
+            "AND fileKey NOT IN (:kept)"
     )
-    suspend fun trimSessions()
+    suspend fun trimSessions(kept: Collection<String>)
 
     @Query("DELETE FROM renames WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
     suspend fun trimRenames()
@@ -244,12 +245,14 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
         }
     }
 
+    /** [kept]: files with work outside the database, which are not trimmed either. */
     suspend fun touchSession(
         fileKey: String,
         path: String,
         displayName: String,
         kind: String = KIND_ELF,
-        size: Long = 0L
+        size: Long = 0L,
+        kept: Set<String> = emptySet()
     ) = db.withTransaction {
         val existing = db.dao().session(fileKey)
         db.dao().upsertSession(
@@ -263,7 +266,7 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
         )
         // A session with rows in these is not trimmed; this only clears rows
         // whose session an earlier version dropped.
-        db.dao().trimSessions()
+        db.dao().trimSessions(kept)
         db.dao().trimRenames()
         db.dao().trimBookmarks()
         db.dao().trimJournal()

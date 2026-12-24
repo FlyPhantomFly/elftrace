@@ -52,14 +52,14 @@ class RecentFilesSheetTest {
     private val hour = 3_600_000L
 
     private fun file(
-        name: String, ago: Long, size: Long, names: Int = 0, marks: Int = 0, patches: Int = 0,
+        name: String, ago: Long, size: Long, names: Int = 0, marks: Int = 0, patches: Int = 0, script: Boolean = false,
         pinned: Boolean = false, label: String = "", copy: Boolean = true, open: Boolean = false, kind: String = "elf"
     ) = RecentFile(
         SessionNotes(
             SessionRecord(name, "/x/$name", name, now - ago, pinned = pinned, label = label, kind = kind, size = size),
             names, marks, patches
         ),
-        hasCopy = copy, open = open
+        hasCopy = copy, open = open, hasScript = script
     )
 
     private val pinned =
@@ -117,6 +117,15 @@ class RecentFilesSheetTest {
         compose.onNodeWithText("Clear 21,548 names").performClick()
         compose.onNodeWithText("Free 5.5 MB").performClick()
         assertEquals(listOf("open Shop 4.2", "pin libnative_rt.so", "Clear", "FreeSpace"), pressed)
+    }
+
+    @Test
+    fun `kept Il2Cpp names are shown and can be cleared`() {
+        show(state.copy(files = listOf(file("libil2cpp.so", hour, 67_833_896, script = true))))
+        compose.onNodeWithText("Il2Cpp names", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Actions for libil2cpp.so").performClick()
+        compose.onNodeWithText("Clear Il2Cpp names").performClick()
+        assertEquals(listOf("Clear"), pressed)
     }
 
     @Test

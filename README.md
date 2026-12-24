@@ -49,8 +49,9 @@ newer).
   library for text or bytes with wildcards. The assembler takes arm64,
   ARM, Thumb, x86 and x86-64 and previews the change; a branch can be forced
   or inverted and a call left out with one tap.
-- **Recent files** — names, bookmarks and patches are kept per file and come
-  back when it is opened again; pin a file, rename it, export or clear what was
+- **Recent files** — names (those from Il2CppDumper's `script.json` too),
+  bookmarks and patches are kept per file and come back when it is opened
+  again; pin a file, rename it, export or clear what was
   noted in it.
 - **Tablets and keyboards** — on a wide window the code stays beside the lists;
   Ctrl shortcuts for search, go to address, copy and assemble (Meta+/ lists

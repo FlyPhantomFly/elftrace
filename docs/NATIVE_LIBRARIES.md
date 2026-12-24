@@ -133,7 +133,8 @@ file card.
   matches to apply. This works on 64-bit ARM libraries.
 - **Il2Cpp JSON** is for Unity games. Load the `script.json` produced by
   [Il2CppDumper](https://github.com/Perfare/Il2CppDumper) to name the game's
-  methods.
+  methods. ELFTrace keeps a compressed copy, so the names are there the next
+  time you open the library.
 
 Then rename functions yourself as you work out what they do. A good name makes
 every function that calls it easier to read.

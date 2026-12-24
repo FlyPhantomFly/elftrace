@@ -328,11 +328,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             coroutineScope.launch(Dispatchers.IO) {
                 val fileName = InputCache.displayName(context, selectedUri)
                 try {
-                    val tempFile = InputCache.storeUri(context, selectedUri, fileName)
+                    val tempFile = InputCache.storeUri(context, selectedUri, fileName, InputCache.SCRIPT_FOLDER)
                     withContext(Dispatchers.Main) {
-                        viewModel.resolveIl2CppMetadata(tempFile.absolutePath) { count ->
+                        viewModel.resolveIl2CppMetadata(tempFile.absolutePath) { count, kept ->
                             val msg = when {
-                                count > 0 -> "Resolved $count Il2Cpp methods"
+                                count > 0 && kept -> "Resolved $count Il2Cpp methods"
+                                count > 0 -> "Resolved $count Il2Cpp methods, but could not keep them for next time"
                                 count == 0 -> "Metadata validated (use script.json for symbols)"
                                 else -> "Failed to load Il2Cpp metadata"
                             }

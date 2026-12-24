@@ -2,9 +2,13 @@ use crate::elf_parser::ElfContext;
 use crate::model::SymsDTO;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 const IL2CPP_METADATA_MAGIC: u32 = 0xFAB11BAF;
+
+/// Largest unpacked `script.json`. That of a big game is about 100 MB.
+const MAX_SCRIPT: u64 = 512 << 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Il2CppMethodScript {
@@ -23,10 +27,10 @@ struct Il2CppScriptWrapper {
 }
 
 /// Parses Il2CppDumper's `script.json` (both top-level array and `{ "ScriptMethod": [...] }` object)
-/// and injects all C# methods directly into the ELF symbol table.
+/// and injects all C# methods directly into the ELF symbol table. The file may be gzipped, as
+/// the app keeps it.
 pub fn load_script_json(ctx: &mut ElfContext, json_path: &str) -> Result<usize, String> {
-    let content = fs::read_to_string(Path::new(json_path))
-        .map_err(|e| format!("Failed to read script.json: {}", e))?;
+    let content = read_script(Path::new(json_path), MAX_SCRIPT)?;
 
     let methods: Vec<Il2CppMethodScript> = if let Ok(arr) = serde_json::from_str(&content) {
         arr
@@ -89,6 +93,26 @@ pub fn load_script_json(ctx: &mut ElfContext, json_path: &str) -> Result<usize, 
     Ok(count)
 }
 
+/// The text of a plain or gzipped script of at most `limit` bytes.
+fn read_script(path: &Path, limit: u64) -> Result<String, String> {
+    let fail = |e: std::io::Error| format!("Failed to read script.json: {e}");
+    let mut file = BufReader::new(fs::File::open(path).map_err(fail)?);
+    let packed = file.fill_buf().map_err(fail)?.starts_with(&[0x1F, 0x8B]);
+    let mut text = String::new();
+    if packed {
+        flate2::bufread::GzDecoder::new(file)
+            .take(limit + 1)
+            .read_to_string(&mut text)
+    } else {
+        file.take(limit + 1).read_to_string(&mut text)
+    }
+    .map_err(fail)?;
+    if text.len() as u64 > limit {
+        return Err("script.json is too large".to_string());
+    }
+    Ok(text)
+}
+
 /// Validates a Unity `global-metadata.dat` file.
 ///
 /// The full metadata format requires the paired `script.json` from Il2CppDumper to map
@@ -140,6 +164,30 @@ fn parse_cs_method(full_name: &str) -> (Option<String>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gzipped_script_names_the_same_methods() {
+        let script = r#"{"ScriptMethod":[{"Address":4660,"Name":"Game.Player$$Jump"}]}"#;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gz, script.as_bytes()).unwrap();
+        let packed = gz.finish().unwrap();
+        let dir = std::env::temp_dir();
+        let library = format!(
+            "{}/tests/fixtures/jni_sample.so",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        for (kind, bytes) in [("plain", script.as_bytes()), ("gzip", &packed)] {
+            let file = dir.join(format!("elftrace_script_{}_{kind}", std::process::id()));
+            fs::write(&file, bytes).unwrap();
+            let mut ctx = ElfContext::open(&library).unwrap();
+            let count = load_script_json(&mut ctx, file.to_str().unwrap());
+            let too_large = read_script(&file, 20);
+            fs::remove_file(&file).unwrap();
+            assert_eq!(count, Ok(1), "{kind}");
+            assert_eq!(ctx.syms_map[&0x1234].sym, "Game.Player$$Jump", "{kind}");
+            assert!(too_large.is_err(), "{kind}");
+        }
+    }
 
     #[test]
     fn a_method_name_is_split_from_its_whole_class_name() {

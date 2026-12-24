@@ -139,7 +139,8 @@ Considered and left out, so they are not proposed again without a new reason:
     renames, opens and removes files, clears or exports what was noted in one,
     and shows and frees the space their copies take
     (`viewmodel/RecentFiles.kt`, `core/InputShelf.kt`). Files with names,
-    bookmarks or patches are no longer dropped after five others.
+    bookmarks or patches are no longer dropped after five others. The
+    `script.json` of a Unity library is kept with them.
 23. **Richer tool contracts.** Titles, fixed values and examples in
     `tools/list` (`src/mcp/contracts.rs`), an error for an argument a tool does
     not have, and `elftrace-mcp --schemas`, which prints the tools with closed

@@ -88,8 +88,9 @@ to get some of them back.
 ## Coming back later
 
 When no file is open, the Files screen lists what you used lately under
-**Recent**. Your function names, notes, bookmarks and patches for a library are
-kept and return when you open it again, and so are your edits to a Hermes bundle.
+**Recent**. Your function names (those from an Il2Cpp JSON too), notes, bookmarks
+and patches for a library are kept and return when you open it again, and so are
+your edits to a Hermes bundle.
 Tap **Manage** (or choose **Recent Files** from the menu on the file card) to pin,
 rename or remove entries, export your notes, and free the space used by cached
 copies.

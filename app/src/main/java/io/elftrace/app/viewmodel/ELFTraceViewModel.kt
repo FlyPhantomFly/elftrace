@@ -3,6 +3,7 @@ package io.elftrace.app.viewmodel
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
@@ -134,11 +135,17 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _hermesEditCount = MutableStateFlow(HermesEditCount())
     val hermesEditCount: StateFlow<HermesEditCount> = _hermesEditCount.asStateFlow()
 
+    private val shelf = InputShelf(
+        inputs = File(app.cacheDir, InputCache.FOLDER),
+        pinned = File(app.filesDir, "pinned"),
+        scripts = File(app.filesDir, "il2cpp")
+    )
+
     /** The files the app remembers and the sheet that manages them. */
     val recentFiles = RecentFiles(
         scope = viewModelScope,
         store = store,
-        shelf = InputShelf(File(app.cacheDir, InputCache.FOLDER), File(app.filesDir, "pinned")),
+        shelf = shelf,
         io = Dispatchers.IO,
         openKey = { sessionKey.ifEmpty { hermesKey } },
         inUse = { (listOfNotNull(currentDocumentPath()) + _apkSource.value?.paths.orEmpty()).toSet() },
@@ -326,25 +333,41 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun resolveIl2CppMetadata(path: String, onComplete: (Int) -> Unit) {
+    /**
+     * Names the methods of a Unity library from [path], a copy this deletes.
+     * A script is kept for the next time the library opens; [onComplete] gets
+     * the number of methods, -1 on failure, and whether they are kept.
+     */
+    fun resolveIl2CppMetadata(path: String, onComplete: (count: Int, kept: Boolean) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
-            val b = _bridge.value ?: run {
-                launch(Dispatchers.Main) { onComplete(-1) }
-                return@launch
+            val file = File(path)
+            var count = -1
+            var kept = false
+            try {
+                val b = _bridge.value ?: return@launch
+                count = if (path.endsWith(".json", ignoreCase = true)) {
+                    b.loadScriptJson(path) // script.json: returns real count
+                } else {
+                    b.loadGlobalMetadata(path) // .dat: 0=validated, -1=error
+                }
+                if (count > 0) {
+                    _elfInfo.value = b.getInfo()
+                    kept = sessionKey.isNotEmpty() && keepScript(sessionKey, file)
+                    recentFiles.refresh()
+                }
+            } finally {
+                file.delete()
+                launch(Dispatchers.Main) { onComplete(count, kept) }
             }
-            val count = if (path.endsWith(".json", ignoreCase = true)) {
-                b.loadScriptJson(path) // script.json: returns real count
-            } else {
-                val status = b.loadGlobalMetadata(path) // .dat: 0=validated, -1=error
-                if (status < 0) return@launch run { launch(Dispatchers.Main) { onComplete(-1) } }
-                0
-            }
-            if (count > 0) {
-                val info = b.getInfo()
-                _elfInfo.value = info
-            }
-            launch(Dispatchers.Main) { onComplete(count) }
         }
+    }
+
+    private fun keepScript(key: String, file: File): Boolean = try {
+        shelf.keepScript(key, file)
+        true
+    } catch (e: IOException) {
+        Log.w("ELFTrace", "Il2Cpp script not kept", e)
+        false
     }
 
     /**
@@ -821,10 +844,16 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             ""
         }
 
-        // Restore this binary's workspace. Renames first, then the patch
-        // journal: replaying through the normal native path keeps undo and
-        // the views consistent with what the user left behind.
+        // Restore this binary's workspace. The names of a Unity script first,
+        // so the user's own replace them, then the patch journal: replaying
+        // through the normal native path keeps undo and the views consistent
+        // with what the user left behind.
         if (sessionKey.isNotEmpty()) {
+            shelf.script(sessionKey)?.let { script ->
+                if (b.loadScriptJson(script.path) <= 0) {
+                    openError.value = "The Il2Cpp names could not be read. Load the script.json again."
+                }
+            }
             b.renameFunctions(store.renames(sessionKey).map { it.address to it.name })
             for (j in store.journal(sessionKey)) {
                 if (j.patched.isNotEmpty()) b.patchBytes(j.address, j.patched)
@@ -845,7 +874,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         hermesEdits.close()
         _hermesEditCount.value = hermesEdits.count
         if (sessionKey.isNotEmpty()) {
-            store.touchSession(sessionKey, path, currentFileName.value, KIND_ELF, File(path).length())
+            store.touchSession(sessionKey, path, currentFileName.value, KIND_ELF, File(path).length(), shelf.scriptKeys())
         }
         recentFiles.refresh()
 
@@ -1590,7 +1619,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
             hermesKey = key
             if (hermesKey.isNotEmpty()) {
-                store.touchSession(hermesKey, path, name, KIND_HERMES, File(path).length())
+                store.touchSession(hermesKey, path, name, KIND_HERMES, File(path).length(), shelf.scriptKeys())
             }
             recentFiles.refresh()
         }

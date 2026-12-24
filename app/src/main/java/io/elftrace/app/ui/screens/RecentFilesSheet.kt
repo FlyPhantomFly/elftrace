@@ -216,6 +216,7 @@ private fun FileRow(file: RecentFile, actions: RecentFilesActions, now: Long) {
                 OverflowAction("Rename") { actions.ask(RecentQuestion.Rename(file)) },
                 OverflowAction("Export notes", enabled = file.hasNotes) { actions.export(file) },
                 clearAction(file, NoteKind.NAMES, file.notes.renames, actions),
+                clearAction(file, NoteKind.SCRIPT, if (file.hasScript) 1 else 0, actions),
                 clearAction(file, NoteKind.BOOKMARKS, file.notes.bookmarks, actions),
                 clearAction(file, NoteKind.PATCHES, file.notes.patches, actions),
                 OverflowAction("Remove", enabled = !file.open) { actions.ask(RecentQuestion.Remove(file)) }
@@ -304,6 +305,12 @@ private fun wording(question: RecentQuestion, state: RecentFilesState): Triple<S
                         "included. This cannot be undone.",
                     "Clear"
                 )
+                NoteKind.SCRIPT -> Triple(
+                    "Clear ${counted(question.kind, 1)}?",
+                    "The names from the script.json you loaded for $title go away. Names you gave yourself " +
+                        "stay. Load the file again to get the others back.",
+                    "Clear"
+                )
                 NoteKind.BOOKMARKS -> Triple(
                     "Clear ${counted(question.kind, notes.bookmarks)}?",
                     "The bookmarks in $title are deleted. This cannot be undone.",
@@ -333,6 +340,7 @@ private fun wording(question: RecentQuestion, state: RecentFilesState): Triple<S
 
 private fun counted(kind: NoteKind, count: Int): String = when (kind) {
     NoteKind.NAMES -> plural(count, "name")
+    NoteKind.SCRIPT -> "Il2Cpp names"
     NoteKind.BOOKMARKS -> plural(count, "bookmark")
     NoteKind.PATCHES -> plural(count, "patch", "patches")
 }
@@ -340,6 +348,7 @@ private fun counted(kind: NoteKind, count: Int): String = when (kind) {
 /** `12 names  ·  1 patch`, or null without any. */
 private fun notesLine(file: RecentFile, separator: String = "  ·  "): String? = listOf(
     NoteKind.NAMES to file.notes.renames,
+    NoteKind.SCRIPT to if (file.hasScript) 1 else 0,
     NoteKind.BOOKMARKS to file.notes.bookmarks,
     NoteKind.PATCHES to file.notes.patches
 ).filter { it.second > 0 }.joinToString(separator) { counted(it.first, it.second) }.ifEmpty { null }

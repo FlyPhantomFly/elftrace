@@ -6,7 +6,8 @@
 ELFTrace needs a 64-bit ARM device (arm64-v8a) with Android 7.0 or newer. If an
 older copy signed by someone else is installed, such as one you built yourself,
 uninstall it first. Uninstalling deletes your notes, so export them before you do
-(**Manage** under Recent, then **Export notes**).
+(**Manage** under Recent, then **Export notes**). The export does not contain the
+names from an Il2Cpp JSON; keep the `script.json` and load it again.
 
 **A file will not open.**
 ELFTrace reads ELF libraries, APK packages and Hermes bundles. A `.dex` file on

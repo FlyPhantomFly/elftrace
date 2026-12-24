@@ -20,12 +20,18 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A remembered file. Without a copy it opens only from where the user got it. */
-data class RecentFile(val notes: SessionNotes, val hasCopy: Boolean, val open: Boolean) {
+data class RecentFile(
+    val notes: SessionNotes,
+    val hasCopy: Boolean,
+    val open: Boolean,
+    /** A loaded `script.json` is kept for it. */
+    val hasScript: Boolean = false
+) {
     val session: SessionRecord get() = notes.session
     val hasNotes: Boolean get() = notes.renames + notes.bookmarks + notes.patches > 0
 }
 
-enum class NoteKind { NAMES, BOOKMARKS, PATCHES }
+enum class NoteKind { NAMES, SCRIPT, BOOKMARKS, PATCHES }
 
 /** What the sheet asks before it does it. */
 sealed interface RecentQuestion {
@@ -88,12 +94,14 @@ class RecentFiles(
             val files = store.files()
             shelf.tidy(files.filter { it.session.pinned }.map { it.session.fileKey }.toSet(), inUse())
             val open = openKey()
+            val scripts = shelf.scriptKeys()
             val rows = files.map {
                 val session = it.session
                 RecentFile(
                     it,
                     hasCopy = shelf.candidates(session.fileKey, session.path).isNotEmpty(),
-                    open = session.fileKey == open
+                    open = session.fileKey == open,
+                    hasScript = session.fileKey in scripts
                 )
             }
             rows to shelf.usage(inUse())
@@ -131,6 +139,7 @@ class RecentFiles(
         val key = file.session.fileKey
         when (kind) {
             NoteKind.NAMES -> store.clearRenames(key)
+            NoteKind.SCRIPT -> shelf.removeScript(key)
             NoteKind.BOOKMARKS -> store.clearBookmarks(key)
             NoteKind.PATCHES -> store.clearJournal(key)
         }

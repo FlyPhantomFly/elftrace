@@ -11,6 +11,7 @@ import io.elftrace.app.core.db.MIGRATION_1_2
 import io.elftrace.app.core.db.WorkspaceDatabase
 import io.elftrace.app.core.db.WorkspaceStore
 import java.io.File
+import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +37,8 @@ class RecentFilesTest {
     private val store = WorkspaceStore(db)
     private val inputs = File(context.cacheDir, "inputs")
     private val pinned = File(context.filesDir, "pinned")
+    private val scripts = File(context.filesDir, "il2cpp")
+    private val shelf = InputShelf(inputs, pinned, scripts)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile private var open = ""
@@ -45,7 +48,7 @@ class RecentFilesTest {
     @Volatile private var reopened = 0
     private val exports = mutableMapOf<String, String>()
     private val recent = RecentFiles(
-        scope, store, InputShelf(inputs, pinned), Dispatchers.IO,
+        scope, store, shelf, Dispatchers.IO,
         openKey = { open }, inUse = { used }, reopen = { reopened++ },
         publish = { name, bytes -> exports[name] = String(bytes); "Download/$name" }
     )
@@ -56,13 +59,14 @@ class RecentFilesTest {
         store.close()
         inputs.deleteRecursively()
         pinned.deleteRecursively()
+        scripts.deleteRecursively()
     }
 
     /** Opens a file the way the app does: a copy, then a session. */
     private suspend fun opened(name: String, kind: String = "elf"): String {
         val copy = InputCache.store(context, "bytes of $name".byteInputStream(), name)
         val key = WorkspaceStore.fileKey(copy)
-        store.touchSession(key, copy.path, name, kind, copy.length())
+        store.touchSession(key, copy.path, name, kind, copy.length(), shelf.scriptKeys())
         Thread.sleep(3)
         return key
     }
@@ -93,6 +97,45 @@ class RecentFilesTest {
         assertEquals("check", store.renames(named).single().name)
         assertEquals(5, state.row.size)
         assertFalse("its copy was pruned", state.files.first { it.session.fileKey == named }.hasCopy)
+    }
+
+    @Test
+    fun `the script of a Unity library is kept until it is cleared`() = runBlocking {
+        val unity = opened("libil2cpp.so")
+        val json = File(context.cacheDir, "script.json").apply { writeText("first") }
+        shelf.keepScript(unity, json)
+        json.writeText("""{"ScriptMethod":[]}""")
+        shelf.keepScript(unity, json)
+        json.delete()
+        repeat(6) { opened("other$it.so") }
+        recent.refresh()
+        recent.freeSpace()
+        until { it.usage.freeable == 0L }
+
+        assertTrue(file(unity).hasScript)
+        assertFalse(file(opened("plain.so")).hasScript)
+        val kept = shelf.script(unity)!!
+        assertEquals("""{"ScriptMethod":[]}""", GZIPInputStream(kept.inputStream()).reader().readText())
+        assertEquals(listOf(kept.name), scripts.list()!!.toList())
+
+        store.saveRename(unity, 0x10, "mine")
+        open = unity
+        recent.clear(file(unity), NoteKind.SCRIPT)
+        until { state -> state.files.none { it.hasScript } }
+        assertEquals(1, reopened)
+        assertEquals(1, file(unity).notes.renames)
+        assertNull(shelf.script(unity))
+    }
+
+    @Test
+    fun `removing a library removes its script`() = runBlocking {
+        val key = opened("libil2cpp.so")
+        val json = File(context.cacheDir, "script.json").apply { writeText("{}") }
+        shelf.keepScript(key, json)
+        json.delete()
+        recent.remove(file(key))
+        until { it.files.isEmpty() }
+        assertEquals(0, scripts.list()!!.size)
     }
 
     @Test

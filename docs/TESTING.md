@@ -67,13 +67,16 @@ cd elftrace-core && cargo fmt --check
 | `tests/hermes_tables_tests.rs` | a generated bundle of every bytecode version, and the opcode and builtin numbers of v98 and v99; `tools/check_hermes_version.py` (needs the network, nightly in CI) compares the tables with the released compilers |
 | `tests/hermes_worker_tests.rs` | the process hermes-decomp runs in: same answers as in-process, one worker per open bundle, killed by a cancel or a deadline, a crash costs one function, and the helper running it from the engine library |
 | `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
+| `src/il2cpp.rs` | the method names of a `script.json`, plain and gzipped, and its size limit |
 | `src/request.rs` | the cancellation tokens the app passes to JNI and how `with_token` runs a call under them |
 | `tests/plugin_limit_tests.rs` | how much a plugin may scan, that its mistakes are reported, and that a cancel stops it |
 
 `./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
 `app/src/test/`; `core/IncomingFileTest.kt` pins the Open with / Share intent
 filters, `FileProvider` paths and input classification, and
-`ui/BuildDiffSheetTest.kt` renders the build-diff sheet; `ui/PackageScreenTest.kt`
+`ui/BuildDiffSheetTest.kt` renders the build-diff sheet;
+`viewmodel/RecentFilesTest.kt` checks what is kept of a file, and for how long,
+against a real database; `ui/PackageScreenTest.kt`
 renders every place of the package screen (both themes, 200% text, landscape)
 to `app/build/reports/screenshots/` and `viewmodel/PackageBrowserTest.kt`
 drives its state against a recording engine, as `ui/CodeExportSheetTest.kt`
@@ -195,6 +198,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 3.6.2 | 709/709 | 363/363 | phone smoke 16/16, screens 6/6; by script, with a real Unity library and its `script.json`: 174,583 names kept over a restart, a name given by hand wins, clearing them, and a damaged copy |
 | 3.6.1 | 708/708 | 360/360 | phone smoke 16/16, screens 6/6; by script: callers, run, decompiled code, star and rename from the middle of a function, names in Compare Builds, the kept list filter |
 | 3.6.0 | 707/707 | 359/359 | phone smoke 16/16, screens 6/6; by script: bundle edits kept and undone, whole-file hex search, names in decompiled code, notes, Security tab, installed apps, a Java string in an emulation, and an app rebuilt, signed, uninstalled and installed through Android's own questions |
 | 3.5.0 | 698/698 | 295/295 | phone smoke 16/16, screens 4/4; targeted 18/18 (61 tools, token refused with 401, bundled signature libraries, export, build diff, emulator system calls on five targets, resources and prompts); 25 cold starts without a crash; keyboard, multi-select, Recent Files and Licenses by hand |

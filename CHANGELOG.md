@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.6.2
+
+- **Method names from an Il2Cpp JSON are kept.** They were gone the next time the
+  library was opened, and the `script.json` had to be loaded again. The app now
+  keeps a compressed copy with your other work on that library. Names you gave
+  yourself win over it. **Recent Files** shows that a library has one and can
+  clear it. The copy is not part of Android's cloud backup, whose size limit it
+  could exceed.
+- **Loading an Il2Cpp JSON no longer pushes a library out of the recent files.**
+  It took the place of one of the five copies the app keeps.
+
 ## 3.6.1
 
 - **A reference that opens the middle of a function no longer hides the rest.**
