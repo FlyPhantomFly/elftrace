@@ -292,9 +292,12 @@ pub struct EmulationOptions {
     /// hands out this way, so they are only reachable after it has run.
     pub setup: Option<SetupCall>,
     /// Force the JNI dispatch table for the address under test: `env` hands it
-    /// a `JNIEnv*`, `vm` a `JavaVM*`. Needed for an entry point reached through
-    /// `RegisterNatives`, which has no symbol saying it is a JNI function.
+    /// a `JNIEnv*`, `vm` a `JavaVM*`. Needed for a native method that
+    /// neither a symbol nor a `RegisterNatives` table marks as one, or with `args`.
     pub jni: Option<String>,
+    /// Image-relative addresses a `RegisterNatives` table names. Each takes a
+    /// `JNIEnv*` first, like a `Java_*` export. [`emulate_in`] fills this in.
+    pub registered_natives: Vec<u64>,
     /// Keep the last this many instructions with the registers each changed;
     /// 0 keeps none. Reading the registers makes the run several times slower.
     pub instruction_trace: usize,
@@ -331,6 +334,7 @@ impl Default for EmulationOptions {
             stop_at: None,
             setup: None,
             jni: None,
+            registered_natives: Vec::new(),
             instruction_trace: 0,
             memory_diff: false,
         }
@@ -2494,8 +2498,8 @@ const JNI_STRING_HANDLE_TAG: u64 = 0xFFFF_0000;
 
 /// The dispatch table a JNI entry point takes as its first argument, when
 /// `address` is one: `JNI_OnLoad`/`JNI_OnUnload` take the `JavaVM`, a `Java_*`
-/// native takes the `JNIEnv`.
-fn jni_entry_table(raw: &[u8], address: u64) -> Option<JniTable> {
+/// native and one in `registered` take the `JNIEnv`.
+fn jni_entry_table(raw: &[u8], address: u64, registered: &[u64]) -> Option<JniTable> {
     use object::{Architecture, Object, ObjectSymbol};
 
     let obj = object::File::parse(raw).ok();
@@ -2512,11 +2516,16 @@ fn jni_entry_table(raw: &[u8], address: u64) -> Option<JniTable> {
             .filter_map(|sym| sym.name().ok())
             .find_map(jni_table_for_name)
     });
-    from_symbols.or_else(|| {
-        dynamic_symbol_name(raw, address)
-            .as_deref()
-            .and_then(jni_table_for_name)
-    })
+    from_symbols
+        .or_else(|| {
+            dynamic_symbol_name(raw, address)
+                .as_deref()
+                .and_then(jni_table_for_name)
+        })
+        .or_else(|| {
+            let plain = if arm32 { address & !1 } else { address };
+            registered.contains(&plain).then_some(JniTable::Env)
+        })
 }
 
 fn jni_table_for_name(name: &str) -> Option<JniTable> {
@@ -4139,6 +4148,25 @@ fn program_counter(uc: &Unicorn<'_, ()>, guest: Guest) -> u64 {
     .unwrap_or(0)
 }
 
+/// [`emulate_function`] on an open library, whose `RegisterNatives` tables say
+/// which nameless functions are native methods.
+pub fn emulate_in(
+    ctx: &crate::elf_parser::ElfContext,
+    address: u64,
+    opts: &EmulationOptions,
+) -> Result<Emulation, String> {
+    let options = EmulationOptions {
+        registered_natives: ctx
+            .syms_map
+            .values()
+            .filter(|symbol| crate::elf_parser::registered_native(symbol).is_some())
+            .map(|symbol| symbol.value)
+            .collect(),
+        ..opts.clone()
+    };
+    emulate_function(&ctx.raw[..], address, &options)
+}
+
 /// Run one function from `raw`'s image. `address` is the image-relative
 /// virtual address (the value tools report, without any load bias).
 pub fn emulate_function(
@@ -5111,7 +5139,9 @@ pub fn emulate_function(
     // the dispatch table so its interface calls are answered, not faults. An
     // explicit argument list wins: the caller may be passing a real table.
     let mut jni = None;
-    if let Some(table) = forced_table.or_else(|| jni_entry_table(raw, target)) {
+    if let Some(table) =
+        forced_table.or_else(|| jni_entry_table(raw, target, &opts.registered_natives))
+    {
         // A forced table means the caller named this entry point's kind (a
         // `RegisterNatives` target has no symbol saying so), so its pointer is
         // handed over first and any arguments follow, as Java calls them.
@@ -5186,7 +5216,7 @@ pub fn emulate_function(
             _ => (at, false),
         };
         let mut args = setup.args.clone();
-        if let Some(table) = jni_entry_table(raw, at) {
+        if let Some(table) = jni_entry_table(raw, at, &opts.registered_natives) {
             args.insert(
                 0,
                 match table {
@@ -5655,7 +5685,10 @@ mod sectionless_tests {
             dynamic_symbol_name(&raw, address).as_deref(),
             Some("JNI_OnLoad")
         );
-        assert!(matches!(jni_entry_table(&raw, address), Some(JniTable::Vm)));
+        assert!(matches!(
+            jni_entry_table(&raw, address, &[]),
+            Some(JniTable::Vm)
+        ));
     }
 
     /// A PT_DYNAMIC whose p_offset sits past EOF must read as "no tables",

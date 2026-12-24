@@ -223,7 +223,14 @@ fn refs_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
             }
         }) {
             Ok(idx) => Some(sym_table[idx].2.clone()),
-            Err(_) => None,
+            // Not in the file's own table: a function that was recovered,
+            // registered with Java, or is only known to the unwind table.
+            Err(_) => {
+                let range = crate::decompiler::find_function_range(ctx, addr);
+                let known = ctx.syms_map.contains_key(&range.start)
+                    || crate::discovery::fde_bounds_for(ctx, addr).is_some();
+                known.then_some(range.name)
+            }
         }
     };
 

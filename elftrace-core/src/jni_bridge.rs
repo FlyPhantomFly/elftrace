@@ -858,11 +858,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 }
             };
             options.memory_diff = true;
-            let json = match crate::emulator::emulate_function(
-                &ctx.raw[..],
-                address as u64,
-                &options,
-            ) {
+            let json = match crate::emulator::emulate_in(ctx, address as u64, &options) {
                 Ok(run) => {
                     let mut warnings: Vec<serde_json::Value> = Vec::new();
                     if run.stop_reason == "instruction_limit" {

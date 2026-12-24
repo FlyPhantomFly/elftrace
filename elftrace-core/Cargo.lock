@@ -410,7 +410,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "elftrace"
-version = "3.6.2"
+version = "3.6.3"
 dependencies = [
  "capstone",
  "cpp_demangle",

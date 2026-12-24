@@ -414,6 +414,9 @@ pub struct ElfContext {
     /// Sorted (start, end, name) symbol bounds for O(log n) enclosing-symbol
     /// lookups. Built lazily on first use; invalidated together with info_cache.
     symbol_index: std::sync::RwLock<Option<Vec<(u64, u64, String)>>>,
+    /// The `.eh_frame` entries, read on first use. They say where functions
+    /// start and end in a library whose names are gone.
+    unwind_table: std::sync::OnceLock<std::sync::Arc<Vec<crate::discovery::UnwindRow>>>,
     /// LIFO undo log pushed before every in-place patch. `undo_last` restores
     /// the original bytes. Shared by every patch path (quick, assemble,
     /// plugin, propagation, hex) so a single Undo covers all.
@@ -486,6 +489,7 @@ impl ElfContext {
             syms_map: BTreeMap::new(),
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
+            unwind_table: std::sync::OnceLock::new(),
             undo_stack: Vec::new(),
             renames: 0,
             got_imports: HashMap::new(),
@@ -525,6 +529,7 @@ impl ElfContext {
             syms_map: self.syms_map.clone(),
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
+            unwind_table: self.unwind_table.clone(),
             undo_stack: Vec::new(),
             renames: 0,
             got_imports: self.got_imports.clone(),
@@ -1012,6 +1017,7 @@ impl ElfContext {
             syms_map,
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
+            unwind_table: std::sync::OnceLock::new(),
             undo_stack: Vec::new(),
             renames: 0,
             got_imports,
@@ -1182,6 +1188,12 @@ impl ElfContext {
             }
         }
         Ok(info)
+    }
+
+    /// The `.eh_frame` entries by start address, read once per file.
+    pub(crate) fn unwind_table(&self) -> &[crate::discovery::UnwindRow] {
+        self.unwind_table
+            .get_or_init(|| std::sync::Arc::new(crate::discovery::read_unwind_table(&self.raw)))
     }
 
     /// Return the name of the symbol whose address range encloses `vaddr`.

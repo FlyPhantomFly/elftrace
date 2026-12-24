@@ -88,13 +88,13 @@ made some other way.
 
 **`2/(--eON` is probably not text.** ELFTrace lists any run of printable bytes,
 so chance produces a few of these in every file. Most are noise. To find out, tap
-it: one instruction, at `0xBAC`, uses this address. Something loads this
-"nonsense" on purpose, so it is data worth remembering.
+it: ELFTrace opens the code that uses it, `sub_00000BA4`, where the instruction at
+`0xBAC` loads this address. Something reads this "nonsense" on purpose, so it is
+data worth remembering.
 
-> **Check a string by tapping it, not by the filter.** In ELFTrace 3.6.2 the
-> **Referenced** filter misses strings that are loaded with a single `adr`
-> instruction, and lists them under **Unreferenced**. Both `2/(--eON` and the
-> class name are affected. The cross-references you get by tapping are right.
+> **Referenced** shows only the strings that ELFTrace found code for, which is a
+> quick way to drop the noise from a long list. Don't rely on it alone: step 6
+> shows a string that is used without being listed there.
 
 ## 3. Read the security findings with care
 
@@ -332,35 +332,18 @@ won't stand in the way of the next step.
 So far `181fcd65` is a prediction, put together from three separate functions. To
 test it, run `unlock` as a whole, with a right and a wrong code.
 
-This step needs the [MCP server](AI_CLIENTS.md), either the one in the app or the
-[desktop one](DESKTOP.md). In ELFTrace 3.6.2 the **Run** button can't do it.
-`unlock` was registered through a table, so nothing in its name marks it as a
-Java method, and the app does not hand it the Java environment it expects. It
-stops with *Stopped reading unmapped memory at 0x0*. Through the server you can
-say what it is.
+`unlock` is a Java method, so it takes Java text instead of a **Stack string**:
 
-Ask your assistant:
-
-> In the open library, emulate the function at 0x990 as a JNI method: set jni to
-> "env", string argument 2 to "ada" and string argument 3 to "181fcd65". Then
-> repeat it with the code "00000000", and with the name "bob" and the first code.
-> Show me return_jstring for each.
-
-These are the arguments it should send to `emulate_function`:
-
-```json
-{
-  "address": "0x990",
-  "jni": "env",
-  "string_args": [
-    {"index": 2, "value": "ada"},
-    {"index": 3, "value": "181fcd65"}
-  ]
-}
-```
+1. Open `unlock [Dynamic JNI]`, tap **Run**, then **More Inputs**.
+2. Tap **Add Java String**. Enter `2` as the number and `ada` as the text.
+3. Tap **Add Java String** again. Enter `3` and `181fcd65`.
+4. Tap **Run** and look at the **Return string** line.
 
 Counting starts at 0, and 0 and 1 are the two extra parameters from step 5, so
-the name is number 2.
+the name is number 2. ELFTrace fills in the first one, the Java environment,
+because it knows from the table that this is a Java method.
+
+Then tap **Run Again** and try the other two lines of this table:
 
 | Name | Code | Answer |
 |---|---|---|
@@ -371,6 +354,19 @@ the name is number 2.
 The first line shows that the prediction was right. The other two matter just as
 much. Without them, a function that accepts everything would have looked like
 success. The third confirms that the code belongs to the name.
+
+An [assistant](AI_CLIENTS.md) can do the same with `emulate_function`. The answer
+is in `return_jstring`:
+
+```json
+{
+  "address": "0x990",
+  "string_args": [
+    {"index": 2, "value": "ada"},
+    {"index": 3, "value": "181fcd65"}
+  ]
+}
+```
 
 ## 11. Write down what you know
 
@@ -409,7 +405,6 @@ numbers, and the fact that `unlock` returns text.
 | No `sub_` functions | **Recover Functions** has not been run on this file. |
 | Decompiled code laid out differently | The app fell back to its [simpler decompiler](HOW_IT_WORKS.md#the-parts). The logic is the same. |
 | `Stopped reading unmapped memory at 0x0` | The function expected a parameter it didn't get. For `hash_name`, fill in **Stack string**. |
-| An assistant describes half a function | It asked about an address in the middle. In a stripped library, give the server tools the address where the function *starts*. |
 
 ## The method, in short
 

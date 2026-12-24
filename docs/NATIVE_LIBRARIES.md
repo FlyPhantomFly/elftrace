@@ -98,6 +98,10 @@ way into an unfamiliar library.
    code uses.
 3. Tap a string to see its cross-references, then tap one to open that code.
 
+After [**Recover Functions**](#when-names-are-missing), tapping a string goes
+straight to the code. The **Referenced** filter needs that step too; before it, the
+filter is empty.
+
 ## Cross-references
 
 A *cross-reference*, or XREF, is a place in the code that points at something:

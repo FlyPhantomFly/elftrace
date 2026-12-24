@@ -55,8 +55,11 @@ pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
     // Exact match first.
     if let Some(sym) = ctx.syms_map.get(&address) {
         if !sym.sym.starts_with('$') {
+            let unwound = || crate::discovery::fde_bounds_for(ctx, address);
             let size = if sym.size > 0 {
                 sym.size
+            } else if let Some((_, size)) = unwound().filter(|(start, _)| *start == address) {
+                size
             } else {
                 // Size-0 symbol: scan forward for the first terminator so we
                 // don't decode past the end into the next function.
@@ -83,6 +86,27 @@ pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
                 start,
                 size: sym.size,
                 thumb: sym.thumb,
+            };
+        }
+    }
+
+    // No symbol covers it: the unwind table still says where the function starts
+    // in a stripped library. An entry can also cover several functions (one for
+    // the whole `.plt`), so a symbol in between has the last word.
+    if let Some((start, size)) = crate::discovery::fde_bounds_for(ctx, address) {
+        let between = ctx
+            .syms_map
+            .range(start..=address)
+            .rfind(|(_, sym)| !sym.sym.starts_with('$'));
+        if between.is_none_or(|(at, _)| *at == start) {
+            return FunctionRange {
+                name: match between {
+                    Some((_, sym)) => sym.sym.clone(),
+                    None => format!("sub_{start:08x}"),
+                },
+                start,
+                size,
+                thumb: between.is_some_and(|(_, sym)| sym.thumb),
             };
         }
     }

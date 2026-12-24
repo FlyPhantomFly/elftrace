@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.6.3
+
+- **Run works for Java methods registered through a table.** A library can hand
+  Java a table of its methods instead of naming them `Java_…`. Those did not get
+  the Java environment they expect, so a run stopped at address 0. They now run
+  like any other native method, in the app and over MCP.
+- **An address inside a function without a name finds the whole function.** In a
+  stripped library, `path_to_offset`, `trace_value`, `function_info`, `decompile`
+  and others took the address for the start of a new function. They now read the
+  start and length from the library's unwind table, when it has one.
+- **The Referenced filter for strings no longer misses some.** It left out strings
+  loaded with a single `adr` instruction, and those followed by other data.
+- **References name the function they are in** when it was recovered, registered
+  with Java or has no name. The app showed **In: unknown**.
+- **New guide page:** the [advanced walkthrough](docs/ADVANCED_WALKTHROUGH.md)
+  takes a stripped library apart and explains how to read each result.
+
 ## 3.6.2
 
 - **Method names from an Il2Cpp JSON are kept.** They were gone the next time the

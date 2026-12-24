@@ -1658,7 +1658,7 @@ fn tool_definitions() -> Value {
                 },
                 "output_out": string_prop("Write the bytes read back to this file instead of returning them as hex in the reply (good for a decrypted payload of hundreds of KB); inside the app the file must lie in the MCP home folder. The reply then gives output_file, output_bytes and output_sha256"),
                 "stop_at": address_prop("Stop cleanly when execution reaches this image-relative address; stop_reason then reads 'reached target 0x...'"),
-                "jni": string_prop("Force the JNI dispatch table for this entry point: 'env' hands it a JNIEnv*, 'vm' a JavaVM*. Needed for a RegisterNatives target, which has no symbol naming it a JNI function"),
+                "jni": string_prop("Force the JNI dispatch table for this entry point: 'env' hands it a JNIEnv*, 'vm' a JavaVM*. A Java_* export, JNI_OnLoad and a method in a RegisterNatives table get theirs without it; give it for a native method nothing marks as one, or to pass args as well"),
                 "setup": {
                     "type": ["object", "integer", "string"],
                     "description": "Run this call first in the same image and keep what it leaves behind (carved code, heap, registered natives): {\"address\": \"0x84ed0\", \"args\": []}. Use it to run a packer's loader before a function it registers"
@@ -3396,6 +3396,7 @@ pub(crate) fn emulation_options(args: &Value) -> Result<EmulationOptions, String
             _ => Some(address_arg(args, "stop_at")?),
         },
         jni: optional_string(args, "jni").filter(|s| !s.trim().is_empty()),
+        registered_natives: Vec::new(),
         instruction_trace: match optional_usize(args, "instruction_trace", 0)? {
             steps if steps > emulator::MAX_INSTRUCTION_TRACE => {
                 return Err(format!(
@@ -3476,7 +3477,7 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
     };
     reject_undefined_import(ctx, address)?;
 
-    let run = emulator::emulate_function(&ctx.raw[..], address, &options)?;
+    let run = emulator::emulate_in(ctx, address, &options)?;
     let mut warnings: Vec<String> = Vec::new();
     if run.stop_reason == "instruction_limit" {
         warnings.push(format!(
