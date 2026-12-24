@@ -13,6 +13,7 @@ These pages describe **ELFTrace 3.6.2**.
 |---|---|
 | Install the app and open your first file | [Getting started](GETTING_STARTED.md) |
 | Learn by doing, with a small practice library | [Your first exercise](FIRST_EXERCISE.md) |
+| Go further, with a library that hides things | [Advanced walkthrough](ADVANCED_WALKTHROUGH.md) |
 | Understand what happens behind the screen | [How ELFTrace works](HOW_IT_WORKS.md) |
 | Look up a word you don't know | [Glossary](GLOSSARY.md) |
 

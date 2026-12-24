@@ -4,7 +4,9 @@ A native library is a file of compiled code, usually ending in `.so`. Android
 apps use them for speed, to reuse C and C++ code, and sometimes to make their
 logic harder to read. The file format is called ELF.
 
-If you are new, try [Your first exercise](FIRST_EXERCISE.md) first.
+If you are new, try [Your first exercise](FIRST_EXERCISE.md) first. To see these
+tools used together on one library, follow the
+[advanced walkthrough](ADVANCED_WALKTHROUGH.md).
 
 ## The overview
 

@@ -130,6 +130,7 @@ signature libraries. [Desktop](docs/DESKTOP.md) says how to connect a client.
 New to ELFTrace? Start with the [user guide](docs/README.md).
 
 - [Getting started](docs/GETTING_STARTED.md)
+- [Advanced walkthrough](docs/ADVANCED_WALKTHROUGH.md)
 - [How it works](docs/HOW_IT_WORKS.md)
 - [MCP tool reference](docs/MCP_TOOLS.md)
 - [Desktop server](docs/DESKTOP.md)

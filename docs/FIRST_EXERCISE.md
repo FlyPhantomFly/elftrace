@@ -135,4 +135,6 @@ untouched.
 - A patch changes a copy in memory until you export it.
 
 Next, read [Native libraries](NATIVE_LIBRARIES.md) and
-[Running and patching code](PATCHING_AND_EMULATION.md).
+[Running and patching code](PATCHING_AND_EMULATION.md). When you want a harder
+case, the [advanced walkthrough](ADVANCED_WALKTHROUGH.md) takes apart a library
+without names and shows how to interpret each result.
