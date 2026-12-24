@@ -42,7 +42,58 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
+60. **Import notes.** **Export notes** writes names, notes, bookmarks and patches
+    to a file, and nothing reads it back. Let the app load one, show what it
+    would add or change, and merge it. Needed to move to another phone without a
+    backup, to reinstall, and to share work. Touch `ui/screens/RecentFilesSheet.kt`,
+    `core/db/WorkspaceStore.kt`.
+
+61. **Carry work over to a new version of a library.** An updated library starts
+    clean. Offer to match it against an earlier one that has names or notes, and
+    list the matches with how sure each is before applying them. `diff_builds`
+    already pairs the functions. Touch `src/diff/`, `viewmodel/`.
+
+62. **Rename variables and set types in decompiled code.** Only functions can be
+    renamed. Let a parameter or local variable get a name and a type, and keep
+    both with the other work. Touch `src/ghidra.rs`, `tools/ghidra-decompiler/`,
+    `viewmodel/CodeNames.kt`.
+
+63. **Edit Java and Kotlin code.** Native code and Hermes bundles can be patched
+    and rebuilt; a DEX method can only be read. Start with what most changes
+    need: return a fixed value, replace a constant, turn a branch round. Then
+    rebuild through the existing path. Touch `src/dex.rs`, `core/ApkBuilder.kt`.
+
 ### Medium
+
+64. **Search all the code.** Find a text, constant, import or instruction in every
+    function of a library, not only in the one on screen, with results as they
+    are found and a cancel. Touch `src/code_export/`, a new screen under Analysis.
+
+65. **Read a crash report.** Paste or open a tombstone or a logcat stack trace:
+    match each frame to the open library by build ID, name its function, and open
+    the code or **Path** from it. Today one offset at a time can be entered.
+    Touch `src/xref.rs`, `ui/components/EmulationPanel.kt`.
+
+66. **Saved emulator runs.** Keep the inputs and results of a run with the
+    function, run it again with one tap, and compare two runs side by side. It
+    shows at once what a patch or another input changed. Touch
+    `viewmodel/EmulationForm.kt`, `core/db/`.
+
+67. **Edit the manifest before a rebuild.** Switches for what testers change most:
+    debuggable, cleartext traffic, exported, and trust in user certificates, with
+    the difference shown first. Touch `src/axml.rs`, `src/manifest.rs`,
+    `core/ApkBuilder.kt`.
+
+68. **Remember the cross-references of a library.** Every question scans the whole
+    file again. Build the index once in the background, keep it by content hash,
+    and use it for callers, strings and plugins. Measure first on the largest
+    libraries. Touch `src/xref.rs`, `src/discovery.rs`.
+
+69. **Test an update of the app before each release.** The automatic device test
+    starts from a clean install, so it missed that an update deleted the user's
+    plugins. Install the last release, make notes, a patch, a pin and a plugin,
+    update, and check that all are there. Touch `tools/ci_device_smoke.sh`,
+    `.github/workflows/build.yml`.
 
 ### Low
 
@@ -51,7 +102,7 @@ The Android app comes first; the desktop server is kept working, not extended.
 49. **macOS builds that do not depend on luck.** GitHub often has no free
     `macos-15` runner and cancels the job before it starts, so `macos.yml` is
     apart from `build.yml` and a release can go out without the macOS archive.
-    The macOS server was last built and tested at `a62f24d`. Find a runner that
+    The macOS server was last built and tested for 3.6.3. Find a runner that
     is there when needed (another image, a self-hosted Mac), make the archive
     part of the release again, and list it in `SHA256SUMS`. Touch `.github/workflows/macos.yml`,
     `.github/workflows/build.yml`.

@@ -46,4 +46,20 @@ class NativeBackendTest {
         unpack()
         assertTrue("a missing file is put back", flutter.exists())
     }
+
+    @Test
+    fun `an update of the app keeps the user's plugins and says which they are`() {
+        val target = File(folder.root, "plugins")
+        val shelf = PluginShelf(target)
+        shelf.save("mine", "{\"id\":\"mine\"}")
+        val retired = File(target, "retired-built-in.json").apply { writeText("{}") }
+
+        NativeBackend.unpack(context, "plugins", target, refresh = true)
+
+        assertFalse(retired.exists())
+        assertTrue(target.list().orEmpty().size > 10)
+        assertEquals(listOf("{\"id\":\"mine\"}"), shelf.all())
+        val shipped = context.assets.list("plugins").orEmpty()
+        assertTrue(shipped.none { PluginShelf.owns(it) })
+    }
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.6.4
+
+- **An update of the app no longer deletes your own plugins.** Rules and scripts
+  written on the Plugins screen were removed the first time a new version of
+  ELFTrace started. The screen also took the built-in plugins for your own.
+- **Pinned files no longer stop Android's backup.** They could take it past its
+  25 MB limit, and Android then backs up nothing, notes included. Pinned files,
+  and data the app can unpack again, now stay out of the cloud backup. A transfer
+  to a new phone still takes the pinned files along.
+
 ## 3.6.3
 
 - **Run works for Java methods registered through a table.** A library can hand

@@ -42,7 +42,7 @@ object NativeBackend {
     /**
      * Copies every file of the asset folder [asset] into [target], again after
      * each update of the app when [refresh] is set, and removes what the app no
-     * longer ships. Returns the folder when it holds the complete set, `null`
+     * longer ships, but not the user's own plugins ([PluginShelf]). Returns the folder when it holds the complete set, `null`
      * otherwise: the decompiler throws while opening an architecture from a
      * partial spec set.
      */
@@ -57,7 +57,7 @@ object NativeBackend {
         if (stale || !complete()) {
             runCatching {
                 target.mkdirs()
-                if (refresh) target.listFiles()?.filter { it.name !in names }?.forEach { it.delete() }
+                if (refresh) target.listFiles()?.filter { it.name !in names && !PluginShelf.owns(it.name) }?.forEach { it.delete() }
                 names.forEach { name ->
                     val out = File(target, name)
                     val tmp = File(target, "$name.tmp")

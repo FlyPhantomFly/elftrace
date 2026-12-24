@@ -2,14 +2,20 @@
 <!-- Android 12+ backup and device-to-device transfer. The MCP settings hold the
      server's access token: a backup restored on another device (or read from
      the user's cloud backup) must not carry it, so the file is excluded and a
-     restored install generates a fresh token. The workspace (renames,
-     bookmarks, the patch journal) is still backed up. The Unity scripts of
-     InputShelf stay out of the cloud: a few would exceed the 25 MB a cloud
-     backup may have, and then nothing is backed up. -->
+     restored install generates a fresh token. The workspace (renames, notes,
+     bookmarks, the patch journal) and the user's plugins are backed up.
+
+     A cloud backup may have 25 MB. Past that, nothing is backed up at all, so
+     whatever can be large stays out: the pinned files and Unity scripts of
+     InputShelf. So do the signature libraries and processor files, which
+     NativeBackend unpacks again. A device transfer has no such limit. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="mcp_server.xml" />
         <exclude domain="file" path="il2cpp" />
+        <exclude domain="file" path="pinned" />
+        <exclude domain="file" path="signatures" />
+        <exclude domain="file" path="sleigh" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="mcp_server.xml" />

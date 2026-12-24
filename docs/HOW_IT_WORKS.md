@@ -88,6 +88,9 @@ emulator.
 - **Patched files** are written only when you export, save or rebuild. They are
   new files. The original file is never overwritten. An installed app is replaced
   only if you choose to [rebuild and install it](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app).
+- **Android's backup**, if you have it on, covers your names, notes, bookmarks,
+  patches and own plugins. Pinned files and the names from an Il2Cpp JSON are too
+  large for a cloud backup, so open those files again after restoring.
 
 ## Privacy and the network
 

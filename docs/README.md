@@ -5,7 +5,7 @@ ELFTrace is an Android app for looking inside compiled code: native libraries
 what a program does, try parts of it out safely, and change it. It can also
 hand the same abilities to an AI assistant.
 
-These pages describe **ELFTrace 3.6.3**.
+These pages describe **ELFTrace 3.6.4**.
 
 ## Start here
 

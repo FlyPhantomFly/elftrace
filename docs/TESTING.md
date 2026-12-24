@@ -198,6 +198,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 3.6.4 | 715/715 | 368/368 | phone smoke 16/16, screens 6/6, an update from 3.6.3 that keeps a plugin of one's own; on emulators (Android 11 and 16) a backup and restore with a 30 MB pinned file |
 | 3.6.3 | 709/709 | 363/363 | phone smoke 16/16, screens 6/6; by script, with the practice library of the advanced walkthrough: a registered Java method run with right and wrong input, addresses inside nameless functions, the Referenced filter, and references that name their function |
 | 3.6.2 | 709/709 | 363/363 | phone smoke 16/16, screens 6/6; by script, with a real Unity library and its `script.json`: 174,583 names kept over a restart, a name given by hand wins, clearing them, and a damaged copy |
 | 3.6.1 | 708/708 | 360/360 | phone smoke 16/16, screens 6/6; by script: callers, run, decompiled code, star and rename from the middle of a function, names in Compare Builds, the kept list filter |
