@@ -201,6 +201,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun pathToOffset0(handle: Long, address: Long): String
 
         @JvmStatic private external fun readCrash0(handle: Long, text: String, name: String): String
+
         @JvmStatic private external fun prepareXrefs0(handle: Long): Long
 
         // Quick Patcher
