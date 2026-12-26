@@ -119,8 +119,18 @@ When no file is open, the Files screen lists what you used lately under
 and patches for a library are kept and return when you open it again, and so are
 your edits to a Hermes bundle.
 Tap **Manage** (or choose **Recent Files** from the menu on the file card) to pin,
-rename or remove entries, export your notes, and free the space used by cached
-copies.
+rename or remove entries, export and import your notes, and free the space used
+by cached copies.
+
+When an app updates, its libraries change and a new version of a library starts
+without your names. If an earlier version with the same file name has names or
+bookmarks, ELFTrace offers to **carry them over**: it compares the two builds
+function by function and lists each match with how sure it is (**Sure** for the
+same name or the same bytes, **Likely** or **Unsure** with a similarity score).
+Tick the ones you want and tap **Carry over**. Unsure matches start unticked.
+Patches stay behind, because the bytes they change differ between versions. You
+can also start it yourself: open the new version, then in Recent Files choose
+**Carry over to the open library** on the old one.
 
 ## Keyboard shortcuts
 

@@ -53,11 +53,19 @@ internal interface RecentFilesActions {
 
     /** Opens Android's picker for a notes file. */
     fun pickNotes()
+
+    /** Compares [file] with the open library and offers to carry its work over. */
+    fun carryOver(file: RecentFile)
 }
 
 /** The Recent Files sheet of the start screen, in its window. */
 @Composable
-internal fun RecentFilesDialog(state: RecentFilesState, recent: RecentFiles, onOpen: (SessionRecord) -> Unit) {
+internal fun RecentFilesDialog(
+    state: RecentFilesState,
+    recent: RecentFiles,
+    onOpen: (SessionRecord) -> Unit,
+    onCarryOver: (SessionRecord) -> Unit = {}
+) {
     if (!state.visible) return
     val context = androidx.compose.ui.platform.LocalContext.current
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -92,6 +100,10 @@ internal fun RecentFilesDialog(state: RecentFilesState, recent: RecentFiles, onO
             }
             override fun dismissQuestion() = recent.dismissQuestion()
             override fun hide() = recent.hide()
+            override fun carryOver(file: RecentFile) {
+                recent.hide()
+                onCarryOver(file.session)
+            }
             override fun pickNotes() = picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
         }
     }
@@ -237,6 +249,13 @@ private fun FileRow(file: RecentFile, actions: RecentFilesActions, now: Long) {
             actions = listOfNotNull(
                 OverflowAction("Rename") { actions.ask(RecentQuestion.Rename(file)) },
                 OverflowAction("Export notes", enabled = file.hasNotes) { actions.export(file) },
+                OverflowAction(
+                    "Carry over to the open library",
+                    enabled = !file.open &&
+                        file.hasCopy &&
+                        session.kind == io.elftrace.app.core.db.KIND_ELF &&
+                        file.notes.renames + file.notes.bookmarks > 0
+                ) { actions.carryOver(file) },
                 clearAction(file, NoteKind.NAMES, file.notes.renames, actions),
                 clearAction(file, NoteKind.SCRIPT, if (file.hasScript) 1 else 0, actions),
                 clearAction(file, NoteKind.BOOKMARKS, file.notes.bookmarks, actions),

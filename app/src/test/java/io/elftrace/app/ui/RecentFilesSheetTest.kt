@@ -82,6 +82,7 @@ class RecentFilesSheetTest {
         override fun dismissQuestion() { pressed += "cancel" }
         override fun hide() { pressed += "hide" }
         override fun pickNotes() { pressed += "pick notes" }
+        override fun carryOver(file: RecentFile) { pressed += "carry ${file.session.title}" }
     }
 
     private fun show(state: RecentFilesState, dark: Boolean = true, fontScale: Float = 1f) {

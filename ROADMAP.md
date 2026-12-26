@@ -46,10 +46,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 ### High
 
 
-61. **Carry work over to a new version of a library.** An updated library starts
-    clean. Offer to match it against an earlier one that has names or notes, and
-    list the matches with how sure each is before applying them. `diff_builds`
-    already pairs the functions. Touch `src/diff/`, `viewmodel/`.
 
 62. **Rename variables and set types in decompiled code.** Only functions can be
     renamed. Let a parameter or local variable get a name and a type, and keep
@@ -122,6 +118,11 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+61. **Carry work over to a new version of a library.** `diff_builds` pairs the
+    functions; names move to the partner, bookmarks keep their offset in an
+    unchanged function and go to the start of a changed one, and each match
+    says how sure it is (`viewmodel/CarryOver.kt`, `ui/screens/CarryOverSheet.kt`).
 
 60. **Import notes.** Recent Files reads a notes export back, lists what it
     adds and changes, and merges it in one transaction; a file not opened yet

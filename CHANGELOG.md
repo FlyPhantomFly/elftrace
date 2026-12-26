@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Carry your work over to a new version of a library.** When you open a
+  library that has no names yet and an earlier one of the same file name has,
+  ELFTrace offers to compare the two and carry names, bookmarks and their notes
+  across. Each match shows how sure it is; the unsure ones start unticked.
+  Recent Files can start it for any earlier copy.
 - **Import notes.** Recent Files has **Import notes**, which reads a file made
   by **Export notes** and shows what it would add or change before merging:
   new names, bookmarks and patches, functions it would rename, and notes it

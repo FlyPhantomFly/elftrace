@@ -156,6 +156,23 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         publish = { name, bytes -> BinaryExport.toDownloads(app, name, bytes) }
     )
 
+    /** Names and bookmarks carried from an earlier build of the open library (idea 61). */
+    val carryOver = CarryOver(
+        scope = viewModelScope,
+        store = store,
+        native = nativeDispatcher,
+        openKey = { if (_bridge.value != null) sessionKey else "" },
+        openName = { currentFileName.value },
+        compare = { path ->
+            _bridge.value?.diffBuilds(path, limit = 1_000_000, detailLimit = 1)
+                ?: io.elftrace.app.core.models.BuildDiffReport(error = "No library is open")
+        },
+        locate = { recentFiles.locate(it) },
+        reopen = {
+            _bridge.value?.path?.let { loadElf(it, currentFileName.value, knownKey = sessionKey, origin = _origin.value) }
+        }
+    )
+
     private val _bookmarks = MutableStateFlow<List<BookmarkRecord>>(emptyList())
     val bookmarks: StateFlow<List<BookmarkRecord>> = _bookmarks.asStateFlow()
 
@@ -885,6 +902,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             store.touchSession(sessionKey, path, currentFileName.value, KIND_ELF, File(path).length(), shelf.scriptKeys())
         }
         recentFiles.refresh()
+        carryOver.suggest()
 
         // The symbol table often starts with undefined imports (address 0, e.g.
         // strchr): start at the first symbol the library defines.

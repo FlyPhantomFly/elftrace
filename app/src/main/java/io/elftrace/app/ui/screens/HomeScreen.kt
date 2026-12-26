@@ -1292,7 +1292,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
 
         IdentifyDialog(identify, viewModel.functionIdentifier)
-        RecentFilesDialog(recentFiles, viewModel.recentFiles, openRecent)
+        RecentFilesDialog(recentFiles, viewModel.recentFiles, openRecent, onCarryOver = viewModel.carryOver::start)
+        val carryState by viewModel.carryOver.state.collectAsState()
+        CarryOverDialog(carryState, viewModel.carryOver)
 
         // Dependencies, segments and sections, opened from the file card's single row.
         if (showBinaryDialog && elfInfo != null) {
