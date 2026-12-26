@@ -1074,7 +1074,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         chooseResourceType = browser::setResourceType,
                         findUses = browser::findUses,
                         loadMore = browser::loadMore,
-                        retry = browser::retry
+                        retry = browser::retry,
+                        previewEdit = browser::previewEdit,
+                        keepEdit = browser::keepEdit,
+                        cancelEdit = browser::cancelEdit,
+                        removeEdit = browser::removeEdit,
+                        rebuild = { viewModel.rebuildPackage() }
                     )
                 }
             )

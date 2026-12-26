@@ -100,6 +100,33 @@ class ApkBuilderTest {
     }
 
     @Test
+    fun `several members of several parts change in one build`() {
+        val base = apk("base.apk", packed = mapOf("classes.dex" to ByteArray(40), "classes2.dex" to ByteArray(40)))
+        val split = apk("split_a.apk", packed = mapOf("classes.dex" to ByteArray(30)))
+        val steps = mutableListOf<String>()
+        val built = ApkBuilder.build(
+            listOf(base, split),
+            listOf(
+                PackageMember(base.path, "classes.dex") to ByteArray(40) { 1 },
+                PackageMember(base.path, "classes2.dex") to ByteArray(40) { 2 },
+                PackageMember(split.path, "classes.dex") to ByteArray(30) { 3 }
+            ),
+            key, out, steps::add
+        )
+        val (newBase, newSplit) = built.files
+        assertEquals(List(40) { 1.toByte() }, members(newBase)["classes.dex"])
+        assertEquals(List(40) { 2.toByte() }, members(newBase)["classes2.dex"])
+        assertEquals(List(30) { 3.toByte() }, members(newSplit)["classes.dex"])
+        assertTrue(verify(newBase).isVerified && verify(newSplit).isVerified)
+        assertEquals("Replacing classes.dex, classes2.dex", steps.first())
+
+        // A DEX of the package screen names its file when there are several.
+        assertEquals(PackageMember(split.path, "classes.dex"), io.elftrace.app.viewmodel.dexMember("split_a.apk!/classes.dex", listOf(base, split)))
+        assertEquals(PackageMember(base.path, "classes2.dex"), io.elftrace.app.viewmodel.dexMember("classes2.dex", listOf(base)))
+        assertThrows(IOException::class.java) { io.elftrace.app.viewmodel.dexMember("gone.apk!/classes.dex", listOf(base, split)) }
+    }
+
+    @Test
     fun `a library stored in the APK stays stored, on a 16 KB page`() {
         val source = apk("app.apk", stored = mapOf("assets/a" to ByteArray(3), "lib/arm64-v8a/liba.so" to ByteArray(9000) { 1 }))
         val changed = ByteArray(9001) { 2 }

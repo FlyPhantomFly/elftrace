@@ -35,15 +35,21 @@ object ApkRewriter {
     )
 
     /** Throws an [IOException] with a sentence for the user. [check] may throw to stop. */
-    fun replace(source: File, member: String, bytes: ByteArray, out: File, check: () -> Unit = {}) {
+    fun replace(source: File, member: String, bytes: ByteArray, out: File, check: () -> Unit = {}) =
+        replace(source, mapOf(member to bytes), out, check)
+
+    /** [changes] maps member names to their new bytes; every one must be in [source]. */
+    fun replace(source: File, changes: Map<String, ByteArray>, out: File, check: () -> Unit = {}) {
         RandomAccessFile(source, "r").use { input ->
             val members = members(input)
-            if (members.none { String(it.name) == member }) throw IOException("$member is not in ${source.name}")
+            changes.keys.firstOrNull { name -> members.none { String(it.name) == name } }
+                ?.let { throw IOException("$it is not in ${source.name}") }
             RandomAccessFile(out, "rw").use { output ->
                 output.setLength(0)
                 val written = members.filterNot { isSignature(String(it.name)) }.map { old ->
                     check()
-                    if (String(old.name) == member) put(output, old, bytes) else copy(input, output, old)
+                    val replacement = changes[String(old.name)]
+                    if (replacement != null) put(output, old, replacement) else copy(input, output, old)
                 }
                 val start = output.filePointer
                 written.forEach { output.write(central(it)) }

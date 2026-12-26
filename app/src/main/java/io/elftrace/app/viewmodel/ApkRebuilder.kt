@@ -19,9 +19,18 @@ data class PackageOrigin(
     val source: ApkSource,
     /** The APK file, when the package is made of several. */
     val apk: String?,
-    /** The member's full name, `split.apk!/lib/…` in a split bundle. */
-    val member: String
+    /** The member's full name, `split.apk!/lib/…` in a split bundle; empty when no open file goes back. */
+    val member: String,
+    /** Changes to the app's bytecode that go in too. */
+    val dexEdits: List<io.elftrace.app.core.models.DexEdit> = emptyList()
 ) {
+    /** What goes into the copy, in a line. */
+    val changes: String
+        get() = listOfNotNull(
+            member.takeIf { it.isNotEmpty() },
+            dexEdits.size.takeIf { it > 0 }?.let { if (it == 1) "1 change to the code" else "$it changes to the code" }
+        ).joinToString(" and ")
+
     /** The app, for what an emulated function asks its Context. */
     val app: JavaApp?
         get() = source.packageName?.let { JavaApp(it, source.paths.firstOrNull().orEmpty()) }

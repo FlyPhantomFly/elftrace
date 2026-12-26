@@ -7,6 +7,8 @@ import io.elftrace.app.core.PackageEngineException
 import io.elftrace.app.core.ResourcePage
 import io.elftrace.app.core.models.DexClass
 import io.elftrace.app.core.models.DexCode
+import io.elftrace.app.core.models.DexEdit
+import io.elftrace.app.core.models.DexEditPreview
 import io.elftrace.app.core.models.DexInstruction
 import io.elftrace.app.core.models.DexReference
 import io.elftrace.app.core.models.DexString
@@ -97,6 +99,17 @@ class PackageBrowserTest {
             return DexPage(listOf(DexReference(descriptor = "Luser;", method = "m")), -1, false)
         }
 
+        override fun previewEdit(session: Long, edit: DexEdit, token: Long): DexEditPreview {
+            note("preview ${edit.kind} ${edit.value}")
+            if (edit.value == "bad") throw PackageEngineException("'bad' is not a number")
+            return DexEditPreview(edit.dex, 0, listOf("0000  mul-int"), listOf("0000  const/4 v0, 1", "0001  return v0"))
+        }
+
+        override fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): Map<String, String> {
+            note("write ${edits.size}")
+            return edits.associate { it.dex to "$dir/patched.dex" }
+        }
+
         override fun components(path: String): List<PackageComponent> {
             note("components $path")
             if ("split" in path) throw PackageEngineException("the package has no AndroidManifest.xml at its root")
@@ -143,6 +156,38 @@ class PackageBrowserTest {
             open()
         }
         waitFor("overview") { state.overview.value != null }
+    }
+
+    @Test
+    fun anEditIsPreviewedKeptReplacedAndWritten() {
+        openPackage()
+        val gate = DexEdit("classes.dex", "LGate;", "licensed", "(I)Z", "return", value = "true")
+        on { previewEdit(gate.copy(value = "bad")) }
+        waitFor("refusal") { state.draft?.preview?.error != null }
+        assertEquals("'bad' is not a number", state.draft?.preview?.error)
+        on { keepEdit() }
+        assertTrue("a refused edit is not kept", state.edits.isEmpty())
+
+        on { previewEdit(gate) }
+        waitFor("preview") { state.draft?.preview?.value != null }
+        assertEquals(listOf("0000  const/4 v0, 1", "0001  return v0"), state.draft?.preview?.value?.after)
+        on { keepEdit() }
+        assertEquals(listOf(gate), state.edits)
+        assertNull(state.draft)
+
+        // A second return for the same method replaces the first.
+        val other = gate.copy(value = "false")
+        on { previewEdit(other) }
+        waitFor("preview 2") { state.draft?.preview?.value != null }
+        on { keepEdit() }
+        assertEquals(listOf(other), state.edits)
+        assertEquals("Return false", other.label)
+        assertEquals("Gate.licensed", other.where)
+
+        val written = runBlocking { browser.writeEdits("/out", state.edits) }
+        assertEquals(mapOf("classes.dex" to "/out/patched.dex"), written)
+        on { removeEdit(other) }
+        assertTrue(state.edits.isEmpty())
     }
 
     @Test

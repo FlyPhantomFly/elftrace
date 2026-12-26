@@ -129,6 +129,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun dexClose0(session: Long): Boolean
 
+        @JvmStatic private external fun dexWritePatched0(session: Long, edits: String, dir: String, token: Long): String
+
         @JvmStatic private external fun apkComponents0(path: String): String
 
         @JvmStatic private external fun apkResources0(path: String, query: String): String
@@ -139,6 +141,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun dexOpen(paths: List<String>, token: Long): String = dexOpen0(paths.toTypedArray(), token)
         fun dexQuery(session: Long, query: String, token: Long): String = dexQuery0(session, query, token)
         fun dexClose(session: Long): Boolean = dexClose0(session)
+        fun dexWritePatched(session: Long, edits: String, dir: String, token: Long): String =
+            dexWritePatched0(session, edits, dir, token)
 
         // Code export: runs on a copy of the library ([exportOpen]), so it
         // needs neither the handle nor the native dispatcher. All return JSON.

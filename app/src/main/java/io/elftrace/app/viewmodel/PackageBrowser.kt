@@ -5,6 +5,8 @@ import io.elftrace.app.core.DexTarget
 import io.elftrace.app.core.PackageEngine
 import io.elftrace.app.core.models.DexClass
 import io.elftrace.app.core.models.DexCode
+import io.elftrace.app.core.models.DexEdit
+import io.elftrace.app.core.models.DexEditPreview
 import io.elftrace.app.core.models.DexReference
 import io.elftrace.app.core.models.DexString
 import io.elftrace.app.core.models.PackageComponent
@@ -57,6 +59,9 @@ sealed interface PackagePlace {
 /** A search for the instructions that use something. */
 data class UsesQuery(val target: DexTarget, val exact: Boolean)
 
+/** An edit being looked at before it is kept. */
+data class EditDraft(val edit: DexEdit, val preview: Loadable<DexEditPreview> = Loadable(loading = true))
+
 /** Rows fetched so far. [total] is -1 while it is unknown. */
 data class PagedRows<T>(
     val rows: List<T> = emptyList(),
@@ -93,7 +98,10 @@ data class PackageUiState(
     val resourceType: String? = null,
     /** Named resources by type. */
     val resourceTypes: Map<String, Int> = emptyMap(),
-    val resources: PagedRows<PackageResource> = PagedRows()
+    val resources: PagedRows<PackageResource> = PagedRows(),
+    /** Changes to the bytecode, kept until another package is opened, for Rebuild App. */
+    val edits: List<DexEdit> = emptyList(),
+    val draft: EditDraft? = null
 ) {
     val place: PackagePlace get() = history.last()
 }
@@ -118,6 +126,9 @@ class PackageBrowser(
 
     private var source: ApkSource? = null
 
+    /** The package on the screen, for a rebuild to check it is still the one. */
+    val sourceKey: String? get() = source?.key
+
     /** What is running, by slot: a new question replaces the last in its slot. */
     private val running = mutableMapOf<Slot, Running>()
 
@@ -131,7 +142,7 @@ class PackageBrowser(
 
     private class Session(val opened: Deferred<Result<Long>>, val token: Long)
 
-    private enum class Slot { Overview, Classes, ClassDetail, Code, Strings, Uses, Components, Resources }
+    private enum class Slot { Overview, Classes, ClassDetail, Code, Strings, Uses, Components, Resources, Edit }
     private class Running(val job: Job, val token: Long)
 
     /** A new package (or none) replaces everything on the screen. */
@@ -172,6 +183,48 @@ class PackageBrowser(
     fun reset() {
         Slot.entries.forEach(::stop)
         releaseSession()
+    }
+
+    /** Shows what [edit] would change; [keepEdit] then keeps it. */
+    fun previewEdit(edit: DexEdit) {
+        _state.update { it.copy(draft = EditDraft(edit)) }
+        start(Slot.Edit, failed = { error -> copy(draft = draft?.copy(preview = Loadable(error = error))) }) { token ->
+            val session = session()
+            val preview = withContext(io) { engine.previewEdit(session, edit, token) }
+            _state.update { state ->
+                if (state.draft?.edit == edit) state.copy(draft = EditDraft(edit, Loadable(preview))) else state
+            }
+        }
+    }
+
+    /** Keeps the edit on screen; one that changes the same instruction replaces it. */
+    fun keepEdit() {
+        val draft = _state.value.draft?.takeIf { it.preview.value != null } ?: return
+        val edit = draft.edit
+        _state.update { state ->
+            val others = state.edits.filterNot {
+                it.dex == edit.dex &&
+                    it.descriptor == edit.descriptor &&
+                    it.method == edit.method &&
+                    it.signature == edit.signature &&
+                    (it.at == edit.at || it.kind == "return" || edit.kind == "return")
+            }
+            state.copy(edits = others + edit, draft = null)
+        }
+    }
+
+    fun cancelEdit() {
+        stop(Slot.Edit)
+        _state.update { it.copy(draft = null) }
+    }
+
+    fun removeEdit(edit: DexEdit) = _state.update { it.copy(edits = it.edits - edit) }
+
+    /** Writes each changed DEX into [dir], DEX name to file, for a rebuild. */
+    suspend fun writeEdits(dir: String, edits: List<DexEdit>): Map<String, String> {
+        val session = session()
+        val token = engine.newToken()
+        return withContext(io) { engine.writeEdits(session, edits, dir, token) }
     }
 
     /** One step back; false when that leaves the package screen. */

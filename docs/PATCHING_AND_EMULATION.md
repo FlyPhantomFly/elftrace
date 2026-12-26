@@ -109,7 +109,9 @@ Tap an instruction and choose **Export**. ELFTrace writes a new file, named like
 
 ELFTrace can put a patched library, or a changed
 [Hermes bundle](HERMES.md), back into the app it came from. The file has to have
-been opened from that app or package, through **Apps** or **Open**.
+been opened from that app or package, through **Apps** or **Open**. Changes to
+the app's [Java or Kotlin code](APK_AND_DEX.md#change-a-method) go back the same
+way, from the bar on the package screen.
 
 1. Make your patch.
 2. On the **Files** screen, open the menu on the file card and choose

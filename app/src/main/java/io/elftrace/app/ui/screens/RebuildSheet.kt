@@ -80,14 +80,17 @@ internal fun RebuildCard(
             ) {
                 Text(state.origin.source.label, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    state.origin.member,
+                    state.origin.changes,
                     color = colors.textSecondary,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.5.sp
                 )
                 when {
                     built == null -> {
-                        Say("Puts the file as it is now into a copy of the app and signs the copy with a key kept on this device.")
+                        Say(
+                            (if (state.origin.member.isEmpty()) "Puts your changes" else "Puts the file as it is now") +
+                                " into a copy of the app and signs the copy with a key kept on this device."
+                        )
                         Say(
                             "The app gets a new signature. Apps that check their signature may refuse to run, and signing in " +
                                 "with a Google account or push messages can stop working."

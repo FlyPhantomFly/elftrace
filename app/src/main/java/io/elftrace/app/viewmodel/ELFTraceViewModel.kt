@@ -754,17 +754,36 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             override suspend fun build(
                 origin: PackageOrigin, progress: (String) -> Unit, check: () -> Unit
             ): RebuiltPackage {
-                val bytes = withContext(nativeDispatcher) {
-                    // The question was about this document; another may be open by now.
-                    if (_origin.value != origin) throw IOException("The file is no longer open")
-                    _bridge.value?.saveBinary() ?: hermesBridge?.export() ?: ByteArray(0)
-                }
-                if (bytes.isEmpty()) throw IOException("The open file could not be read")
                 val apks = materializeApk(origin.source).map(::File)
-                val apk = currentPath(origin.apk, apks.map { it.path }) ?: throw IOException("The package is no longer readable")
-                return ApkBuilder.build(
-                    apks, PackageMember(apk, origin.member), bytes, RebuildKey.get(), folder, progress, check
-                )
+                val changes = mutableListOf<Pair<PackageMember, ByteArray>>()
+                if (origin.member.isNotEmpty()) {
+                    val bytes = withContext(nativeDispatcher) {
+                        // The question was about this document; another may be open by now.
+                        if (_origin.value?.copy(dexEdits = emptyList()) != origin.copy(dexEdits = emptyList())) {
+                            throw IOException("The file is no longer open")
+                        }
+                        _bridge.value?.saveBinary() ?: hermesBridge?.export() ?: ByteArray(0)
+                    }
+                    if (bytes.isEmpty()) throw IOException("The open file could not be read")
+                    val apk = currentPath(origin.apk, apks.map { it.path }) ?: throw IOException("The package is no longer readable")
+                    changes += PackageMember(apk, origin.member) to bytes
+                }
+                if (origin.dexEdits.isNotEmpty()) {
+                    progress("Changing the code")
+                    if (packageBrowser.sourceKey != origin.source.key) throw IOException("Another package is open now")
+                    val dexFolder = File(app.cacheDir, "rebuilt-dex")
+                    dexFolder.deleteRecursively()
+                    dexFolder.mkdirs()
+                    try {
+                        packageBrowser.writeEdits(dexFolder.path, origin.dexEdits).forEach { (dex, path) ->
+                            check()
+                            changes += dexMember(dex, apks) to File(path).readBytes()
+                        }
+                    } finally {
+                        dexFolder.deleteRecursively()
+                    }
+                }
+                return ApkBuilder.build(apks, changes, RebuildKey.get(), folder, progress, check)
             }
 
             override fun existing(rebuilt: RebuiltPackage) =
@@ -796,6 +815,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         },
         io = Dispatchers.IO
     )
+
+    /** Opens Rebuild App for the package on screen with its changes to the code. */
+    fun rebuildPackage() {
+        val source = _apkSource.value ?: return
+        val edits = packageBrowser.state.value.edits
+        if (edits.isEmpty()) return
+        rebuilder.show(PackageOrigin(source, apk = null, member = "", dexEdits = edits))
+    }
 
     /** The file behind the open document, for sharing it with another app. */
     fun currentDocumentPath(): String? = _bridge.value?.path ?: hermesPath
@@ -2873,6 +2900,18 @@ internal fun apkCacheName(uri: String, label: String): String {
 }
 
 /** Android moves an app's files when it is installed again; their names stay. */
+/**
+ * Where a DEX of the package screen lives: with one file its name is the
+ * member (`classes2.dex`, or `split.apk!/classes.dex` in a bundle); with
+ * several it starts with the file's name.
+ */
+internal fun dexMember(dex: String, apks: List<File>): PackageMember {
+    if (apks.size == 1) return PackageMember(apks.single().path, dex)
+    val file = dex.substringBefore("!/")
+    val apk = apks.firstOrNull { it.name == file } ?: throw IOException("The package no longer has $file")
+    return PackageMember(apk.path, dex.substringAfter("!/"))
+}
+
 internal fun currentPath(apk: String?, paths: List<String>): String? =
     if (apk == null) paths.firstOrNull() else paths.find { it == apk } ?: paths.find { File(it).name == File(apk).name }
 

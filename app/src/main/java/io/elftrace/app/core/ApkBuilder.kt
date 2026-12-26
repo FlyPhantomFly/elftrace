@@ -33,35 +33,50 @@ object ApkBuilder {
     fun build(
         apks: List<File>, target: PackageMember, bytes: ByteArray, key: SigningKey, folder: File,
         progress: (String) -> Unit = {}, check: () -> Unit = {}
+    ): RebuiltPackage = build(apks, listOf(target to bytes), key, folder, progress, check)
+
+    /**
+     * Every member in [changes] replaced, each part signed. In a split bundle
+     * the members all name its parts (`split.apk!/classes.dex`).
+     */
+    fun build(
+        apks: List<File>, changes: List<Pair<PackageMember, ByteArray>>, key: SigningKey, folder: File,
+        progress: (String) -> Unit = {}, check: () -> Unit = {}
     ): RebuiltPackage {
+        require(changes.isNotEmpty()) { "Nothing to change" }
         folder.deleteRecursively()
         if (!folder.mkdirs()) throw IOException("There is no room to work in")
         // One unsigned part at a time, beside the signed ones.
-        requireRoom(folder, apks.sumOf { it.length() } * 2 + bytes.size)
+        requireRoom(folder, apks.sumOf { it.length() } * 2 + changes.sumOf { it.second.size.toLong() })
 
-        val bundle = File(target.apk).takeIf { "!/" in target.member && holdsApks(it) }
+        val first = changes.first().first
+        val bundle = File(first.apk).takeIf { "!/" in first.member && holdsApks(it) }
         val parts = if (bundle != null) unpack(bundle, folder, progress, check) else apks.map { it.name to it }
-        val changed = if (bundle != null) target.member.substringBefore("!/") else File(target.apk).name
-        val member = if (bundle != null) target.member.substringAfter("!/") else target.member
+        // Part name (in a bundle) or APK path, then member name to new bytes.
+        val byPart = changes.groupBy(
+            { (target, _) -> if (bundle != null) target.member.substringBefore("!/") else target.apk },
+            { (target, bytes) -> (if (bundle != null) target.member.substringAfter("!/") else target.member) to bytes }
+        ).mapValues { (_, list) -> list.toMap() }
         val names = HashSet<String>()
-        var replaced = false
+        val done = HashSet<String>()
         val signed = parts.mapIndexed { index, (name, apk) ->
             check()
-            val holds = if (bundle != null) name == changed else apk.path == target.apk
+            val part = if (bundle != null) name else apk.path
+            val members = byPart[part]
             val out = File(folder, unique(name.substringAfterLast('/'), names))
             val plain = File(folder, "part$index.tmp")
-            if (holds) {
-                progress("Replacing ${member.substringAfterLast('/')}")
-                ApkRewriter.replace(apk, member, bytes, plain, check)
-                replaced = true
+            if (members != null) {
+                progress("Replacing " + members.keys.joinToString(", ") { it.substringAfterLast('/') })
+                ApkRewriter.replace(apk, members, plain, check)
+                done += part
             }
             progress(if (parts.size == 1) "Signing" else "Signing ${index + 1} of ${parts.size}")
-            sign(if (holds) plain else apk, out, key)
+            sign(if (members != null) plain else apk, out, key)
             plain.delete()
             if (bundle != null) apk.delete()
             out
         }
-        if (!replaced) throw IOException("The package no longer holds $changed")
+        (byPart.keys - done).firstOrNull()?.let { throw IOException("The package no longer holds ${File(it).name}") }
         return RebuiltPackage(packageName(signed.first()), signed)
     }
 

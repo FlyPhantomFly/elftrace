@@ -113,7 +113,12 @@ internal class PackageActions(
     val chooseResourceType: (String?) -> Unit = {},
     val findUses: (DexTarget, exact: Boolean) -> Unit = { _, _ -> },
     val loadMore: () -> Unit = {},
-    val retry: () -> Unit = {}
+    val retry: () -> Unit = {},
+    val previewEdit: (io.elftrace.app.core.models.DexEdit) -> Unit = {},
+    val keepEdit: () -> Unit = {},
+    val cancelEdit: () -> Unit = {},
+    val removeEdit: (io.elftrace.app.core.models.DexEdit) -> Unit = {},
+    val rebuild: () -> Unit = {}
 )
 
 private val TABS = listOf(
@@ -148,6 +153,8 @@ internal fun PackageScreen(state: PackageUiState, opening: String?, actions: Pac
             onTabSelected = { actions.selectTab(TABS[it].first) },
             scrollable = true
         )
+        if (state.edits.isNotEmpty()) EditsBar(state.edits, actions.removeEdit, actions.rebuild)
+        state.draft?.let { EditPreviewDialog(it, actions.keepEdit, actions.cancelEdit) }
         // Each place keeps its scroll position while links are followed from it.
         val places = rememberSaveableStateHolder()
         places.SaveableStateProvider(place.toString()) {
@@ -604,6 +611,13 @@ private fun CodePane(code: DexCode, wanted: Int?, loading: Boolean, actions: Pac
     val colors = LocalELFTraceColors.current
     var marked by rememberSaveable { mutableStateOf(wanted) }
     var picked by remember { mutableStateOf<DexTarget?>(null) }
+    var changing by rememberSaveable { mutableStateOf(false) }
+    if (changing) {
+        ChangeMethodDialog(code, onPreview = {
+            changing = false
+            actions.previewEdit(it)
+        }, onDismiss = { changing = false })
+    }
     val list = rememberLazyListState()
     // Bring a newly marked instruction on screen, with the one before it for
     // context. Not when coming back: the list has its own position by then.
@@ -629,10 +643,16 @@ private fun CodePane(code: DexCode, wanted: Int?, loading: Boolean, actions: Pac
                         plural(code.registers.toLong(), "register")
                 )
             }
-            DialogTextButton("Find uses", tint = colors.primary, onClick = {
-                val text = "${code.descriptor}->${code.name}${code.signature}"
-                actions.findUses(DexTarget(DexTarget.Kind.Method, text), true)
-            })
+            Row {
+                DialogTextButton("Find uses", tint = colors.primary, onClick = {
+                    val text = "${code.descriptor}->${code.name}${code.signature}"
+                    actions.findUses(DexTarget(DexTarget.Kind.Method, text), true)
+                })
+                // Only a whole method can be changed: the bytecode is all there.
+                if (!code.truncated && code.error == null && code.dex.isNotEmpty()) {
+                    DialogTextButton("Change", tint = colors.primary, onClick = { changing = true })
+                }
+            }
         }
         itemsIndexed(code.instructions) { _, instruction ->
             val reference = remember(instruction) {

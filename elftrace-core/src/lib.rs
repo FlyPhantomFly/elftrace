@@ -18,6 +18,7 @@ pub mod dataflow;
 pub mod decompile_queue;
 pub mod decompiler;
 pub mod dex;
+pub mod dex_patch;
 pub mod dex_query;
 pub mod diff;
 pub mod disasm;

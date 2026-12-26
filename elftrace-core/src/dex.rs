@@ -157,7 +157,7 @@ pub fn integrity(bytes: &[u8]) -> Option<(bool, bool)> {
     ))
 }
 
-fn adler32(data: &[u8]) -> u32 {
+pub(crate) fn adler32(data: &[u8]) -> u32 {
     let (mut a, mut b) = (1u32, 0u32);
     // 5552 is the most bytes that cannot overflow the sums before a reduction.
     for chunk in data.chunks(5552) {
@@ -244,6 +244,17 @@ struct Members {
 }
 
 /// The code of one method, before decoding.
+/// The instructions of a code item, as [`Dex::layout`] finds them.
+pub(crate) struct Layout {
+    /// Byte offset of the first instruction in the image.
+    pub start: usize,
+    pub registers: u16,
+    /// `(offset, units, opcode)`; a payload has opcode 0.
+    pub instructions: Vec<(usize, usize, u8)>,
+    /// Units that a jump, a switch case, a try range or a handler names.
+    pub targets: Vec<i64>,
+}
+
 struct Code {
     registers: u16,
     parameters: u16,
@@ -579,6 +590,93 @@ impl<'a> Dex<'a> {
             start,
             units,
         })
+    }
+
+    /// Where the instructions of the code item at `code_offset` start and end,
+    /// for [`crate::dex_patch`]: every instruction's offset, length and
+    /// opcode, and each unit some jump, switch case, try range or handler
+    /// points at.
+    pub(crate) fn layout(&self, code_offset: usize) -> Result<Layout, String> {
+        let code = self.code(code_offset)?;
+        let mut out = Layout {
+            start: code.start,
+            registers: code.registers,
+            instructions: Vec::new(),
+            targets: Vec::new(),
+        };
+        let signed16 = |unit: u16| i64::from(unit as i16);
+        let mut at = 0;
+        while at < code.units {
+            let step = self.decode(&code, at)?;
+            let first = self.unit(&code, at)?;
+            let opcode = if step.format == Format::Payload {
+                0
+            } else {
+                first as u8
+            };
+            let relative = match step.format {
+                Format::F10t => Some(i64::from((first >> 8) as u8 as i8)),
+                Format::F20t | Format::F21t | Format::F22t => {
+                    Some(signed16(self.unit(&code, at + 1)?))
+                }
+                Format::F30t => Some(i64::from(self.unit32(&code, at + 1)? as i32)),
+                Format::F31t => {
+                    let payload = at as i64 + i64::from(self.unit32(&code, at + 1)? as i32);
+                    out.targets.push(payload);
+                    if opcode == 0x2b || opcode == 0x2c {
+                        out.targets.extend(
+                            self.switch_targets(&code, payload, opcode == 0x2b)?
+                                .into_iter()
+                                .map(|t| at as i64 + t),
+                        );
+                    }
+                    None
+                }
+                _ => None,
+            };
+            if let Some(relative) = relative {
+                out.targets.push(at as i64 + relative);
+            }
+            out.instructions.push((at, step.units, opcode));
+            at += step.units;
+        }
+        // Try ranges and their handlers, which also start and end on instructions.
+        let tries_at = code.start + (code.units + code.units % 2) * 2;
+        let lists_at = tries_at + code.tries * 8;
+        for index in 0..code.tries {
+            let entry = tries_at + index * 8;
+            let start = self.u32(entry)?;
+            out.targets.push(i64::from(start));
+            out.targets
+                .push(i64::from(start) + i64::from(self.u16(entry + 4)?));
+            let (size, mut next) = self.sleb(lists_at + self.u16(entry + 6)? as usize)?;
+            for _ in 0..size.unsigned_abs().min(1024) {
+                let (_, after_type) = self.uleb(next)?;
+                let (address, after) = self.uleb(after_type)?;
+                out.targets.push(address as i64);
+                next = after;
+            }
+            if size <= 0 {
+                out.targets.push(self.uleb(next)?.0 as i64);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Case targets of a switch payload, relative to the switch.
+    fn switch_targets(&self, code: &Code, payload: i64, packed: bool) -> Result<Vec<i64>, String> {
+        let at = usize::try_from(payload)
+            .map_err(|_| "a switch points before the method".to_string())?;
+        let size = self.unit(code, at + 1)? as usize;
+        let first = if packed { at + 4 } else { at + 2 + size * 2 };
+        (0..size.min(65536))
+            .map(|i| Ok(i64::from(self.unit32(code, first + i * 2)? as i32)))
+            .collect()
+    }
+
+    /// The index of a string with exactly this text, if the DEX has one.
+    pub(crate) fn find_string(&self, text: &str) -> Option<usize> {
+        (0..self.strings.count).find(|&i| self.string(i).is_ok_and(|s| s == text))
     }
 
     /// Disassemble the code item at `code_offset` (see [`Method`]).

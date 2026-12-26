@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Change Java and Kotlin code.** On a method's bytecode, **Change** makes it
+  return a fixed value at once, replaces one of its constants, or turns one of its
+  conditions round. You see the instructions before and after, and **Rebuild
+  App** puts the kept changes into a copy of the app. Rebuilding can now replace
+  several files of a package at once.
 - **Name and type variables in decompiled code.** Tap a parameter or local such
   as `param_1` or `iVar2` in the code to give it a name and a type. They are
   kept with your notes, exported with them, and an AI client can set them with

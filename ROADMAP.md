@@ -52,10 +52,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 
 
-63. **Edit Java and Kotlin code.** Native code and Hermes bundles can be patched
-    and rebuilt; a DEX method can only be read. Start with what most changes
-    need: return a fixed value, replace a constant, turn a branch round. Then
-    rebuild through the existing path. Touch `src/dex.rs`, `core/ApkBuilder.kt`.
 
 ### Medium
 
@@ -118,6 +114,13 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+63. **Edit Java and Kotlin code.** Return a fixed value, replace a constant of
+    the same size (or a string the DEX holds), turn an `if` round. The edits
+    keep the code's size, so the DEX is changed in place and its checksum and
+    SHA-1 written again (`src/dex_patch.rs`); the package screen previews and
+    keeps them, and Rebuild App replaces every changed DEX in one build. Checked
+    with ART's verifier through `dalvikvm` on the phone.
 
 62. **Rename variables and set types in decompiled code.** The engine keeps
     the names and types per function and writes them into every listing, from

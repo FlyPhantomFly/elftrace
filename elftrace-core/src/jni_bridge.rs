@@ -1699,6 +1699,30 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexQuery0(
     })
 }
 
+/// Write the DEX images of a `dexOpen0` package that the JSON list of
+/// `DexEdit`s changes into `dir`: `{"files": [{dex, path}]}` or an error.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexWritePatched0(
+    mut env: JNIEnv,
+    _class: JClass,
+    session: jlong,
+    edits: JString,
+    dir: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &edits).and_then(|edits| {
+            let dir = path_arg(env, &dir)?;
+            let edits: Vec<crate::dex_patch::DexEdit> =
+                serde_json::from_str(&edits).map_err(|e| format!("bad edits: {e}"))?;
+            crate::request::with_token(token.max(0) as u64, || {
+                crate::dex_query::write_patched(session as u64, &edits, std::path::Path::new(&dir))
+            })
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexClose0(
     _env: JNIEnv,
