@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.0.0
+
+Version 3.7.0 is skipped. Another clone's release numbering conflicts with the
+next increment after 3.6.4, so this release is numbered 4.0.0.
+
+- **Settings is now a dialog with General, Updates and About.** General keeps
+  the day/night switch and opens the MCP Server. Updates shows the installed
+  version and checks GitHub Releases on request for a newer one; it links to
+  the release to download, without downloading or notifying by itself. About
+  describes the app and links to the documentation and changelog for the
+  installed version, plus the source code and issue tracker. Licenses moved
+  under About.
+
 ## 3.6.4
 
 - **An update of the app no longer deletes your own plugins.** Rules and scripts

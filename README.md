@@ -59,6 +59,10 @@ newer).
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.
+- **Settings** — a tabbed dialog with the day/night theme and MCP server,
+  a manual check of GitHub Releases for a newer version, and an About tab with
+  the version, licence list, documentation and changelog for the installed
+  release, plus links to the source code and issue tracker.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
 - **MCP server** — 61 tools over the Streamable HTTP endpoint `/mcp`
@@ -155,4 +159,4 @@ New to ELFTrace? Start with the [user guide](docs/README.md).
 The source is MIT, see [LICENSE](LICENSE). The app and the desktop server also
 contain components under their own licenses, among them Unicorn (GPL-2.0),
 Capstone and Ghidra's decompiler. The app lists them all under Licenses in the
-start screen's menu, and the desktop archive in `THIRD-PARTY-LICENSES.txt`.
+Settings dialog's About tab, and the desktop archive in `THIRD-PARTY-LICENSES.txt`.

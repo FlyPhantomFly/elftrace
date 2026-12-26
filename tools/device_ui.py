@@ -211,12 +211,27 @@ def main():
         ui.find("CI home folder plugin", scroll=40)
         return "the home-folder plugin is listed"
 
+    def settings():
+        ui.tap("Files")
+        ui.tap("Settings")
+        ui.find("Dark theme")
+        ui.find("MCP Server")
+        ui.tap("Updates")
+        ui.find("Check for updates")
+        ui.find("Changelog", scroll=3)
+        ui.tap("About")
+        ui.find("Documentation", scroll=3)
+        ui.find("Licenses", scroll=6)
+        ui.tap("Close")
+        return "General, Updates and About tabs shown"
+
     ok = step("open an APK from another app on the package screen", open_package)
     if ok:
         step("browse from a class to its code and to a use", browse)
         step("show what the package declares and names", declared)
         step("check its library on the Security tab", security)
     step("the Plugins tab loads plugins from the home folder", plugins)
+    step("the Settings dialog shows its tabs and links", settings)
     step("the app is still running", lambda: adb(f"pidof {APP}").strip() or 1 / 0)
     if a.json:
         with open(a.json, "w") as f:

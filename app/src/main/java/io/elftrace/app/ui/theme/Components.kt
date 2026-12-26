@@ -1,10 +1,13 @@
 package io.elftrace.app.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,12 +19,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -76,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -497,7 +504,8 @@ fun SegmentedTabs(
     labels: List<String>,
     selected: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    minTabHeight: Dp = 0.dp
 ) {
     val colors = LocalELFTraceColors.current
     // White on the dark-theme teal sits at ~2.7:1; the page colour on it is ~7:1.
@@ -515,6 +523,7 @@ fun SegmentedTabs(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = minTabHeight)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (active) colors.primary else Color.Transparent)
                     .selectable(selected = active, role = Role.Tab) { onSelect(index) }
@@ -610,6 +619,79 @@ fun SheetActionTile(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+}
+
+/**
+ * A quieter switch than the Material default: an outlined pill with no filled
+ * track, one theme-coloured thumb, and 36×20dp instead of 52×32dp so it sits
+ * level with the label text instead of shouting.
+ */
+@Composable
+fun ThemedSwitch(
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    contentDescription: String? = null
+) {
+    val colors = LocalELFTraceColors.current
+    val progress by animateFloatAsState(if (checked) 1f else 0f, label = "switch")
+    val thumbColor by animateColorAsState(
+        if (checked) colors.primary else colors.textSecondary.copy(alpha = 0.55f),
+        label = "switchThumb"
+    )
+    val trackWidth = 36.dp
+    val trackHeight = 20.dp
+    val inset = 3.dp
+    val thumbSize = 12.dp
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        // 44×32dp tap target around the 36×20dp pill, flush with the row's
+        // right edge like the M3 switch it replaces. No indication: the
+        // ripple/state layer was the grey block the pill sat inside on tap.
+        // A null callback is for a visual switch inside a toggleable row.
+        modifier = modifier
+            .size(width = 44.dp, height = 32.dp)
+            .then(
+                if (onCheckedChange != null) {
+                    Modifier.toggleable(
+                        value = checked,
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Switch,
+                        onValueChange = onCheckedChange
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        Box(
+            modifier = Modifier
+                .size(trackWidth, trackHeight)
+                .clip(CircleShape)
+                .border(
+                    1.dp,
+                    if (checked) colors.primary.copy(alpha = 0.75f) else colors.border,
+                    CircleShape
+                )
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset { IntOffset((inset + (trackWidth - inset * 2 - thumbSize) * progress).roundToPx(), 0) }
+                    .size(thumbSize)
+                    .background(thumbColor, CircleShape)
+            )
         }
     }
 }

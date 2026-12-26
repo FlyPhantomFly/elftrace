@@ -7,7 +7,7 @@ plugins {
 
 // The one place the app version is written; tools/check_version.py checks it
 // against elftrace-core/Cargo.toml and CHANGELOG.md (CI runs it).
-val appVersion = "3.6.4"
+val appVersion = "4.0.0"
 
 // major*1000 + minor*100 + patch: 3100 for 3.1.0, 3200 for 3.2.0, 3201 for
 // 3.2.1. One digit for the minor and two for the patch, so the code always
@@ -73,6 +73,8 @@ android {
 
     buildFeatures {
         compose = true
+        // Settings shows the installed version from BuildConfig.
+        buildConfig = true
     }
 
     compileOptions {

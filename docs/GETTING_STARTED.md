@@ -66,8 +66,11 @@ other wide window they run down the left side.
 | **Analysis** | Search the text in a file (**Strings**), run functions (**Emulate**) and check a library (**Security**) |
 | **Plugins** | Run ready-made searches, such as looking for root detection |
 
-The **Settings** button (the gear on the Files screen) switches between day and
-night colours, opens the MCP server and lists the licences.
+The **Settings** button (the gear on the Files screen) opens a dialog with
+three tabs. **General** switches between day and night colours and opens the
+MCP server. **Updates** checks GitHub Releases for a newer version when asked.
+**About** shows the app version, links to the documentation and changelog for
+that version, and lists the licences.
 
 ## Read your first function
 

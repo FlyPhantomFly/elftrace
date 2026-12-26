@@ -161,8 +161,8 @@ copies the app's own libraries and three fixtures into `<home>/ci-smoke`, the
 scratch folder the tests read from, and a plugin into `<home>/plugins`. Then
 `tools/device_smoke.py` checks the server (16 checks with `--cancel`) and
 `tools/device_ui.py` drives the app: an APK opened from another app, the
-package screen with its tabs, the Security tab of its library, and the Plugins
-tab. `UI_DISPLAY=none` skips the screens, and
+package screen with its tabs, the Security tab of its library, the Plugins
+tab and the Settings dialog. `UI_DISPLAY=none` skips the screens, and
 `UI_DISPLAY=<id>` runs them on a second display (`scrcpy --new-display`) while
 the phone's own stays untouched. The script removes its files and the port
 forward on exit, including after a failure, and fails fast if the
@@ -198,6 +198,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 4.0.0 | 715/715 | 395/395 | phone smoke 16/16, screens 7/7 (Settings dialog with General, Updates and About); on a second display while the phone was in use. Version 3.7.0 skipped: another clone's release numbering conflicts with the next increment after 3.6.4 |
 | 3.6.4 | 715/715 | 368/368 | phone smoke 16/16, screens 6/6, an update from 3.6.3 that keeps a plugin of one's own; on emulators (Android 11 and 16) a backup and restore with a 30 MB pinned file |
 | 3.6.3 | 709/709 | 363/363 | phone smoke 16/16, screens 6/6; by script, with the practice library of the advanced walkthrough: a registered Java method run with right and wrong input, addresses inside nameless functions, the Referenced filter, and references that name their function |
 | 3.6.2 | 709/709 | 363/363 | phone smoke 16/16, screens 6/6; by script, with a real Unity library and its `script.json`: 174,583 names kept over a restart, a name given by hand wins, clearing them, and a damaged copy |

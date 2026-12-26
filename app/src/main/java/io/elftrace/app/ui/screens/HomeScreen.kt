@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -51,11 +50,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
+import io.elftrace.app.BuildConfig
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InstalledApp
 import io.elftrace.app.core.McpServer
@@ -69,8 +68,7 @@ import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.RowSelection
 import io.elftrace.app.ui.SelectionAction
 import io.elftrace.app.ui.SelectionBar
-import io.elftrace.app.ui.components.McpServerIcon
-import io.elftrace.app.ui.components.ThemeToggleIcon
+import io.elftrace.app.ui.components.SettingsDialog
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
@@ -78,6 +76,7 @@ import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
+import io.elftrace.app.viewmodel.UpdateChecker
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -176,8 +175,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showBinaryDialog by remember { mutableStateOf(false) }
     var showMcpDialog by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
-    var showSettingsMenu by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
+    val updateChecker = remember { UpdateChecker(BuildConfig.VERSION_NAME) }
+    val updateState by updateChecker.state.collectAsState()
 
     // Opens a URI handed over by the document picker or another app's
     // VIEW/SEND intent: probe the magic bytes, cache a copy as needed and route
@@ -441,7 +442,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
                                 mcpRunning = McpServer.isRunning()
-                                showSettingsMenu = true
+                                showSettings = true
                             }, modifier = Modifier.size(38.dp)) {
                                 Icon(
                                     Icons.Default.Settings,
@@ -491,27 +492,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                     }
-                }
-                // Anchor at the card's bottom-right corner so the menu opens below the toolbar.
-                Box(Modifier.align(Alignment.BottomEnd).size(1.dp)) {
-                    SettingsMenu(
-                        expanded = showSettingsMenu,
-                        isDark = isDark,
-                        mcpRunning = mcpRunning,
-                        onDismiss = { showSettingsMenu = false },
-                        onToggleTheme = {
-                            showSettingsMenu = false
-                            viewModel.toggleTheme()
-                        },
-                        onOpenMcp = {
-                            showSettingsMenu = false
-                            showMcpDialog = true
-                        },
-                        onOpenLicenses = {
-                            showSettingsMenu = false
-                            showLicenses = true
-                        }
-                    )
                 }
             }
         }
@@ -1401,6 +1381,29 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        if (showSettings) {
+            SettingsDialog(
+                versionName = BuildConfig.VERSION_NAME,
+                versionCode = BuildConfig.VERSION_CODE,
+                isDark = isDark,
+                mcpRunning = mcpRunning,
+                updateState = updateState,
+                onDismiss = { showSettings = false },
+                onToggleTheme = viewModel::toggleTheme,
+                onOpenMcp = {
+                    showSettings = false
+                    showMcpDialog = true
+                },
+                onOpenLicenses = {
+                    showSettings = false
+                    showLicenses = true
+                },
+                onCheckForUpdates = {
+                    coroutineScope.launch { updateChecker.checkForUpdate() }
+                }
+            )
+        }
+
         if (showLicenses) {
             io.elftrace.app.ui.components.LicensesDialog(onDismiss = { showLicenses = false })
         }
@@ -1663,76 +1666,6 @@ private suspend fun copyForDiff(context: Context, uri: Uri): File? =
             ?.forEach { it.deleteRecursively() }
         out
     }
-
-/** The gear's menu: a dropdown below the header card, clear of the toolbar buttons. */
-@Composable
-internal fun SettingsMenu(
-    expanded: Boolean,
-    isDark: Boolean,
-    mcpRunning: Boolean,
-    onDismiss: () -> Unit,
-    onToggleTheme: () -> Unit,
-    onOpenMcp: () -> Unit,
-    onOpenLicenses: () -> Unit
-) {
-    val colors = LocalELFTraceColors.current
-    // A floating popup: its own elevated surface plus a hairline and a real
-    // shadow, so it reads as a layer above the page in both themes instead of
-    // as another card in the column.
-    val itemPadding = PaddingValues(start = 14.dp, end = 20.dp, top = 2.dp, bottom = 2.dp)
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        offset = DpOffset(0.dp, 6.dp),
-        containerColor = colors.elevated,
-        shape = RoundedCornerShape(14.dp),
-        tonalElevation = 0.dp,
-        shadowElevation = 10.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, colors.elevatedBorder),
-        modifier = Modifier.widthIn(min = 168.dp)
-    ) {
-        DropdownMenuItem(
-            text = {
-                Text(
-                    if (isDark) "Night Mode" else "Day Mode",
-                    color = colors.textPrimary,
-                    fontSize = 14.sp
-                )
-            },
-            leadingIcon = {
-                ThemeToggleIcon(
-                    isDark = isDark,
-                    tint = if (isDark) Color(0xFFFFD54F) else colors.textSecondary
-                )
-            },
-            contentPadding = itemPadding,
-            onClick = onToggleTheme
-        )
-        DropdownMenuItem(
-            text = {
-                Text("MCP Server", color = colors.textPrimary, fontSize = 14.sp)
-            },
-            leadingIcon = {
-                McpServerIcon(if (mcpRunning) colors.address else colors.textSecondary)
-            },
-            contentPadding = itemPadding,
-            onClick = onOpenMcp
-        )
-        DropdownMenuItem(
-            text = {
-                Text("Licenses", color = colors.textPrimary, fontSize = 14.sp)
-            },
-            leadingIcon = {
-                Icon(
-                    Icons.Outlined.Info, contentDescription = null,
-                    tint = colors.textSecondary, modifier = Modifier.size(20.dp)
-                )
-            },
-            contentPadding = itemPadding,
-            onClick = onOpenLicenses
-        )
-    }
-}
 
 /** e_machine to the name a reverse-engineer uses, for the file bar and the layout sheet. */
 private fun archLabel(machine: Int): String = when (machine) {

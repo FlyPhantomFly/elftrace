@@ -12,8 +12,8 @@ You can then ask for things like "Find where this library checks for root" or
 
 ### 1. Start the server
 
-In ELFTrace, tap the gear on the Files screen, then **MCP Server**, and turn the
-switch on.
+In ELFTrace, tap the gear on the Files screen, then **MCP Server** on the
+**General** tab, and turn the switch on.
 
 The first time, Android 13 and newer asks whether ELFTrace may send
 notifications. The server starts whichever you answer. If you allow it, a

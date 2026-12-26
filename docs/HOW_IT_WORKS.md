@@ -96,7 +96,9 @@ emulator.
 
 ELFTrace does its analysis on the device and does not upload your files.
 
-The only network feature is the MCP server, which you start yourself. Be aware
-of what it connects: whatever an AI assistant reads through it is sent to that
-assistant's provider as part of the conversation. See
-[AI clients](AI_CLIENTS.md#stay-safe).
+The MCP server, which you start yourself, is the network feature that stays on.
+Be aware of what it connects: whatever an AI assistant reads through it is sent
+to that assistant's provider as part of the conversation. See
+[AI clients](AI_CLIENTS.md#stay-safe). The **Updates** tab of the Settings
+dialog contacts GitHub Releases only when you tap **Check for updates**; it
+sends no file data and nothing about the library you have open.
