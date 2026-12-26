@@ -828,6 +828,26 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_traceValue0(
     )
 }
 
+/// Index the library's branches now, so the first callers question is quick:
+/// how many it holds, or -1 when it is too large to index or failed.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_prepareXrefs0(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jlong {
+    if handle == 0 {
+        return -1;
+    }
+    guard_value(-1, || {
+        let ctx = &*(handle as *const ElfContext);
+        match crate::xref_index::prepare(ctx) {
+            Ok(Some(branches)) => branches as jlong,
+            _ => -1,
+        }
+    })
+}
+
 /// Match a crash report's frames to the open library; see `crash::Report`.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_readCrash0(

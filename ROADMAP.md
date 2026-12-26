@@ -49,6 +49,8 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 - **Code search.** A text search decompiles every function, which takes minutes
   on a large library even with the in-house decompiler; it lists at most 20
   places a function and 2000 in all. Hermes bundles are not searched.
+- **Data references.** Only calls and jumps are indexed: who uses a string
+  or a global is still found by a pass over the code, each time.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
   and compressed request bodies are refused (`415`) rather than decoded.
 
@@ -70,10 +72,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     the difference shown first. Touch `src/axml.rs`, `src/manifest.rs`,
     `core/ApkBuilder.kt`.
 
-68. **Remember the cross-references of a library.** Every question scans the whole
-    file again. Build the index once in the background, keep it by content hash,
-    and use it for callers, strings and plugins. Measure first on the largest
-    libraries. Touch `src/xref.rs`, `src/discovery.rs`.
 
 69. **Test an update of the app before each release.** The automatic device test
     starts from a clean install, so it missed that an update deleted the user's
@@ -110,6 +108,15 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+68. **Remember the cross-references of a library.** Measured first: one callers
+    question on a 7 MB arm64 library cost 34 ms on a desktop, most of it
+    reading the export stubs and symbols again, the rest one pass over the code.
+    Both are now kept per image content and patch revision
+    (`src/xref_index.rs`): every direct branch by target, plus the symbol bounds
+    and export stubs. The index builds on the first question, and the app builds
+    it right after opening. Twenty questions: 0.73 s → 0.06 s. A test compares
+    it with the scan on four architectures.
 
 66. **Saved emulator runs.** Every finished run is kept with its inputs in a
     `runs` table (newest 10 per function, dropped with the file's session;

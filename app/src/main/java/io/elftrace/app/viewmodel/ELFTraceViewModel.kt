@@ -959,6 +959,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         selectFunction(firstAddr, firstName, pushHistory = false)
         _stringsList.value = b.getStrings()
         _registerNatives.value = b.registerNatives()
+        // After the first screen's work, which is already queued: the first
+        // question about callers then needs no pass over the code.
+        viewModelScope.launch(nativeDispatcher) { if (_bridge.value === b) b.prepareXrefs() }
         return true
     }
 

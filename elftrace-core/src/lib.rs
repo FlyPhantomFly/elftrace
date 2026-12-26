@@ -52,6 +52,7 @@ pub mod signatures;
 pub mod signing;
 pub mod triage;
 pub mod xref;
+pub mod xref_index;
 
 pub use discovery::{discover, DiscoveredFunction, DiscoveryReport, MAX_SCANNED_BYTES};
 pub use elf_parser::ElfContext;

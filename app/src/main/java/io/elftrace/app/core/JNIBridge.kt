@@ -201,6 +201,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun pathToOffset0(handle: Long, address: Long): String
 
         @JvmStatic private external fun readCrash0(handle: Long, text: String, name: String): String
+        @JvmStatic private external fun prepareXrefs0(handle: Long): Long
 
         // Quick Patcher
         @JvmStatic private external fun quickPatch(handle: Long, address: Long, patchType: Int, thumb: Boolean): String
@@ -472,6 +473,13 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         } catch (e: Exception) {
             TraceValueReport(target = target, error = e.message ?: "Invalid trace response")
         }
+    }
+
+    /** Indexes the library's branches so callers are found at once; -1 when it is too large. */
+    fun prepareXrefs(): Long = try {
+        prepareXrefs0(handle)
+    } catch (e: Throwable) {
+        -1L
     }
 
     /** The frames of a crash report, those of this library named. [name] is the file name the user knows. */

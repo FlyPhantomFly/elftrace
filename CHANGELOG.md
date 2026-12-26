@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Callers found at once.** The calls and jumps of a library are indexed once,
+  in the background after it opens, and kept until it is patched. Twenty
+  callers questions on a 7 MB library took 0.73 s on a desktop and now take
+  0.06 s (2.7 MB library: 0.12 s to under 0.002 s). Callers, call hierarchies,
+  plugins and the MCP tools all use it, and the answers are the same.
 - **Saved emulator runs.** The last 10 runs of each function are kept with
   their inputs. **Run** repeats one in a tap, holding it puts its inputs back
   in the form, and two runs can be compared side by side, with the changed lines
