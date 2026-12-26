@@ -103,8 +103,10 @@ class UpdateCheckerTest {
             assertTrue("the check released", gate.await(5, TimeUnit.SECONDS))
             release
         }
+        // IO, not Default: the latch blocks the thread, and Default has only one
+        // worker per CPU, so fewer than 8 CPUs would starve the other callers.
         val jobs = List(8) {
-            launch(Dispatchers.Default) {
+            launch(Dispatchers.IO) {
                 ready.countDown()
                 assertTrue("all callers ready", ready.await(5, TimeUnit.SECONDS))
                 checker.checkForUpdate()
