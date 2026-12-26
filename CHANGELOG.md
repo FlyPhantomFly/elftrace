@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Name and type variables in decompiled code.** Tap a parameter or local such
+  as `param_1` or `iVar2` in the code to give it a name and a type. They are
+  kept with your notes, exported with them, and an AI client can set them with
+  the new `rename_variable` tool.
 - **Carry your work over to a new version of a library.** When you open a
   library that has no names yet and an earlier one of the same file name has,
   ELFTrace offers to compare the two and carry names, bookmarks and their notes

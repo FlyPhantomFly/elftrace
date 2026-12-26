@@ -6,6 +6,7 @@ pub mod codegen;
 pub mod ir;
 pub mod lifters;
 pub mod structuring;
+pub mod variables;
 
 use self::analysis::DecompilerPipeline;
 use self::arch::ArchKind;
@@ -195,10 +196,19 @@ fn scan_function_extent(ctx: &ElfContext, address: u64, thumb: bool, fallback: u
 pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
     let range = find_function_range(ctx, address);
     let entry = backend_entry(ctx, address, &range);
-    if let Some(text) = crate::ghidra::decompile(ctx, entry, &range.name) {
-        return text;
+    let text = match crate::ghidra::decompile(ctx, entry, &range.name) {
+        Some(text) => text,
+        None => decompile_to_c_in_house(ctx, address),
+    };
+    with_variables(ctx, range.start, text)
+}
+
+/// The listing with the user's names and types for its variables.
+fn with_variables(ctx: &ElfContext, start: u64, text: String) -> String {
+    match ctx.variables.get(&ctx.code_address(start)) {
+        Some(vars) if failure(&text).is_none() => variables::apply(&text, vars),
+        _ => text,
     }
-    decompile_to_c_in_house(ctx, address)
 }
 
 /// The in-house engine on its own, with the native backend skipped.
@@ -281,10 +291,11 @@ pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
     // hosts without the shared object.
     let fn_range = find_function_range(ctx, address);
     let entry = backend_entry(ctx, address, &fn_range);
-    if let Some(text) = crate::ghidra::decompile(ctx, entry, &fn_range.name) {
-        return text;
-    }
-    decompile_to_c_structured_in_house(ctx, address)
+    let text = match crate::ghidra::decompile(ctx, entry, &fn_range.name) {
+        Some(text) => text,
+        None => decompile_to_c_structured_in_house(ctx, address),
+    };
+    with_variables(ctx, fn_range.start, text)
 }
 
 /// The in-house structurer alone, with the native backend skipped — the same

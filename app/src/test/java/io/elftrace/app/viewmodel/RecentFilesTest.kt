@@ -8,6 +8,7 @@ import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.db.KIND_HERMES
 import io.elftrace.app.core.db.MIGRATION_1_2
+import io.elftrace.app.core.db.MIGRATION_2_3
 import io.elftrace.app.core.db.WorkspaceDatabase
 import io.elftrace.app.core.db.WorkspaceStore
 import java.io.File
@@ -336,12 +337,15 @@ class RecentFilesTest {
             old.version = 1
         }
         val migrated = Room.databaseBuilder(context, WorkspaceDatabase::class.java, "old.db")
-            .addMigrations(MIGRATION_1_2).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
         val notes = migrated.dao().files().single()
         assertEquals(1, notes.renames)
         assertEquals("a.so", notes.session.title)
         assertEquals(16L, notes.session.lastAddress)
         assertFalse(notes.session.pinned)
+        // The table 4.1 added is there and counts with the names.
+        migrated.dao().saveVariable(io.elftrace.app.core.db.VariableRecord("k", 16, "iVar1", "len", "size_t"))
+        assertEquals(2, migrated.dao().files().single().renames)
         migrated.close()
         context.deleteDatabase("old.db")
         Unit

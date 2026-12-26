@@ -39,6 +39,7 @@ const TITLES: &[(&str, &str)] = &[
     ("server_status", "Server status"),
     ("close_file", "Close a file"),
     ("rename_function", "Rename a function"),
+    ("rename_variable", "Name or type a variable"),
     ("assemble", "Assemble (preview)"),
     ("patch", "Patch code"),
     ("undo", "Undo a patch"),

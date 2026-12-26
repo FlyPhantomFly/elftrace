@@ -73,6 +73,19 @@ data class BookmarkRecord(
     val created: Long = System.currentTimeMillis()
 )
 
+/**
+ * A name and type the user gave a parameter or local variable: [variable] is
+ * the name the decompiler writes, [type] is empty when none was given.
+ */
+@Entity(tableName = "variables", primaryKeys = ["fileKey", "function", "variable"])
+data class VariableRecord(
+    val fileKey: String,
+    val function: Long,
+    val variable: String,
+    val name: String,
+    val type: String = ""
+)
+
 /** One applied patch. The native undo stack lives in memory only; this is the
  *  durable copy that lets a patch survive closing the binary. */
 @Entity(tableName = "journal")
@@ -110,6 +123,7 @@ interface WorkspaceDao {
         "DELETE FROM sessions WHERE pinned = 0 " +
             "AND fileKey NOT IN (SELECT fileKey FROM sessions ORDER BY lastOpened DESC LIMIT 5) " +
             "AND fileKey NOT IN (SELECT fileKey FROM renames) " +
+            "AND fileKey NOT IN (SELECT fileKey FROM variables) " +
             "AND fileKey NOT IN (SELECT fileKey FROM bookmarks) " +
             "AND fileKey NOT IN (SELECT fileKey FROM journal) " +
             "AND fileKey NOT IN (:kept)"
@@ -125,6 +139,21 @@ interface WorkspaceDao {
     @Query("DELETE FROM journal WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
     suspend fun trimJournal()
 
+    @Query("DELETE FROM variables WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
+    suspend fun trimVariables()
+
+    @Query("DELETE FROM variables WHERE fileKey = :fileKey")
+    suspend fun forgetVariables(fileKey: String)
+
+    @Upsert
+    suspend fun saveVariable(variable: VariableRecord)
+
+    @Query("DELETE FROM variables WHERE fileKey = :fileKey AND function = :function AND variable = :variable")
+    suspend fun removeVariable(fileKey: String, function: Long, variable: String)
+
+    @Query("SELECT * FROM variables WHERE fileKey = :fileKey ORDER BY function, variable")
+    suspend fun variables(fileKey: String): List<VariableRecord>
+
     @Query("DELETE FROM renames WHERE fileKey = :fileKey")
     suspend fun forgetRenames(fileKey: String)
 
@@ -139,7 +168,8 @@ interface WorkspaceDao {
 
     @Query(
         "SELECT *, " +
-            "(SELECT COUNT(*) FROM renames r WHERE r.fileKey = s.fileKey) AS renames, " +
+            "(SELECT COUNT(*) FROM renames r WHERE r.fileKey = s.fileKey) + " +
+            "(SELECT COUNT(*) FROM variables v WHERE v.fileKey = s.fileKey) AS renames, " +
             "(SELECT COUNT(*) FROM bookmarks b WHERE b.fileKey = s.fileKey) AS bookmarks, " +
             "(SELECT COUNT(*) FROM journal j WHERE j.fileKey = s.fileKey) AS patches " +
             "FROM sessions s ORDER BY pinned DESC, lastOpened DESC"
@@ -193,8 +223,8 @@ interface WorkspaceDao {
 }
 
 @Database(
-    entities = [SessionRecord::class, RenameRecord::class, BookmarkRecord::class, JournalRecord::class],
-    version = 2,
+    entities = [SessionRecord::class, RenameRecord::class, BookmarkRecord::class, JournalRecord::class, VariableRecord::class],
+    version = 3,
     // app/schemas/: what a migration from an earlier version starts from.
     exportSchema = true
 )
@@ -209,6 +239,17 @@ internal val MIGRATION_1_2 = object : Migration(1, 2) {
         db.execSQL("ALTER TABLE sessions ADD COLUMN label TEXT NOT NULL DEFAULT ''")
         db.execSQL("ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'elf'")
         db.execSQL("ALTER TABLE sessions ADD COLUMN size INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/** 4.1: names and types of variables in decompiled code. */
+internal val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `variables` (`fileKey` TEXT NOT NULL, `function` INTEGER NOT NULL, " +
+                "`variable` TEXT NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL, " +
+                "PRIMARY KEY(`fileKey`, `function`, `variable`))"
+        )
     }
 }
 
@@ -227,7 +268,7 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
                 context.applicationContext,
                 WorkspaceDatabase::class.java,
                 "elftrace_workspace.db"
-            ).addMigrations(MIGRATION_1_2).build()
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
         )
 
         /** SHA-256 of the file contents, hex encoded. */
@@ -270,6 +311,7 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
         db.dao().trimRenames()
         db.dao().trimBookmarks()
         db.dao().trimJournal()
+        db.dao().trimVariables()
     }
 
     suspend fun savePosition(fileKey: String, address: Long, name: String) =
@@ -293,6 +335,7 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
         db.dao().forgetRenames(fileKey)
         db.dao().forgetBookmarks(fileKey)
         db.dao().clearJournal(fileKey)
+        db.dao().forgetVariables(fileKey)
     }
 
     suspend fun saveRename(fileKey: String, address: Long, name: String) =
@@ -314,6 +357,19 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
         db.dao().removeBookmark(fileKey, address)
 
     suspend fun bookmarks(fileKey: String): List<BookmarkRecord> = db.dao().bookmarks(fileKey)
+
+    /** Saves the variable's name and type, or forgets it when both are empty. */
+    suspend fun saveVariable(fileKey: String, function: Long, variable: String, name: String, type: String) {
+        if (name.isBlank() && type.isBlank()) {
+            db.dao().removeVariable(fileKey, function, variable)
+        } else {
+            db.dao().saveVariable(VariableRecord(fileKey, function, variable, name.ifBlank { variable }, type.trim()))
+        }
+    }
+
+    suspend fun variables(fileKey: String): List<VariableRecord> = db.dao().variables(fileKey)
+
+    suspend fun clearVariables(fileKey: String) = db.dao().forgetVariables(fileKey)
 
     /** Returns the new row, for [removeJournal]. */
     suspend fun appendJournal(
@@ -346,7 +402,8 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
         renames: List<RenameRecord>,
         bookmarks: List<BookmarkRecord>,
         notes: List<Pair<Long, String>>,
-        journal: List<JournalRecord>
+        journal: List<JournalRecord>,
+        variables: List<VariableRecord> = emptyList()
     ) = db.withTransaction {
         val dao = db.dao()
         if (session != null && dao.session(session.fileKey) == null) dao.upsertSession(session)
@@ -354,6 +411,7 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
         bookmarks.forEach { dao.addBookmark(it) }
         notes.forEach { (address, note) -> dao.setNote(fileKey, address, note) }
         journal.forEach { dao.appendJournal(it) }
+        variables.forEach { dao.saveVariable(it) }
     }
 
     fun close() = db.close()

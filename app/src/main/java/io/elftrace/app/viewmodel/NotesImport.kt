@@ -6,6 +6,7 @@ import com.google.gson.JsonParser
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.JournalRecord
 import io.elftrace.app.core.db.RenameRecord
+import io.elftrace.app.core.db.VariableRecord
 
 /** A notes file read back: what **Export notes** wrote for one file. */
 data class ImportedNotes(
@@ -13,7 +14,9 @@ data class ImportedNotes(
     val sha256: String,
     val names: List<ImportedName>,
     val bookmarks: List<ImportedBookmark>,
-    val patches: List<ImportedPatch>
+    val patches: List<ImportedPatch>,
+    /** Names and types of variables in decompiled code; absent before 4.1. */
+    val variables: List<VariableRecord> = emptyList()
 )
 
 data class ImportedName(val address: Long, val name: String)
@@ -55,14 +58,17 @@ data class NotesPlan(
     val newPatches: List<ImportedPatch>,
     val skippedPatches: List<ImportedPatch>,
     /** Entries that are here already, unchanged. */
-    val unchanged: Int
+    val unchanged: Int,
+    /** Variables that are new here or named or typed differently. */
+    val newVariables: List<VariableRecord> = emptyList()
 ) {
     val empty: Boolean
         get() = newNames.isEmpty() &&
             changedNames.isEmpty() &&
             newBookmarks.isEmpty() &&
             changedNotes.isEmpty() &&
-            newPatches.isEmpty()
+            newPatches.isEmpty() &&
+            newVariables.isEmpty()
 }
 
 /** Reads notes files and works out what importing one changes. */
@@ -110,7 +116,18 @@ object NotesImport {
                 ImportedPatch.Bytes(o.address("patch $i"), original, patched)
             }
         }
-        return ImportedNotes(obj.string("file").orEmpty(), sha, names, bookmarks, patches)
+        val variables = obj.array("variables").mapIndexed { i, it ->
+            val o = it.objectOr("variable $i")
+            val function = o.string("function")?.removePrefix("0x")?.toLongOrNull(16) ?: bad("variable $i")
+            VariableRecord(
+                sha,
+                function,
+                o.string("variable")?.takeIf(String::isNotBlank) ?: bad("variable $i"),
+                o.string("name")?.takeIf(String::isNotBlank) ?: bad("variable $i"),
+                o.string("type").orEmpty()
+            )
+        }
+        return ImportedNotes(obj.string("file").orEmpty(), sha, names, bookmarks, patches, variables)
     }
 
     /** Compares [notes] with what the workspace holds for its file. */
@@ -119,7 +136,8 @@ object NotesImport {
         known: Boolean,
         renames: List<RenameRecord>,
         bookmarks: List<BookmarkRecord>,
-        journal: List<JournalRecord>
+        journal: List<JournalRecord>,
+        variables: List<VariableRecord> = emptyList()
     ): NotesPlan {
         var unchanged = 0
         val names = renames.associate { it.address to it.name }
@@ -168,8 +186,15 @@ object NotesImport {
                 }
             }
         }
+        val mine = variables.associateBy { it.function to it.variable }
+        val newVariables = mutableListOf<VariableRecord>()
+        for (v in notes.variables.associateBy { it.function to it.variable }.values) {
+            val here = mine[v.function to v.variable]
+            if (here != null && here.name == v.name && here.type == v.type) unchanged++ else newVariables += v
+        }
         return NotesPlan(
-            notes, known, newNames, changedNames, newBookmarks, changedNotes, newPatches, skipped, unchanged
+            notes, known, newNames, changedNames, newBookmarks, changedNotes, newPatches, skipped, unchanged,
+            newVariables
         )
     }
 

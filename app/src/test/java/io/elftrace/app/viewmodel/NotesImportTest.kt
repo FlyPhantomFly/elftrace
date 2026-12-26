@@ -3,6 +3,7 @@ package io.elftrace.app.viewmodel
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.JournalRecord
 import io.elftrace.app.core.db.RenameRecord
+import io.elftrace.app.core.db.VariableRecord
 import io.elftrace.app.ui.screens.importWording
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,5 +124,24 @@ class NotesImportTest {
         )
         assertTrue(again.empty)
         assertEquals(5, again.unchanged)
+    }
+
+    @Test
+    fun `variables come and go with the notes, and a file without them still reads`() {
+        val text = file().removeSuffix("}") +
+            ""","variables":[{"function":"0x10","variable":"iVar1","name":"len","type":"size_t"},""" +
+            """{"function":"0x10","variable":"param_1","name":"ctx","type":""}]}"""
+        val notes = NotesImport.parse(text)
+        assertEquals(VariableRecord(key, 0x10, "iVar1", "len", "size_t"), notes.variables.first())
+        val plan = NotesImport.plan(
+            notes, known = true, emptyList(), emptyList(), emptyList(),
+            variables = listOf(VariableRecord(key, 0x10, "param_1", "ctx", ""), VariableRecord(key, 0x10, "iVar1", "n", ""))
+        )
+        assertEquals("iVar1 is named differently here", listOf("len"), plan.newVariables.map { it.name })
+        assertTrue(importWording(plan).second, importWording(plan).second.contains("1 named variable"))
+        assertTrue(NotesImport.parse(file()).variables.isEmpty())
+        assertThrows(IllegalArgumentException::class.java) {
+            NotesImport.parse(file().removeSuffix("}") + ""","variables":[{"function":"0x10","variable":"","name":"a"}]}""")
+        }
     }
 }

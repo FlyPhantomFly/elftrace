@@ -1040,6 +1040,7 @@ const INSTRUCTIONS: &str =
      in tools/list change a session or write files: patch, undo and hbc_patch_* edit \
      the in-memory image (an HBC patch is reassembled and re-parsed before it is \
      accepted), rename_function and identify_functions(apply) rename functions, \
+     rename_variable names a variable in the decompiled code, \
      close_file discards a cached session, open_workspace and close_workspace manage \
      separate sets of edits, save / hbc_save / apk_extract / \
      export_code / build_signatures / emulate_function(output_out) write a file. The input file \
@@ -1252,6 +1253,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "find_pattern",
     "list_patches",
     "rename_function",
+    "rename_variable",
     "assemble",
     "patch",
     "undo",
@@ -1294,12 +1296,13 @@ pub const TOOL_NAMES: &[&str] = &[
 /// Tools that change a session or write files: memory edits, renames,
 /// discarding a cached file, and tools that write an output file. Everything
 /// else is read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 15] = [
+pub const WRITE_TOOLS: [&str; 16] = [
     "export_code",
     "open_workspace",
     "close_workspace",
     "close_file",
     "rename_function",
+    "rename_variable",
     "patch",
     "undo",
     "save",
@@ -1554,6 +1557,17 @@ fn tool_definitions() -> Value {
                 "address": address_prop("Virtual address of the function"),
                 "name": string_prop("New function name")
             }), &["path", "address", "name"])
+        },
+        {
+            "name": "rename_variable",
+            "description": "Give a parameter or local variable of a function a name, a type or both, for the rest of this session. 'variable' is the name decompile shows now (iVar1, param_2, local_28). Later decompile calls write the name in its place and the type in its declaration; the type does not change how the body is decompiled. An empty 'name' and no 'type' forget the variable. Reply: {function, variable, name, type, variables}, where 'function' is the start of the function, 'type' is null when none was given and 'variables' lists every named variable of the function as {variable, name, type}.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("An address inside the function"),
+                "variable": string_prop("The variable's name in the listing now, as the decompiler wrote it"),
+                "name": string_prop("New name: a C identifier. Empty keeps the decompiler's name"),
+                "type": string_prop("Type for its declaration, e.g. 'char *' or 'struct session *'")
+            }), &["path", "address", "variable", "name"])
         },
         {
             "name": "assemble",
@@ -2376,6 +2390,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
             host.close(&path).map(|value| value.to_string())
         }
         "rename_function" => tool_rename_function(host, args),
+        "rename_variable" => tool_rename_variable(host, args),
         "assemble" => tool_assemble(host, args),
         "patch" => tool_patch(host, args),
         "undo" => tool_undo(host, args),
@@ -2776,6 +2791,36 @@ fn tool_rename_function(host: &Host, args: &Value) -> Result<String, String> {
     let ctx = &mut *ctx_guard;
     let address = ctx.rename_function(address, &name);
     Ok(json!({"address": hex(address), "name": name}).to_string())
+}
+
+fn tool_rename_variable(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let variable = string_arg(args, "variable")?;
+    let name = string_arg(args, "name")?;
+    let ty = optional_string(args, "type");
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let start = ctx.set_variable(address, &variable, &name, ty.as_deref())?;
+    let variables: Vec<Value> = ctx
+        .variables
+        .get(&start)
+        .into_iter()
+        .flatten()
+        .map(|(original, v)| json!({"variable": original, "name": v.name, "type": v.ty}))
+        .collect();
+    let set = ctx
+        .variables
+        .get(&start)
+        .and_then(|of| of.get(variable.trim()));
+    Ok(json!({
+        "function": hex(start),
+        "variable": variable.trim(),
+        "name": set.map(|v| v.name.as_str()).unwrap_or(variable.trim()),
+        "type": set.and_then(|v| v.ty.as_deref()),
+        "variables": variables,
+    })
+    .to_string())
 }
 
 fn tool_assemble(host: &Host, args: &Value) -> Result<String, String> {

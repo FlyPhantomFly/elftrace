@@ -391,7 +391,8 @@ internal fun importWording(plan: io.elftrace.app.viewmodel.NotesPlan): Triple<St
     val adds = listOf(
         plural(plan.newNames.size, "new name"),
         plural(plan.newBookmarks.size, "new bookmark"),
-        plural(plan.newPatches.size, "new patch", "new patches")
+        plural(plan.newPatches.size, "new patch", "new patches"),
+        plural(plan.newVariables.size, "named variable")
     ).filterNot { it.startsWith("0 ") }
     if (adds.isNotEmpty()) lines += "Adds " + adds.joinToString(", ") + "."
     if (plan.changedNames.isNotEmpty()) {

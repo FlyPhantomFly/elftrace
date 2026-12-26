@@ -38,6 +38,10 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 - **Update notifications.** Android decides when the background check runs:
   at most once per interval, when the phone is online, and later in battery
   saving. A notification can come a day or more after a release.
+- **Variable types.** A type the user gives a variable is written into its
+  declaration only. Neither decompiler takes it as input (the Ghidra library is
+  a committed build without an entry point for it), so the casts in the body
+  stay as they were.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
   and compressed request bodies are refused (`415`) rather than decoded.
 
@@ -47,10 +51,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 
 
-62. **Rename variables and set types in decompiled code.** Only functions can be
-    renamed. Let a parameter or local variable get a name and a type, and keep
-    both with the other work. Touch `src/ghidra.rs`, `tools/ghidra-decompiler/`,
-    `viewmodel/CodeNames.kt`.
 
 63. **Edit Java and Kotlin code.** Native code and Hermes bundles can be patched
     and rebuilt; a DEX method can only be read. Start with what most changes
@@ -118,6 +118,12 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+62. **Rename variables and set types in decompiled code.** The engine keeps
+    the names and types per function and writes them into every listing, from
+    Ghidra or the in-house decompiler (`decompiler/variables.rs`,
+    `rename_variable`); the app stores them in a `variables` table, exports
+    them with the notes and opens a card when a variable is tapped.
 
 61. **Carry work over to a new version of a library.** `diff_builds` pairs the
     functions; names move to the partner, bookmarks keep their offset in an

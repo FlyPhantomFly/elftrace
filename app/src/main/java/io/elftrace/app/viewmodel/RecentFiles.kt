@@ -144,7 +144,10 @@ class RecentFiles(
     fun clear(file: RecentFile, kind: NoteKind) = act {
         val key = file.session.fileKey
         when (kind) {
-            NoteKind.NAMES -> store.clearRenames(key)
+            NoteKind.NAMES -> {
+                store.clearRenames(key)
+                store.clearVariables(key)
+            }
             NoteKind.SCRIPT -> shelf.removeScript(key)
             NoteKind.BOOKMARKS -> store.clearBookmarks(key)
             NoteKind.PATCHES -> store.clearJournal(key)
@@ -180,7 +183,8 @@ class RecentFiles(
                             known = store.session(key) != null,
                             renames = store.renames(key),
                             bookmarks = store.bookmarks(key),
-                            journal = store.journal(key)
+                            journal = store.journal(key),
+                            variables = store.variables(key)
                         )
                     }
                 } catch (e: CancellationException) {
@@ -227,7 +231,8 @@ class RecentFiles(
                     is ImportedPatch.Hermes -> HermesEdits.record(key, patch.edit)
                         ?: null.also { dropped += "a Hermes edit over 1 MB" }
                 }
-            }
+            },
+            variables = plan.newVariables
         )
         if (key == openKey()) reopen()
         val title = notes.file.ifEmpty { "the file" }
@@ -252,6 +257,9 @@ class RecentFiles(
                 },
                 "bookmarks" to store.bookmarks(key).map {
                     linkedMapOf("address" to hex(it.address), "name" to it.name, "note" to it.note)
+                },
+                "variables" to store.variables(key).map {
+                    linkedMapOf("function" to hex(it.function), "variable" to it.variable, "name" to it.name, "type" to it.type)
                 },
                 "patches" to store.journal(key).map {
                     HermesEdits.decode(it)?.let { edit ->

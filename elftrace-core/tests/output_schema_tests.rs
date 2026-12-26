@@ -290,6 +290,10 @@ fn every_tool_reply_matches_its_schema_strictly() {
             json!({"path": emu, "address": "0x1061c", "name": "add2"}),
         ),
         (
+            "rename_variable",
+            json!({"path": emu, "address": "0x1061c", "variable": "param_1", "name": "left", "type": "long"}),
+        ),
+        (
             "assemble",
             json!({"path": emu, "address": "0x1061c", "instruction": "nop"}),
         ),

@@ -203,6 +203,10 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun renameFunctions0(handle: Long, names: String): Int
 
+        @JvmStatic private external fun setVariables0(handle: Long, variables: String): Int
+
+        @JvmStatic private external fun setVariable0(handle: Long, address: Long, variable: String, name: String, type: String): String?
+
         // The bundled and the user's signature libraries against the open file.
         @JvmStatic private external fun identifyFunctions0(handle: Long, token: Long): String
 
@@ -503,6 +507,24 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         if (names.isEmpty()) return true
         val json = gson.toJson(names.map { (address, name) -> listOf(address, name) })
         return renameFunctions0(handle, json) == names.size
+    }
+
+    /** The saved variables of the open file, replacing the engine's. */
+    fun setVariables(variables: List<io.elftrace.app.core.db.VariableRecord>): Int {
+        val json = gson.toJson(
+            variables.map { mapOf("function" to it.function, "variable" to it.variable, "name" to it.name, "type" to it.type) }
+        )
+        return setVariables0(handle, json)
+    }
+
+    /**
+     * Names and types the variable of the function at [address]: the function's
+     * start, or the engine's reason it refused.
+     */
+    fun setVariable(address: Long, variable: String, name: String, type: String): Result<Long> {
+        val reply = setVariable0(handle, address, variable, name, type) ?: return Result.failure(IllegalStateException("No answer"))
+        return reply.toLongOrNull()?.let { Result.success(it) }
+            ?: Result.failure(IllegalArgumentException(reply.removePrefix("error: ")))
     }
 
     /** [query] is a byte pattern (`ff 03 ?? f?`), or plain text when [text] is set. */

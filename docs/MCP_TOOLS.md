@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The 61 tools ELFTrace 4.0.0 offers an AI assistant. You do not need to learn
+The 62 tools ELFTrace offers (4.0.0 had 61; `rename_variable` is new since) an AI assistant. You do not need to learn
 them: the assistant reads their descriptions and picks. This page is for seeing
 what is possible. To set up a connection, see [AI clients](AI_CLIENTS.md).
 
@@ -90,6 +90,7 @@ Changes stay in memory until `save`.
 | `list_patches` | Lists the changes not yet saved. | `path` |
 | `undo` ✎ | Takes back the latest patches. | `count`, `path` |
 | `rename_function` ✎ | Gives a function a readable name for this session. | **`address`**, **`name`**, `path` |
+| `rename_variable` ✎ | Names a parameter or local variable in the decompiled code, and gives it a type for its declaration. | **`address`**, **`variable`**, **`name`**, `type`, `path` |
 | `save` ✎ | Writes the patched library to a new file. | `output`, `path` |
 
 ## Comparing and exporting

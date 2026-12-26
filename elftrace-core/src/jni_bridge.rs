@@ -2197,6 +2197,90 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_renameFunctions0(
     .unwrap_or(-1)
 }
 
+/// Replace the session's named variables with the app's saved ones, a JSON
+/// list of `{function, variable, name, type?}`. Returns how many were taken,
+/// or -1; an entry the engine refuses is skipped.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setVariables0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    variables: JString,
+) -> jint {
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        function: i64,
+        variable: String,
+        name: String,
+        #[serde(default, rename = "type")]
+        ty: Option<String>,
+    }
+    let text: String = match env.get_string(&variables) {
+        Ok(text) if handle != 0 => text.into(),
+        _ => return -1,
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(entries) = serde_json::from_str::<Vec<Entry>>(&text) else {
+            return -1;
+        };
+        let ctx = &mut *(handle as *mut ElfContext);
+        let mut fresh = crate::decompiler::variables::Variables::new();
+        let mut taken = 0;
+        for e in &entries {
+            let function = ctx.code_address(e.function as u64);
+            if crate::decompiler::variables::set(
+                &mut fresh,
+                function,
+                &e.variable,
+                &e.name,
+                e.ty.as_deref(),
+            )
+            .is_ok()
+            {
+                taken += 1;
+            }
+        }
+        ctx.variables = fresh;
+        taken
+    }))
+    .unwrap_or(-1)
+}
+
+/// Name and type one variable of the function containing `address`: the
+/// function's start, or the engine's reason as `"error: ..."`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setVariable0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    address: jlong,
+    variable: JString,
+    name: JString,
+    ty: JString,
+) -> jstring {
+    guard_jstring(&mut env, "error: native panic", |env| {
+        let (Ok(variable), Ok(name), Ok(ty)) = (
+            env.get_string(&variable),
+            env.get_string(&name),
+            env.get_string(&ty),
+        ) else {
+            return jstring_or_null(env, "error: bad arguments".to_string());
+        };
+        let (variable, name, ty): (String, String, String) =
+            (variable.into(), name.into(), ty.into());
+        if handle == 0 {
+            return jstring_or_null(env, "error: no file is open".to_string());
+        }
+        let ctx = &mut *(handle as *mut ElfContext);
+        let ty = Some(ty.as_str()).filter(|t| !t.trim().is_empty());
+        let out = match ctx.set_variable(address as u64, &variable, &name, ty) {
+            Ok(start) => start.to_string(),
+            Err(e) => format!("error: {e}"),
+        };
+        jstring_or_null(env, out)
+    })
+}
+
 /// Compare the open bundle with an older one; the report of `diffBuilds0`.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcDiffBuilds0(

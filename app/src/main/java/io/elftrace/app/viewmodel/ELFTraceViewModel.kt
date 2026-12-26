@@ -176,6 +176,11 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _bookmarks = MutableStateFlow<List<BookmarkRecord>>(emptyList())
     val bookmarks: StateFlow<List<BookmarkRecord>> = _bookmarks.asStateFlow()
 
+    private val _variables = MutableStateFlow<List<io.elftrace.app.core.db.VariableRecord>>(emptyList())
+
+    /** The names and types the user gave variables of the open library. */
+    val variables: StateFlow<List<io.elftrace.app.core.db.VariableRecord>> = _variables.asStateFlow()
+
     /** One entry of the in-session navigation history. */
     data class NavPoint(val address: Long, val name: String)
 
@@ -880,6 +885,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             b.renameFunctions(store.renames(sessionKey).map { it.address to it.name })
+            store.variables(sessionKey).takeIf { it.isNotEmpty() }?.let { b.setVariables(it) }
             for (j in store.journal(sessionKey)) {
                 if (j.patched.isNotEmpty()) b.patchBytes(j.address, j.patched)
             }
@@ -889,6 +895,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         val info = b.getInfo()
         _elfInfo.value = info
         _bookmarks.value = if (sessionKey.isNotEmpty()) store.bookmarks(sessionKey) else emptyList()
+        _variables.value = if (sessionKey.isNotEmpty()) store.variables(sessionKey) else emptyList()
 
         val previous = if (sessionKey.isNotEmpty()) {
             store.session(sessionKey)
@@ -1607,6 +1614,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _elfInfo.value = null
             sessionKey = ""
             _bookmarks.value = emptyList()
+            _variables.value = emptyList()
             _undoDepth.value = 0
             _stringXrefs.value = emptyList()
             clearBuildDiff()
@@ -2388,6 +2396,29 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             launch(Dispatchers.Main) { onComplete(ok) }
             // The name annotates the listing, so the reload is never skipped.
             if (ok) refreshAfterPatch(null)
+        }
+    }
+
+    /**
+     * Names and types a parameter or local of the function at [address] in the
+     * decompiled code; [onComplete] gets null, or why it was refused. An empty
+     * name and type forget the variable.
+     */
+    fun renameVariable(address: Long, variable: String, name: String, type: String, onComplete: (String?) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete("No library is open") }
+                return@launch
+            }
+            val result = b.setVariable(address, variable, name.trim(), type.trim())
+            result.getOrNull()?.let { function ->
+                if (sessionKey.isNotEmpty()) {
+                    store.saveVariable(sessionKey, function, variable, name.trim(), type.trim())
+                    _variables.value = store.variables(sessionKey)
+                }
+            }
+            launch(Dispatchers.Main) { onComplete(result.exceptionOrNull()?.message) }
+            if (result.isSuccess) refreshAfterPatch(null)
         }
     }
 

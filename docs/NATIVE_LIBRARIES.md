@@ -66,6 +66,15 @@ Function names in the code can be tapped. You can **Open** the function,
 offers the same for the function you are reading. A note shows above the code and
 in your bookmark list, and adding one bookmarks the function.
 
+Variables can be tapped too: the names the decompiler makes up, such as
+`param_1`, `iVar2` or `local_28`. Give one a name that says what it holds, and
+if you know it, a type such as `char *` or `struct session *`. The name replaces
+the made-up one everywhere in the function, and the type shows in its
+declaration. A name you gave is shown in italics; tap it again to change it or
+**Reset** it. The type is only written into the declaration: the decompiler does
+not use it, so the casts in the rest of the code stay. Names and types are kept
+with your other notes and go into **Export notes**.
+
 Decompiling a large function can take a while. The screen shows the elapsed time
 and a **Cancel** button.
 

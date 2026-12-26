@@ -170,6 +170,10 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     ("rename_function", "{address: str, name: str}"),
     (
+        "rename_variable",
+        "{function: str, variable: str, name: str, type: str?, variables: [{variable: str, name: str, type: str?}]}",
+    ),
+    (
         "assemble",
         "{address: str, bytes: str, length: int, text: [str], replaces: [str], padding: int, \
           predictable: bool}",
