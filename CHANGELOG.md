@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Saved emulator runs.** The last 10 runs of each function are kept with
+  their inputs. **Run** repeats one in a tap, holding it puts its inputs back
+  in the form, and two runs can be compared side by side, with the changed lines
+  marked; **Compare with last** shows what a patch or a new input changed.
 - **Read a crash report.** **Crash Report** on Analysis > Emulate reads a
   tombstone or a logcat stack trace, pasted or from a file, and names every frame
   that is in the open library, matched by build ID. Each opens its code or the

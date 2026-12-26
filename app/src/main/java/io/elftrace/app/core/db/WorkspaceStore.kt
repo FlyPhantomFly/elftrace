@@ -6,6 +6,7 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -86,6 +87,20 @@ data class VariableRecord(
     val type: String = ""
 )
 
+/**
+ * One finished emulator run: [form] is the inputs, [report] what came back,
+ * both as JSON. The newest few per function are kept.
+ */
+@Entity(tableName = "runs", indices = [Index(value = ["fileKey", "function"])])
+data class RunRecord(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val fileKey: String,
+    val function: Long,
+    val form: String,
+    val report: String,
+    val created: Long = System.currentTimeMillis()
+)
+
 /** One applied patch. The native undo stack lives in memory only; this is the
  *  durable copy that lets a patch survive closing the binary. */
 @Entity(tableName = "journal")
@@ -141,6 +156,28 @@ interface WorkspaceDao {
 
     @Query("DELETE FROM variables WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
     suspend fun trimVariables()
+
+    @Query("DELETE FROM runs WHERE fileKey NOT IN (SELECT fileKey FROM sessions)")
+    suspend fun trimRuns()
+
+    @Insert
+    suspend fun addRun(run: RunRecord): Long
+
+    // RUNS_PER_FUNCTION, written out because Room needs the literal.
+    @Query(
+        "DELETE FROM runs WHERE fileKey = :fileKey AND function = :function AND id NOT IN " +
+            "(SELECT id FROM runs WHERE fileKey = :fileKey AND function = :function ORDER BY id DESC LIMIT 10)"
+    )
+    suspend fun keepNewestRuns(fileKey: String, function: Long)
+
+    @Query("SELECT * FROM runs WHERE fileKey = :fileKey ORDER BY id DESC")
+    suspend fun runs(fileKey: String): List<RunRecord>
+
+    @Query("DELETE FROM runs WHERE id = :id")
+    suspend fun removeRun(id: Long)
+
+    @Query("DELETE FROM runs WHERE fileKey = :fileKey")
+    suspend fun forgetRuns(fileKey: String)
 
     @Query("DELETE FROM variables WHERE fileKey = :fileKey")
     suspend fun forgetVariables(fileKey: String)
@@ -223,8 +260,11 @@ interface WorkspaceDao {
 }
 
 @Database(
-    entities = [SessionRecord::class, RenameRecord::class, BookmarkRecord::class, JournalRecord::class, VariableRecord::class],
-    version = 3,
+    entities = [
+        SessionRecord::class, RenameRecord::class, BookmarkRecord::class, JournalRecord::class,
+        VariableRecord::class, RunRecord::class
+    ],
+    version = 4,
     // app/schemas/: what a migration from an earlier version starts from.
     exportSchema = true
 )
@@ -253,6 +293,18 @@ internal val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+/** 4.1: emulator runs, to run again and compare. */
+internal val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `runs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`fileKey` TEXT NOT NULL, `function` INTEGER NOT NULL, `form` TEXT NOT NULL, " +
+                "`report` TEXT NOT NULL, `created` INTEGER NOT NULL)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_runs_fileKey_function` ON `runs` (`fileKey`, `function`)")
+    }
+}
+
 /**
  * The app's workspace: recent files, last position per binary, renames,
  * bookmarks and the patch journal.
@@ -268,7 +320,7 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
                 context.applicationContext,
                 WorkspaceDatabase::class.java,
                 "elftrace_workspace.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
         )
 
         /** SHA-256 of the file contents, hex encoded. */
@@ -312,6 +364,7 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
         db.dao().trimBookmarks()
         db.dao().trimJournal()
         db.dao().trimVariables()
+        db.dao().trimRuns()
     }
 
     suspend fun savePosition(fileKey: String, address: Long, name: String) =
@@ -336,6 +389,7 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
         db.dao().forgetBookmarks(fileKey)
         db.dao().clearJournal(fileKey)
         db.dao().forgetVariables(fileKey)
+        db.dao().forgetRuns(fileKey)
     }
 
     suspend fun saveRename(fileKey: String, address: Long, name: String) =
@@ -370,6 +424,18 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
     suspend fun variables(fileKey: String): List<VariableRecord> = db.dao().variables(fileKey)
 
     suspend fun clearVariables(fileKey: String) = db.dao().forgetVariables(fileKey)
+
+    /** Keeps a run and drops the oldest of the function beyond the newest 10; returns the new row. */
+    suspend fun saveRun(fileKey: String, function: Long, form: String, report: String): Long = db.withTransaction {
+        val id = db.dao().addRun(RunRecord(fileKey = fileKey, function = function, form = form, report = report))
+        db.dao().keepNewestRuns(fileKey, function)
+        id
+    }
+
+    /** The runs of a file, the newest first. */
+    suspend fun runs(fileKey: String): List<RunRecord> = db.dao().runs(fileKey)
+
+    suspend fun removeRun(id: Long) = db.dao().removeRun(id)
 
     /** Returns the new row, for [removeJournal]. */
     suspend fun appendJournal(

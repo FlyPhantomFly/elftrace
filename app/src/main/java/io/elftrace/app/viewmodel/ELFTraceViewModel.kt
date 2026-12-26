@@ -933,6 +933,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _elfInfo.value = info
         _bookmarks.value = if (sessionKey.isNotEmpty()) store.bookmarks(sessionKey) else emptyList()
         _variables.value = if (sessionKey.isNotEmpty()) store.variables(sessionKey) else emptyList()
+        emulationRuns.reload()
 
         val previous = if (sessionKey.isNotEmpty()) {
             store.session(sessionKey)
@@ -1013,6 +1014,27 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         cacheDir = File(app.cacheDir, "code-export"),
         publish = { file, name -> BinaryExport.toDownloads(app, name, file) }
     )
+
+    /** The emulator runs kept for the open library. */
+    val emulationRuns = EmulationRuns(
+        object : EmulationRuns.RunStore {
+            override suspend fun save(function: Long, form: String, report: String) =
+                sessionKey.takeIf { it.isNotEmpty() }?.let { store.saveRun(it, function, form, report) }
+
+            override suspend fun load() = sessionKey.takeIf { it.isNotEmpty() }?.let { store.runs(it) }.orEmpty()
+
+            override suspend fun remove(id: Long) = store.removeRun(id)
+        }
+    )
+
+    /** Keeps a finished run with its function, to run again and compare. */
+    fun keepRun(function: Long, form: EmulationForm, withObject: Boolean, report: EmulationReport) {
+        viewModelScope.launch(nativeDispatcher) { emulationRuns.keep(function, form, withObject, report) }
+    }
+
+    fun removeRun(run: SavedRun) {
+        viewModelScope.launch(nativeDispatcher) { emulationRuns.remove(run) }
+    }
 
     /** The Emulate pane's Crash report dialog. */
     val crashReader = CrashReader(
@@ -1717,6 +1739,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             sessionKey = ""
             _bookmarks.value = emptyList()
             _variables.value = emptyList()
+            emulationRuns.clear()
             _undoDepth.value = 0
             _stringXrefs.value = emptyList()
             clearBuildDiff()

@@ -32,10 +32,12 @@ import io.elftrace.app.core.models.EmulationReport
 import io.elftrace.app.core.models.PathDecisionPoint
 import io.elftrace.app.core.models.PathToOffsetReport
 import io.elftrace.app.ui.screens.plural
+import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.ELFTraceColors
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.viewmodel.EmulationForm
 import io.elftrace.app.viewmodel.JavaApp
+import io.elftrace.app.viewmodel.SavedRun
 
 /** Trace rows shown before `Show all`; the full trace is capped at 200 anyway. */
 private const val TRACE_PREVIEW_ROWS = 8
@@ -77,7 +79,12 @@ fun EmulationPanel(
     /** Keep the title and the `Close / Run again` row fixed and scroll only the
      *  middle body. Needs a height-bounded parent (the Disasm dialog); off in
      *  the Emulate pane, which already scrolls as a page. */
-    pinnedChrome: Boolean = false
+    pinnedChrome: Boolean = false,
+    /** Earlier runs of this function, the newest first. */
+    runs: List<SavedRun> = emptyList(),
+    /** A run finished: keep it with its inputs. */
+    onRunDone: ((EmulationForm, Boolean, EmulationReport) -> Unit)? = null,
+    onForgetRun: ((SavedRun) -> Unit)? = null
 ) {
     val colors = LocalELFTraceColors.current
     var argsInput by remember(address) { mutableStateOf("") }
@@ -92,6 +99,8 @@ fun EmulationPanel(
     var report by remember(address) { mutableStateOf<EmulationReport?>(null) }
     var traceExpanded by remember(address) { mutableStateOf(false) }
     var runningSeconds by remember(address) { mutableIntStateOf(0) }
+    var picked by remember(address) { mutableStateOf<List<Long>>(emptyList()) }
+    var comparing by remember(address) { mutableStateOf<Pair<SavedRun, SavedRun>?>(null) }
 
     LaunchedEffect(running) { onRunningChange(running) }
     LaunchedEffect(running) {
@@ -106,7 +115,16 @@ fun EmulationPanel(
 
     Column(modifier = modifier.fillMaxWidth()) {
         val current = report
-        if (current == null) {
+        val shown = comparing
+        if (shown != null) {
+            Column(
+                Modifier.fillMaxWidth().then(
+                    if (pinnedChrome) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier
+                )
+            ) {
+                RunComparison(shown.first, shown.second, onBack = { comparing = null })
+            }
+        } else if (current == null) {
             Text("Emulate Function", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(
@@ -126,12 +144,20 @@ fun EmulationPanel(
             Spacer(Modifier.height(10.dp))
             val form = more.copy(args = argsInput, stackString = stringInput, stopAt = parseOffset(targetInput))
             val problem = form.problem()
-            val start: (Boolean) -> Unit = { withObject ->
+            val run: (EmulationForm, Boolean) -> Unit = { inputs, withObject ->
                 running = true
-                emulate(address, form.toJson(withObject)) { rep ->
+                emulate(address, inputs.toJson(withObject)) { rep ->
                     running = false
                     report = rep
+                    onRunDone?.invoke(inputs, withObject, rep)
                 }
+            }
+            val start: (Boolean) -> Unit = { withObject -> run(form, withObject) }
+            val load: (SavedRun) -> Unit = { saved ->
+                argsInput = saved.form.args
+                stringInput = saved.form.stackString
+                targetInput = saved.form.stopAt?.let { "0x%x".format(it) }.orEmpty()
+                more = saved.form
             }
             // The form scrolls between the fixed title and the fixed action row, so
             // a long PATH list never pushes Cancel | Run off the dialog.
@@ -194,6 +220,32 @@ fun EmulationPanel(
                 )
                 MoreInputs(form, moreOpen, { moreOpen = it }) { more = it }
                 if (problem != null) Text(problem, color = colors.fault, fontSize = 11.sp)
+                if (runs.isNotEmpty()) {
+                    EarlierRuns(
+                        runs,
+                        picked,
+                        RunActions(
+                            load = load,
+                            again = { saved ->
+                                load(saved)
+                                run(saved.form, saved.withObject)
+                            },
+                            pick = { saved ->
+                                picked = if (saved.id in picked) picked - saved.id else (picked + saved.id).takeLast(2)
+                            },
+                            compare = {
+                                val chosen = runs.filter { it.id in picked }.sortedBy { it.id }
+                                if (chosen.size == 2) comparing = chosen[0] to chosen[1]
+                            },
+                            remove = onForgetRun?.let { forget ->
+                                { saved: SavedRun ->
+                                    picked = picked - saved.id
+                                    forget(saved)
+                                }
+                            }
+                        )
+                    )
+                }
                 if (pathToOffset != null) {
                     Spacer(Modifier.height(12.dp))
                     PanelLabel("TARGET", colors)
@@ -415,7 +467,14 @@ fun EmulationPanel(
                 body()
                 Spacer(Modifier.height(14.dp))
             }
-            EmuResultFooter(colors, running, onClose) { report = null }
+            // The run just kept is the newest; the one before it is what changed.
+            val previous = runs.takeIf { it.firstOrNull()?.report == current }?.getOrNull(1)
+            EmuResultFooter(
+                colors,
+                running,
+                onClose,
+                onCompare = previous?.let { older -> { comparing = older to runs.first() } }
+            ) { report = null }
         }
     }
 }
@@ -713,6 +772,7 @@ private fun EmuResultFooter(
     colors: ELFTraceColors,
     running: Boolean,
     onClose: (() -> Unit)?,
+    onCompare: (() -> Unit)? = null,
     onRunAgain: () -> Unit
 ) {
     Row(
@@ -720,6 +780,10 @@ private fun EmuResultFooter(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onCompare != null) {
+            DialogTextButton("Compare with last", onClick = onCompare, enabled = !running)
+            Spacer(Modifier.weight(1f))
+        }
         if (onClose != null) {
             OutlinedButton(
                 onClick = onClose,

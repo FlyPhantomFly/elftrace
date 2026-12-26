@@ -45,6 +45,20 @@ real device.
 A function that needs files, a network connection or a running Android app may
 stop early. That is a limit of emulation, not necessarily a fault in the file.
 
+### Earlier runs
+
+ELFTrace keeps the last 10 runs of each function, with their inputs, for as
+long as the file is in Recent Files. They are listed under **Earlier runs** in
+the form:
+
+- **Run** runs it again with the same inputs, in one tap.
+- Touch and hold a run to put its inputs back in the form and change them.
+- Tap two runs, then **Compare**, to see them side by side. The lines that
+  differ are marked.
+
+After a run, **Compare with last** shows at once what changed since the run
+before: the effect of a patch, or of another input. **Forget** removes a run.
+
 ## Read a crash report
 
 When an app crashes in a native library, Android writes a *tombstone* and prints

@@ -64,10 +64,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 
 
-66. **Saved emulator runs.** Keep the inputs and results of a run with the
-    function, run it again with one tap, and compare two runs side by side. It
-    shows at once what a patch or another input changed. Touch
-    `viewmodel/EmulationForm.kt`, `core/db/`.
 
 67. **Edit the manifest before a rebuild.** Switches for what testers change most:
     debuggable, cleartext traffic, exported, and trust in user certificates, with
@@ -114,6 +110,12 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+66. **Saved emulator runs.** Every finished run is kept with its inputs in a
+    `runs` table (newest 10 per function, dropped with the file's session;
+    `viewmodel/EmulationRuns.kt`). The panel lists them to run again or load,
+    and compares two side by side (`compareRuns`), also the newest with the one
+    before.
 
 65. **Read a crash report.** Tombstone and logcat frames are read
     (`src/crash.rs`, `read_crash`), matched to the open library by GNU build ID

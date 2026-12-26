@@ -56,6 +56,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
     var selected by remember { mutableStateOf<SymsDTO?>(null) }
     var recovering by remember { mutableStateOf(false) }
     val crash by viewModel.crashReader.state.collectAsState()
+    val runs by viewModel.emulationRuns.runs.collectAsState()
     val crashFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let(viewModel::readCrashFile)
     }
@@ -260,6 +261,9 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         arch = info?.emuArch ?: EmuArch.UNKNOWN,
                         constructorName = info?.constructorFor(target.value)?.displayName,
                         emulate = viewModel::emulateFunction,
+                        runs = runs.filter { it.function == target.value },
+                        onRunDone = { form, withObject, report -> viewModel.keepRun(target.value, form, withObject, report) },
+                        onForgetRun = viewModel::removeRun,
                         app = origin?.app,
                         pathToOffset = viewModel::pathToOffset,
                         onCancel = { viewModel.cancelEmulation() },

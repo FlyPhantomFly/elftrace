@@ -9,6 +9,7 @@ import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.db.KIND_HERMES
 import io.elftrace.app.core.db.MIGRATION_1_2
 import io.elftrace.app.core.db.MIGRATION_2_3
+import io.elftrace.app.core.db.MIGRATION_3_4
 import io.elftrace.app.core.db.WorkspaceDatabase
 import io.elftrace.app.core.db.WorkspaceStore
 import java.io.File
@@ -337,7 +338,7 @@ class RecentFilesTest {
             old.version = 1
         }
         val migrated = Room.databaseBuilder(context, WorkspaceDatabase::class.java, "old.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
         val notes = migrated.dao().files().single()
         assertEquals(1, notes.renames)
         assertEquals("a.so", notes.session.title)
@@ -346,6 +347,14 @@ class RecentFilesTest {
         // The table 4.1 added is there and counts with the names.
         migrated.dao().saveVariable(io.elftrace.app.core.db.VariableRecord("k", 16, "iVar1", "len", "size_t"))
         assertEquals(2, migrated.dao().files().single().renames)
+        // So is the table of emulator runs, and it keeps the newest 10 of a function.
+        repeat(12) {
+            migrated.dao().addRun(io.elftrace.app.core.db.RunRecord(fileKey = "k", function = 16, form = "{}", report = "{\"return_value\":$it}"))
+        }
+        migrated.dao().keepNewestRuns("k", 16)
+        val runs = migrated.dao().runs("k")
+        assertEquals(10, runs.size)
+        assertEquals("{\"return_value\":11}", runs.first().report)
         migrated.close()
         context.deleteDatabase("old.db")
         Unit
