@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Read a crash report.** **Crash Report** on Analysis > Emulate reads a
+  tombstone or a logcat stack trace, pasted or from a file, and names every frame
+  that is in the open library, matched by build ID. Each opens its code or the
+  branches that lead to it, and a report from another build is pointed out. The
+  MCP tool `read_crash` does the same for an assistant.
 - **Search all the code.** The new **Search** tab under Analysis looks through
   every function of a library for a word in the decompiled code, an instruction,
   a number or calls to an imported function. Places show while it searches,

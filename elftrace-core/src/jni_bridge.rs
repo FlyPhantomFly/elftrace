@@ -828,6 +828,28 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_traceValue0(
     )
 }
 
+/// Match a crash report's frames to the open library; see `crash::Report`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_readCrash0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    text: JString,
+    name: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = if handle == 0 {
+            Err("no library is open".to_string())
+        } else {
+            path_arg(env, &text).and_then(|text| {
+                let name = path_arg(env, &name)?;
+                crate::crash::read(&*(handle as *const ElfContext), &text, &name)
+            })
+        };
+        jstring_or_null(env, package_json(result))
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_pathToOffset0(
     mut env: JNIEnv,

@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The 63 tools ELFTrace offers (4.0.0 had 61; `rename_variable` and `search_code` are new since) an AI assistant. You do not need to learn
+The 64 tools ELFTrace offers (4.0.0 had 61; `rename_variable`, `search_code` and `read_crash` are new since) an AI assistant. You do not need to learn
 them: the assistant reads their descriptions and picks. This page is for seeing
 what is possible. To set up a connection, see [AI clients](AI_CLIENTS.md).
 
@@ -53,6 +53,7 @@ How the pieces connect.
 | `call_hierarchy` | Who calls a function and what it calls. | **`address`**, `path` |
 | `trace_value` | Follows a register or stack slot through one function. | **`address`**, **`target`**, `path` |
 | `path_to_offset` | The decisions that lead to an address, for example from a crash report. | **`address`**, `path` |
+| `read_crash` | Reads a tombstone or logcat stack trace and names each frame that is in the library. | `name`, `path`, **`text`** |
 | `resolve_import` | Names the outside function behind an address. | **`address`**, `path` |
 | `resolve_jni` | Names the Java interface function behind a table offset. | **`offset`**, `path` |
 

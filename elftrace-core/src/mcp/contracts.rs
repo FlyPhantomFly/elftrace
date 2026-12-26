@@ -47,6 +47,7 @@ const TITLES: &[(&str, &str)] = &[
     ("save", "Save the patched library"),
     ("emulate_function", "Run a function"),
     ("path_to_offset", "Conditions to reach an address"),
+    ("read_crash", "Read a crash report"),
     ("apk_list", "Files in an app"),
     ("apk_extract", "Extract a file from an app"),
     ("apk_info", "App overview"),

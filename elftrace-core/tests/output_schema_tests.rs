@@ -281,6 +281,10 @@ fn every_tool_reply_matches_its_schema_strictly() {
             json!({"path": print, "pattern": "fd 7b ?? a9", "max": 4}),
         ),
         ("path_to_offset", json!({"path": print, "address": "0x6b0"})),
+        (
+            "read_crash",
+            json!({"path": print, "text": "#00 pc 00000000000006b0  /data/app/x/lib/arm64/print_sample.so (main+4)"}),
+        ),
         ("list_signatures", json!({})),
         ("server_status", json!({})),
         ("open_workspace", json!({})),

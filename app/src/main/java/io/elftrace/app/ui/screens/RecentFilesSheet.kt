@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.elftrace.app.core.db.SessionRecord
+import io.elftrace.app.core.readAtMost
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.NoteKind
 import io.elftrace.app.viewmodel.RecentFile
@@ -75,7 +76,7 @@ internal fun RecentFilesDialog(
             val bytes = runCatching {
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     // One byte past the limit is enough to refuse it.
-                    input.readNBytesCompat(io.elftrace.app.viewmodel.NotesImport.MAX_BYTES + 1)
+                    input.readAtMost(io.elftrace.app.viewmodel.NotesImport.MAX_BYTES + 1)
                 }
             }.getOrNull()
             recent.previewImport(bytes ?: ByteArray(0))
@@ -410,17 +411,6 @@ internal fun importWording(plan: io.elftrace.app.viewmodel.NotesPlan): Triple<St
     }
     if (plan.unchanged > 0) lines += plural(plan.unchanged, "entry", "entries") + " are here already."
     return Triple("Import notes for $file?", lines.joinToString("\n"), "Merge")
-}
-
-private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
-    val out = java.io.ByteArrayOutputStream()
-    val buffer = ByteArray(64 * 1024)
-    while (out.size() < limit) {
-        val n = read(buffer, 0, minOf(buffer.size, limit - out.size()))
-        if (n < 0) break
-        out.write(buffer, 0, n)
-    }
-    return out.toByteArray()
 }
 
 private fun counted(kind: NoteKind, count: Int): String = when (kind) {

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
@@ -34,6 +35,7 @@ import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.installedPaths
 import io.elftrace.app.core.models.*
+import io.elftrace.app.core.readAtMost
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -723,6 +725,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         packageBrowser.reset()
         codeExporter.close()
         codeSearch.close()
+        crashReader.reset()
         instructionEditor.reset()
         stringEditor.close()
         functionIdentifier.close()
@@ -836,6 +839,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private fun closeDocumentSheets() {
         codeExporter.close()
         codeSearch.close()
+        crashReader.reset()
         instructionEditor.reset()
         stringEditor.close()
         functionIdentifier.close()
@@ -1009,6 +1013,46 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         cacheDir = File(app.cacheDir, "code-export"),
         publish = { file, name -> BinaryExport.toDownloads(app, name, file) }
     )
+
+    /** The Emulate pane's Crash report dialog. */
+    val crashReader = CrashReader(
+        scope = viewModelScope,
+        engine = object : CrashEngine {
+            override fun read(text: String) =
+                _bridge.value?.readCrash(text, currentFileName.value) ?: CrashReport(error = "No library is open")
+
+            override fun path(address: Long) =
+                _bridge.value?.pathToOffset(address) ?: PathToOffsetReport(error = "No library is open")
+        },
+        io = nativeDispatcher
+    )
+
+    /** Reads a crash report the user picked; a report is text and at most a few MB. */
+    fun readCrashFile(uri: Uri) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        val bytes = input.readAtMost(CRASH_FILE_LIMIT + 1)
+                        if (bytes.size > CRASH_FILE_LIMIT) null else bytes.toString(Charsets.UTF_8)
+                    }
+                }.getOrNull()
+            }
+            if (text == null) {
+                Toast.makeText(appContext, "The file could not be read, or is over 4 MB", Toast.LENGTH_SHORT).show()
+            } else {
+                crashReader.read(text)
+            }
+        }
+    }
+
+    /** A frame of the crash, or a branch on its path: the instruction in the disassembly. */
+    fun openCrashPlace(address: Long, name: String?) {
+        crashReader.hide()
+        selectFunction(address, name ?: "sub_%08X".format(address))
+        codeSubTab.value = CODE_TAB_DISASM
+        navigateTo(Screen.Code)
+    }
 
     /** The Analysis screen's search through every function. */
     val codeSearch = CodeSearch(
@@ -2960,3 +3004,6 @@ internal fun linkedLibraryName(sourceKey: String, library: String, abi: String):
 
 /** `quickPatch` type of a NOP, as in `patchPresetsFor`. */
 private const val NOP_PATCH = 1
+
+/** Largest crash report read from a file, as much as the engine reads. */
+private const val CRASH_FILE_LIMIT = 4 * 1024 * 1024

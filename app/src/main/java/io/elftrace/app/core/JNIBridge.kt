@@ -200,6 +200,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun pathToOffset0(handle: Long, address: Long): String
 
+        @JvmStatic private external fun readCrash0(handle: Long, text: String, name: String): String
+
         // Quick Patcher
         @JvmStatic private external fun quickPatch(handle: Long, address: Long, patchType: Int, thumb: Boolean): String
 
@@ -469,6 +471,20 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
                 ?: TraceValueReport(target = target, error = "Empty trace response")
         } catch (e: Exception) {
             TraceValueReport(target = target, error = e.message ?: "Invalid trace response")
+        }
+    }
+
+    /** The frames of a crash report, those of this library named. [name] is the file name the user knows. */
+    fun readCrash(text: String, name: String): CrashReport {
+        val json = try {
+            readCrash0(handle, text, name)
+        } catch (e: Exception) {
+            return CrashReport(error = e.message ?: "The report could not be read")
+        }
+        return try {
+            gson.fromJson(json, CrashReport::class.java) ?: CrashReport(error = "The engine gave no answer")
+        } catch (e: Exception) {
+            CrashReport(error = e.message ?: "The engine gave a bad answer")
         }
     }
 

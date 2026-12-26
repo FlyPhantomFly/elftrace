@@ -214,6 +214,13 @@ const SHAPES: &[(&str, &str)] = &[
           decision_points: [{address: int, instruction: str, edge: str, target_address: int}]}",
     ),
     (
+        "read_crash",
+        "{library: {name: str, build_id?: str}, process?: str, signal?: str, abort?: str, \
+          frames: int, matched: int, different_build: bool, \
+          stacks: [{frames: [{index: int, pc: str, library: str, symbol?: str, build_id?: str, \
+          match?: str, function?: str, function_address?: str, offset?: int}]}]}",
+    ),
+    (
         "apk_list",
         "{path: str, libraries: int, dex_files: int, abis: [str], splits: [str], anomalies: [str], \
           total: int, offset: int, returned: int, truncated: bool, \

@@ -1,6 +1,8 @@
 package io.elftrace.app.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,6 +55,24 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
     val filter = field.text.toString()
     var selected by remember { mutableStateOf<SymsDTO?>(null) }
     var recovering by remember { mutableStateOf(false) }
+    val crash by viewModel.crashReader.state.collectAsState()
+    val crashFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let(viewModel::readCrashFile)
+    }
+    CrashReportDialog(
+        crash,
+        CrashActions(
+            edit = viewModel.crashReader::edit,
+            read = { viewModel.crashReader.read() },
+            openFile = { crashFile.launch("*/*") },
+            again = viewModel.crashReader::again,
+            code = { viewModel.openCrashPlace(it.address, it.function) },
+            path = viewModel.crashReader::path,
+            closePath = viewModel.crashReader::closePath,
+            open = { viewModel.openCrashPlace(it, null) },
+            hide = viewModel.crashReader::hide
+        )
+    )
 
     val functions = remember(info, filter) {
         val image = info ?: return@remember emptyList()
@@ -92,6 +112,16 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                 ) {
                     Eyebrow("${functions.size} FUNCTIONS")
                     Spacer(Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = viewModel.crashReader::show,
+                        enabled = info != null,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text("Crash Report", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(6.dp))
                     OutlinedButton(
                         onClick = {
                             recovering = true

@@ -63,10 +63,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 ### Medium
 
 
-65. **Read a crash report.** Paste or open a tombstone or a logcat stack trace:
-    match each frame to the open library by build ID, name its function, and open
-    the code or **Path** from it. Today one offset at a time can be entered.
-    Touch `src/xref.rs`, `ui/components/EmulationPanel.kt`.
 
 66. **Saved emulator runs.** Keep the inputs and results of a run with the
     function, run it again with one tap, and compare two runs side by side. It
@@ -118,6 +114,12 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+65. **Read a crash report.** Tombstone and logcat frames are read
+    (`src/crash.rs`, `read_crash`), matched to the open library by GNU build ID
+    or else by name, and named by function and offset; another build of the
+    same library is reported, not matched. The Emulate pane's Crash Report
+    dialog opens each frame's code or its Path.
 
 64. **Search all the code.** Text in the decompiled code, an instruction, a
     number or calls to an import, through every function, in batches on a copy

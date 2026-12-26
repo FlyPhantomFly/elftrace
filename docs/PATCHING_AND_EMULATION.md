@@ -45,6 +45,32 @@ real device.
 A function that needs files, a network connection or a running Android app may
 stop early. That is a limit of emulation, not necessarily a fault in the file.
 
+## Read a crash report
+
+When an app crashes in a native library, Android writes a *tombstone* and prints
+a stack trace to logcat. Its lines look like this:
+
+```
+#00 pc 000000000006bc98  /data/app/…/lib/arm64/libfoo.so (BuildId: 1f2e…)
+```
+
+On **Analysis > Emulate**, tap **Crash Report**. Paste the report, or tap
+**Open File** to pick a tombstone or a saved logcat, then tap **Read**.
+
+ELFTrace lists the frames of the thread that crashed, and of any other thread
+that passes through the library. Frames in the open library are named by
+function and offset. For each one:
+
+- **Code** opens the instruction in **Disasm**.
+- **Path** lists the branches taken from the start of the function to that
+  place. Tap one to see it.
+
+A frame is matched by its *build ID*, a fingerprint of the exact build, when the
+report has one, and otherwise by the library's name. If the report names the
+library but with another build ID, ELFTrace says so and does not match it: the
+offsets belong to another version. Open the library from the app version that
+crashed.
+
 ## Patch a function
 
 A *patch* replaces instructions with different ones. ELFTrace applies patches to

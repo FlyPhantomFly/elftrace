@@ -13,6 +13,7 @@ pub mod assembler;
 pub mod axml;
 pub mod batch;
 pub mod code_export;
+pub mod crash;
 pub mod cross;
 pub mod dataflow;
 pub mod decompile_queue;

@@ -1261,6 +1261,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "save",
     "emulate_function",
     "path_to_offset",
+    "read_crash",
     "build_signatures",
     "identify_functions",
     "diff_builds",
@@ -1700,6 +1701,15 @@ fn tool_definitions() -> Value {
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Target virtual address (hex or decimal), e.g. from a crash log or backtrace")
             }), &["path", "address"])
+        },
+        {
+            "name": "read_crash",
+            "description": "Read an Android crash report (a tombstone, or the stack trace logcat prints) and match its frames to the library at 'path'. Returns {library, process, signal, abort, frames, matched, different_build, stacks}. 'library' is {name, build_id} of the open file. Each stack (one per thread; the first is the one that crashed) has frames [{index, pc, library, symbol, build_id, match, function, function_address, offset}]: 'match' is build_id or name when the frame is in this library, and then 'function' and 'offset' name the place, ready for decompile or path_to_offset. 'different_build' is true when a frame names this library but another build ID: its offsets point at other code. Frames are lines like '#00 pc 000000000006bc98  /data/app/…/libfoo.so (BuildId: …)'.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "text": string_prop("The crash report, at most 4 MB"),
+                "name": string_prop("The library's file name as the report writes it, when the open file is a renamed copy")
+            }), &["path", "text"])
         },
         {
             "name": "apk_list",
@@ -2412,6 +2422,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "save" => tool_save(host, args),
         "emulate_function" => tool_emulate_function(host, args),
         "path_to_offset" => tool_path_to_offset(host, args),
+        "read_crash" => tool_read_crash(host, args),
         "build_signatures" => tool_build_signatures(host, args),
         "identify_functions" => tool_identify_functions(host, args),
         "diff_builds" => tool_diff_builds(host, args),
@@ -3726,6 +3737,15 @@ fn tool_path_to_offset(host: &Host, args: &Value) -> Result<String, String> {
         return Err(error.clone());
     }
     serde_json::to_string(&found).map_err(|e| format!("Failed to encode path: {}", e))
+}
+
+fn tool_read_crash(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let text = optional_string(args, "text").unwrap_or_default();
+    let name = optional_string(args, "name").unwrap_or_default();
+    let ctx = host.context(&path)?;
+    let report = crate::crash::read(&ctx, &text, &name)?;
+    serde_json::to_string(&report).map_err(|e| format!("cannot encode the report: {e}"))
 }
 
 fn tool_elf_info(host: &Host, args: &Value) -> Result<String, String> {

@@ -55,6 +55,11 @@ running app, which the emulator does not have.
 Floating point and vector instructions are not supported. Enter the bytes in hex
 instead.
 
+**Crash Report finds no frames in the library.**
+The report was written by another build of it, or by a different library. Open
+the library from the exact app version that crashed; ELFTrace says when a build ID
+differs. A report without frame lines (`#00 pc …`) cannot be matched.
+
 **Rebuild App is not in the menu.**
 The open file has to come from an app or package. Open it again through **Apps**,
 or pick it from inside an APK.
