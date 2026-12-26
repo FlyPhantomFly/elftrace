@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Updates are tested.** `tools/update_test.py` installs the last release,
+  leaves a pinned file, a name, a bookmark, a patch and a plugin in it, updates
+  to the new APK and checks that all are kept; the emulator device test runs it
+  from the newest release.
 - **Callers found at once.** The calls and jumps of a library are indexed once,
   in the background after it opens, and kept until it is patched. Twenty
   callers questions on a 7 MB library took 0.73 s on a desktop and now take

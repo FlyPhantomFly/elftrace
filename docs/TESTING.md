@@ -176,6 +176,26 @@ and carries the release key's certificate (secrets
 `ELFTrace_<version>.apk` and uses the matching `CHANGELOG.md` section as the
 release body.
 
+### Updating from the last release
+
+A clean install cannot show that an update loses the user's work, as one once
+deleted the plugins. `tools/update_test.py` installs the last release, starts
+it once, writes a pinned file with a name of its own, a renamed function, a
+bookmark and a patch into its workspace database, and a plugin into its plugin
+folder, installs the new APK over it and checks that all of them are still
+there once the database has migrated to the newest schema in `app/schemas/`:
+
+```sh
+ANDROID_SERIAL=emulator-5554 tools/update_test.py ../releases/ELFTrace_4.0.0.apk app/build/outputs/apk/release/app-release.apk
+```
+
+It needs root, so an emulator with a `google_apis` image (which also runs the
+app's arm64 code), and it refuses a device where ELFTrace is installed:
+`--allow-replace` uninstalls it first, which deletes its data. When the two
+APKs have different signers, both are re-signed with a throwaway key so that
+Android accepts the update. The `device-test` job runs it after the smoke test,
+from the newest GitHub release, and keeps `update_test.json`.
+
 Release signing: Gradle signs every build with the debug key, then
 `tools/sign_release.sh <apk>` re-signs a release with key rotation (the
 ELFTrace key for v3 on Android 9+, the old key for v2, and the lineage in

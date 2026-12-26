@@ -73,11 +73,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
     `core/ApkBuilder.kt`.
 
 
-69. **Test an update of the app before each release.** The automatic device test
-    starts from a clean install, so it missed that an update deleted the user's
-    plugins. Install the last release, make notes, a patch, a pin and a plugin,
-    update, and check that all are there. Touch `tools/ci_device_smoke.sh`,
-    `.github/workflows/build.yml`.
 
 ### Low
 
@@ -108,6 +103,13 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+69. **Test an update of the app before each release.** `tools/update_test.py`
+    installs the last release, writes a pinned file with its own name, a rename,
+    a bookmark, a patch and a plugin the way the app stores them, updates and
+    checks every one after the database migrates; `device-test` runs it after
+    the smoke test from the newest GitHub release. First run: 4.0.0 (schema 2)
+    to this build (schema 4), all 10 checks passed on an API 34 emulator.
 
 68. **Remember the cross-references of a library.** Measured first: one callers
     question on a 7 MB arm64 library cost 34 ms on a desktop, most of it
