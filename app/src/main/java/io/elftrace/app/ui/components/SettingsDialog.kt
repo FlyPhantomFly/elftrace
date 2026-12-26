@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,9 +50,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.elftrace.app.core.AppLinks
 import io.elftrace.app.core.AppUpdateChecker
+import io.elftrace.app.core.LastUpdateCheck
+import io.elftrace.app.core.ReleaseInfo
+import io.elftrace.app.core.UpdateInterval
 import io.elftrace.app.ui.theme.DialogCloseButton
 import io.elftrace.app.ui.theme.DialogFooter
 import io.elftrace.app.ui.theme.DialogPrimaryButton
+import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalELFTraceColors
@@ -59,6 +64,29 @@ import io.elftrace.app.ui.theme.SegmentedTabs
 import io.elftrace.app.ui.theme.ThemedSwitch
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.viewmodel.UpdateCheckState
+import io.elftrace.app.viewmodel.UpdateInstallState
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+
+/** The update-notification switch as the Updates tab shows it. */
+data class UpdateNotifyUi(
+    val enabled: Boolean = false,
+    val interval: UpdateInterval = UpdateInterval.Weekly,
+    /** On in Settings, but Android drops the notifications (permission or switch off). */
+    val blocked: Boolean = false,
+    val lastCheck: LastUpdateCheck? = null
+)
+
+/** Everything the Updates tab does beyond the manual check. */
+data class UpdateActions(
+    val onSetNotify: (Boolean) -> Unit = {},
+    val onSetInterval: (UpdateInterval) -> Unit = {},
+    val onOpenNotificationSettings: () -> Unit = {},
+    val onInstall: (ReleaseInfo) -> Unit = {},
+    val onCancelInstall: () -> Unit = {},
+    val onAllowInstalls: () -> Unit = {}
+)
 
 /**
  * The Settings dialog: the gear on the Files screen. General holds the
@@ -77,7 +105,11 @@ internal fun SettingsDialog(
     onToggleTheme: () -> Unit,
     onOpenMcp: () -> Unit,
     onOpenLicenses: () -> Unit,
-    onCheckForUpdates: () -> Unit
+    onCheckForUpdates: () -> Unit,
+    initialTab: Int = 0,
+    notify: UpdateNotifyUi = UpdateNotifyUi(),
+    install: UpdateInstallState = UpdateInstallState.Idle,
+    updateActions: UpdateActions = UpdateActions()
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -111,7 +143,11 @@ internal fun SettingsDialog(
                 onOpenLicenses = onOpenLicenses,
                 onCheckForUpdates = onCheckForUpdates,
                 onOpenLink = ::openLink,
-                onClose = onDismiss
+                onClose = onDismiss,
+                initialTab = initialTab,
+                notify = notify,
+                install = install,
+                updateActions = updateActions
             )
         }
     }
@@ -130,10 +166,14 @@ internal fun SettingsSheet(
     onOpenLicenses: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenLink: (String) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    initialTab: Int = 0,
+    notify: UpdateNotifyUi = UpdateNotifyUi(),
+    install: UpdateInstallState = UpdateInstallState.Idle,
+    updateActions: UpdateActions = UpdateActions()
 ) {
     val colors = LocalELFTraceColors.current
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp)) {
         Text(
             "Settings",
@@ -176,7 +216,10 @@ internal fun SettingsSheet(
                         versionCode = versionCode,
                         state = updateState,
                         onCheckForUpdates = onCheckForUpdates,
-                        onOpenLink = onOpenLink
+                        onOpenLink = onOpenLink,
+                        notify = notify,
+                        install = install,
+                        actions = updateActions
                     )
                     else -> AboutTab(
                         versionName = versionName,
@@ -247,7 +290,10 @@ private fun UpdatesTab(
     versionCode: Int,
     state: UpdateCheckState,
     onCheckForUpdates: () -> Unit,
-    onOpenLink: (url: String) -> Unit
+    onOpenLink: (url: String) -> Unit,
+    notify: UpdateNotifyUi,
+    install: UpdateInstallState,
+    actions: UpdateActions
 ) {
     val colors = LocalELFTraceColors.current
     Column {
@@ -268,14 +314,20 @@ private fun UpdatesTab(
                 else -> "Check for updates"
             },
             onClick = onCheckForUpdates,
-            enabled = state !is UpdateCheckState.Checking
+            // A new check while an update downloads would hide its progress.
+            enabled = state !is UpdateCheckState.Checking && !installRunning(install)
         )
         Spacer(Modifier.height(12.dp))
         Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
             when (state) {
                 UpdateCheckState.Idle -> Text(
-                    "Check GitHub Releases for a newer version. The check contacts GitHub only " +
-                        "when you tap it.",
+                    if (notify.enabled) {
+                        "Check GitHub Releases for a newer version now. The background check " +
+                            "below also contacts GitHub."
+                    } else {
+                        "Check GitHub Releases for a newer version. ELFTrace contacts GitHub " +
+                            "only when you tap it."
+                    },
                     color = colors.textSecondary,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
@@ -310,12 +362,16 @@ private fun UpdatesTab(
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Open the release page to download the APK and read what changed.",
-                        color = colors.textSecondary,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp
-                    )
+                    if (state.release.installable) {
+                        InstallUpdate(release = state.release, install = install, actions = actions)
+                    } else {
+                        Text(
+                            "Open the release page to download the APK and read what changed.",
+                            color = colors.textSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
                     Spacer(Modifier.height(4.dp))
                     LinkRow(
                         label = "Release ${state.release.version} on GitHub",
@@ -332,6 +388,8 @@ private fun UpdatesTab(
             }
         }
         Spacer(Modifier.height(14.dp))
+        UpdateNotifications(notify = notify, actions = actions)
+        Spacer(Modifier.height(14.dp))
         Eyebrow("LINKS")
         LinkRow(
             label = "Changelog",
@@ -343,6 +401,190 @@ private fun UpdatesTab(
             note = "Every release and its notes",
             onClick = { onOpenLink(AppLinks.RELEASES) }
         )
+    }
+}
+
+/** Download, proof and Android's install question for a newer release. */
+@Composable
+private fun InstallUpdate(
+    release: ReleaseInfo,
+    install: UpdateInstallState,
+    actions: UpdateActions
+) {
+    val colors = LocalELFTraceColors.current
+    val size = release.apk?.size ?: 0L
+    // The state of another version (a check that found a newer one meanwhile) does not apply.
+    val current = install.takeIf { installVersion(it) == release.version } ?: UpdateInstallState.Idle
+    Column(Modifier.fillMaxWidth()) {
+        when (current) {
+            UpdateInstallState.Idle -> {
+                Text(
+                    "ELFTrace downloads it from GitHub, checks it against the release's SHA256SUMS " +
+                        "and the installed app's signature, then Android asks you to install it.",
+                    color = colors.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                DialogPrimaryButton(
+                    label = "Download and install (${megabytes(size)})",
+                    onClick = { actions.onInstall(release) }
+                )
+            }
+            is UpdateInstallState.Downloading -> {
+                val total = current.total.takeIf { it > 0 } ?: size
+                if (total > 0) {
+                    LinearProgressIndicator(
+                        progress = { (current.received.toFloat() / total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = colors.primary,
+                        trackColor = colors.border
+                    )
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.primary, trackColor = colors.border)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Downloading… ${megabytes(current.received)} of ${megabytes(total)}",
+                    color = colors.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                DialogSecondaryButton(label = "Cancel download", onClick = actions.onCancelInstall)
+            }
+            is UpdateInstallState.Verifying -> {
+                LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.primary, trackColor = colors.border)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Checking the hash and the signature…",
+                    color = colors.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            is UpdateInstallState.NeedsPermission -> {
+                Text(
+                    "The download is verified. Android needs you to allow ELFTrace to install " +
+                        "apps: turn on Install unknown apps, come back and tap Install.",
+                    color = colors.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Row {
+                    DialogSecondaryButton(label = "Allow", onClick = actions.onAllowInstalls)
+                    Spacer(Modifier.width(8.dp))
+                    DialogPrimaryButton(label = "Install", onClick = { actions.onInstall(release) })
+                }
+            }
+            is UpdateInstallState.Installing -> Text(
+                "Verified. Android is asking you to install version ${current.version}; " +
+                    "ELFTrace closes while it updates.",
+                color = colors.address,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+            is UpdateInstallState.Installed -> Text(
+                "Version ${current.version} is installed. Open ELFTrace again to use it.",
+                color = colors.address,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+            is UpdateInstallState.Failed -> {
+                Text(
+                    "Could not install the update: ${current.message}",
+                    color = colors.fault,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                DialogPrimaryButton(label = "Try again", onClick = { actions.onInstall(release) })
+            }
+        }
+    }
+}
+
+private fun installRunning(state: UpdateInstallState): Boolean =
+    state is UpdateInstallState.Downloading ||
+        state is UpdateInstallState.Verifying ||
+        state is UpdateInstallState.Installing
+
+private fun installVersion(state: UpdateInstallState): String? = when (state) {
+    UpdateInstallState.Idle -> null
+    is UpdateInstallState.Downloading -> state.version
+    is UpdateInstallState.Verifying -> state.version
+    is UpdateInstallState.NeedsPermission -> state.version
+    is UpdateInstallState.Installing -> state.version
+    is UpdateInstallState.Installed -> state.version
+    is UpdateInstallState.Failed -> state.version
+}
+
+/** "15.4 MB", with one decimal, for sizes the size of an APK. */
+internal fun megabytes(bytes: Long): String =
+    String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+
+/** The opt-in switch for update notifications, how often, and what the last check found. */
+@Composable
+private fun UpdateNotifications(notify: UpdateNotifyUi, actions: UpdateActions) {
+    val colors = LocalELFTraceColors.current
+    Column {
+        Eyebrow("NOTIFICATIONS")
+        SettingRow(
+            title = "Notify me about new versions",
+            subtitle = "Checks GitHub Releases in the background and posts a notification once " +
+                "for each new version. Off by default.",
+            trailing = { ThemedSwitch(checked = notify.enabled) },
+            toggle = notify.enabled,
+            onToggle = { actions.onSetNotify(!notify.enabled) }
+        )
+        if (notify.enabled) {
+            Text("How often", color = colors.textSecondary, fontSize = 11.sp)
+            Spacer(Modifier.height(4.dp))
+            val intervals = UpdateInterval.entries
+            SegmentedTabs(
+                labels = intervals.map { it.label },
+                selected = intervals.indexOf(notify.interval),
+                onSelect = { actions.onSetInterval(intervals[it]) },
+                minTabHeight = 48.dp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Android runs the check when the phone is online, so it can come a little later.",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
+            notify.lastCheck?.let { last ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Last background check: ${
+                        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                            .format(Date(last.atMillis))
+                    } — ${last.outcome}",
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+            }
+            if (notify.blocked) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Android is not showing ELFTrace's notifications, so you would not see one.",
+                    color = colors.fault,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+                LinkRow(
+                    label = "Notification settings",
+                    note = "Allow ELFTrace's notifications in Android",
+                    external = false,
+                    onClick = actions.onOpenNotificationSettings
+                )
+            }
+        }
     }
 }
 

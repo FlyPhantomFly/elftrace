@@ -35,6 +35,9 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   development machine), `tools/host_test.sh` provides NDK-clang shims.
 - **Rebuild App.** It is offered while the app knows the package a file came
   from: open the library from its package, not from Recent Files.
+- **Update notifications.** Android decides when the background check runs:
+  at most once per interval, when the phone is online, and later in battery
+  saving. A notification can come a day or more after a release.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
   and compressed request bodies are refused (`415`) rather than decoded.
 
@@ -122,6 +125,19 @@ Considered and left out, so they are not proposed again without a new reason:
   resources and are never installed on a device.
 
 ## Done
+
+### Unreleased
+
+70. **Update notifications.** Opt-in, daily or weekly, from a JobScheduler job
+    that needs a network and survives a reboot; each version is announced once
+    and a conditional request keeps GitHub's limit (`core/UpdateNotifications.kt`,
+    `ui/components/SettingsDialog.kt`).
+
+71. **Install an update from the app.** The release APK is downloaded, its hash
+    compared with `SHA256SUMS` and GitHub's digest, its package, version and
+    signer checked against the installed app, and Android's installer asked
+    (`core/UpdateDownload.kt`, `core/AndroidUpdateSteps.kt`,
+    `viewmodel/UpdateInstaller.kt`).
 
 ### 3.6.0
 

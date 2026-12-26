@@ -59,8 +59,10 @@ newer).
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.
-- **Settings** — a tabbed dialog with the day/night theme and MCP server,
-  a manual check of GitHub Releases for a newer version, and an About tab with
+- **Settings** — a tabbed dialog with the day/night theme and MCP server;
+  an Updates tab that checks GitHub Releases on request or, if turned on, in
+  the background with a notification, and installs a newer release after
+  checking its SHA-256 and signer; and an About tab with
   the version, licence list, documentation and changelog for the installed
   release, plus links to the source code and issue tracker.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte

@@ -158,16 +158,101 @@ class AppUpdateCheckerTest {
         }
     }
 
+    private val download = "https://github.com/FlyPhantomFly/elftrace/releases/download/v4.0.0"
+    private val apkHash = "b431b8fe9a500a5d3ae7357137da33330e451d51746448b906a14c777952210a"
+
+    private fun assetsJson(vararg assets: String) = """
+        {"tag_name":"v4.0.0","html_url":"$releaseUrl","assets":[${assets.joinToString(",")}]}
+    """.trimIndent()
+
+    private fun asset(
+        name: String,
+        url: String = "$download/$name",
+        size: Long = 16109462,
+        digest: String? = null
+    ) = """{"name":"$name","browser_download_url":"$url","size":$size""" +
+        (digest?.let { ""","digest":"$it"""" } ?: "") + "}"
+
+    @Test
+    fun `the APK and SHA256SUMS of the release are found with GitHub's digest`() {
+        val release = AppUpdateChecker.parseLatestRelease(
+            assetsJson(
+                asset("device_smoke_4.0.0.json", size = 2198),
+                asset("ELFTrace_4.0.0.apk", digest = "sha256:$apkHash"),
+                asset("SHA256SUMS", size = 696)
+            )
+        )
+        assertEquals(
+            ReleaseAsset("ELFTrace_4.0.0.apk", "$download/ELFTrace_4.0.0.apk", 16109462, apkHash),
+            release.apk
+        )
+        assertEquals(ReleaseAsset("SHA256SUMS", "$download/SHA256SUMS", 696, null), release.checksums)
+        assertTrue(release.installable)
+    }
+
+    @Test
+    fun `assets from elsewhere or for another version are not offered for install`() {
+        val cases = listOf(
+            asset("ELFTrace_4.0.0.apk", url = "https://example.com/ELFTrace_4.0.0.apk"),
+            asset("ELFTrace_4.0.0.apk", url = "http://github.com/FlyPhantomFly/elftrace/releases/download/v4.0.0/ELFTrace_4.0.0.apk"),
+            asset("ELFTrace_4.0.0.apk", url = "https://github.com/FlyPhantomFly/elftrace/releases/download/v3.6.4/ELFTrace_4.0.0.apk"),
+            asset("ELFTrace_3.6.4.apk"),
+            asset("ELFTrace_4.0.0.apk", size = 0),
+            """{"name":"ELFTrace_4.0.0.apk"}"""
+        )
+        for (apk in cases) {
+            val release = AppUpdateChecker.parseLatestRelease(assetsJson(apk, asset("SHA256SUMS", size = 696)))
+            assertEquals(apk, null, release.apk)
+            assertFalse(apk, release.installable)
+        }
+        val noSums = AppUpdateChecker.parseLatestRelease(assetsJson(asset("ELFTrace_4.0.0.apk")))
+        assertFalse(noSums.installable)
+        // A digest that is not SHA-256 is dropped, not trusted.
+        val oddDigest = AppUpdateChecker.parseLatestRelease(
+            assetsJson(asset("ELFTrace_4.0.0.apk", digest = "md5:abc"))
+        )
+        assertEquals(null, oddDigest.apk?.sha256)
+    }
+
+    @Test
+    fun `a conditional request sends the ETag and reads 304 as unchanged`() {
+        val sent = AtomicReference<String?>()
+        withServer(status = 304, body = "", onRequest = { sent.set(it.getFirst("If-None-Match")) }) { base ->
+            val result = AppUpdateChecker.fetchLatestReleaseIfChanged("3.6.4", "\"abc\"", url = "$base/release")
+            assertEquals(LatestRelease.NotModified, result)
+            assertEquals("\"abc\"", sent.get())
+        }
+        withServer(status = 200, body = releaseJson(), headers = mapOf("ETag" to "\"def\"")) { base ->
+            val result = AppUpdateChecker.fetchLatestReleaseIfChanged("3.6.4", null, url = "$base/release")
+            result as LatestRelease.Fresh
+            assertEquals("4.0.0", result.release.version)
+            assertEquals("\"def\"", result.etag)
+        }
+        // Without an ETag a 304 is not a valid answer.
+        withServer(status = 304, body = "") { base ->
+            assertThrows(UpdateCheckException::class.java) {
+                AppUpdateChecker.fetchLatestRelease("3.6.4", url = "$base/release")
+            }
+        }
+    }
+
     private fun withServer(
         status: Int,
         body: String,
         onRequest: (com.sun.net.httpserver.Headers) -> Unit = {},
+        headers: Map<String, String> = emptyMap(),
         block: (baseUrl: String) -> Unit
     ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/release") { exchange ->
             onRequest(exchange.requestHeaders)
+            headers.forEach { (name, value) -> exchange.responseHeaders.add(name, value) }
             val bytes = body.toByteArray(Charsets.UTF_8)
+            if (bytes.isEmpty()) {
+                exchange.sendResponseHeaders(status, -1)
+                exchange.close()
+                return@createContext
+            }
             exchange.sendResponseHeaders(status, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }

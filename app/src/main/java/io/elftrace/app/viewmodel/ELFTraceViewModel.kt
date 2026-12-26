@@ -408,6 +408,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Set by a tap on the update notification; HomeScreen opens Settings at Updates. */
+    val updatesRequested = MutableStateFlow(false)
+
+    fun requestUpdates() {
+        if (currentScreen.value != Screen.Files && currentScreen.value != Screen.Code) navigateTo(Screen.Files)
+        updatesRequested.value = true
+    }
+
     fun toggleTheme() {
         isDarkMode.value = !isDarkMode.value
         prefs.edit { putBoolean(KEY_DARK_MODE, isDarkMode.value) }

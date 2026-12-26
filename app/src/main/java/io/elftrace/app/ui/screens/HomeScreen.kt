@@ -55,9 +55,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import io.elftrace.app.BuildConfig
+import io.elftrace.app.core.AndroidUpdateSteps
+import io.elftrace.app.core.AppUpdateChecker
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InstalledApp
 import io.elftrace.app.core.McpServer
+import io.elftrace.app.core.UpdateDownload
+import io.elftrace.app.core.UpdateNotification
+import io.elftrace.app.core.UpdateSchedule
+import io.elftrace.app.core.UpdateSettings
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.installedApps
 import io.elftrace.app.core.models.NativeLinkRow
@@ -69,6 +75,8 @@ import io.elftrace.app.ui.RowSelection
 import io.elftrace.app.ui.SelectionAction
 import io.elftrace.app.ui.SelectionBar
 import io.elftrace.app.ui.components.SettingsDialog
+import io.elftrace.app.ui.components.UpdateActions
+import io.elftrace.app.ui.components.UpdateNotifyUi
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
@@ -76,7 +84,9 @@ import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
+import io.elftrace.app.viewmodel.UpdateCheckState
 import io.elftrace.app.viewmodel.UpdateChecker
+import io.elftrace.app.viewmodel.UpdateInstaller
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -177,8 +187,66 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showLicenses by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
+    var settingsTab by remember { mutableIntStateOf(0) }
     val updateChecker = remember { UpdateChecker(BuildConfig.VERSION_NAME) }
     val updateState by updateChecker.state.collectAsState()
+    val updateSettings = remember { UpdateSettings(context) }
+    fun readNotify() = UpdateNotifyUi(
+        enabled = updateSettings.notify,
+        interval = updateSettings.interval,
+        blocked = updateSettings.notify && !UpdateNotification.canPost(context),
+        lastCheck = updateSettings.lastCheck
+    )
+    var notifyUi by remember { mutableStateOf(readNotify()) }
+    val updateInstaller = remember { UpdateInstaller(coroutineScope, AndroidUpdateSteps(context)) }
+    val installState by updateInstaller.state.collectAsState()
+    // A permission or notification switch changed in Android's settings shows on return.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        notifyUi = readNotify()
+        onPauseOrDispose { }
+    }
+    // An install that finished, or a download of an earlier run, leaves an APK behind.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            if (!updateInstaller.busy) UpdateDownload.clear(context.cacheDir)
+        }
+    }
+    // What the user saw for themselves needs no notification later.
+    LaunchedEffect(updateState) {
+        val shown = (updateState as? UpdateCheckState.Available)?.release?.version ?: return@LaunchedEffect
+        val seen = updateSettings.announced
+        if (seen == null || AppUpdateChecker.isNewerVersion(shown, seen)) updateSettings.announced = shown
+    }
+    fun setNotify(on: Boolean) {
+        updateSettings.notify = on
+        UpdateSchedule.apply(context, updateSettings)
+        if (on) UpdateNotification.ensureChannel(context)
+        notifyUi = readNotify()
+    }
+    val updateNotifyPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            setNotify(true)
+        } else {
+            Toast.makeText(
+                context,
+                "Without the notification permission ELFTrace cannot tell you about updates",
+                Toast.LENGTH_LONG
+            ).show()
+            notifyUi = readNotify()
+        }
+    }
+    val updatesRequested by viewModel.updatesRequested.collectAsState()
+    LaunchedEffect(updatesRequested) {
+        if (!updatesRequested) return@LaunchedEffect
+        settingsTab = 1
+        showSettings = true
+        // Not in this effect: clearing the request below restarts it, which
+        // would cancel the check halfway.
+        coroutineScope.launch { updateChecker.checkForUpdate() }
+        viewModel.updatesRequested.value = false
+    }
 
     // Opens a URI handed over by the document picker or another app's
     // VIEW/SEND intent: probe the magic bytes, cache a copy as needed and route
@@ -442,6 +510,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
                                 mcpRunning = McpServer.isRunning()
+                                settingsTab = 0
+                                notifyUi = readNotify()
                                 showSettings = true
                             }, modifier = Modifier.size(38.dp)) {
                                 Icon(
@@ -1400,7 +1470,38 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 },
                 onCheckForUpdates = {
                     coroutineScope.launch { updateChecker.checkForUpdate() }
-                }
+                },
+                initialTab = settingsTab,
+                notify = notifyUi,
+                install = installState,
+                updateActions = UpdateActions(
+                    onSetNotify = { on ->
+                        if (on &&
+                            android.os.Build.VERSION.SDK_INT >= 33 &&
+                            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            updateNotifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            setNotify(on)
+                        }
+                    },
+                    onSetInterval = { interval ->
+                        updateSettings.interval = interval
+                        UpdateSchedule.apply(context, updateSettings)
+                        notifyUi = readNotify()
+                    },
+                    onOpenNotificationSettings = {
+                        runCatching { context.startActivity(UpdateNotification.settingsIntent(context)) }
+                    },
+                    onInstall = updateInstaller::start,
+                    onCancelInstall = updateInstaller::cancel,
+                    onAllowInstalls = {
+                        runCatching { updateInstaller.allowInstalls() }.onFailure {
+                            Toast.makeText(context, "Android has no setting for this", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
             )
         }
 

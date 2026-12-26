@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Update notifications, if you want them.** Settings > Updates has a switch,
+  off by default, that checks GitHub Releases daily or weekly in the
+  background and posts a notification once for each new version. Android 13
+  and later ask for the notification permission when you turn it on, not
+  before. A tap on the notification opens Settings at Updates. The tab shows
+  when the last background check ran and what it found, and says so when
+  Android is not showing ELFTrace's notifications. Repeated checks send
+  GitHub's ETag, so an unchanged release does not use up its hourly limit.
+- **Install an update from the app.** When a newer release is out, **Download
+  and install** fetches its APK and checks it before Android sees it: the
+  SHA-256 must match the release's `SHA256SUMS` and GitHub's own digest, and
+  the APK must be ELFTrace, newer, and signed with the same key as the app you
+  have. Android then asks you to install it. The download shows its progress
+  and can be cancelled; a verified APK is kept, so a declined install can be
+  tried again without downloading it twice. If Android first needs you to
+  allow ELFTrace to install apps, the tab takes you to that switch.
+
 ## 4.0.0
 
 Version 3.7.0 is skipped. Another clone's release numbering conflicts with the

@@ -218,6 +218,7 @@ def main():
         ui.find("MCP Server")
         ui.tap("Updates")
         ui.find("Check for updates")
+        ui.find("Notify me about new versions", scroll=4)
         ui.find("Changelog", scroll=3)
         ui.tap("About")
         ui.find("Documentation", scroll=3)

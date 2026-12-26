@@ -18,6 +18,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Update notifications, only when turned on in Settings: the weekly or
+         daily check is a JobScheduler job, kept across reboots. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- The app picker lists every installed app. Android 11+ hides all but a
          few without this; reading an app's own APK files needs no permission. -->
     <uses-permission
@@ -88,6 +92,11 @@
             android:name=".core.McpServerService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".core.UpdateCheckJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 
 </manifest>

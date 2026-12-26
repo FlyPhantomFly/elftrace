@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.NativeBackend
+import io.elftrace.app.core.UpdateNotification
+import io.elftrace.app.core.UpdateSchedule
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.screens.*
 import io.elftrace.app.ui.theme.*
@@ -36,6 +38,9 @@ class MainActivity : ComponentActivity() {
         // holds any pending file, so do not import the old intent again.
         if (savedInstanceState == null) receiveIncomingIntent(intent)
         viewModel.loadRemembered()
+        // Keeps the update-check job in step with Settings, for instance after
+        // a backup brought the setting to a new phone. A matching job is left alone.
+        runCatching { UpdateSchedule.apply(this) }
         // Pin the status-bar icon style to the app's own theme. The default call
         // reads the system night mode, so an app forced dark on a light phone
         // got dark icons on its dark background.
@@ -137,8 +142,15 @@ class MainActivity : ComponentActivity() {
         receiveIncomingIntent(intent)
     }
 
-    /** Hand a VIEW/SEND intent's content URI to the ViewModel to import. */
+    /**
+     * Hand a VIEW/SEND intent's content URI to the ViewModel to import, or
+     * open Settings at Updates for a tap on the update notification.
+     */
     private fun receiveIncomingIntent(intent: Intent?) {
+        if (intent?.action == UpdateNotification.ACTION_OPEN_UPDATES) {
+            viewModel.requestUpdates()
+            return
+        }
         val incoming = InputCache.incomingFromIntent(intent) ?: return
         viewModel.receiveIncomingFile(incoming.uri, incoming.fallbackName)
     }

@@ -35,14 +35,20 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.elftrace.app.core.AppLinks
+import io.elftrace.app.core.LastUpdateCheck
+import io.elftrace.app.core.ReleaseAsset
 import io.elftrace.app.core.ReleaseInfo
+import io.elftrace.app.core.UpdateInterval
 import io.elftrace.app.ui.components.SettingsDialog
 import io.elftrace.app.ui.components.SettingsSheet
+import io.elftrace.app.ui.components.UpdateActions
+import io.elftrace.app.ui.components.UpdateNotifyUi
 import io.elftrace.app.ui.components.openSafeLink
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.viewmodel.UpdateCheckState
+import io.elftrace.app.viewmodel.UpdateInstallState
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -75,11 +81,29 @@ class SettingsSheetTest {
     private var checks = 0
     private var closed = 0
 
+    private val notifyState = mutableStateOf(UpdateNotifyUi())
+    private val installState = mutableStateOf<UpdateInstallState>(UpdateInstallState.Idle)
+    private val notifySwitches = mutableListOf<Boolean>()
+    private val intervals = mutableListOf<UpdateInterval>()
+    private val installs = mutableListOf<String>()
+    private var cancels = 0
+    private var allows = 0
+    private var notificationSettings = 0
+    private val actions = UpdateActions(
+        onSetNotify = { notifySwitches += it },
+        onSetInterval = { intervals += it },
+        onOpenNotificationSettings = { notificationSettings++ },
+        onInstall = { installs += it.version },
+        onCancelInstall = { cancels++ },
+        onAllowInstalls = { allows++ }
+    )
+
     private fun show(
         initial: UpdateCheckState = UpdateCheckState.Idle,
         dark: Boolean = true,
         fontScale: Float = 1f,
-        mcpRunning: Boolean = true
+        mcpRunning: Boolean = true,
+        initialTab: Int = 0
     ): MutableState<UpdateCheckState> {
         val state = mutableStateOf(initial)
         compose.setContent {
@@ -106,7 +130,11 @@ class SettingsSheetTest {
                                     onOpenLicenses = { licenses++ },
                                     onCheckForUpdates = { checks++ },
                                     onOpenLink = { links += it },
-                                    onClose = { closed++ }
+                                    onClose = { closed++ },
+                                    initialTab = initialTab,
+                                    notify = notifyState.value,
+                                    install = installState.value,
+                                    updateActions = actions
                                 )
                             }
                         }
@@ -319,5 +347,111 @@ class SettingsSheetTest {
         compose.onNodeWithText("Release 4.0.0 on GitHub").performScrollTo().performClick()
         assertTrue(opened.isEmpty())
         assertEquals("This link cannot be opened", ShadowToast.getTextOfLatestToast())
+    }
+
+    private val installable = release.copy(
+        apk = ReleaseAsset(
+            "ELFTrace_4.0.0.apk",
+            "https://github.com/FlyPhantomFly/elftrace/releases/download/v4.0.0/ELFTrace_4.0.0.apk",
+            16_109_462
+        ),
+        checksums = ReleaseAsset(
+            "SHA256SUMS",
+            "https://github.com/FlyPhantomFly/elftrace/releases/download/v4.0.0/SHA256SUMS",
+            696
+        )
+    )
+
+    @Test
+    fun `the notification opens Settings straight at Updates`() {
+        show(initialTab = 1)
+        compose.onNodeWithText("3.6.4 (3604)").assertIsDisplayed()
+    }
+
+    @Test
+    fun `update notifications are opt-in with an interval and a last check`() {
+        show(initialTab = 1)
+        compose.onNodeWithText("Notify me about new versions").performScrollTo().assertIsOff().performClick()
+        assertEquals(listOf(true), notifySwitches)
+        compose.onNodeWithText("How often").assertDoesNotExist()
+
+        notifyState.value = UpdateNotifyUi(
+            enabled = true,
+            interval = UpdateInterval.Weekly,
+            lastCheck = LastUpdateCheck(1_798_000_000_000, "Up to date")
+        )
+        compose.waitForIdle()
+        compose.onNodeWithText("Notify me about new versions").performScrollTo().assertIsOn()
+        compose.onNodeWithText("Daily").performScrollTo().performClick()
+        assertEquals(listOf(UpdateInterval.Daily), intervals)
+        compose.onNodeWithText("Up to date", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Notification settings").assertDoesNotExist()
+        compose.onNodeWithText("Notify me about new versions").performScrollTo().performClick()
+        assertEquals(listOf(true, false), notifySwitches)
+        shot("updates_notify_dark")
+
+        notifyState.value = notifyState.value.copy(blocked = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Android is not showing ELFTrace's notifications, so you would not see one.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Notification settings").performScrollTo().performClick()
+        assertEquals(1, notificationSettings)
+        shot("updates_notify_blocked_dark")
+    }
+
+    @Test
+    fun `a release with its APK and checksums is installed from the tab`() {
+        show(UpdateCheckState.Available("3.6.4", installable), initialTab = 1)
+        compose.onNodeWithText("Download and install (15.4 MB)").performScrollTo().performClick()
+        assertEquals(listOf("4.0.0"), installs)
+        shot("updates_install_dark")
+
+        installState.value = UpdateInstallState.Downloading("4.0.0", 8_054_731, 16_109_462)
+        compose.waitForIdle()
+        compose.onNodeWithText("Downloading… 7.7 MB of 15.4 MB").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Cancel download").performScrollTo().performClick()
+        assertEquals(1, cancels)
+        shot("updates_downloading_dark")
+
+        installState.value = UpdateInstallState.Verifying("4.0.0")
+        compose.waitForIdle()
+        compose.onNodeWithText("Checking the hash and the signature…").performScrollTo().assertIsDisplayed()
+
+        installState.value = UpdateInstallState.NeedsPermission("4.0.0")
+        compose.waitForIdle()
+        compose.onNodeWithText("Allow").performScrollTo().performClick()
+        assertEquals(1, allows)
+        compose.onNodeWithText("Install").performScrollTo().performClick()
+        assertEquals(listOf("4.0.0", "4.0.0"), installs)
+
+        installState.value = UpdateInstallState.Installing("4.0.0")
+        compose.waitForIdle()
+        compose.onNodeWithText("Android is asking you", substring = true).performScrollTo().assertIsDisplayed()
+
+        installState.value = UpdateInstallState.Failed("4.0.0", "The download does not match SHA256SUMS")
+        compose.waitForIdle()
+        compose.onNodeWithText("Could not install the update: The download does not match SHA256SUMS")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Try again").performScrollTo().performClick()
+        assertEquals(3, installs.size)
+        // The release page stays offered beside the install.
+        compose.onNodeWithText("Release 4.0.0 on GitHub").performScrollTo().assertIsDisplayed()
+        shot("updates_install_failed_dark")
+    }
+
+    @Test
+    fun `the state of another version does not show for this release`() {
+        installState.value = UpdateInstallState.Failed("3.9.9", "old")
+        show(UpdateCheckState.Available("3.6.4", installable), initialTab = 1)
+        compose.onNodeWithText("Download and install (15.4 MB)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Could not install the update: old").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a release without checksums only links to the release page`() {
+        show(UpdateCheckState.Available("3.6.4", installable.copy(checksums = null)), initialTab = 1)
+        compose.onNodeWithText("Download and install", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Open the release page to download the APK and read what changed.")
+            .performScrollTo().assertIsDisplayed()
     }
 }

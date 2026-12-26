@@ -72,6 +72,30 @@ MCP server. **Updates** checks GitHub Releases for a newer version when asked.
 **About** shows the app version, links to the documentation and changelog for
 that version, and lists the licences.
 
+### Keeping ELFTrace up to date
+
+On the **Updates** tab, **Check for updates** asks GitHub whether a newer
+version is out. ELFTrace contacts GitHub only when you tap it, unless you turn
+on **Notify me about new versions**: then it checks by itself, daily or weekly,
+and posts a notification once when a new version appears. Android picks the
+moment, so a notification can come a day or so after a release. On Android 13
+and later, ELFTrace asks for permission to show notifications when you turn
+the switch on.
+
+When a newer version is found, **Download and install** fetches it from GitHub
+and checks it before anything is installed:
+
+- the file's SHA-256 checksum must match the one published with the release
+  (`SHA256SUMS`), so a broken or altered download is thrown away;
+- it must be ELFTrace, newer than what you have, and signed with the same key.
+  Android itself refuses an update signed with another key; checking first
+  gives a clear message instead.
+
+Android then shows its own install question. The first time, it may ask you to
+allow ELFTrace to install apps: the tab opens that switch for you, and you tap
+**Install** again when you come back. ELFTrace closes while it updates. Your
+files, names and notes stay as they are.
+
 ## Read your first function
 
 1. Open any `.so` file. If you don't have one handy, tap **Apps**, pick an app

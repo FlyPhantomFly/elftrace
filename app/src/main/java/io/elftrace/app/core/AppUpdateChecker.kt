@@ -14,18 +14,41 @@ class UpdateCheckException(
     cause: Throwable? = null
 ) : Exception(message, cause)
 
+/** One file attached to a release: its download link, size and GitHub's digest. */
+data class ReleaseAsset(
+    val name: String,
+    val url: String,
+    val size: Long,
+    /** Lower-case hex SHA-256 from the asset's `digest`, when GitHub gave one. */
+    val sha256: String? = null
+)
+
 /** What GitHub's latest-release endpoint told us that the app needs. */
 data class ReleaseInfo(
     val tag: String,
     val version: String,
     val name: String,
-    val htmlUrl: String
-)
+    val htmlUrl: String,
+    /** `ELFTrace_<version>.apk`, when the release carries it. */
+    val apk: ReleaseAsset? = null,
+    /** `SHA256SUMS`, which lists the APK's hash. */
+    val checksums: ReleaseAsset? = null
+) {
+    /** True when the app can download, verify and install this release itself. */
+    val installable: Boolean get() = apk != null && checksums != null
+}
+
+/** The latest release, or word that it has not changed since [etag]. */
+sealed interface LatestRelease {
+    data class Fresh(val release: ReleaseInfo, val etag: String?) : LatestRelease
+    data object NotModified : LatestRelease
+}
 
 /**
- * Asks GitHub Releases for the latest version. Nothing runs until the user
- * taps Check for updates in Settings, and the request carries no data beyond
- * the HTTP headers GitHub requires.
+ * Asks GitHub Releases for the latest version. It runs when the user taps
+ * Check for updates in Settings, or in the background when they turned on
+ * update notifications; the request carries no data beyond the HTTP headers
+ * GitHub requires.
  */
 object AppUpdateChecker {
     const val API_URL = "https://api.github.com/repos/FlyPhantomFly/elftrace/releases/latest"
@@ -43,7 +66,25 @@ object AppUpdateChecker {
         url: String = API_URL,
         onConnection: (HttpURLConnection) -> Unit = {},
         openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
-    ): ReleaseInfo {
+    ): ReleaseInfo =
+        when (val result = fetchLatestReleaseIfChanged(currentVersion, null, url, onConnection, openConnection)) {
+            is LatestRelease.Fresh -> result.release
+            // Without an ETag GitHub has nothing to compare against.
+            LatestRelease.NotModified -> throw UpdateCheckException("GitHub returned an unexpected reply")
+        }
+
+    /**
+     * The same request with `If-None-Match`: GitHub answers 304 when the
+     * release is unchanged, and such answers do not count against its hourly
+     * limit, so the background check can run without using it up.
+     */
+    fun fetchLatestReleaseIfChanged(
+        currentVersion: String,
+        etag: String?,
+        url: String = API_URL,
+        onConnection: (HttpURLConnection) -> Unit = {},
+        openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
+    ): LatestRelease {
         val connection = try {
             openConnection(URL(url))
         } catch (e: IOException) {
@@ -58,9 +99,13 @@ object AppUpdateChecker {
             connection.setRequestProperty("Accept", "application/vnd.github+json")
             connection.setRequestProperty("User-Agent", "ELFTrace/$currentVersion")
             connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            if (!etag.isNullOrBlank()) connection.setRequestProperty("If-None-Match", etag)
             onConnection(connection)
 
             val status = connection.responseCode
+            if (status == HttpURLConnection.HTTP_NOT_MODIFIED && !etag.isNullOrBlank()) {
+                return LatestRelease.NotModified
+            }
             if (status != HttpURLConnection.HTTP_OK) {
                 throw UpdateCheckException(
                     when (status) {
@@ -72,7 +117,7 @@ object AppUpdateChecker {
                 )
             }
             val body = connection.inputStream.use(::readBody)
-            return parseLatestRelease(body)
+            return LatestRelease.Fresh(parseLatestRelease(body), connection.getHeaderField("ETag"))
         } catch (e: UpdateCheckException) {
             throw e
         } catch (e: IOException) {
@@ -114,8 +159,53 @@ object AppUpdateChecker {
             throw UpdateCheckException("GitHub returned an unexpected release link")
         }
         val name = string("name") ?: "ELFTrace $version"
-        return ReleaseInfo(tag = tag, version = version, name = name, htmlUrl = url)
+        val assets = obj.get("assets")
+            ?.takeIf { it.isJsonArray }
+            ?.asJsonArray
+            ?.mapNotNull { if (it.isJsonObject) asset(it.asJsonObject, tag) else null }
+            .orEmpty()
+        return ReleaseInfo(
+            tag = tag,
+            version = version,
+            name = name,
+            htmlUrl = url,
+            apk = assets.firstOrNull { it.name == apkName(version) },
+            checksums = assets.firstOrNull { it.name == CHECKSUMS }
+        )
     }
+
+    /** The file name the release workflow gives the APK. */
+    fun apkName(version: String): String = "ELFTrace_$version.apk"
+
+    const val CHECKSUMS = "SHA256SUMS"
+
+    /**
+     * One asset, kept only when it downloads from this release of this
+     * repository over https; anything else is ignored rather than trusted.
+     */
+    private fun asset(obj: com.google.gson.JsonObject, tag: String): ReleaseAsset? {
+        fun string(name: String): String? =
+            obj.get(name)
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                ?.asString
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val name = string("name") ?: return null
+        val url = string("browser_download_url") ?: return null
+        if (url != "$REPO_RELEASES_PREFIX/download/$tag/$name") return null
+        val size = obj.get("size")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+            ?.asLong
+            ?.takeIf { it > 0 }
+            ?: return null
+        val sha256 = string("digest")
+            ?.lowercase()
+            ?.removePrefix("sha256:")
+            ?.takeIf { SHA256_HEX.matches(it) }
+        return ReleaseAsset(name = name, url = url, size = size, sha256 = sha256)
+    }
+
+    private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
 
     /** The `x.y.z` of a release tag such as `v3.6.4`; null for anything else. */
     fun versionOfTag(tag: String): String? = normalizeVersion(tag)
