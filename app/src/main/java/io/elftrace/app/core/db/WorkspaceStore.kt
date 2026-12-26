@@ -335,5 +335,26 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
 
     suspend fun clearJournal(fileKey: String) = db.dao().clearJournal(fileKey)
 
+    /**
+     * Merges imported notes in one transaction. [session] is added when the
+     * file is not in the workspace yet; [notes] sets the note of a bookmark
+     * that exists. Journal rows go after the ones there, so they replay last.
+     */
+    suspend fun importNotes(
+        fileKey: String,
+        session: SessionRecord?,
+        renames: List<RenameRecord>,
+        bookmarks: List<BookmarkRecord>,
+        notes: List<Pair<Long, String>>,
+        journal: List<JournalRecord>
+    ) = db.withTransaction {
+        val dao = db.dao()
+        if (session != null && dao.session(session.fileKey) == null) dao.upsertSession(session)
+        if (renames.isNotEmpty()) dao.saveRenames(renames)
+        bookmarks.forEach { dao.addBookmark(it) }
+        notes.forEach { (address, note) -> dao.setNote(fileKey, address, note) }
+        journal.forEach { dao.appendJournal(it) }
+    }
+
     fun close() = db.close()
 }

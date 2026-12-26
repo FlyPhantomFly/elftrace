@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Import notes.** Recent Files has **Import notes**, which reads a file made
+  by **Export notes** and shows what it would add or change before merging:
+  new names, bookmarks and patches, functions it would rename, and notes it
+  would replace. A patch on bytes you already changed another way is left
+  out. Notes for a library that is not in Recent Files are kept and appear
+  when you open it, so work moves to a new phone or survives a reinstall.
 - **Update notifications, if you want them.** Settings > Updates has a switch,
   off by default, that checks GitHub Releases daily or weekly in the
   background and posts a notification once for each new version. Android 13

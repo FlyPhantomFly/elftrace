@@ -101,6 +101,16 @@ class HermesEdits(private val store: WorkspaceStore) {
             return HermesEdit(kind, record.address.toInt(), text)
         }
 
+        /** The journal row for [edit] in [fileKey]'s workspace; null when too large to keep. */
+        fun record(fileKey: String, edit: HermesEdit): JournalRecord? {
+            val packed = pack(edit.text)
+            if (packed.size > MAX_STORED) return null
+            return JournalRecord(
+                fileKey = fileKey, address = edit.id.toLong(), kind = edit.kind.journal,
+                original = ByteArray(0), patched = packed
+            )
+        }
+
         private fun pack(text: String): ByteArray {
             val out = ByteArrayOutputStream()
             GZIPOutputStream(out).use { it.write(text.encodeToByteArray()) }

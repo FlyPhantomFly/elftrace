@@ -45,11 +45,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
-60. **Import notes.** **Export notes** writes names, notes, bookmarks and patches
-    to a file, and nothing reads it back. Let the app load one, show what it
-    would add or change, and merge it. Needed to move to another phone without a
-    backup, to reinstall, and to share work. Touch `ui/screens/RecentFilesSheet.kt`,
-    `core/db/WorkspaceStore.kt`.
 
 61. **Carry work over to a new version of a library.** An updated library starts
     clean. Offer to match it against an earlier one that has names or notes, and
@@ -127,6 +122,11 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+60. **Import notes.** Recent Files reads a notes export back, lists what it
+    adds and changes, and merges it in one transaction; a file not opened yet
+    keeps the notes for when it is (`viewmodel/NotesImport.kt`,
+    `viewmodel/RecentFiles.kt`, `core/db/WorkspaceStore.kt`).
 
 70. **Update notifications.** Opt-in, daily or weekly, from a JobScheduler job
     that needs a network and survives a reboot; each version is announced once

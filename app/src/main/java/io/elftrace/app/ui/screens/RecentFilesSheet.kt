@@ -50,12 +50,29 @@ internal interface RecentFilesActions {
     fun confirm(question: RecentQuestion)
     fun dismissQuestion()
     fun hide()
+
+    /** Opens Android's picker for a notes file. */
+    fun pickNotes()
 }
 
 /** The Recent Files sheet of the start screen, in its window. */
 @Composable
 internal fun RecentFilesDialog(state: RecentFilesState, recent: RecentFiles, onOpen: (SessionRecord) -> Unit) {
     if (!state.visible) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    // One byte past the limit is enough to refuse it.
+                    input.readNBytesCompat(io.elftrace.app.viewmodel.NotesImport.MAX_BYTES + 1)
+                }
+            }.getOrNull()
+            recent.previewImport(bytes ?: ByteArray(0))
+        }
+    }
     val actions = remember(recent, onOpen) {
         object : RecentFilesActions {
             override fun open(session: SessionRecord) {
@@ -70,10 +87,12 @@ internal fun RecentFilesDialog(state: RecentFilesState, recent: RecentFiles, onO
                 is RecentQuestion.Clear -> recent.clear(question.file, question.kind)
                 is RecentQuestion.Remove -> recent.remove(question.file)
                 RecentQuestion.FreeSpace -> recent.freeSpace()
+                is RecentQuestion.Import -> recent.import(question.plan)
                 is RecentQuestion.Rename -> Unit
             }
             override fun dismissQuestion() = recent.dismissQuestion()
             override fun hide() = recent.hide()
+            override fun pickNotes() = picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
         }
     }
     // Back leaves a question first, then the sheet.
@@ -112,7 +131,10 @@ internal fun RecentFilesSheet(
 @Composable
 private fun ColumnScope.FileList(state: RecentFilesState, actions: RecentFilesActions, now: Long) {
     val colors = LocalELFTraceColors.current
-    Title("Recent files")
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.weight(1f)) { Title("Recent files") }
+        DialogTextButton(label = "Import notes", onClick = actions::pickNotes, tint = colors.primary)
+    }
     Text(
         "Their copies take ${formatSize(state.usage.total)}. What you noted in a file stays until you clear it.",
         color = colors.textSecondary,
@@ -330,6 +352,7 @@ private fun wording(question: RecentQuestion, state: RecentFilesState): Triple<S
                 "The file you opened it from is not touched.",
             "Remove"
         )
+        is RecentQuestion.Import -> importWording(question.plan)
         else -> Triple(
             "Free ${formatSize(state.usage.freeable)}?",
             "The copies of files that are neither pinned nor open are deleted. The list and your names, " +
@@ -337,6 +360,48 @@ private fun wording(question: RecentQuestion, state: RecentFilesState): Triple<S
             "Free space"
         )
     }
+
+/** What an import adds and changes, as the user will see it before saying yes. */
+internal fun importWording(plan: io.elftrace.app.viewmodel.NotesPlan): Triple<String, String, String> {
+    val file = plan.notes.file.ifEmpty { "this file" }
+    val lines = mutableListOf<String>()
+    if (!plan.known) {
+        lines += "$file is not in Recent Files. Its notes are kept and appear when you open the file."
+    }
+    fun hex(a: Long) = "0x" + java.lang.Long.toHexString(a)
+    val adds = listOf(
+        plural(plan.newNames.size, "new name"),
+        plural(plan.newBookmarks.size, "new bookmark"),
+        plural(plan.newPatches.size, "new patch", "new patches")
+    ).filterNot { it.startsWith("0 ") }
+    if (adds.isNotEmpty()) lines += "Adds " + adds.joinToString(", ") + "."
+    if (plan.changedNames.isNotEmpty()) {
+        lines += "Renames " + plural(plan.changedNames.size, "function") + ":"
+        plan.changedNames.take(8).forEach { lines += "  ${hex(it.address)}  ${it.before} → ${it.after}" }
+        if (plan.changedNames.size > 8) lines += "  and ${plan.changedNames.size - 8} more"
+    }
+    if (plan.changedNotes.isNotEmpty()) {
+        lines += "Replaces " + plural(plan.changedNotes.size, "note") + ":"
+        plan.changedNotes.take(4).forEach { lines += "  ${hex(it.address)}  “${it.before.take(40)}” → “${it.after.take(40)}”" }
+    }
+    if (plan.skippedPatches.isNotEmpty()) {
+        lines += "Leaves out " + plural(plan.skippedPatches.size, "patch", "patches") +
+            ": you already changed the same bytes another way."
+    }
+    if (plan.unchanged > 0) lines += plural(plan.unchanged, "entry", "entries") + " are here already."
+    return Triple("Import notes for $file?", lines.joinToString("\n"), "Merge")
+}
+
+private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    while (out.size() < limit) {
+        val n = read(buffer, 0, minOf(buffer.size, limit - out.size()))
+        if (n < 0) break
+        out.write(buffer, 0, n)
+    }
+    return out.toByteArray()
+}
 
 private fun counted(kind: NoteKind, count: Int): String = when (kind) {
     NoteKind.NAMES -> plural(count, "name")

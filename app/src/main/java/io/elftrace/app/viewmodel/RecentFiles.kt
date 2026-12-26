@@ -2,7 +2,10 @@ package io.elftrace.app.viewmodel
 
 import com.google.gson.GsonBuilder
 import io.elftrace.app.core.InputShelf
+import io.elftrace.app.core.db.BookmarkRecord
+import io.elftrace.app.core.db.JournalRecord
 import io.elftrace.app.core.db.RECENT_LIMIT
+import io.elftrace.app.core.db.RenameRecord
 import io.elftrace.app.core.db.SessionNotes
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
@@ -39,6 +42,9 @@ sealed interface RecentQuestion {
     data class Clear(val file: RecentFile, val kind: NoteKind) : RecentQuestion
     data class Remove(val file: RecentFile) : RecentQuestion
     data object FreeSpace : RecentQuestion
+
+    /** A notes file was read: what merging it would change. */
+    data class Import(val plan: NotesPlan) : RecentQuestion
 }
 
 data class RecentFilesState(
@@ -158,6 +164,75 @@ class RecentFiles(
     fun freeSpace() = act {
         shelf.free(inUse())
         null
+    }
+
+    /** Reads a notes file and asks with what merging it would change. */
+    fun previewImport(bytes: ByteArray) {
+        scope.launch {
+            turn.withLock {
+                val outcome = try {
+                    withContext(io) {
+                        if (bytes.size > NotesImport.MAX_BYTES) throw IllegalArgumentException("This is not a notes file")
+                        val notes = NotesImport.parse(bytes.decodeToString())
+                        val key = notes.sha256
+                        NotesImport.plan(
+                            notes,
+                            known = store.session(key) != null,
+                            renames = store.renames(key),
+                            bookmarks = store.bookmarks(key),
+                            journal = store.journal(key)
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _state.update { it.copy(question = null, message = e.message ?: "The file could not be read", failed = true) }
+                    return@withLock
+                }
+                _state.update {
+                    if (outcome.empty) {
+                        it.copy(question = null, message = "Everything in this notes file is here already", failed = false)
+                    } else {
+                        it.copy(question = RecentQuestion.Import(outcome), message = null)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Merges what [plan] lists; the open file takes it at once. */
+    fun import(plan: NotesPlan) = act {
+        val notes = plan.notes
+        val key = notes.sha256
+        val dropped = mutableListOf<String>()
+        store.importNotes(
+            fileKey = key,
+            session = if (plan.known) {
+                null
+            } else {
+                SessionRecord(key, "", notes.file.ifEmpty { "Imported notes" }, System.currentTimeMillis())
+            },
+            renames = (plan.newNames.map { it.address to it.name } + plan.changedNames.map { it.address to it.after })
+                .map { (address, name) -> RenameRecord(key, address, name) },
+            bookmarks = plan.newBookmarks.map {
+                BookmarkRecord(fileKey = key, address = it.address, name = it.name, note = it.note)
+            },
+            notes = plan.changedNotes.map { it.address to it.after },
+            journal = plan.newPatches.mapNotNull { patch ->
+                when (patch) {
+                    is ImportedPatch.Bytes -> JournalRecord(
+                        fileKey = key, address = patch.address, kind = "import",
+                        original = patch.original, patched = patch.patched
+                    )
+                    is ImportedPatch.Hermes -> HermesEdits.record(key, patch.edit)
+                        ?: null.also { dropped += "a Hermes edit over 1 MB" }
+                }
+            }
+        )
+        if (key == openKey()) reopen()
+        val title = notes.file.ifEmpty { "the file" }
+        "Imported into $title" + (if (plan.known) "" else ". Open the file to use them") +
+            (if (dropped.isEmpty()) "" else "; left out ${dropped.size} Hermes edit(s) too large to keep")
     }
 
     fun export(file: RecentFile) = act {
