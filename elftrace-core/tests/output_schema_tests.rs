@@ -330,6 +330,10 @@ fn every_tool_reply_matches_its_schema_strictly() {
             "export_code",
             json!({"path": emu, "limit": 2, "output": scratch("emu.c")}),
         ),
+        (
+            "search_code",
+            json!({"path": emu, "kind": "instruction", "text": "ret", "limit": 3}),
+        ),
         ("close_file", json!({"path": emu})),
         ("apk_list", json!({"path": apk})),
         (

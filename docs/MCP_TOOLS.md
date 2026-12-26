@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The 62 tools ELFTrace offers (4.0.0 had 61; `rename_variable` is new since) an AI assistant. You do not need to learn
+The 63 tools ELFTrace offers (4.0.0 had 61; `rename_variable` and `search_code` are new since) an AI assistant. You do not need to learn
 them: the assistant reads their descriptions and picks. This page is for seeing
 what is possible. To set up a connection, see [AI clients](AI_CLIENTS.md).
 
@@ -99,6 +99,7 @@ Changes stay in memory until `save`.
 |---|---|---|
 | `diff_builds` | What changed between two versions of a library or bundle. | **`new`**, **`old`**, `detail_limit`, `filter`, `limit`, `offset` |
 | `export_code` ✎ | Decompiles many functions into one file. | `address`, `depth`, `engine`, `filter`, `format`, `id`, `limit`, `offset`, `output`, `path`, `scope`, `source_map` |
+| `search_code` | Searches every function for a text in the decompiled code, an instruction, a constant or calls to an import. | `engine`, `kind`, `limit`, `offset`, `path`, `scope`, `text` |
 
 ## Android packages
 

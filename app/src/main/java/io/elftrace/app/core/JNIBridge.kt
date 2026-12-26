@@ -159,6 +159,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             exportRun0(session, options, output, token)
         fun exportClose(session: Long): Boolean = exportClose0(session)
 
+        @JvmStatic private external fun searchCode0(session: Long, query: String, from: Long, max: Long, token: Long): String
+
+        /** Search functions `from..from+max` of an export session ([exportOpen]); JSON with hits and `next`. */
+        fun searchCode(session: Long, query: String, from: Int, max: Int, token: Long): String =
+            searchCode0(session, query, from.toLong(), max.toLong(), token)
+
         @JvmStatic private external fun init0(path: String): Long
 
         @JvmStatic private external fun finalize0(handle: Long)

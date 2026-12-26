@@ -63,7 +63,7 @@ other wide window they run down the left side.
 |---|---|
 | **Files** | Open files and browse the list of functions |
 | **Code** | Read one function: **Disasm**, **Decompile**, **Flowchart** and **Hex** |
-| **Analysis** | Search the text in a file (**Strings**), run functions (**Emulate**) and check a library (**Security**) |
+| **Analysis** | Search the text in a file (**Strings**), run functions (**Emulate**), check a library (**Security**) and search all its code (**Search**) |
 | **Plugins** | Run ready-made searches, such as looking for root detection |
 
 The **Settings** button (the gear on the Files screen) opens a dialog with

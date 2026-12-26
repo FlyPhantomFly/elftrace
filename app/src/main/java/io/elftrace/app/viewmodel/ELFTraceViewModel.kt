@@ -11,18 +11,22 @@ import androidx.lifecycle.viewModelScope
 import io.elftrace.app.core.ApkBuilder
 import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.CodeExportException
+import io.elftrace.app.core.CodeHit
+import io.elftrace.app.core.CodeSearchException
 import io.elftrace.app.core.HermesBridge
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.NativeCodeExportEngine
+import io.elftrace.app.core.NativeCodeSearchEngine
 import io.elftrace.app.core.NativePackageEngine
 import io.elftrace.app.core.PackageInstall
 import io.elftrace.app.core.PackageMember
 import io.elftrace.app.core.PluginShelf
 import io.elftrace.app.core.RebuildKey
 import io.elftrace.app.core.RebuiltPackage
+import io.elftrace.app.core.SearchKind
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.KIND_ELF
 import io.elftrace.app.core.db.KIND_HERMES
@@ -259,7 +263,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val symbolFilter = MutableStateFlow("all")
     val codeSubTab = MutableStateFlow(0) // 0: Disasm, 1: Decompile, 2: Flowchart, 3: Hex View
 
-    val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate, 2: Security
+    val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate, 2: Security, 3: Search
 
     // Plugins tab scroll position and expanded card live here, not in the screen:
     // jumping to a finding swaps PluginsScreen out of composition, which would
@@ -718,6 +722,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         hermesBridge = null
         packageBrowser.reset()
         codeExporter.close()
+        codeSearch.close()
         instructionEditor.reset()
         stringEditor.close()
         functionIdentifier.close()
@@ -830,6 +835,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** What the sheets show is about the previous document. Runs on the main thread. */
     private fun closeDocumentSheets() {
         codeExporter.close()
+        codeSearch.close()
         instructionEditor.reset()
         stringEditor.close()
         functionIdentifier.close()
@@ -1003,6 +1009,31 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         cacheDir = File(app.cacheDir, "code-export"),
         publish = { file, name -> BinaryExport.toDownloads(app, name, file) }
     )
+
+    /** The Analysis screen's search through every function. */
+    val codeSearch = CodeSearch(
+        scope = viewModelScope,
+        engine = NativeCodeSearchEngine,
+        io = Dispatchers.IO,
+        openSession = {
+            withContext(nativeDispatcher) {
+                val copied = _bridge.value?.exportOpen() ?: throw CodeSearchException("No library is open")
+                NativeCodeExportEngine.session(copied)
+            }
+        }
+    )
+
+    /** A search result: its instruction in the disassembly, or its function's code. */
+    fun openSearchHit(hit: CodeHit, kind: SearchKind) {
+        if (kind == SearchKind.Text) {
+            selectFunction(hit.function, hit.name)
+            codeSubTab.value = CODE_TAB_DECOMPILE
+        } else {
+            selectFunction(hit.address, hit.name)
+            codeSubTab.value = CODE_TAB_DISASM
+        }
+        showCode()
+    }
 
     /** The Assemble dialog and the patch choices of the instruction sheet. */
     val instructionEditor = InstructionEditor(

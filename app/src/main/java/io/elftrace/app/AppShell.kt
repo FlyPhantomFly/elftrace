@@ -127,7 +127,7 @@ internal fun AnalysisPane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
     val analysisTab by viewModel.analysisSubTab.collectAsState()
     // A bundle is not an address-mapped image, so there is nothing to emulate:
     // Strings stays and Emulate is not offered.
-    val analysisTabs = if (hermesActive) listOf("Strings") else listOf("Strings", "Emulate", "Security")
+    val analysisTabs = if (hermesActive) listOf("Strings") else listOf("Strings", "Emulate", "Security", "Search")
     LaunchedEffect(hermesActive) {
         if (hermesActive) viewModel.analysisSubTab.value = 0
     }
@@ -143,7 +143,8 @@ internal fun AnalysisPane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
             when (pane) {
                 0 -> StringsScreen(viewModel)
                 1 -> EmulateScreen(viewModel)
-                else -> SecurityScreen(viewModel)
+                2 -> SecurityScreen(viewModel)
+                else -> SearchScreen(viewModel)
             }
         }
     }

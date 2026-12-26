@@ -1236,6 +1236,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "disassemble",
     "decompile",
     "export_code",
+    "search_code",
     "xrefs",
     "call_hierarchy",
     "trace_value",
@@ -1388,6 +1389,19 @@ fn tool_definitions() -> Value {
                 "source_map": bool_prop("Bundles, format js: also write <output>.map (default false)"),
                 "timeout_ms": int_prop("Budget in milliseconds, default 600000, at most 7200000")
             }), &[])
+        },
+        {
+            "name": "search_code",
+            "description": "Search every function of a library at once and return {hits, more, next, total, done}. kind text looks for words in the decompiled code (slow: it decompiles each function), instruction for part of an instruction as the disassembly writes it ('svc', 'mrs x0, tpidr_el0'), constant for a number used as an immediate (42, -1 or 0x2a; branch targets are not counted), import for calls to an imported function whose name contains the text. Each hit is {function, name, address, line}. Functions are searched in order: 'next' is the 'offset' to go on from, 'total' how many functions there are, 'done' whether that was the last one, and 'more' how many hits were found but not listed (at most 20 per function, 500 per call). Reports progress per function.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "kind": string_prop("text, instruction, constant or import"),
+                "text": string_prop("What to look for; case does not matter"),
+                "scope": string_prop("named (functions with a symbol, default) or all (also those discovery finds; for stripped files)"),
+                "engine": string_prop("For kind text: best (Ghidra, else the in-house decompiler; default) or in_house (faster, rougher)"),
+                "offset": int_prop("The function to start from (default 0)"),
+                "limit": int_prop("Search at most this many functions (default all; at most 200 for kind text)")
+            }), &["path", "kind", "text"])
         },
         {
             "name": "xrefs",
@@ -2323,6 +2337,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "disassemble" => tool_disassemble(host, args),
         "decompile" => tool_decompile(host, args),
         "export_code" => tool_export_code(host, args),
+        "search_code" => tool_search_code(host, args),
         "xrefs" => tool_xrefs(host, args),
         "call_hierarchy" => tool_call_hierarchy(host, args),
         "trace_value" => tool_trace_value(host, args),
@@ -4093,6 +4108,49 @@ fn tool_export_code(host: &Host, args: &Value) -> Result<String, String> {
     let mut reply = summary.to_json();
     reply["output"] = json!(target.to_string_lossy());
     Ok(reply.to_string())
+}
+
+fn tool_search_code(host: &Host, args: &Value) -> Result<String, String> {
+    use crate::code_export::search;
+    let path = file_arg(args)?;
+    let all = match optional_string(args, "scope")
+        .map(|s| s.trim().to_lowercase())
+        .as_deref()
+    {
+        None | Some("" | "named") => false,
+        Some("all") => true,
+        Some(other) => return Err(format!("unknown scope '{other}': use named or all")),
+    };
+    let in_house = match optional_string(args, "engine")
+        .map(|s| s.trim().to_lowercase())
+        .as_deref()
+    {
+        None | Some("" | "best") => false,
+        Some("in_house") => true,
+        Some(other) => return Err(format!("unknown engine '{other}': use best or in_house")),
+    };
+    let query = json!({
+        "kind": optional_string(args, "kind").unwrap_or_default().trim().to_lowercase(),
+        "text": optional_string(args, "text").unwrap_or_default(),
+        "all": all,
+        "in_house": in_house,
+    });
+    let query = search::parse_query(&query.to_string()).map_err(|e| {
+        if e.starts_with("bad search") {
+            "unknown kind: use text, instruction, constant or import".to_string()
+        } else {
+            e
+        }
+    })?;
+    let offset = optional_usize(args, "offset", 0)?;
+    let cap = if query.kind == search::Kind::Text {
+        200
+    } else {
+        usize::MAX
+    };
+    let limit = optional_usize(args, "limit", cap)?.clamp(1, cap);
+    let ctx = host.context(&path)?;
+    Ok(search::search_once(&ctx, &query, offset, limit)?.to_string())
 }
 
 fn tool_xrefs(host: &Host, args: &Value) -> Result<String, String> {

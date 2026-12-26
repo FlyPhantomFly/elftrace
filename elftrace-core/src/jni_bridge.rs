@@ -704,6 +704,33 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportRun0(
     })
 }
 
+/// Search the functions `from..from + max` of an export session's library;
+/// see `code_export::search::search`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_searchCode0(
+    mut env: JNIEnv,
+    _class: JClass,
+    session: jlong,
+    query: JString,
+    from: jlong,
+    max: jlong,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &query).and_then(|query| {
+            crate::request::with_token(token.max(0) as u64, || {
+                crate::code_export::search::search(
+                    session as u64,
+                    &query,
+                    from.max(0) as usize,
+                    max.max(1) as usize,
+                )
+            })
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportClose0(
     _env: JNIEnv,

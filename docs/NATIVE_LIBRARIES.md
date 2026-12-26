@@ -135,6 +135,30 @@ encrypted data comes close to 8, which suggests that the real code is hidden.
 
 These are leads to check, not proof.
 
+## Search all the code
+
+Go to **Analysis**, then **Search**, to look through every function of the
+library at once. Choose what to look for:
+
+- **Code**: a word in the decompiled code, such as `strcmp` or `"licence"`.
+  This decompiles each function, so it is the slowest; leave **Quick
+  decompiler** on unless you need Ghidra's output.
+- **Instruction**: part of an instruction as the disassembly writes it, such as
+  `svc` or `mrs x0, tpidr_el0`. Spaces and capitals do not matter.
+- **Number**: a number the code uses, written `42`, `-1` or `0x2a`. Addresses
+  that a branch jumps to are not counted.
+- **Call**: calls to an imported function whose name contains the text, such
+  as `ptrace` or `dlopen`.
+
+Type it and tap **Search**. Places appear under the name of their function
+while the search goes on, and **Stop** ends it. Tap a place to open it: an
+instruction in **Disasm**, a line of code in **Decompile**. In a stripped
+library, turn on **Unnamed functions too** to include the functions ELFTrace
+finds itself.
+
+A function shows its first 20 places and the list stops at 2000; the count says
+how many more there were.
+
 ## When names are missing
 
 A *stripped* library has had most of its names removed. Functions show up as

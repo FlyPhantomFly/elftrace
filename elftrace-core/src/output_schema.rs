@@ -67,6 +67,11 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     ("xrefs", "{target_address: str, count: int, refs: [$REF]}"),
     (
+        "search_code",
+        "{hits: [{function: str, name: str, address: str, line: str}], more: int, next: int, \
+          total: int, done: bool}",
+    ),
+    (
         "call_hierarchy",
         "{function_address: str, function_name: str, callers: [$REF], \
           callees: [{address: str, name: str, call_count: int, instruction: str}]}",

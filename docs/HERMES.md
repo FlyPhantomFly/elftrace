@@ -15,8 +15,8 @@ from the list.
 The Files screen lists the bundle's functions. Functions without a name are shown
 by number. Tap one to read it.
 
-The screens change to suit JavaScript. **Flowchart**, **Emulate**, **Security**
-and **Plugins** are not available for bundles.
+The screens change to suit JavaScript. **Flowchart**, **Emulate**, **Security**,
+**Search** and **Plugins** are not available for bundles.
 
 ## Read a function
 

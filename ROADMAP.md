@@ -42,6 +42,13 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   declaration only. Neither decompiler takes it as input (the Ghidra library is
   a committed build without an entry point for it), so the casts in the body
   stay as they were.
+- **Bytecode edits.** Only three kinds, all the size of the code they replace:
+  an object method can return only `null`, a new constant must fit its
+  instruction, and a new string must already be in the DEX. The app keeps the
+  edits until another package is opened.
+- **Code search.** A text search decompiles every function, which takes minutes
+  on a large library even with the in-house decompiler; it lists at most 20
+  places a function and 2000 in all. Hermes bundles are not searched.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
   and compressed request bodies are refused (`415`) rather than decoded.
 
@@ -55,9 +62,6 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### Medium
 
-64. **Search all the code.** Find a text, constant, import or instruction in every
-    function of a library, not only in the one on screen, with results as they
-    are found and a cancel. Touch `src/code_export/`, a new screen under Analysis.
 
 65. **Read a crash report.** Paste or open a tombstone or a logcat stack trace:
     match each frame to the open library by build ID, name its function, and open
@@ -114,6 +118,12 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+64. **Search all the code.** Text in the decompiled code, an instruction, a
+    number or calls to an import, through every function, in batches on a copy
+    of the library (`src/code_export/search.rs`, `search_code`); the Analysis
+    screen's Search tab shows the places as they are found, stops at once and
+    opens each in the code.
 
 63. **Edit Java and Kotlin code.** Return a fixed value, replace a constant of
     the same size (or a string the DEX holds), turn an `if` round. The edits

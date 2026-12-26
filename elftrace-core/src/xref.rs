@@ -1216,6 +1216,11 @@ fn jni_slot_operand(ops: &str, is_64: bool) -> Option<&'static str> {
     crate::jni_resolver::resolve_jni_offset(parse_imm_addr(off)?, is_64)
 }
 
+/// The address a call or branch names in its operands.
+pub(crate) fn parse_call_target(operands: &str) -> Option<u64> {
+    parse_imm_addr(operands)
+}
+
 fn parse_imm_addr(s: &str) -> Option<u64> {
     for part in s.split(',') {
         let trimmed = part.trim().trim_start_matches('#');

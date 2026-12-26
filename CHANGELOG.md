@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Search all the code.** The new **Search** tab under Analysis looks through
+  every function of a library for a word in the decompiled code, an instruction,
+  a number or calls to an imported function. Places show while it searches,
+  **Stop** ends it, and tapping one opens it. The MCP tool `search_code` does
+  the same for an assistant, page by page.
 - **Change Java and Kotlin code.** On a method's bytecode, **Change** makes it
   return a fixed value at once, replaces one of its constants, or turns one of its
   conditions round. You see the instructions before and after, and **Rebuild
