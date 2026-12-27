@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.elftrace.fixture.nsc">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
+    <application android:label="WithNsc" android:usesCleartextTraffic="true" android:networkSecurityConfig="@xml/network_security_config">
+        <activity android:name=".MainActivity" android:exported="true"/>
+        <service android:name=".ApiService" android:exported="false"/>
+    </application>
+</manifest>

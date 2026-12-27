@@ -2,6 +2,8 @@ package io.elftrace.app.viewmodel
 
 import io.elftrace.app.core.PackageInstall.Existing
 import io.elftrace.app.core.RebuiltPackage
+import io.elftrace.app.core.models.ManifestDiff
+import io.elftrace.app.core.models.ManifestEdits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -38,7 +40,17 @@ data class PackageOrigin(
 
 /** What rebuilding needs from Android, so its state can be tested on the JVM. */
 interface RebuildEngine {
-    suspend fun build(origin: PackageOrigin, progress: (String) -> Unit, check: () -> Unit): RebuiltPackage
+    suspend fun build(
+        origin: PackageOrigin,
+        manifestEdits: ManifestEdits = ManifestEdits(),
+        progress: (String) -> Unit,
+        check: () -> Unit
+    ): RebuiltPackage
+
+    /** Difference the manifest switches would make, before anything is written. */
+    suspend fun manifestPreview(source: ApkSource, edits: ManifestEdits, token: Long): ManifestDiff
+    fun newManifestToken(): Long = 0L
+    fun cancelManifestToken(token: Long) {}
     fun existing(rebuilt: RebuiltPackage): Existing
     fun save(rebuilt: RebuiltPackage, label: String): String
     suspend fun install(rebuilt: RebuiltPackage): String?
@@ -54,8 +66,22 @@ data class RebuildState(
     val existing: Existing = Existing.None,
     val installed: Boolean = false,
     val savedTo: String? = null,
-    val error: String? = null
-)
+    val error: String? = null,
+    /** Switches for the manifest of the copy being built. */
+    val manifestEdits: ManifestEdits = ManifestEdits(),
+    val manifestDiff: Loadable<ManifestDiff> = Loadable(ManifestDiff())
+) {
+    /** True when the switches' difference has been shown and has no error. */
+    val manifestReady: Boolean
+        get() = manifestEdits.isEmpty ||
+            (manifestDiff.value != null && manifestDiff.error == null && !manifestDiff.loading)
+
+    /** True when anything (code, library or manifest) would actually change. */
+    val canRebuild: Boolean
+        get() = origin.member.isNotEmpty() ||
+            origin.dexEdits.isNotEmpty() ||
+            (!manifestEdits.isEmpty && manifestDiff.value?.lines?.isNotEmpty() == true)
+}
 
 /** State of the sheet that puts a changed file back into its app; null while closed. */
 class ApkRebuilder(
@@ -66,6 +92,8 @@ class ApkRebuilder(
     private val _state = MutableStateFlow<RebuildState?>(null)
     val state: StateFlow<RebuildState?> = _state.asStateFlow()
     private var job: Job? = null
+    private var previewJob: Job? = null
+    private var previewToken: Long? = null
 
     fun show(origin: PackageOrigin) {
         close()
@@ -73,6 +101,7 @@ class ApkRebuilder(
     }
 
     fun close() {
+        stopPreview()
         val busy = job
         job = null
         busy?.cancel()
@@ -85,12 +114,94 @@ class ApkRebuilder(
         }
     }
 
-    fun build() = work("Reading the package") { origin ->
-        val built = withContext(io) {
-            engine.build(origin, { step -> change { copy(working = step) } }, { ensureActive() })
+    /** Changes a switch and previews its difference before Rebuild can run. */
+    fun setManifestEdits(edits: ManifestEdits) {
+        val current = _state.value ?: return
+        if (current.working != null || edits == current.manifestEdits) return
+        stopPreview()
+        if (edits.isEmpty) {
+            change {
+                copy(
+                    manifestEdits = edits,
+                    manifestDiff = Loadable(ManifestDiff()),
+                    built = null,
+                    savedTo = null,
+                    installed = false,
+                    error = null
+                )
+            }
+            return
         }
-        val existing = withContext(io) { engine.existing(built) }
-        change { copy(built = built, existing = existing) }
+        val origin = current.origin
+        val token = engine.newManifestToken()
+        previewToken = token
+        change {
+            copy(
+                manifestEdits = edits,
+                manifestDiff = Loadable(value = manifestDiff.value, loading = true),
+                built = null,
+                savedTo = null,
+                installed = false,
+                error = null
+            )
+        }
+        previewJob = scope.launch {
+            try {
+                val diff = withContext(io) { engine.manifestPreview(origin.source, edits, token) }
+                if (previewToken == token) {
+                    previewToken = null
+                    change { if (manifestEdits == edits) copy(manifestDiff = Loadable(diff)) else this }
+                }
+            } catch (e: CancellationException) {
+                if (previewToken == token) {
+                    previewToken = null
+                    change {
+                        if (manifestEdits == edits) {
+                            copy(manifestDiff = Loadable(value = manifestDiff.value, loading = false))
+                        } else {
+                            this
+                        }
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                if (previewToken == token) {
+                    previewToken = null
+                    change {
+                        if (manifestEdits == edits) {
+                            copy(
+                                manifestDiff = Loadable(
+                                    value = manifestDiff.value,
+                                    error = e.message ?: "Could not preview the manifest changes"
+                                )
+                            )
+                        } else {
+                            this
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        previewToken?.let { engine.cancelManifestToken(it) }
+        previewToken = null
+    }
+
+    fun build() {
+        val current = _state.value ?: return
+        if (!current.manifestReady || !current.canRebuild) return
+        val manifestEdits = current.manifestEdits
+        work("Reading the package") { origin ->
+            val built = withContext(io) {
+                engine.build(origin, manifestEdits, { step -> change { copy(working = step) } }, { ensureActive() })
+            }
+            val existing = withContext(io) { engine.existing(built) }
+            change { copy(built = built, existing = existing) }
+        }
     }
 
     fun save() = withBuilt("Saving") { origin, built ->

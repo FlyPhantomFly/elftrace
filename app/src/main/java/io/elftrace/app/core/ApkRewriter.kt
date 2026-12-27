@@ -38,18 +38,33 @@ object ApkRewriter {
     fun replace(source: File, member: String, bytes: ByteArray, out: File, check: () -> Unit = {}) =
         replace(source, mapOf(member to bytes), out, check)
 
-    /** [changes] maps member names to their new bytes; every one must be in [source]. */
-    fun replace(source: File, changes: Map<String, ByteArray>, out: File, check: () -> Unit = {}) {
+    /**
+     * [changes] maps member names to their new bytes; every one must be in
+     * [source]. [additions] maps new member names (not yet in [source]) to their
+     * bytes, written deflated beside them.
+     */
+    fun replace(
+        source: File, changes: Map<String, ByteArray>, out: File, check: () -> Unit = {},
+        additions: Map<String, ByteArray> = emptyMap()
+    ) {
         RandomAccessFile(source, "r").use { input ->
             val members = members(input)
             changes.keys.firstOrNull { name -> members.none { String(it.name) == name } }
                 ?.let { throw IOException("$it is not in ${source.name}") }
+            additions.keys.firstOrNull { name -> members.any { String(it.name) == name } }
+                ?.let { throw IOException("$it is already in ${source.name}") }
+            additions.keys.firstOrNull { name ->
+                name.isBlank() || name.startsWith("/") || name.split('/').contains("..") || isSignature(name)
+            }?.let { throw IOException("Cannot add '$it' to ${source.name}") }
             RandomAccessFile(out, "rw").use { output ->
                 output.setLength(0)
                 val written = members.filterNot { isSignature(String(it.name)) }.map { old ->
                     check()
                     val replacement = changes[String(old.name)]
                     if (replacement != null) put(output, old, replacement) else copy(input, output, old)
+                } + additions.map { (name, bytes) ->
+                    check()
+                    putNew(output, name.toByteArray(Charsets.UTF_8), bytes)
                 }
                 val start = output.filePointer
                 written.forEach { output.write(central(it)) }
@@ -140,6 +155,14 @@ object ApkRewriter {
         val packed = if (old.method == STORED) bytes else deflate(bytes)
         val crc = CRC32().apply { update(bytes) }.value.toInt()
         val member = Member(old.name, old.flags, old.method, old.time, crc, packed.size.toLong(), bytes.size.toLong(), 0)
+        return begin(output, member).also { output.write(packed) }
+    }
+
+    /** A new member, deflated, dated 1980-01-01 like a reproducible build. */
+    private fun putNew(output: RandomAccessFile, name: ByteArray, bytes: ByteArray): Member {
+        val packed = deflate(bytes)
+        val crc = CRC32().apply { update(bytes) }.value.toInt()
+        val member = Member(name, UTF8, DEFLATED, 0x00210000, crc, packed.size.toLong(), bytes.size.toLong(), 0)
         return begin(output, member).also { output.write(packed) }
     }
 

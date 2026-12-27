@@ -47,10 +47,30 @@ pub fn apk(bytes: &[u8]) -> bool {
 }
 
 pub fn manifest(bytes: &[u8]) -> bool {
+    // The editable document reader/writer also runs on whatever manifest a
+    // rebuild would parse, and its output must parse back cleanly.
+    if let Ok(doc) = elftrace::axml::edit::BinaryXml::parse(bytes) {
+        if let Ok(out) = doc.to_bytes() {
+            let _ = elftrace::manifest::parse(&out);
+            if let Ok(doc2) = elftrace::axml::edit::BinaryXml::parse(&out) {
+                let _ = doc2.to_bytes();
+            }
+        }
+    }
     elftrace::manifest::parse(bytes).is_ok()
 }
 
 pub fn resources(bytes: &[u8]) -> bool {
+    if let Ok((out, _)) = elftrace::resources::add_xml_resource(
+        bytes,
+        "elftrace_fuzz_nsc",
+        "res/xml/elftrace_fuzz_nsc.xml",
+        "fuzz.pkg",
+    ) {
+        if let Ok(table) = elftrace::resources::parse(&out) {
+            let _ = table.id_of("xml", "elftrace_fuzz_nsc");
+        }
+    }
     let Ok(table) = elftrace::resources::parse(bytes) else {
         return false;
     };

@@ -1112,6 +1112,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 OverflowAction("Libraries") { showApkPicker = true }
                             },
                             OverflowAction("Native Links") { showNativeLinks = true },
+                            OverflowAction("Rebuild App") { viewModel.rebuildPackage() },
                             OverflowAction("Close Package") { viewModel.setApkSource(null) }
                         )
                     )

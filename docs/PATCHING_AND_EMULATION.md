@@ -147,21 +147,50 @@ Tap an instruction and choose **Export**. ELFTrace writes a new file, named like
 
 ## Putting a change back into an app
 
-ELFTrace can put a patched library, or a changed
-[Hermes bundle](HERMES.md), back into the app it came from. The file has to have
-been opened from that app or package, through **Apps** or **Open**. Changes to
-the app's [Java or Kotlin code](APK_AND_DEX.md#change-a-method) go back the same
-way, from the bar on the package screen.
+ELFTrace can put a patched library, a changed
+[Hermes bundle](HERMES.md), [code changes](APK_AND_DEX.md#change-a-method) or
+manifest switches back into an app. For a library or bundle, the file has to
+have been opened from that app or package, through **Apps** or **Open**;
+changes to code go back from the bar on the package screen. To rebuild for
+code or manifest changes alone, choose **Rebuild App** in the package screen's
+menu (or on the package bar on **Files**).
 
-1. Make your patch.
-2. On the **Files** screen, open the menu on the file card and choose
-   **Rebuild App**.
-3. Tap **Rebuild**. ELFTrace makes a copy of the app with your file in it and
+1. Make your patch, code changes or manifest switches.
+2. Open **Rebuild App** (from the file card menu on **Files**, or from the
+   package's menu).
+3. Under **Manifest switches**, flip any of the four switches you want:
+   - **Debuggable**: sets `android:debuggable` on `<application>` so `run-as`
+     and debuggers can attach.
+   - **Cleartext traffic**: sets `android:usesCleartextTraffic`. When the app
+     already uses a network security config, its `base-config` gets
+     `cleartextTrafficPermitted` too, because Android ignores the manifest
+     flag whenever a network security config is present.
+   - **Exported components**: sets `android:exported` on activities,
+     activity-aliases, services, receivers and providers in every APK part
+     (**Export all** or **Unexport all**).
+   - **Trust user certificates**: adds `certificates src="user"` to trust
+     anchors alongside the certificates already there (system CAs are kept).
+     If the app has no network security config, ELFTrace adds one — a new
+     resource in `resources.arsc` and a new XML file, never overwriting an
+     existing one — and points `android:networkSecurityConfig` at it. A newly
+     added config keeps the app's current cleartext setting.
+
+   Each switch starts at **Keep**, which leaves that setting alone. **Difference
+   before rebuild** lists what changes and any notes (for example components
+   that still require a permission, domain configs that set their own
+   `cleartextTrafficPermitted`, or a launcher activity that would stop being
+   exported). **Rebuild** stays off until that difference has loaded cleanly,
+   and stays off when nothing would change.
+4. Tap **Rebuild**. ELFTrace makes a copy of the app with your changes in it and
    signs it with a key that it keeps on your phone. Split apps are rebuilt with
-   all their parts.
-4. Choose **Save to Downloads** to keep the file, or **Install**. Android asks
+   all their parts; `android:exported` changes apply to split manifests too.
+5. Choose **Save to Downloads** to keep the file, or **Install**. Android asks
    you to confirm an install, and may first ask you to allow ELFTrace to
    install apps.
+
+Changing a switch after a copy is built clears that copy so you cannot install
+one built with different settings. Switch choices are not kept once you close
+the sheet.
 
 Read this before you install:
 

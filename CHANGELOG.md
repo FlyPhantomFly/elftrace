@@ -61,6 +61,15 @@
   and can be cancelled; a verified APK is kept, so a declined install can be
   tried again without downloading it twice. If Android first needs you to
   allow ELFTrace to install apps, the tab takes you to that switch.
+- **Edit the manifest before a rebuild.** **Rebuild App** now has switches for
+  what testers change most: `android:debuggable`, cleartext traffic, exporting
+  or unexporting components, and trusting user-installed certificates. Each
+  switch is Keep, On or Off (Keep leaves it as declared); before **Rebuild**
+  runs, ELFTrace shows the exact difference and any caveats. When an app has
+  no network security config, trusting user certificates adds a new one and a
+  resource for it without touching existing resources. **Rebuild App** is also
+  in the package screen and package bar menus now, so a package can be rebuilt
+  for its manifest alone.
 
 ## 4.0.0
 

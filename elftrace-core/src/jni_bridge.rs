@@ -1801,6 +1801,118 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexClose0(
     guard_value(0, || crate::dex_query::close(session as u64).into())
 }
 
+/// Preview manifest switch edits on individual `.apk` files at `paths`:
+/// `{"lines":[...], "notes":[...]}` or `{"error":"..."}`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_manifestPreview0(
+    mut env: JNIEnv,
+    _class: JClass,
+    paths: JObjectArray,
+    labels: JObjectArray,
+    edits: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = (|| {
+            let paths = string_array(env, &paths)?;
+            let labels = string_array(env, &labels)?;
+            if labels.len() != paths.len() {
+                return Err("manifest labels do not match APK paths".to_string());
+            }
+            let edits: crate::manifest::ManifestEdits =
+                serde_json::from_str(&path_arg(env, &edits)?)
+                    .map_err(|e| format!("bad manifest edits: {e}"))?;
+            crate::request::with_token(token.max(0) as u64, || {
+                let mut images = Vec::with_capacity(paths.len());
+                for path in &paths {
+                    images.push(read_bytes(path)?);
+                }
+                let slices: Vec<(String, &[u8])> = labels
+                    .iter()
+                    .cloned()
+                    .zip(images.iter().map(|image| &image[..]))
+                    .collect();
+                let plan = crate::manifest::edit::plan(&slices, &edits)?;
+                crate::request::check()?;
+                Ok(plan.diff)
+            })
+        })();
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// Apply the manifest switch edits on individual `.apk` files at `paths` and
+/// write each changed member into fresh files inside `dir`:
+/// `{"files":[{"part","member","path","add"}],"lines":[...],"notes":[...]}`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_manifestApply0(
+    mut env: JNIEnv,
+    _class: JClass,
+    paths: JObjectArray,
+    labels: JObjectArray,
+    dir: JString,
+    edits: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = (|| {
+            let paths = string_array(env, &paths)?;
+            let labels = string_array(env, &labels)?;
+            if labels.len() != paths.len() {
+                return Err("manifest labels do not match APK paths".to_string());
+            }
+            let dir = path_arg(env, &dir)?;
+            let edits: crate::manifest::ManifestEdits =
+                serde_json::from_str(&path_arg(env, &edits)?)
+                    .map_err(|e| format!("bad manifest edits: {e}"))?;
+            crate::request::with_token(token.max(0) as u64, || {
+                let mut images = Vec::with_capacity(paths.len());
+                for path in &paths {
+                    images.push(read_bytes(path)?);
+                }
+                let slices: Vec<(String, &[u8])> = labels
+                    .iter()
+                    .cloned()
+                    .zip(images.iter().map(|image| &image[..]))
+                    .collect();
+                let plan = crate::manifest::edit::plan(&slices, &edits)?;
+                crate::request::check()?;
+                std::fs::create_dir_all(&dir)
+                    .map_err(|e| format!("cannot create manifest work folder: {e}"))?;
+                let mut files = Vec::new();
+                let mut seq = 0usize;
+                for (part_idx, changes) in &plan.parts {
+                    let members = changes
+                        .replacements
+                        .iter()
+                        .map(|(m, b)| (m, b, false))
+                        .chain(changes.additions.iter().map(|(m, b)| (m, b, true)));
+                    for (member, bytes, is_add) in members {
+                        crate::request::check()?;
+                        let out_path = std::path::Path::new(&dir).join(format!("member{seq}.bin"));
+                        seq += 1;
+                        std::fs::write(&out_path, bytes)
+                            .map_err(|e| format!("cannot write {}: {e}", out_path.display()))?;
+                        files.push(serde_json::json!({
+                            "part": part_idx,
+                            "member": member,
+                            "path": out_path.to_string_lossy(),
+                            "add": is_add,
+                        }));
+                    }
+                }
+                crate::request::check()?;
+                Ok(serde_json::json!({
+                    "files": files,
+                    "lines": plan.diff.lines,
+                    "notes": plan.diff.notes,
+                }))
+            })
+        })();
+        jstring_or_null(env, package_json(result))
+    })
+}
+
 /// Every declared component of one APK (`package_report::components`); the
 /// package screen filters them itself.
 #[no_mangle]

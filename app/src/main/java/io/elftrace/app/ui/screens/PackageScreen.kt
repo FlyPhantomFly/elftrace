@@ -264,7 +264,10 @@ private fun PackageHeader(state: PackageUiState, actions: PackageActions) {
         }
         OverflowMenu(
             contentDescription = "Package actions",
-            actions = listOf(OverflowAction("Native Links") { actions.showNativeLinks() })
+            actions = listOf(
+                OverflowAction("Native Links") { actions.showNativeLinks() },
+                OverflowAction("Rebuild App") { actions.rebuild() }
+            )
         )
     }
 }
