@@ -4,11 +4,11 @@ import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Environment
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import android.os.Build
-import android.os.Environment
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
 import java.net.Inet4Address
@@ -325,8 +325,11 @@ object McpServer {
      */
     fun clientUrlConfigJson(url: String, token: String?): String {
         val auth = token?.trim()?.takeIf { it.isNotEmpty() }
-        val headers = if (auth == null) "" else
+        val headers = if (auth == null) {
+            ""
+        } else {
             ",\n      \"headers\": {\n        \"Authorization\": \"Bearer ${jsonEscape(auth)}\"\n      }"
+        }
         return "{\n  \"url\": \"${jsonEscape(url)}\"$headers\n}"
     }
 

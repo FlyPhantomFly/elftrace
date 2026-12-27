@@ -385,3 +385,27 @@ fn a_call_that_ends_the_run_returns_nothing() {
         ("abort", None, "aborted")
     );
 }
+
+#[test]
+fn an_exported_signature_file_names_the_functions_of_a_stripped_copy() {
+    let full = open("analysis_aarch64.so");
+    let built = elftrace::signatures::build(&full, elftrace::signatures::MAX_SIGNATURES).unwrap();
+    let text = elftrace::signatures::to_json(&built).unwrap();
+
+    let file = elftrace::signatures::picked(&text, "mine", "aarch64").unwrap();
+    let mut stripped = open("analysis_aarch64_stripped.so");
+    let report = elftrace::signatures::identify(&mut stripped, &file, false);
+    assert!(
+        report
+            .matches
+            .iter()
+            .any(|m| m.to == "speak" && m.library == "mine"),
+        "{:?}",
+        report.matches
+    );
+    assert_eq!(report.renamed, 0);
+
+    let other = elftrace::signatures::picked(&text, "mine", "arm").unwrap_err();
+    assert!(other.contains("aarch64"), "{other}");
+    assert!(elftrace::signatures::picked("{}", "mine", "aarch64").is_err());
+}

@@ -2376,7 +2376,8 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcPreviewString0(
     })
 }
 
-/// Match every signature library for the open file's architecture:
+/// Match signatures against the open file: every library for its architecture,
+/// or only the file the user picked, whose text is `library`:
 /// `signatures::IdentifyReport`. Nothing is renamed.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_identifyFunctions0(
@@ -2384,15 +2385,27 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_identifyFunctions0(
     _class: JClass,
     handle: jlong,
     token: jlong,
+    library: JString,
+    name: JString,
 ) -> jstring {
     guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let mut text = |value: &JString| {
+            env.get_string(value)
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let (library, name) = (text(&library), text(&name));
         let result = if handle == 0 {
             Err("no library is open".to_string())
         } else {
             let ctx = &mut *(handle as *mut ElfContext);
             crate::request::with_token(token.max(0) as u64, || {
                 let arch = crate::signatures::arch_of(ctx.get_info()?.e_machine);
-                let file = crate::mcp::all_signature_libraries(arch)?;
+                let file = if library.is_empty() {
+                    crate::mcp::all_signature_libraries(arch)?
+                } else {
+                    crate::signatures::picked(&library, &name, arch)?
+                };
                 let report = crate::signatures::identify(ctx, &file, false);
                 crate::request::check()?;
                 serde_json::to_value(report).map_err(|e| e.to_string())

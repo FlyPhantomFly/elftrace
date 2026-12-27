@@ -109,22 +109,8 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                             as android.content.ClipboardManager
                         val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                        var imported = 0
-                        if (!text.isNullOrBlank()) {
-                            val trimmed = text.trim()
-                            val parts = if (trimmed.startsWith("[")) {
-                                runCatching {
-                                    org.json.JSONArray(trimmed).let { arr ->
-                                        (0 until arr.length()).map { arr.getJSONObject(it).toString() }
-                                    }
-                                }.getOrDefault(listOf(trimmed))
-                            } else {
-                                trimmed.split(Regex("\\n\\s*\\n")).filter { it.contains('{') }
-                            }
-                            parts.forEach { part ->
-                                if (viewModel.importPluginJson(part).isSuccess) imported++
-                            }
-                        }
+                        val imported = io.elftrace.app.core.PluginBundle.split(text.orEmpty())
+                            .count { viewModel.importPluginJson(it).isSuccess }
                         Toast.makeText(
                             context,
                             if (imported > 0) "Imported $imported plugin(s)" else "Clipboard has no plugin JSON",
@@ -167,7 +153,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         if (shareable.isEmpty()) {
                             Toast.makeText(context, "No custom plugins to share", Toast.LENGTH_SHORT).show()
                         } else {
-                            val text = shareable.joinToString("\n") { it.rawJson }
+                            val text = io.elftrace.app.core.PluginBundle.join(shareable.map { it.rawJson })
                             io.elftrace.app.core.Clipboard.copy(context, text, "ELFTrace plugins")
                         }
                     },
@@ -182,10 +168,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 // Anti-analysis radar: one aggregate score over the security
                 // findings, so a packed/root-checked library is obvious at a glance.
                 OutlinedButton(
-                    onClick = {
-                        viewModel.loadSecurityRadar()
-                        showRadar = true
-                    },
+                    onClick = { showRadar = true },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.height(32.dp)

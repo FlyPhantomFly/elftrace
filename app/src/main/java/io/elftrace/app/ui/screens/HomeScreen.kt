@@ -84,6 +84,7 @@ import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
+import io.elftrace.app.viewmodel.Load
 import io.elftrace.app.viewmodel.UpdateCheckState
 import io.elftrace.app.viewmodel.UpdateChecker
 import io.elftrace.app.viewmodel.UpdateInstaller
@@ -191,10 +192,16 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showStringHeat by remember { mutableStateOf(false) }
     var showCloneSheet by remember { mutableStateOf(false) }
     var showDeobf by remember { mutableStateOf(false) }
-    var signaturePicker by remember { mutableStateOf(false) }
     val journalRows by viewModel.journalRows.collectAsState()
-    val deobfReport by viewModel.deobfReport.collectAsState()
-    val deobfScanning by viewModel.deobfScanning.collectAsState()
+    val deobf by viewModel.insights.deobf.state.collectAsState()
+    // Registered here, not when asked for: the answer must find it again after a rotation.
+    val signaturePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        uri?.let { picked ->
+            viewModel.applySignatureFile(context, picked) { error ->
+                Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     var showSettings by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
     var settingsTab by remember { mutableIntStateOf(0) }
@@ -792,13 +799,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             OverflowAction("String heatmap") { showStringHeat = true },
                             OverflowAction("Clone functions") { showCloneSheet = true },
                             OverflowAction(
-                                when {
-                                    deobfScanning -> "Deobfuscation (scanning…)"
-                                    deobfReport != null -> "Deobfuscation (${deobfReport!!.total})"
-                                    else -> "Deobfuscation"
-                                }
+                                if (deobf == Load.Busy) "Deobfuscation (scanning…)" else "Deobfuscation"
                             ) { showDeobf = true },
-                            OverflowAction("Apply signatures") { signaturePicker = true },
+                            OverflowAction("Apply a signature file") { signaturePicker.launch(arrayOf("*/*")) },
                             OverflowAction("Export signatures") {
                                 viewModel.exportSignatures(context) { outcome ->
                                     Toast.makeText(
@@ -1004,113 +1007,113 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     if (symFilter == "ida") {
                         IdaViewPane(viewModel, searchQuery)
                     } else {
-                    val filteredSyms = remember(searchQuery, symFilter, info.syms) {
-                        val cleanHex = hexQueryOf(searchQuery)
-                        info.syms.filter { sym ->
-                            val matchesTab = when (symFilter) {
-                                "funcs" -> sym.value != 0L && info.isExecutable(sym.value)
-                                "jni" -> sym.isJni
-                                else -> true
-                            }
-                            val matchesQuery = searchQuery.isBlank() ||
-                                sym.displayName.contains(searchQuery, ignoreCase = true) ||
-                                (cleanHex != null && addressHex(sym.value).contains(cleanHex, ignoreCase = true))
-                            matchesTab && matchesQuery
-                        }.distinctBy { it.value }
-                    }
+                        val filteredSyms = remember(searchQuery, symFilter, info.syms) {
+                            val cleanHex = hexQueryOf(searchQuery)
+                            info.syms.filter { sym ->
+                                val matchesTab = when (symFilter) {
+                                    "funcs" -> sym.value != 0L && info.isExecutable(sym.value)
+                                    "jni" -> sym.isJni
+                                    else -> true
+                                }
+                                val matchesQuery = searchQuery.isBlank() ||
+                                    sym.displayName.contains(searchQuery, ignoreCase = true) ||
+                                    (cleanHex != null && addressHex(sym.value).contains(cleanHex, ignoreCase = true))
+                                matchesTab && matchesQuery
+                            }.distinctBy { it.value }
+                        }
 
-                    val picked = remember(openFile) { RowSelection<Long>() }
-                    val modifiers = LocalWindowInfo.current.keyboardModifiers
-                    val clipboard = LocalClipboardManager.current
-                    val copyPicked = {
-                        val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
-                        copyText(
-                            context, clipboard,
-                            rows.joinToString("\n") { "0x${"%08X".format(it.value)}  ${it.displayName}" },
-                            "Copied ${plural(rows.size, "function")}"
-                        )
-                        picked.clear()
-                    }
-                    OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
-                    SelectionBar(picked, Modifier.padding(bottom = 4.dp)) {
-                        SelectionAction("Bookmark") {
+                        val picked = remember(openFile) { RowSelection<Long>() }
+                        val modifiers = LocalWindowInfo.current.keyboardModifiers
+                        val clipboard = LocalClipboardManager.current
+                        val copyPicked = {
                             val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
-                            viewModel.addBookmarks(rows.map { it.value to it.displayName }) { added ->
-                                Toast.makeText(context, "Added ${plural(added, "bookmark")}", Toast.LENGTH_SHORT).show()
-                            }
+                            copyText(
+                                context, clipboard,
+                                rows.joinToString("\n") { "0x${"%08X".format(it.value)}  ${it.displayName}" },
+                                "Copied ${plural(rows.size, "function")}"
+                            )
                             picked.clear()
                         }
-                        SelectionAction("Copy", copyPicked)
-                    }
-
-                    // Symbol list.
-                    LazyColumn(
-                        modifier = if (windowLayout.isShort) {
-                            Modifier.fillMaxWidth().height(280.dp)
-                        } else {
-                            Modifier.fillMaxSize()
-                        },
-                        flingBehavior = rememberMomentumFlingBehavior(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        itemsIndexed(
-                            items = filteredSyms,
-                            // The address is the identity: it is unique in an image, so a
-                            // row keeps its state and its slot when the filter changes.
-                            key = { _, sym -> sym.value },
-                            contentType = { _, _ -> "symbol_item" }
-                        ) { _, sym ->
-                            FlatRow(
-                                onClick = {
-                                    picked.click(sym.value, modifiers, order = { filteredSyms.map { it.value } }) {
-                                        viewModel.selectFunction(sym.value, sym.displayName)
-                                        viewModel.codeSubTab.value = 0
-                                        viewModel.showCode()
-                                    }
-                                },
-                                onClickLabel = if (picked.active) "Select ${sym.displayName}" else "Open ${sym.displayName}",
-                                onLongClick = { picked.toggle(sym.value) },
-                                onLongClickLabel = "Select",
-                                selected = sym.value in picked
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = sym.displayName,
-                                        color = if (sym.isJni) colors.primary else colors.textPrimary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    // Fixed gap, not a dot: the column keeps its width when
-                                    // the THUMB chip appears, so the sizes stay in line.
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "0x${"%08X".format(sym.value)}",
-                                            color = colors.address,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            maxLines = 1
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            text = "${sym.size} B",
-                                            color = colors.textSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            maxLines = 1
-                                        )
-                                    }
+                        OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
+                        SelectionBar(picked, Modifier.padding(bottom = 4.dp)) {
+                            SelectionAction("Bookmark") {
+                                val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
+                                viewModel.addBookmarks(rows.map { it.value to it.displayName }) { added ->
+                                    Toast.makeText(context, "Added ${plural(added, "bookmark")}", Toast.LENGTH_SHORT).show()
                                 }
-                                if (info.e_machine == 40 && sym.thumb) {
-                                    Spacer(Modifier.width(10.dp))
-                                    MetaChip("THUMB")
+                                picked.clear()
+                            }
+                            SelectionAction("Copy", copyPicked)
+                        }
+
+                        // Symbol list.
+                        LazyColumn(
+                            modifier = if (windowLayout.isShort) {
+                                Modifier.fillMaxWidth().height(280.dp)
+                            } else {
+                                Modifier.fillMaxSize()
+                            },
+                            flingBehavior = rememberMomentumFlingBehavior(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            itemsIndexed(
+                                items = filteredSyms,
+                                // The address is the identity: it is unique in an image, so a
+                                // row keeps its state and its slot when the filter changes.
+                                key = { _, sym -> sym.value },
+                                contentType = { _, _ -> "symbol_item" }
+                            ) { _, sym ->
+                                FlatRow(
+                                    onClick = {
+                                        picked.click(sym.value, modifiers, order = { filteredSyms.map { it.value } }) {
+                                            viewModel.selectFunction(sym.value, sym.displayName)
+                                            viewModel.codeSubTab.value = 0
+                                            viewModel.showCode()
+                                        }
+                                    },
+                                    onClickLabel = if (picked.active) "Select ${sym.displayName}" else "Open ${sym.displayName}",
+                                    onLongClick = { picked.toggle(sym.value) },
+                                    onLongClickLabel = "Select",
+                                    selected = sym.value in picked
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sym.displayName,
+                                            color = if (sym.isJni) colors.primary else colors.textPrimary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        // Fixed gap, not a dot: the column keeps its width when
+                                        // the THUMB chip appears, so the sizes stay in line.
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "0x${"%08X".format(sym.value)}",
+                                                color = colors.address,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                text = "${sym.size} B",
+                                                color = colors.textSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    if (info.e_machine == 40 && sym.thumb) {
+                                        Spacer(Modifier.width(10.dp))
+                                        MetaChip("THUMB")
+                                    }
                                 }
                             }
                         }
-                    }
                     }
                 }
             } else if (hermesSummary != null) {
@@ -1584,89 +1587,62 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             io.elftrace.app.ui.components.LicensesDialog(onDismiss = { showLicenses = false })
         }
 
-    if (showRadar) {
-        RadarSheet(viewModel, onDismiss = { showRadar = false })
-    }
-    if (showCallGraph) {
-        CallGraphSheet(viewModel, onDismiss = { showCallGraph = false })
-    }
-    if (showPatchHistory) {
-        PatchHistoryDialog(
-            rows = journalRows,
-            onDismiss = { showPatchHistory = false },
-            onOpenAddress = { addr ->
-                showPatchHistory = false
-                viewModel.selectFunction(addr, "")
-                viewModel.codeSubTab.value = 0
-                viewModel.navigateTo(io.elftrace.app.viewmodel.Screen.Code)
-            },
-            onExport = {
-                val md = buildString {
-                    appendLine("# ELFTrace patch history")
-                    appendLine()
-                    appendLine("Target: ${viewModel.currentFileName.value}")
-                    appendLine()
-                    journalRows.asReversed().forEach { row ->
-                        appendLine("- 0x%08X · %s · before %s → after %s".format(
-                            row.address, row.kind,
-                            row.original.joinToString(" ") { "%02x".format(it) },
-                            row.patched.joinToString(" ") { "%02x".format(it) }
-                        ))
-                    }
-                }
-                try {
-                    val path = io.elftrace.app.core.BinaryExport.toDownloads(
-                        context,
-                        "elftrace_patch_history_${System.currentTimeMillis()}.md",
-                        md.toByteArray()
-                    )
-                    Toast.makeText(context, "Saved to $path", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "Could not save report: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
-            }
-        )
-    }
-    if (showStringHeat) {
-        StringHeatSheet(viewModel, onDismiss = { showStringHeat = false })
-    }
-    if (showCloneSheet) {
-        CloneSheet(viewModel, onDismiss = { showCloneSheet = false })
-    }
-    if (showDeobf) {
-        DeobfToolkitSheet(viewModel, onDismiss = { showDeobf = false })
-    }
-    if (signaturePicker) {
-        val signatureLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument()
-        ) { uri: Uri? ->
-            uri?.let { picked ->
-                coroutineScope.launch(Dispatchers.IO) {
-                    val text = try {
-                        context.contentResolver.openInputStream(picked)?.bufferedReader()?.use { it.readText() }
-                    } catch (_: Exception) {
-                        null
-                    }
-                    withContext(Dispatchers.Main) {
-                        if (text == null) {
-                            Toast.makeText(context, "Cannot read signature file", Toast.LENGTH_SHORT).show()
-                        } else {
-                            viewModel.applySignatures(text) { report ->
-                                Toast.makeText(
-                                    context,
-                                    "Renamed ${report.matches.size} of ${report.considered} unnamed functions",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                        signaturePicker = false
-                    }
-                }
-            }
+        if (showRadar) {
+            RadarSheet(viewModel, onDismiss = { showRadar = false })
         }
-        LaunchedEffect(Unit) { signatureLauncher.launch(arrayOf("application/json", "*/*")) }
-    }
-    if (showMcpDialog) {
+        if (showCallGraph) {
+            CallGraphSheet(viewModel, onDismiss = { showCallGraph = false })
+        }
+        if (showPatchHistory) {
+            PatchHistoryDialog(
+                rows = journalRows,
+                onDismiss = { showPatchHistory = false },
+                onOpenAddress = { addr ->
+                    showPatchHistory = false
+                    viewModel.selectFunction(addr, "")
+                    viewModel.codeSubTab.value = 0
+                    viewModel.navigateTo(io.elftrace.app.viewmodel.Screen.Code)
+                },
+                onExport = {
+                    val md = buildString {
+                        appendLine("# ELFTrace patch history")
+                        appendLine()
+                        appendLine("Target: ${viewModel.currentFileName.value}")
+                        appendLine()
+                        journalRows.asReversed().forEach { row ->
+                            appendLine(
+                                "- 0x%08X · %s · before %s → after %s".format(
+                                    row.address, row.kind,
+                                    row.original.joinToString(" ") { "%02x".format(it) },
+                                    row.patched.joinToString(" ") { "%02x".format(it) }
+                                )
+                            )
+                        }
+                    }
+                    try {
+                        val path = io.elftrace.app.core.BinaryExport.toDownloads(
+                            context,
+                            "elftrace_patch_history_${System.currentTimeMillis()}.md",
+                            md.toByteArray()
+                        )
+                        Toast.makeText(context, "Saved to $path", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Could not save report: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        }
+        if (showStringHeat) {
+            StringHeatSheet(viewModel, onDismiss = { showStringHeat = false })
+        }
+        if (showCloneSheet) {
+            CloneSheet(viewModel, onDismiss = { showCloneSheet = false })
+        }
+        if (showDeobf) {
+            DeobfToolkitSheet(viewModel, onDismiss = { showDeobf = false })
+        }
+
+        if (showMcpDialog) {
             io.elftrace.app.ui.components.McpServerDialog(
                 onDismiss = { showMcpDialog = false }
             )
@@ -2316,8 +2292,8 @@ private fun PatchHistoryDialog(
 @Composable
 private fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
     val colors = LocalELFTraceColors.current
-    val groups by viewModel.cloneGroups.collectAsState()
-    LaunchedEffect(Unit) { viewModel.loadClones() }
+    val state by viewModel.insights.clones.state.collectAsState()
+    LaunchedEffect(state) { if (state == Load.Idle) viewModel.insights.clones.load() }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -2332,37 +2308,39 @@ private fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
                     color = colors.textSecondary, fontSize = 10.5.sp
                 )
                 Spacer(Modifier.height(8.dp))
-                if (groups.isEmpty()) {
-                    Text("No clone groups found.", color = colors.textSecondary, fontSize = 12.sp)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(groups, key = { it.fingerprint }) { group ->
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.card)
-                                    .padding(horizontal = 10.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    "${group.members.size} copies · ${group.size} B each",
-                                    color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold
-                                )
-                                group.members.zip(group.names).take(8).forEach { (address, name) ->
+                LoadContent(state, "Comparing functions…", { viewModel.insights.clones.run() }) { groups ->
+                    if (groups.isEmpty()) {
+                        Text("No clone groups found.", color = colors.textSecondary, fontSize = 12.sp)
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(groups, key = { it.fingerprint }) { group ->
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(colors.card)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) {
                                     Text(
-                                        "0x%08X  %s".format(address, name),
-                                        color = colors.textPrimary,
-                                        fontFamily = LocalCodeFontFamily.current,
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        "${group.members.size} copies · ${group.size} B each",
+                                        color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold
                                     )
-                                }
-                                if (group.members.size > 8) {
-                                    Text("… ${group.members.size - 8} more", color = colors.textSecondary, fontSize = 9.5.sp)
+                                    group.members.zip(group.names).take(8).forEach { (address, name) ->
+                                        Text(
+                                            "0x%08X  %s".format(address, name),
+                                            color = colors.textPrimary,
+                                            fontFamily = LocalCodeFontFamily.current,
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (group.members.size > 8) {
+                                        Text("… ${group.members.size - 8} more", color = colors.textSecondary, fontSize = 9.5.sp)
+                                    }
                                 }
                             }
                         }
@@ -2383,8 +2361,8 @@ private fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
 @Composable
 private fun StringHeatSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
     val colors = LocalELFTraceColors.current
-    val heat by viewModel.stringHeat.collectAsState()
-    LaunchedEffect(Unit) { viewModel.loadStringHeatmap() }
+    val state by viewModel.insights.heatmap.state.collectAsState()
+    LaunchedEffect(state) { if (state == Load.Idle) viewModel.insights.heatmap.load() }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -2394,43 +2372,46 @@ private fun StringHeatSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit)
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text("String heatmap", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "${heat?.cells ?: 0} string references across ${heat?.rows?.size ?: 0} functions.",
-                    color = colors.textSecondary, fontSize = 10.5.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    items(heat?.rows.orEmpty(), key = { it.function }) { row ->
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.card)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                LoadContent(state, "Finding the strings each function uses…", { viewModel.insights.heatmap.run() }) { heat ->
+                    Text(
+                        "${heat.cells} string references across ${heat.rows.size} functions" +
+                            (if (heat.truncated) ", the busiest listed." else "."),
+                        color = colors.textSecondary, fontSize = 10.5.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(heat.rows, key = { it.function }) { row ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.card)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        row.function_name,
+                                        color = colors.textPrimary,
+                                        fontFamily = LocalCodeFontFamily.current,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text("${row.strings}", color = colors.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                                 Text(
-                                    row.function_name,
-                                    color = colors.textPrimary,
+                                    row.sample.joinToString("  ·  "),
+                                    color = colors.textSecondary,
                                     fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    fontSize = 9.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Text("${row.strings}", color = colors.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
-                            Text(
-                                row.sample.joinToString("  ·  "),
-                                color = colors.textSecondary,
-                                fontFamily = LocalCodeFontFamily.current,
-                                fontSize = 9.5.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
                 }

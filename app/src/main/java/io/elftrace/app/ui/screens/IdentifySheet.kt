@@ -39,7 +39,13 @@ internal fun IdentifyDialog(state: IdentifyState, identifier: FunctionIdentifier
                     .fillMaxWidth()
                     .heightIn(max = dialogMaxHeight(maxHeight, fraction = 0.9f, max = 640.dp))
             ) {
-                IdentifySheet(state, identifier::toggle, identifier::apply, identifier::show, identifier::hide)
+                IdentifySheet(
+                    state,
+                    identifier::toggle,
+                    identifier::apply,
+                    { identifier.show(state.picked) },
+                    identifier::hide
+                )
             }
         }
     }
@@ -56,9 +62,12 @@ internal fun IdentifySheet(
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
         Text("Library functions", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        state.picked?.let { Detail("From the signature file ${it.name}") }
         Spacer(Modifier.height(8.dp))
         when (val phase = state.phase) {
-            IdentifyPhase.Searching -> Busy("Comparing with the known libraries")
+            IdentifyPhase.Searching -> Busy(
+                if (state.picked == null) "Comparing with the known libraries" else "Comparing with the file"
+            )
             IdentifyPhase.Naming -> Busy("Naming ${plural(state.chosen.size, "function")}")
             is IdentifyPhase.Failed -> Status(phase.message, failed = true)
             is IdentifyPhase.Named -> {
@@ -71,8 +80,12 @@ internal fun IdentifySheet(
                     if (state.considered == 0) {
                         "Every function of this file has a name already."
                     } else {
-                        "None of the ${plural(state.considered, "unnamed function")} is in libc++, OpenSSL, " +
-                            "BoringSSL or the Flutter engine as ELFTrace knows them."
+                        "None of the ${plural(state.considered, "unnamed function")} is in " +
+                            if (state.picked == null) {
+                                "libc++, OpenSSL, BoringSSL or the Flutter engine as ELFTrace knows them."
+                            } else {
+                                "that file."
+                            }
                     }
                 )
             } else {

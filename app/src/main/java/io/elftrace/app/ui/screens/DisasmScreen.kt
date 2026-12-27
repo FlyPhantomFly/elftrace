@@ -1265,7 +1265,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     }
 }
 
-private fun generateFridaHook(moduleName: String, funcName: String, address: Long): String {
+internal fun generateFridaHook(moduleName: String, funcName: String, address: Long): String {
     val cleanMod = if (moduleName.endsWith(".so")) moduleName else "$moduleName.so"
     val cleanName = funcName.ifEmpty { "sub_${"%08X".format(address)}" }
     return """

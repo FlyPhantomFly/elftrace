@@ -1,9 +1,8 @@
 package io.elftrace.app.ui.components
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -231,6 +230,9 @@ fun McpServerDialog(
                 .isIgnoringBatteryOptimizations(context.packageName)
     }
 
+    // The server has to keep answering with the screen off, and ELFTrace is
+    // installed from GitHub releases, where the Play Store rule does not apply.
+    @SuppressLint("BatteryLife")
     fun requestBatteryExemption() {
         val power = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         if (power.isIgnoringBatteryOptimizations(context.packageName)) {

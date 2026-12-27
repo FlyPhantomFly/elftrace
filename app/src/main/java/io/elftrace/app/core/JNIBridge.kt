@@ -189,12 +189,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun finalize0(handle: Long)
 
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String
-        @JvmStatic private external fun fullListing0(handle: Long, maxInstructions: Long): String
-        @JvmStatic private external fun callGraph0(handle: Long, maxEdges: Long): String
-        @JvmStatic private external fun securityRadar0(handle: Long): String
-        @JvmStatic private external fun findClones0(handle: Long): String
-        @JvmStatic private external fun stringHeatmap0(handle: Long): String
-        @JvmStatic private external fun signatureTool0(handle: Long, mode: String, payload: String): String
+
+        /** A whole-image analysis; [handle] is 0 for `decode`, which needs no file. */
+        @JvmStatic private external fun analyze0(handle: Long, kind: String, args: String, token: Long): String
+
+        /** The `decode` analysis, with no library open. */
+        fun decodeText(args: String, token: Long): String = analyze0(0, "decode", args, token)
 
         @JvmStatic private external fun disasm0(handle: Long, address: Long, size: Long, thumb: Boolean): String
 
@@ -246,8 +246,9 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun setVariable0(handle: Long, address: Long, variable: String, name: String, type: String): String?
 
-        // The bundled and the user's signature libraries against the open file.
-        @JvmStatic private external fun identifyFunctions0(handle: Long, token: Long): String
+        // The bundled and the user's signature libraries against the open file,
+        // or only the file whose text is `library`.
+        @JvmStatic private external fun identifyFunctions0(handle: Long, token: Long, library: String, name: String): String
 
         // Bytes or text anywhere the open file maps, edits included.
         @JvmStatic private external fun findBytes0(
@@ -401,15 +402,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         }
     }
 
-    /** Whole-image IDA-style listing (code, data lines, function banners). */
-    fun fullListing(maxInstructions: Long): FullListing {
-        val json = fullListing0(handle, maxInstructions)
-        return try {
-            gson.fromJson(json, FullListing::class.java) ?: FullListing()
-        } catch (_: Exception) {
-            FullListing()
-        }
-    }
+    /**
+     * The `listing`, `call_graph`, `radar`, `clones`, `heatmap`, `signatures`,
+     * `deobf` or `decode` analysis, as the engine's JSON; `{"error": ".."}`
+     * when it failed.
+     */
+    fun analyze(kind: String, args: String, token: Long): String = analyze0(handle, kind, args, token)
 
     fun disassemble(address: Long, size: Long = 128, thumb: Boolean = false): List<Instruction> {
         val json = disasm0(handle, address, size, thumb)
@@ -417,58 +415,6 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             gson.fromJson(json, CodeIns::class.java)?.data ?: emptyList()
         } catch (e: Exception) {
             emptyList()
-        }
-    }
-
-    fun callGraph(maxEdges: Long = 20_000): CallGraph {
-        val json = callGraph0(handle, maxEdges)
-        return try {
-            gson.fromJson(json, CallGraph::class.java) ?: CallGraph()
-        } catch (_: Exception) {
-            CallGraph()
-        }
-    }
-
-    /** Anti-analysis radar: findings with a 0-100 score. */
-    fun securityRadar(): RadarReport {
-        val json = securityRadar0(handle)
-        return try {
-            gson.fromJson(json, RadarReport::class.java) ?: RadarReport()
-        } catch (_: Exception) {
-            RadarReport()
-        }
-    }
-
-    /** Groups of functions whose normalized code is identical. */
-    fun findClones(): List<CloneGroup> {
-        val json = findClones0(handle)
-        return try {
-            gson.fromJson(json, Array<CloneGroup>::class.java)?.toList() ?: emptyList()
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    /** Per-function string counts, busiest first. */
-    fun stringHeatmap(): StringHeat {
-        val json = stringHeatmap0(handle)
-        return try {
-            gson.fromJson(json, StringHeat::class.java) ?: StringHeat()
-        } catch (_: Exception) {
-            StringHeat()
-        }
-    }
-
-    /** Build a signature file from this binary. */
-    fun buildSignatures(): String = signatureTool0(handle, "build", "")
-
-    /** Name unnamed functions from a signature file, returning the report. */
-    fun identifySignatures(signaturesJson: String): IdentifyReport {
-        val json = signatureTool0(handle, "identify", signaturesJson)
-        return try {
-            gson.fromJson(json, IdentifyReport::class.java) ?: IdentifyReport()
-        } catch (_: Exception) {
-            IdentifyReport()
         }
     }
 
@@ -664,8 +610,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         SecurityReport(error = e.message ?: "The library could not be checked")
     }
 
-    fun identifyFunctions(token: Long): IdentifyReport = try {
-        gson.fromJson(identifyFunctions0(handle, token), IdentifyReport::class.java)
+    fun identifyFunctions(token: Long, library: String = "", name: String = ""): IdentifyReport = try {
+        gson.fromJson(identifyFunctions0(handle, token, library, name), IdentifyReport::class.java)
             ?: IdentifyReport(error = "Empty reply")
     } catch (e: Exception) {
         IdentifyReport(error = e.message ?: "The reply could not be read")

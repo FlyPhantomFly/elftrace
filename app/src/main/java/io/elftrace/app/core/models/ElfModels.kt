@@ -278,13 +278,13 @@ data class Instruction(
     val bytes: List<Int> = emptyList(),
     val mnemonic: String = "",
     val op_str: String = "",
+    val comment: String? = null,
+    /** Immediate branch/call target, when the instruction has one. */
+    val target: Long? = null,
     /** IDA-style operand text with resolved symbol names; [op_str] stays numeric. */
     val display_op_str: String? = null,
     /** `.text` / `.plt` / `.rodata` of the address, when sections exist. */
-    val section: String? = null,
-    val comment: String? = null,
-    /** Immediate branch/call target, when the instruction has one. */
-    val target: Long? = null
+    val section: String? = null
 ) {
     val bytesHex: String
         get() = bytes.joinToString(" ") { "%02X".format(it and 0xFF) }
@@ -308,11 +308,13 @@ data class ListingData(
     val value: String = ""
 )
 
-/** One IDA-view line: an instruction from the whole-image sweep. */
+/** One page of the whole-image listing: code and data lines from an address on. */
 data class FullListing(
     val instructions: List<Instruction> = emptyList(),
-    val strings: List<StringItem> = emptyList(),
     val truncated: Boolean = false,
+    /** Where the next page starts; null on the last one. */
+    val next: Long? = null,
+    /** Functions in the whole image, not only on this page. */
     val functions: Int = 0,
     val headers: List<ListingHeader> = emptyList(),
     val data: List<ListingData> = emptyList()
@@ -636,4 +638,3 @@ data class StringHeat(
     val cells: Int = 0,
     val truncated: Boolean = false
 )
-
