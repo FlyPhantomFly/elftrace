@@ -51,6 +51,13 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   places a function and 2000 in all. Hermes bundles are not searched.
 - **Data references.** Only calls and jumps are indexed: who uses a string
   or a global is still found by a pass over the code, each time.
+- **Deobfuscation scan.** It goes by patterns, so what it reports are leads. It
+  reads at most 1.5 million instructions and says when there was more.
+- **Clone functions.** At most 40000 functions are compared.
+- **APK rebuild over MCP.** `apk_rebuild` takes one APK, not a split bundle, and
+  leaves it unsigned; the app's Rebuild App signs what was changed in the app.
+- **Languages.** Hindi covers navigation, tabs and settings; the rest is in
+  English.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
   and compressed request bodies are refused (`415`) rather than decoded.
 
@@ -94,6 +101,29 @@ Considered and left out, so they are not proposed again without a new reason:
   resources and are never installed on a device.
 
 ## Done
+
+### Unreleased
+
+72. **IDA view.** The whole image as one listing, read in pages: every function
+    decoded from its own start, with strings and pointer slots between
+    (`ElfContext::full_listing` in `src/elf_parser.rs`, `ui/screens/IdaView.kt`).
+
+73. **Deobfuscation toolkit.** One scan for the app and MCP: encoded and
+    stack-built strings, anti-debugging, decryptors run under the emulator, and
+    NOPs for what is safe to skip (`src/deobf.rs`, `ui/screens/DeobfToolkit.kt`).
+
+74. **Views of the whole library.** Security radar, call graph, string heatmap
+    and clone groups behind one cancellable call (`src/analysis.rs`,
+    `viewmodel/Insights.kt`, `ui/screens/Extras.kt`), with analysis reports and
+    signature files (`viewmodel/AnalysisReport.kt`, `SignatureFiles.kt`).
+
+75. **Appearance.** Theme, accent, page tint, text size, code font and a partial
+    Hindi translation (`ui/theme/Appearance.kt`,
+    `ui/components/AppearanceDialog.kt`, `ui/theme/Localization.kt`).
+
+76. **A stricter MCP server.** The token encrypted with an Android Keystore key,
+    a read-only mode enforced by the engine, and a client configuration to copy
+    (`core/McpServer.kt`, `ui/components/McpServerDialog.kt`).
 
 ### 4.2.0
 

@@ -1,5 +1,56 @@
 # Changelog
 
+## Unreleased
+
+- **IDA View.** A third list beside **Functions** and **JNI** shows the whole
+  library in address order: instructions with names in place of addresses, and
+  the strings and pointer slots between the code. It reads a page at a time,
+  jumps to an address, goes back and forward and folds functions away. Tap a
+  line to open it in Disasm; hold it to list its references, assemble, rename,
+  carry a patch to identical copies, make a Frida hook, bookmark or trace.
+- **Deobfuscation.** A new entry in the file's menu. It looks for scrambled
+  strings (Base64, hex, XOR, with the key the code holds when there is one),
+  text built on the stack, anti-debugging calls, system calls and traps, and
+  functions that look like decryptors, which it can run in the emulator on your
+  input. There is a decoder for one string, and the findings that are safe to
+  skip can be replaced with NOPs, on request or each time a file opens.
+- **Views of the whole library.** **Security radar** (a score out of 100 and
+  the findings by category), **Call graph**, **String heatmap**, **Clone
+  functions** and **Patch history**, all in the file's menu.
+- **Signature files and reports.** **Apply a signature file** and **Export
+  signatures** in the menu; **Export report** writes what is known about the
+  file as Markdown or HTML.
+- **Flowchart.** It draws in four directions, a search dims the blocks that do
+  not match, holding a block offers patches, and a block's actions include the
+  list of references, rename and a Frida hook.
+- **Appearance.** Settings has an **Appearance** row: dark, light, AMOLED or
+  following the system, an accent colour (a preset, your own, or taken from a
+  picture), a tint for the page, text size, the code font (or a font file of
+  your own) and Hindi for navigation, tabs and settings.
+- **Emulation.** **Stub returns** says what an imported function answers, and
+  **Log import calls** records each call with its arguments and result
+  (`stub_returns` and `stub_log` in `emulate_function`).
+- **Plugins and apps.** **Share** copies your plugins to the clipboard and
+  **Import** reads them back; the installed-app picker shows icons.
+- **15 more MCP tools**, 79 in all: `deobf_scan`, `decode_string`,
+  `deobf_stack_strings`, `deobf_emulate_decryptor`, `deobf_patch`,
+  `security_radar`, `call_graph`, `string_heatmap`, `find_clones`,
+  `patch_ideas`, `patch_callers`, `apk_rebuild` (an unsigned, aligned copy of
+  an APK with one file replaced), `load_il2cpp_script`, `validate_plugin` and
+  `add_plugin`.
+- **MCP server settings.** The token is stored encrypted with a key in the
+  Android Keystore. **Read only** mode refuses every call that changes a
+  session or writes a file. A client configuration can be copied ready to
+  paste, and the battery exemption that keeps the server answering with the
+  screen off is one button.
+- **Disassembly.** Branches and `adr` name their targets, and strings that
+  32-bit Thumb code addresses with `ldr; add rX, pc` are found, with their
+  references. `security_scan` also reports `radar_score`.
+
+The IDA view, the deobfuscation toolkit, the string heatmap, the symbolic
+operands, the token encryption and read-only mode, the appearance options and
+plugin sharing are ideas by sdude.
+
 ## 4.2.0
 
 - **Edit the manifest before a rebuild.** **Rebuild App** now has switches for

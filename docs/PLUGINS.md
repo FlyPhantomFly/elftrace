@@ -17,7 +17,8 @@ screen in the app).
 The Plugins screen in the app reads this folder when the app starts, so restart
 the app after adding or changing a file there. It needs "All files access" to
 read it. Rules and scripts made on that screen are kept inside the app, and never
-appear in this folder.
+appear in this folder. **Share** copies them to the clipboard as text, and
+**Import** reads that text back, on the same phone or another.
 
 A home plugin whose `id` matches a bundled one replaces it. `list_plugins`
 shows the bundled entry with `"overridden": true` and the home one with

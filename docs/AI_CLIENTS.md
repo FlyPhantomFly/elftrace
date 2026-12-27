@@ -24,6 +24,8 @@ The dialog shows:
 
 - **Local address**, normally `http://127.0.0.1:8765/mcp`
 - **Access token**, a password the client must send. Use **Copy**.
+- **Client config**, the address and token written the way most clients'
+  settings files expect them.
 
 ### 2. Make the server reachable from your computer
 
@@ -54,7 +56,9 @@ claude mcp add --transport http elftrace http://127.0.0.1:8765/mcp \
     --header "Authorization: Bearer <token>"
 ```
 
-Other clients have a settings screen or a JSON file for the same two values.
+Other clients have a settings screen or a JSON file for the same two values. For
+a JSON file, copy **Client config** and paste it in; **Settings** has the same
+under **Other AI clients**.
 
 ### 4. Try it
 
@@ -81,7 +85,10 @@ On the desktop there is no such limit: the server can reach any file you can.
 ## Stay safe
 
 - **Keep the token on.** Without it, any app on your phone with network access
-  can use the server while it runs.
+  can use the server while it runs. ELFTrace stores it encrypted.
+- **Use Read only when looking is enough.** In **Settings**, set **Access mode**
+  to **Read only**: the server then refuses anything that changes a session or
+  writes a file, such as patching, renaming or saving.
 - **Treat the token like a password.** If it has been shared by mistake, create a
   new one in **Settings**.
 - **Leave "Allow other devices" off** unless you need it. It opens the server to
@@ -99,6 +106,8 @@ On the desktop there is no such limit: the server can reach any file you can.
 - Patches made by an assistant stay in memory until it saves them with `save`
   (or `hbc_save`), which writes a new file.
 - Long jobs report progress and can be cancelled from the client.
+- If the server stops answering while the screen is off, open the MCP dialog's
+  **Settings** and tap **Battery exemption**.
 - Ready-made tasks are offered as MCP *prompts*: triage an app, a library or a
   React Native bundle, explain a function, and compare two builds.
 
