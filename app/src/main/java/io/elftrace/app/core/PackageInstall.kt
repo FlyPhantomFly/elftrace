@@ -92,15 +92,55 @@ class PackageInstall(private val context: Context) {
     }
 
     /** Hands the files to Android, which asks the user. Null when installed, else the reason. */
-    suspend fun install(rebuilt: RebuiltPackage): String? {
+    suspend fun install(rebuilt: RebuiltPackage): String? = installFiles(rebuilt.packageName, rebuilt.files)
+
+    /**
+     * Every certificate this app is signed with now or was before a key
+     * rotation; an update must carry one of them.
+     */
+    fun ownSigners(): List<ByteArray> {
+        val packages = context.packageManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = packages.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+                ?: return emptyList()
+            val signers = info.apkContentsSigners?.toList().orEmpty() +
+                info.signingCertificateHistory?.toList().orEmpty()
+            signers.map { it.toByteArray() }
+        } else {
+            @Suppress("DEPRECATION")
+            packages.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                .signatures.orEmpty().map { it.toByteArray() }
+        }
+    }
+
+    /**
+     * False when Android will not let this app install others until the user
+     * allows it under Install unknown apps (Android 8 and later).
+     */
+    fun mayInstall(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+
+    /** Opens the Install unknown apps switch for this app. */
+    fun askToAllowInstalls() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        context.startActivity(
+            Intent(
+                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                "package:${context.packageName}".toUri()
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    /** Writes [files] into one install session for [packageName]; see [install]. */
+    suspend fun installFiles(packageName: String, files: List<java.io.File>): String? {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        params.setAppPackageName(rebuilt.packageName)
+        params.setAppPackageName(packageName)
         val id = installer.createSession(params)
         var committed = false
         try {
             return installer.openSession(id).use { session ->
-                rebuilt.files.forEach { file ->
+                files.forEach { file ->
                     session.openWrite(file.name, 0, file.length()).use { out ->
                         file.inputStream().use { it.copyTo(out) }
                         session.fsync(out)

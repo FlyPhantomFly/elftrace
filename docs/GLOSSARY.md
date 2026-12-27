@@ -48,6 +48,9 @@ compressed or encrypted.
 
 **Ghidra.** The open source analysis tool whose decompiler ELFTrace uses.
 
+**Hash.** A number calculated from data such as a text. The same data always
+gives the same number.
+
 **HASM.** The written form of Hermes bytecode.
 
 **Hermes.** The JavaScript engine used by React Native apps.
@@ -87,3 +90,7 @@ address can be filled in when the program loads.
 **Symbol.** A name attached to an address, usually a function or variable.
 
 **Thumb.** A compact instruction set on 32-bit ARM.
+
+**XOR.** A way of combining two numbers bit by bit, written `^` in C. Doing it
+twice with the same number gives back the original, so it is often used to
+scramble text.

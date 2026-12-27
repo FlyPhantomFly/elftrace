@@ -200,8 +200,9 @@ pub fn scan_for_function_end_aarch64(
 
 /// Scan an executable region for references into `rodata`, decoding the
 /// canonical AArch64 `adrp Xn, #page` + `add Xn, Xn, #off` (and
-/// `ldr Xn, [Xn, #off]`) idiom. Returns `(string_addr, code_addr)` pairs —
-/// the code address is the `add`/`ldr` instruction that completes the
+/// `ldr Xn, [Xn, #off]`) idiom, and the single `adr Xn, #addr` a linker puts in
+/// its place when the string is near. Returns `(string_addr, code_addr)` pairs —
+/// the code address is the `add`/`ldr`/`adr` instruction that completes the
 /// reference, which the UI can attribute to the function containing it.
 /// `is_string` decides whether a rodata address holds a printable string.
 pub fn scan_string_refs_aarch64(
@@ -216,12 +217,12 @@ pub fn scan_string_refs_aarch64(
     let (ro_lo, ro_hi) = rodata;
     let mut addr = base.next_multiple_of(4);
     let end = base + data.len() as u64;
-    while addr + 8 <= end {
+    while addr + 4 <= end {
         let i = (addr - base) as usize;
         let word = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
 
-        // ADRP Xn, #imm: opc=1 (bit 31), bits 28-24 = 10000
-        if (word >> 31) == 1 && ((word >> 24) & 0x1F) == 0b10000 {
+        // ADR/ADRP Xn, #imm: bits 28-24 = 10000, bit 31 tells them apart.
+        if ((word >> 24) & 0x1F) == 0b10000 {
             let rd = word & 0x1F;
             let immlo = (word >> 29) & 0x3;
             let immhi = (word >> 5) & 0x7_FFFF;
@@ -231,8 +232,16 @@ pub fn scan_string_refs_aarch64(
             } else {
                 imm
             };
-            let page = (addr & !0xFFF).wrapping_add((imm << 12) as u64);
-            adrp_regs.insert(rd, page);
+            let value = if word >> 31 == 1 {
+                (addr & !0xFFF).wrapping_add((imm << 12) as u64)
+            } else {
+                let target = addr.wrapping_add(imm as u64);
+                if target >= ro_lo && target < ro_hi && is_string(target) {
+                    out.push((target, addr));
+                }
+                target
+            };
+            adrp_regs.insert(rd, value);
             addr += 4;
             continue;
         }
@@ -654,27 +663,55 @@ fn read_fde_bounds(encoding: u8, width: usize, bytes: &[u8], field: u64) -> Opti
 
 /// Bounds of the `.eh_frame` FDE that covers `address`, as `(start, size)`.
 ///
-/// Cheap on purpose: it parses section headers and scans only `.eh_frame`
-/// instead of running the full discovery pass. Returns `None` when the file has
-/// no `.eh_frame`, when no FDE covers the address, or when the addressing is a
-/// form this scanner does not decode.
+/// The table is read once per file and searched after that. Returns `None` when
+/// the file has no `.eh_frame`, when no FDE covers the address, or when the
+/// addressing is a form this scanner does not decode.
 pub fn fde_bounds_for(ctx: &ElfContext, address: u64) -> Option<(u64, u64)> {
+    let table = ctx.unwind_table();
+    let after = table.partition_point(|row| row.start <= address);
+    // Nested/duplicate FDEs: keep the innermost, i.e. the latest start.
+    table[..after]
+        .iter()
+        .rev()
+        .take_while(|row| row.reach > address)
+        .find(|row| address - row.start < row.size)
+        .map(|row| (row.start, row.size))
+}
+
+/// One `.eh_frame` entry of [`ElfContext::unwind_table`].
+#[derive(Debug, Clone, Copy)]
+pub struct UnwindRow {
+    pub start: u64,
+    pub size: u64,
+    /// The furthest end among this entry and those before it, so a search
+    /// going back knows when none can cover an address any more.
+    pub reach: u64,
+}
+
+/// Every `.eh_frame` entry of `raw`, by start address.
+pub fn read_unwind_table(raw: &[u8]) -> Vec<UnwindRow> {
     use object::{Object, ObjectSection};
 
-    let obj_file = object::File::parse(&*ctx.raw).ok()?;
-    let sec = obj_file.section_by_name(".eh_frame")?;
-    let data = sec.data().ok()?;
+    let Ok(obj_file) = object::File::parse(raw) else {
+        return Vec::new();
+    };
+    let Some(section) = obj_file.section_by_name(".eh_frame") else {
+        return Vec::new();
+    };
+    let Ok(data) = section.data() else {
+        return Vec::new();
+    };
     let width = if obj_file.is_64() { 8 } else { 4 };
-    let mut best: Option<(u64, u64)> = None;
-    for (start, size) in scan_eh_frame(sec.address(), data, width) {
-        if address >= start && address < start.saturating_add(size) {
-            // Nested/duplicate FDEs: keep the innermost, i.e. the latest start.
-            if best.is_none_or(|(prev, _)| start >= prev) {
-                best = Some((start, size));
-            }
-        }
-    }
-    best
+    let mut entries = scan_eh_frame(section.address(), data, width);
+    entries.sort_unstable();
+    let mut reach = 0;
+    entries
+        .into_iter()
+        .map(|(start, size)| {
+            reach = reach.max(start.saturating_add(size));
+            UnwindRow { start, size, reach }
+        })
+        .collect()
 }
 
 /// Discover function starts without mutating the context.
@@ -895,12 +932,14 @@ pub fn discover(ctx: &ElfContext, max_scanned: u64) -> DiscoveryReport {
                 }
                 let take = bytes.len().min(256);
                 let s = &bytes[..take];
-                let nul = s.iter().position(|&b| b == 0);
-                let len = nul.unwrap_or(take);
-                return len >= 2
-                    && s[..len]
-                        .iter()
-                        .all(|&b| (0x20..0x7F).contains(&b) || b == b'\t' || b == b'\n');
+                let run = s
+                    .iter()
+                    .take_while(|&&b| (0x20..0x7F).contains(&b) || b == b'\t' || b == b'\n')
+                    .count();
+                // The string list shows a run of 4 however it ends, so a use
+                // of one counts; a shorter one has to end like a string.
+                let ended = s.get(run).is_none_or(|&b| b == 0);
+                return run >= 4 || (run >= 2 && ended);
             }
         }
         false

@@ -6,6 +6,7 @@ pub mod codegen;
 pub mod ir;
 pub mod lifters;
 pub mod structuring;
+pub mod variables;
 
 use self::analysis::DecompilerPipeline;
 use self::arch::ArchKind;
@@ -55,8 +56,11 @@ pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
     // Exact match first.
     if let Some(sym) = ctx.syms_map.get(&address) {
         if !sym.sym.starts_with('$') {
+            let unwound = || crate::discovery::fde_bounds_for(ctx, address);
             let size = if sym.size > 0 {
                 sym.size
+            } else if let Some((_, size)) = unwound().filter(|(start, _)| *start == address) {
+                size
             } else {
                 // Size-0 symbol: scan forward for the first terminator so we
                 // don't decode past the end into the next function.
@@ -83,6 +87,27 @@ pub fn find_function_range(ctx: &ElfContext, address: u64) -> FunctionRange {
                 start,
                 size: sym.size,
                 thumb: sym.thumb,
+            };
+        }
+    }
+
+    // No symbol covers it: the unwind table still says where the function starts
+    // in a stripped library. An entry can also cover several functions (one for
+    // the whole `.plt`), so a symbol in between has the last word.
+    if let Some((start, size)) = crate::discovery::fde_bounds_for(ctx, address) {
+        let between = ctx
+            .syms_map
+            .range(start..=address)
+            .rfind(|(_, sym)| !sym.sym.starts_with('$'));
+        if between.is_none_or(|(at, _)| *at == start) {
+            return FunctionRange {
+                name: match between {
+                    Some((_, sym)) => sym.sym.clone(),
+                    None => format!("sub_{start:08x}"),
+                },
+                start,
+                size,
+                thumb: between.is_some_and(|(_, sym)| sym.thumb),
             };
         }
     }
@@ -171,10 +196,19 @@ fn scan_function_extent(ctx: &ElfContext, address: u64, thumb: bool, fallback: u
 pub fn decompile_to_c(ctx: &ElfContext, address: u64) -> String {
     let range = find_function_range(ctx, address);
     let entry = backend_entry(ctx, address, &range);
-    if let Some(text) = crate::ghidra::decompile(ctx, entry, &range.name) {
-        return text;
+    let text = match crate::ghidra::decompile(ctx, entry, &range.name) {
+        Some(text) => text,
+        None => decompile_to_c_in_house(ctx, address),
+    };
+    with_variables(ctx, range.start, text)
+}
+
+/// The listing with the user's names and types for its variables.
+fn with_variables(ctx: &ElfContext, start: u64, text: String) -> String {
+    match ctx.variables.get(&ctx.code_address(start)) {
+        Some(vars) if failure(&text).is_none() => variables::apply(&text, vars),
+        _ => text,
     }
-    decompile_to_c_in_house(ctx, address)
 }
 
 /// The in-house engine on its own, with the native backend skipped.
@@ -257,10 +291,11 @@ pub fn decompile_to_c_structured(ctx: &ElfContext, address: u64) -> String {
     // hosts without the shared object.
     let fn_range = find_function_range(ctx, address);
     let entry = backend_entry(ctx, address, &fn_range);
-    if let Some(text) = crate::ghidra::decompile(ctx, entry, &fn_range.name) {
-        return text;
-    }
-    decompile_to_c_structured_in_house(ctx, address)
+    let text = match crate::ghidra::decompile(ctx, entry, &fn_range.name) {
+        Some(text) => text,
+        None => decompile_to_c_structured_in_house(ctx, address),
+    };
+    with_variables(ctx, fn_range.start, text)
 }
 
 /// The in-house structurer alone, with the native backend skipped — the same
@@ -686,7 +721,10 @@ mod return_hint_tests {
             bytes: Vec::new(),
             mnemonic: mnemonic.to_string(),
             op_str: op_str.to_string(),
+            display_op_str: None,
+            section: None,
             comment: None,
+            target: None,
             json: None,
         }
     }

@@ -730,7 +730,7 @@ fn execute_rhai_script(
             capture_writes: true,
             ..Default::default()
         };
-        match crate::emulator::emulate_function(&ctx_ref.raw, addr as u64, &opts) {
+        match crate::emulator::emulate_in(ctx_ref, addr as u64, &opts) {
             Ok(run) => {
                 m.insert("returned".into(), Dynamic::from(run.returned));
                 m.insert("stop_reason".into(), Dynamic::from(run.stop_reason));

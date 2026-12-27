@@ -3,6 +3,8 @@ package io.elftrace.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,8 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +35,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.elftrace.app.core.PackageInstall.Existing
+import io.elftrace.app.core.models.ManifestEdits
+import io.elftrace.app.ui.theme.ChoiceChip
 import io.elftrace.app.ui.theme.DialogFooter
 import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogSecondaryButton
@@ -50,10 +56,14 @@ fun RebuildSheet(rebuilder: ApkRebuilder) {
         onDismissRequest = { if (shown.working == null) rebuilder.close() },
         properties = DialogProperties(dismissOnClickOutside = false)
     ) {
-        RebuildCard(shown, rebuilder::build, rebuilder::install, rebuilder::uninstall, rebuilder::save, rebuilder::close)
+        RebuildCard(
+            shown, rebuilder::build, rebuilder::install, rebuilder::uninstall, rebuilder::save, rebuilder::close,
+            rebuilder::setManifestEdits
+        )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RebuildCard(
     state: RebuildState,
@@ -61,7 +71,8 @@ internal fun RebuildCard(
     onInstall: () -> Unit,
     onUninstall: () -> Unit,
     onSave: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onManifestEdits: (ManifestEdits) -> Unit = {}
 ) {
     val colors = LocalELFTraceColors.current
     val built = state.built
@@ -79,15 +90,25 @@ internal fun RebuildCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(state.origin.source.label, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    state.origin.member,
-                    color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.5.sp
-                )
+                if (state.origin.changes.isNotBlank()) {
+                    Text(
+                        state.origin.changes,
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp
+                    )
+                }
                 when {
                     built == null -> {
-                        Say("Puts the file as it is now into a copy of the app and signs the copy with a key kept on this device.")
+                        Say(
+                            if (state.origin.member.isNotEmpty()) {
+                                "Puts the file as it is now" +
+                                    (if (state.manifestEdits.isEmpty) "" else " and the manifest switches") +
+                                    " into a copy of the app and signs the copy with a key kept on this device."
+                            } else {
+                                "Puts your changes into a copy of the app and signs the copy with a key kept on this device."
+                            }
+                        )
                         Say(
                             "The app gets a new signature. Apps that check their signature may refuse to run, and signing in " +
                                 "with a Google account or push messages can stop working."
@@ -118,17 +139,123 @@ internal fun RebuildCard(
                 if (built != null && idle) {
                     DialogSecondaryButton("Save to Downloads", onSave, Modifier.fillMaxWidth())
                 }
+                ManifestSwitches(state, idle, onManifestEdits)
             }
             DialogFooter {
                 DialogSecondaryButton(if (idle) "Close" else "Cancel", onClose)
                 Spacer(Modifier.width(8.dp))
                 when {
-                    built == null -> DialogPrimaryButton("Rebuild", onBuild, enabled = idle)
+                    built == null -> DialogPrimaryButton("Rebuild", onBuild, enabled = idle && state.manifestReady && state.canRebuild)
                     state.installed -> Unit
                     state.existing == Existing.Other -> DialogPrimaryButton("Uninstall Original", onUninstall, enabled = idle)
                     else -> DialogPrimaryButton("Install", onInstall, enabled = idle)
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ManifestSwitches(
+    state: RebuildState,
+    idle: Boolean,
+    onManifestEdits: (ManifestEdits) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    val edits = state.manifestEdits
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Manifest switches", color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        SwitchRow(
+            title = "Debuggable",
+            detail = "android:debuggable: On lets adb run-as and debuggers attach.",
+            value = edits.debuggable,
+            idle = idle
+        ) { onManifestEdits(edits.copy(debuggable = it)) }
+        SwitchRow(
+            title = "Cleartext traffic",
+            detail = "Allows plain HTTP (manifest flag, and base-config when the app has a network security config).",
+            value = edits.cleartext,
+            idle = idle
+        ) { onManifestEdits(edits.copy(cleartext = it)) }
+        SwitchRow(
+            title = "Exported components",
+            detail = "android:exported on activities, services, receivers and providers in every APK part.",
+            value = edits.exported,
+            trueLabel = "Export all",
+            falseLabel = "Unexport all",
+            idle = idle
+        ) { onManifestEdits(edits.copy(exported = it)) }
+        SwitchRow(
+            title = "Trust user certificates",
+            detail = "Trusts user-installed CA certificates alongside system CAs; adds a network security config if needed.",
+            value = edits.trustUserCerts,
+            idle = idle
+        ) { onManifestEdits(edits.copy(trustUserCerts = it)) }
+
+        if (!edits.isEmpty) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colors.card,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Difference before rebuild", color = colors.address, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    if (state.manifestDiff.loading) {
+                        LinearProgressIndicator(
+                            Modifier.fillMaxWidth(),
+                            color = colors.primary,
+                            trackColor = colors.border
+                        )
+                        Say("Checking difference...")
+                    } else {
+                        state.manifestDiff.error?.let { Say(it, colors.fault) }
+                        val shown = state.manifestDiff.value
+                        if (shown != null && shown.lines.isEmpty() && state.manifestDiff.error == null) {
+                            Say("No differences: the app already has these settings.")
+                        }
+                        if (shown != null && shown.lines.isNotEmpty()) {
+                            SelectionContainer {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    shown.lines.forEach { line ->
+                                        Text(
+                                            line,
+                                            color = colors.textPrimary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 14.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        shown?.notes?.forEach { note -> Say(note, colors.annotation) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SwitchRow(
+    title: String,
+    detail: String,
+    value: Boolean?,
+    trueLabel: String = "On",
+    falseLabel: String = "Off",
+    idle: Boolean,
+    onChange: (Boolean?) -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    Column {
+        Text(title, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(detail, color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+            ChoiceChip("Keep", value == null, { if (idle) onChange(null) })
+            ChoiceChip(trueLabel, value == true, { if (idle) onChange(true) })
+            ChoiceChip(falseLabel, value == false, { if (idle) onChange(false) })
         }
     }
 }

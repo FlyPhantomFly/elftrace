@@ -67,6 +67,11 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     ("xrefs", "{target_address: str, count: int, refs: [$REF]}"),
     (
+        "search_code",
+        "{hits: [{function: str, name: str, address: str, line: str}], more: int, next: int, \
+          total: int, done: bool}",
+    ),
+    (
         "call_hierarchy",
         "{function_address: str, function_name: str, callers: [$REF], \
           callees: [{address: str, name: str, call_count: int, instruction: str}]}",
@@ -170,6 +175,10 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     ("rename_function", "{address: str, name: str}"),
     (
+        "rename_variable",
+        "{function: str, variable: str, name: str, type: str?, variables: [{variable: str, name: str, type: str?}]}",
+    ),
+    (
         "assemble",
         "{address: str, bytes: str, length: int, text: [str], replaces: [str], padding: int, \
           predictable: bool}",
@@ -203,6 +212,13 @@ const SHAPES: &[(&str, &str)] = &[
         "{target_address: int, function_address: int, function_name: str, block_address: int, \
           function_offset: int, \
           decision_points: [{address: int, instruction: str, edge: str, target_address: int}]}",
+    ),
+    (
+        "read_crash",
+        "{library: {name: str, build_id?: str}, process?: str, signal?: str, abort?: str, \
+          frames: int, matched: int, different_build: bool, \
+          stacks: [{frames: [{index: int, pc: str, library: str, symbol?: str, build_id?: str, \
+          match?: str, function?: str, function_address?: str, offset?: int}]}]}",
     ),
     (
         "apk_list",

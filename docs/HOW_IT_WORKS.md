@@ -88,12 +88,19 @@ emulator.
 - **Patched files** are written only when you export, save or rebuild. They are
   new files. The original file is never overwritten. An installed app is replaced
   only if you choose to [rebuild and install it](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app).
+- **Android's backup**, if you have it on, covers your names, notes, bookmarks,
+  patches and own plugins. Pinned files and the names from an Il2Cpp JSON are too
+  large for a cloud backup, so open those files again after restoring.
 
 ## Privacy and the network
 
 ELFTrace does its analysis on the device and does not upload your files.
 
-The only network feature is the MCP server, which you start yourself. Be aware
-of what it connects: whatever an AI assistant reads through it is sent to that
-assistant's provider as part of the conversation. See
-[AI clients](AI_CLIENTS.md#stay-safe).
+The MCP server, which you start yourself, is the network feature that stays on.
+Be aware of what it connects: whatever an AI assistant reads through it is sent
+to that assistant's provider as part of the conversation. See
+[AI clients](AI_CLIENTS.md#stay-safe). The **Updates** tab of the Settings
+dialog contacts GitHub Releases when you tap **Check for updates** or
+**Download and install**, and in the background only if you turned on update
+notifications. It sends no file data and nothing about the library you have
+open.

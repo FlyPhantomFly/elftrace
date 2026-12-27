@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -51,14 +50,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
+import io.elftrace.app.BuildConfig
+import io.elftrace.app.core.AndroidUpdateSteps
+import io.elftrace.app.core.AppUpdateChecker
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InstalledApp
 import io.elftrace.app.core.McpServer
+import io.elftrace.app.core.UpdateDownload
+import io.elftrace.app.core.UpdateNotification
+import io.elftrace.app.core.UpdateSchedule
+import io.elftrace.app.core.UpdateSettings
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.installedApps
 import io.elftrace.app.core.models.NativeLinkRow
@@ -69,8 +74,9 @@ import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.RowSelection
 import io.elftrace.app.ui.SelectionAction
 import io.elftrace.app.ui.SelectionBar
-import io.elftrace.app.ui.components.McpServerIcon
-import io.elftrace.app.ui.components.ThemeToggleIcon
+import io.elftrace.app.ui.components.SettingsDialog
+import io.elftrace.app.ui.components.UpdateActions
+import io.elftrace.app.ui.components.UpdateNotifyUi
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
@@ -78,6 +84,9 @@ import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
+import io.elftrace.app.viewmodel.UpdateCheckState
+import io.elftrace.app.viewmodel.UpdateChecker
+import io.elftrace.app.viewmodel.UpdateInstaller
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -186,9 +195,68 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val journalRows by viewModel.journalRows.collectAsState()
     val deobfReport by viewModel.deobfReport.collectAsState()
     val deobfScanning by viewModel.deobfScanning.collectAsState()
-    var showSettingsMenu by remember { mutableStateOf(false) }
-    var showAppearance by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
+    var settingsTab by remember { mutableIntStateOf(0) }
+    val updateChecker = remember { UpdateChecker(BuildConfig.VERSION_NAME) }
+    val updateState by updateChecker.state.collectAsState()
+    val updateSettings = remember { UpdateSettings(context) }
+    fun readNotify() = UpdateNotifyUi(
+        enabled = updateSettings.notify,
+        interval = updateSettings.interval,
+        blocked = updateSettings.notify && !UpdateNotification.canPost(context),
+        lastCheck = updateSettings.lastCheck
+    )
+    var notifyUi by remember { mutableStateOf(readNotify()) }
+    val updateInstaller = remember { UpdateInstaller(coroutineScope, AndroidUpdateSteps(context)) }
+    val installState by updateInstaller.state.collectAsState()
+    // A permission or notification switch changed in Android's settings shows on return.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        notifyUi = readNotify()
+        onPauseOrDispose { }
+    }
+    // An install that finished, or a download of an earlier run, leaves an APK behind.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            if (!updateInstaller.busy) UpdateDownload.clear(context.cacheDir)
+        }
+    }
+    // What the user saw for themselves needs no notification later.
+    LaunchedEffect(updateState) {
+        val shown = (updateState as? UpdateCheckState.Available)?.release?.version ?: return@LaunchedEffect
+        val seen = updateSettings.announced
+        if (seen == null || AppUpdateChecker.isNewerVersion(shown, seen)) updateSettings.announced = shown
+    }
+    fun setNotify(on: Boolean) {
+        updateSettings.notify = on
+        UpdateSchedule.apply(context, updateSettings)
+        if (on) UpdateNotification.ensureChannel(context)
+        notifyUi = readNotify()
+    }
+    val updateNotifyPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            setNotify(true)
+        } else {
+            Toast.makeText(
+                context,
+                "Without the notification permission ELFTrace cannot tell you about updates",
+                Toast.LENGTH_LONG
+            ).show()
+            notifyUi = readNotify()
+        }
+    }
+    val updatesRequested by viewModel.updatesRequested.collectAsState()
+    LaunchedEffect(updatesRequested) {
+        if (!updatesRequested) return@LaunchedEffect
+        settingsTab = 1
+        showSettings = true
+        // Not in this effect: clearing the request below restarts it, which
+        // would cancel the check halfway.
+        coroutineScope.launch { updateChecker.checkForUpdate() }
+        viewModel.updatesRequested.value = false
+    }
 
     // Opens a URI handed over by the document picker or another app's
     // VIEW/SEND intent: probe the magic bytes, cache a copy as needed and route
@@ -452,7 +520,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
                                 mcpRunning = McpServer.isRunning()
-                                showSettingsMenu = true
+                                settingsTab = 0
+                                notifyUi = readNotify()
+                                showSettings = true
                             }, modifier = Modifier.size(38.dp)) {
                                 Icon(
                                     Icons.Default.Settings,
@@ -502,31 +572,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                     }
-                }
-                // Anchor at the card's bottom-right corner so the menu opens below the toolbar.
-                Box(Modifier.align(Alignment.BottomEnd).size(1.dp)) {
-                    SettingsMenu(
-                        expanded = showSettingsMenu,
-                        isDark = isDark,
-                        mcpRunning = mcpRunning,
-                        onDismiss = { showSettingsMenu = false },
-                        onToggleTheme = {
-                            showSettingsMenu = false
-                            viewModel.toggleTheme()
-                        },
-                        onOpenMcp = {
-                            showSettingsMenu = false
-                            showMcpDialog = true
-                        },
-                        onOpenAppearance = {
-                            showSettingsMenu = false
-                            showAppearance = true
-                        },
-                        onOpenLicenses = {
-                            showSettingsMenu = false
-                            showLicenses = true
-                        }
-                    )
                 }
             }
         }
@@ -1096,7 +1141,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         chooseResourceType = browser::setResourceType,
                         findUses = browser::findUses,
                         loadMore = browser::loadMore,
-                        retry = browser::retry
+                        retry = browser::retry,
+                        previewEdit = browser::previewEdit,
+                        keepEdit = browser::keepEdit,
+                        cancelEdit = browser::cancelEdit,
+                        removeEdit = browser::removeEdit,
+                        rebuild = { viewModel.rebuildPackage() }
                     )
                 }
             )
@@ -1129,6 +1179,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 OverflowAction("Libraries") { showApkPicker = true }
                             },
                             OverflowAction("Native Links") { showNativeLinks = true },
+                            OverflowAction("Rebuild App") { viewModel.rebuildPackage() },
                             OverflowAction("Close Package") { viewModel.setApkSource(null) }
                         )
                     )
@@ -1314,7 +1365,9 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
 
         IdentifyDialog(identify, viewModel.functionIdentifier)
-        RecentFilesDialog(recentFiles, viewModel.recentFiles, openRecent)
+        RecentFilesDialog(recentFiles, viewModel.recentFiles, openRecent, onCarryOver = viewModel.carryOver::start)
+        val carryState by viewModel.carryOver.state.collectAsState()
+        CarryOverDialog(carryState, viewModel.carryOver)
 
         // Dependencies, segments and sections, opened from the file card's single row.
         if (showBinaryDialog && elfInfo != null) {
@@ -1473,13 +1526,64 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        if (showSettings) {
+            SettingsDialog(
+                versionName = BuildConfig.VERSION_NAME,
+                versionCode = BuildConfig.VERSION_CODE,
+                isDark = isDark,
+                mcpRunning = mcpRunning,
+                updateState = updateState,
+                onDismiss = { showSettings = false },
+                onToggleTheme = viewModel::toggleTheme,
+                onOpenMcp = {
+                    showSettings = false
+                    showMcpDialog = true
+                },
+                onOpenLicenses = {
+                    showSettings = false
+                    showLicenses = true
+                },
+                onCheckForUpdates = {
+                    coroutineScope.launch { updateChecker.checkForUpdate() }
+                },
+                initialTab = settingsTab,
+                notify = notifyUi,
+                install = installState,
+                updateActions = UpdateActions(
+                    onSetNotify = { on ->
+                        if (on &&
+                            android.os.Build.VERSION.SDK_INT >= 33 &&
+                            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            updateNotifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            setNotify(on)
+                        }
+                    },
+                    onSetInterval = { interval ->
+                        updateSettings.interval = interval
+                        UpdateSchedule.apply(context, updateSettings)
+                        notifyUi = readNotify()
+                    },
+                    onOpenNotificationSettings = {
+                        runCatching { context.startActivity(UpdateNotification.settingsIntent(context)) }
+                    },
+                    onInstall = updateInstaller::start,
+                    onCancelInstall = updateInstaller::cancel,
+                    onAllowInstalls = {
+                        runCatching { updateInstaller.allowInstalls() }.onFailure {
+                            Toast.makeText(context, "Android has no setting for this", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
+            )
+        }
+
         if (showLicenses) {
             io.elftrace.app.ui.components.LicensesDialog(onDismiss = { showLicenses = false })
         }
 
-        if (showAppearance) {
-        SettingsScreen(viewModel, onDismiss = { showAppearance = false })
-    }
     if (showRadar) {
         RadarSheet(viewModel, onDismiss = { showRadar = false })
     }
@@ -1820,90 +1924,6 @@ private suspend fun copyForDiff(context: Context, uri: Uri): File? =
             ?.forEach { it.deleteRecursively() }
         out
     }
-
-/** The gear's menu: a dropdown below the header card, clear of the toolbar buttons. */
-@Composable
-internal fun SettingsMenu(
-    expanded: Boolean,
-    isDark: Boolean,
-    mcpRunning: Boolean,
-    onDismiss: () -> Unit,
-    onToggleTheme: () -> Unit,
-    onOpenMcp: () -> Unit,
-    onOpenAppearance: () -> Unit,
-    onOpenLicenses: () -> Unit
-) {
-    val colors = LocalELFTraceColors.current
-    // A floating popup: its own elevated surface plus a hairline and a real
-    // shadow, so it reads as a layer above the page in both themes instead of
-    // as another card in the column.
-    val itemPadding = PaddingValues(start = 14.dp, end = 20.dp, top = 2.dp, bottom = 2.dp)
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        offset = DpOffset(0.dp, 6.dp),
-        containerColor = colors.elevated,
-        shape = RoundedCornerShape(14.dp),
-        tonalElevation = 0.dp,
-        shadowElevation = 10.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, colors.elevatedBorder),
-        modifier = Modifier.widthIn(min = 168.dp)
-    ) {
-        DropdownMenuItem(
-            text = {
-                Text(
-                    if (isDark) "Night Mode" else "Day Mode",
-                    color = colors.textPrimary,
-                    fontSize = 14.sp
-                )
-            },
-            leadingIcon = {
-                ThemeToggleIcon(
-                    isDark = isDark,
-                    tint = if (isDark) Color(0xFFFFD54F) else colors.textSecondary
-                )
-            },
-            contentPadding = itemPadding,
-            onClick = onToggleTheme
-        )
-        DropdownMenuItem(
-            text = {
-                Text("MCP Server", color = colors.textPrimary, fontSize = 14.sp)
-            },
-            leadingIcon = {
-                McpServerIcon(if (mcpRunning) colors.address else colors.textSecondary)
-            },
-            contentPadding = itemPadding,
-            onClick = onOpenMcp
-        )
-        DropdownMenuItem(
-            text = {
-                Text("Settings", color = colors.textPrimary, fontSize = 14.sp)
-            },
-            leadingIcon = {
-                Icon(
-                    Icons.Default.Settings, contentDescription = null,
-                    tint = colors.textSecondary, modifier = Modifier.size(20.dp)
-                )
-            },
-            contentPadding = itemPadding,
-            onClick = onOpenAppearance
-        )
-        DropdownMenuItem(
-            text = {
-                Text("Licenses", color = colors.textPrimary, fontSize = 14.sp)
-            },
-            leadingIcon = {
-                Icon(
-                    Icons.Outlined.Info, contentDescription = null,
-                    tint = colors.textSecondary, modifier = Modifier.size(20.dp)
-                )
-            },
-            contentPadding = itemPadding,
-            onClick = onOpenLicenses
-        )
-    }
-}
 
 /** e_machine to the name a reverse-engineer uses, for the file bar and the layout sheet. */
 private fun archLabel(machine: Int): String = when (machine) {

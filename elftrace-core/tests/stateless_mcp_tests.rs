@@ -331,10 +331,13 @@ fn hanging_up_cancels_a_slow_call() {
     )
     .1;
     reply(&patched);
+    // The trace is what makes it slow: a fast machine runs this many plain
+    // instructions within the second the server waits before it streams.
     let endless = tool(
         "emulate_function",
         json!({"path": path, "address": "0x1061c", "timeout_ms": 10_000,
-            "max_instructions": 20_000_000, "workspace": workspace}),
+            "max_instructions": 20_000_000, "instruction_trace": 1,
+            "workspace": workspace}),
     );
     let mut stream = open(address, &endless, &headers_for(&endless));
     let mut head = [0u8; 400];

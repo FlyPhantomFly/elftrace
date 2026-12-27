@@ -6,8 +6,11 @@
 ELFTrace needs a 64-bit ARM device (arm64-v8a) with Android 7.0 or newer. If an
 older copy signed by someone else is installed, such as one you built yourself,
 uninstall it first. Uninstalling deletes your notes, so export them before you do
-(**Manage** under Recent, then **Export notes**). The export does not contain the
-names from an Il2Cpp JSON; keep the `script.json` and load it again.
+(**Manage** under Recent, then **Export notes**). After installing again, tap
+**Import notes** at the top of the same list and pick the file: ELFTrace shows
+what it would add or change, then merges it. The notes appear when you open the
+library again. The export does not contain the names from an Il2Cpp JSON; keep
+the `script.json` and load it again.
 
 **A file will not open.**
 ELFTrace reads ELF libraries, APK packages and Hermes bundles. A `.dex` file on
@@ -51,6 +54,11 @@ running app, which the emulator does not have.
 **Assemble refuses my instruction.**
 Floating point and vector instructions are not supported. Enter the bytes in hex
 instead.
+
+**Crash Report finds no frames in the library.**
+The report was written by another build of it, or by a different library. Open
+the library from the exact app version that crashed; ELFTrace says when a build ID
+differs. A report without frame lines (`#00 pc …`) cannot be matched.
 
 **Rebuild App is not in the menu.**
 The open file has to come from an app or package. Open it again through **Apps**,

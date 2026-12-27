@@ -281,6 +281,10 @@ fn every_tool_reply_matches_its_schema_strictly() {
             json!({"path": print, "pattern": "fd 7b ?? a9", "max": 4}),
         ),
         ("path_to_offset", json!({"path": print, "address": "0x6b0"})),
+        (
+            "read_crash",
+            json!({"path": print, "text": "#00 pc 00000000000006b0  /data/app/x/lib/arm64/print_sample.so (main+4)"}),
+        ),
         ("list_signatures", json!({})),
         ("server_status", json!({})),
         ("open_workspace", json!({})),
@@ -288,6 +292,10 @@ fn every_tool_reply_matches_its_schema_strictly() {
         (
             "rename_function",
             json!({"path": emu, "address": "0x1061c", "name": "add2"}),
+        ),
+        (
+            "rename_variable",
+            json!({"path": emu, "address": "0x1061c", "variable": "param_1", "name": "left", "type": "long"}),
         ),
         (
             "assemble",
@@ -325,6 +333,10 @@ fn every_tool_reply_matches_its_schema_strictly() {
         (
             "export_code",
             json!({"path": emu, "limit": 2, "output": scratch("emu.c")}),
+        ),
+        (
+            "search_code",
+            json!({"path": emu, "kind": "instruction", "text": "ret", "limit": 3}),
         ),
         ("close_file", json!({"path": emu})),
         ("apk_list", json!({"path": apk})),

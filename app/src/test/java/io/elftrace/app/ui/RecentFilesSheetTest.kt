@@ -81,6 +81,8 @@ class RecentFilesSheetTest {
         override fun confirm(question: RecentQuestion) { pressed += "confirm" }
         override fun dismissQuestion() { pressed += "cancel" }
         override fun hide() { pressed += "hide" }
+        override fun pickNotes() { pressed += "pick notes" }
+        override fun carryOver(file: RecentFile) { pressed += "carry ${file.session.title}" }
     }
 
     private fun show(state: RecentFilesState, dark: Boolean = true, fontScale: Float = 1f) {
@@ -173,5 +175,29 @@ class RecentFilesSheetTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("Shop 4.3")
         compose.onAllNodes(androidx.compose.ui.test.hasText("Rename") and androidx.compose.ui.test.hasClickAction())[0].performClick()
         assertEquals(listOf("rename Shop 4.3"), pressed)
+    }
+
+    @Test
+    fun `import notes opens the picker from the list`() {
+        show(state)
+        compose.onNodeWithText("Import notes").performClick()
+        assertEquals("pick notes", pressed.last())
+    }
+
+    @Test
+    fun `notes are imported after a preview of what changes`() {
+        val notes = io.elftrace.app.viewmodel.NotesImport.parse(
+            """{"format":"elftrace-notes","version":1,"file":"libflutter.so","sha256":"${"b".repeat(64)}",
+            "names":[{"address":"0x10","name":"verify"},{"address":"0x20","name":"init"}],"bookmarks":[],"patches":[]}"""
+        )
+        val plan = io.elftrace.app.viewmodel.NotesImport.plan(
+            notes, true, listOf(io.elftrace.app.core.db.RenameRecord("b".repeat(64), 0x10, "check")), emptyList(), emptyList()
+        )
+        show(state.copy(question = RecentQuestion.Import(plan)))
+        compose.onNodeWithText("Import notes for libflutter.so?").assertExists()
+        compose.onNodeWithText("0x10  check → verify", substring = true).assertExists()
+        shot("import_preview_dark")
+        compose.onNodeWithText("Merge").performClick()
+        assertEquals("confirm", pressed.last())
     }
 }

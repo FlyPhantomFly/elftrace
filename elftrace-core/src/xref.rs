@@ -135,9 +135,20 @@ pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Result<Vec<XRefIt
 
 /// The import stubs that lead back to the function this library exports at `address`.
 fn own_stubs(ctx: &ElfContext, address: u64) -> Vec<u64> {
+    let facts = crate::xref_index::facts(ctx);
+    facts
+        .stubs
+        .get(&(address & facts.mask))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Symbol bounds and import stubs of an image: the same for every question,
+/// so they are read once (`xref_index::facts`).
+pub(crate) fn image_facts(ctx: &ElfContext) -> crate::xref_index::ImageFacts {
     use object::{Object, ObjectSymbol};
     let Ok(obj) = object::File::parse(&*ctx.raw) else {
-        return Vec::new();
+        return crate::xref_index::ImageFacts::default();
     };
     // A Thumb function's symbol has the low bit set.
     let mask = if obj.architecture() == object::Architecture::Arm {
@@ -145,31 +156,53 @@ fn own_stubs(ctx: &ElfContext, address: u64) -> Vec<u64> {
     } else {
         !0
     };
-    let names: std::collections::HashSet<&str> = obj
-        .dynamic_symbols()
-        .filter(|s| s.is_definition() && s.address() & mask == address & mask)
-        .filter_map(|s| s.name().ok())
-        .filter(|name| !name.is_empty())
+    // Symbol bounds for naming callers (binary search)
+    let mut symbols: Vec<(u64, u64, String)> = obj
+        .symbols()
+        .chain(obj.dynamic_symbols())
+        .filter_map(|sym| {
+            let name = sym.name().ok().filter(|name| !name.is_empty())?;
+            (sym.size() > 0).then(|| {
+                (
+                    sym.address(),
+                    sym.address().saturating_add(sym.size()),
+                    name.to_string(),
+                )
+            })
+        })
         .collect();
-    if names.is_empty() {
-        return Vec::new();
+    symbols.sort_by_key(|s| s.0);
+    // Exported definitions by name, for the stubs that lead back to them.
+    let mut defined: HashMap<&str, Vec<u64>> = HashMap::new();
+    for sym in obj.dynamic_symbols().filter(|s| s.is_definition()) {
+        if let Ok(name) = sym.name() {
+            if !name.is_empty() {
+                defined.entry(name).or_default().push(sym.address() & mask);
+            }
+        }
     }
-    let mut stubs: Vec<u64> = ctx
+    let mut stubs: HashMap<u64, Vec<u64>> = HashMap::new();
+    let x86 = crate::ghidra::x86_plt_stubs(&obj);
+    let all = ctx
         .plt_stubs()
-        .filter(|(_, name)| names.contains(name))
-        .map(|(stub, _)| stub)
-        .chain(
-            crate::ghidra::x86_plt_stubs(&obj)
-                .into_iter()
-                .filter(|(_, name)| names.contains(name.as_str()))
-                .map(|(stub, _)| stub),
-        )
-        .filter(|stub| *stub != 0 && stub & mask != address & mask)
-        .collect();
-    stubs.sort_unstable();
-    stubs.dedup();
-    stubs.truncate(MAX_OWN_STUBS);
-    stubs
+        .chain(x86.iter().map(|(stub, name)| (*stub, name.as_str())));
+    for (stub, name) in all {
+        for address in defined.get(name).into_iter().flatten() {
+            if stub != 0 && stub & mask != *address {
+                stubs.entry(*address).or_default().push(stub);
+            }
+        }
+    }
+    for list in stubs.values_mut() {
+        list.sort_unstable();
+        list.dedup();
+        list.truncate(MAX_OWN_STUBS);
+    }
+    crate::xref_index::ImageFacts {
+        symbols,
+        stubs,
+        mask,
+    }
 }
 
 /// On-demand targeted XREF scanner:
@@ -184,34 +217,10 @@ fn refs_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
         Err(_) => return refs,
     };
 
-    use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol};
+    use object::{Object, ObjectSection, ObjectSegment};
 
-    // Symbol bounds for naming callers (binary search)
-    let mut sym_table: Vec<(u64, u64, String)> = Vec::new();
-    for sym in obj_file.symbols() {
-        if let Ok(name) = sym.name() {
-            if !name.is_empty() && sym.size() > 0 {
-                sym_table.push((
-                    sym.address(),
-                    sym.address().saturating_add(sym.size()),
-                    name.to_string(),
-                ));
-            }
-        }
-    }
-    for sym in obj_file.dynamic_symbols() {
-        if let Ok(name) = sym.name() {
-            if !name.is_empty() && sym.size() > 0 {
-                sym_table.push((
-                    sym.address(),
-                    sym.address().saturating_add(sym.size()),
-                    name.to_string(),
-                ));
-            }
-        }
-    }
-    sym_table.sort_by_key(|s| s.0);
-
+    let facts = crate::xref_index::facts(ctx);
+    let sym_table = &facts.symbols;
     let find_caller = |addr: u64| -> Option<String> {
         match sym_table.binary_search_by(|(start, end, _)| {
             if addr < *start {
@@ -223,7 +232,14 @@ fn refs_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
             }
         }) {
             Ok(idx) => Some(sym_table[idx].2.clone()),
-            Err(_) => None,
+            // Not in the file's own table: a function that was recovered,
+            // registered with Java, or is only known to the unwind table.
+            Err(_) => {
+                let range = crate::decompiler::find_function_range(ctx, addr);
+                let known = ctx.syms_map.contains_key(&range.start)
+                    || crate::discovery::fde_bounds_for(ctx, addr).is_some();
+                known.then_some(range.name)
+            }
         }
     };
 
@@ -346,150 +362,167 @@ fn refs_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
         return refs;
     }
 
-    for (sec_vaddr, data) in exec_regions {
-        {
-            {
-                if e_machine == 183 {
-                    // Fast direct 4-byte ARM64 hardware decoding
-                    let mut i = 0;
-                    while i + 4 <= data.len() {
-                        if stop_scan(i) {
-                            break;
-                        }
-                        let word = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
-                        let from_addr = sec_vaddr + i as u64;
-
-                        // Skip obvious padding/zero words — never valid branches.
-                        if word != 0 {
-                            if let Some((to_addr, kind, mnem)) =
-                                decode_arm64_branch_insn(word, from_addr)
-                            {
-                                if to_addr == target_vaddr {
-                                    refs.push(XRefItem {
-                                        from_address: from_addr,
-                                        to_address: to_addr,
-                                        kind: kind.to_string(),
-                                        instruction: format!("{:<7} #0x{:x}", mnem, to_addr),
-                                        caller_func: find_caller(from_addr),
-                                    });
-                                }
-                            }
-                        }
-
-                        i += 4;
+    // The index answers once it exists for these bytes; building it is one
+    // pass over the code, the cost of a single scan.
+    let index = crate::xref_index::for_image(ctx, || {
+        crate::xref_index::XrefIndex::build(e_machine, &exec_regions)
+    });
+    let key = crate::xref_index::key_of(e_machine, target_vaddr);
+    match index {
+        Some(index) => index.visit(key, &mut |from, to, kind, mnem| {
+            refs.push(XRefItem {
+                from_address: from,
+                to_address: to,
+                kind: kind.to_string(),
+                instruction: mnem.render(to),
+                caller_func: find_caller(from),
+            });
+        }),
+        None => {
+            for (sec_vaddr, data) in exec_regions {
+                let mut seen_from = std::collections::HashSet::new();
+                visit_branches(e_machine, sec_vaddr, data, &mut |from, to, kind, mnem| {
+                    if crate::xref_index::key_of(e_machine, to) == key
+                        && (e_machine != 40 || seen_from.insert(from))
+                    {
+                        refs.push(XRefItem {
+                            from_address: from,
+                            to_address: to,
+                            kind: kind.to_string(),
+                            instruction: mnem.render(to),
+                            caller_func: find_caller(from),
+                        });
                     }
-                } else if e_machine == 40 {
-                    // Direct ARM32 + Thumb-2 hardware decoding (never stops on literal pools)
-                    let target_clean = target_vaddr & !1;
-                    let mut seen_from = std::collections::HashSet::new();
-
-                    // Thumb-2 32-bit BL / BLX scan (2-byte aligned)
-                    let mut i = 0usize;
-                    while i + 4 <= data.len() {
-                        if stop_scan(i) {
-                            break;
-                        }
-                        let hw1 = u16::from_le_bytes(data[i..i + 2].try_into().unwrap());
-                        let hw2 = u16::from_le_bytes(data[i + 2..i + 4].try_into().unwrap());
-                        if (hw1 & 0xF800) == 0xF000 && (hw2 & 0xC000) == 0xC000 {
-                            let from_addr = sec_vaddr + i as u64;
-                            let s = ((hw1 >> 10) & 1) as i64;
-                            let imm10 = (hw1 & 0x03FF) as i64;
-                            let j1 = ((hw2 >> 13) & 1) as i64;
-                            let j2 = ((hw2 >> 11) & 1) as i64;
-                            let i1 = (!(j1 ^ s)) & 1;
-                            let i2 = (!(j2 ^ s)) & 1;
-                            let imm11 = (hw2 & 0x07FF) as i64;
-                            let is_bl = (hw2 & 0x1000) != 0;
-                            let mut imm =
-                                (s << 24) | (i1 << 23) | (i2 << 22) | (imm10 << 12) | (imm11 << 1);
-                            if s != 0 {
-                                imm |= !0x01FF_FFFF;
-                            }
-                            let to_addr = if is_bl {
-                                (from_addr + 4).wrapping_add(imm as u64)
-                            } else {
-                                ((from_addr + 4) & !3).wrapping_add((imm & !3) as u64)
-                            };
-                            if (to_addr & !1) == target_clean && seen_from.insert(from_addr) {
-                                let mnem = if is_bl { "bl" } else { "blx" };
-                                refs.push(XRefItem {
-                                    from_address: from_addr,
-                                    to_address: to_addr,
-                                    kind: "Call".to_string(),
-                                    instruction: format!("{:<7} #0x{:x}", mnem, to_addr),
-                                    caller_func: find_caller(from_addr),
-                                });
-                            }
-                        }
-                        i += 2;
-                    }
-
-                    // ARM32 32-bit BL / BLX scan (4-byte aligned)
-                    let mut j = 0usize;
-                    while j + 4 <= data.len() {
-                        if stop_scan(j) {
-                            break;
-                        }
-                        let word = u32::from_le_bytes(data[j..j + 4].try_into().unwrap());
-                        let from_addr = sec_vaddr + j as u64;
-                        let is_arm_bl = (word & 0x0F00_0000) == 0x0B00_0000
-                            && (word & 0xF000_0000) != 0xF000_0000;
-                        let is_arm_blx = (word & 0xFE00_0000) == 0xFA00_0000;
-                        if is_arm_bl || is_arm_blx {
-                            let mut imm24 = (word & 0x00FF_FFFF) as i64;
-                            if (imm24 & 0x0080_0000) != 0 {
-                                imm24 |= !0x00FF_FFFF;
-                            }
-                            let h = if is_arm_blx {
-                                (((word >> 24) & 1) as i64) << 1
-                            } else {
-                                0
-                            };
-                            let to_addr = (from_addr + 8).wrapping_add(((imm24 << 2) | h) as u64);
-                            if (to_addr & !1) == target_clean && seen_from.insert(from_addr) {
-                                let mnem = if is_arm_bl { "bl" } else { "blx" };
-                                refs.push(XRefItem {
-                                    from_address: from_addr,
-                                    to_address: to_addr,
-                                    kind: "Call".to_string(),
-                                    instruction: format!("{:<7} #0x{:x}", mnem, to_addr),
-                                    caller_func: find_caller(from_addr),
-                                });
-                            }
-                        }
-                        j += 4;
-                    }
-                } else {
-                    crate::discovery::sweep_x86(
-                        e_machine,
-                        sec_vaddr,
-                        data,
-                        &mut |from_address, _, mnemonic, operands| {
-                            // A jump to a function start is a tail call, as `b`
-                            // is on AArch64.
-                            let kind = match mnemonic {
-                                "call" => "Call",
-                                _ if mnemonic.starts_with('j') => "Jump",
-                                _ => return,
-                            };
-                            if crate::discovery::immediate_target(operands) == Some(target_vaddr) {
-                                refs.push(XRefItem {
-                                    from_address,
-                                    to_address: target_vaddr,
-                                    kind: kind.to_string(),
-                                    instruction: format!("{mnemonic:<7} {operands}"),
-                                    caller_func: find_caller(from_address),
-                                });
-                            }
-                        },
-                    );
-                }
+                });
             }
         }
     }
 
     refs
+}
+
+/// How a branch writes its instruction: a fixed mnemonic and its target, or
+/// (x86) the mnemonic and operands the decoder printed.
+#[derive(Clone, Copy)]
+pub(crate) enum Mnemonic<'a> {
+    Fixed(&'static str),
+    Text(&'a str, &'a str),
+}
+
+impl Mnemonic<'_> {
+    pub(crate) fn render(&self, to: u64) -> String {
+        match self {
+            Mnemonic::Fixed(mnem) => format!("{:<7} #0x{:x}", mnem, to),
+            Mnemonic::Text(mnem, operands) => format!("{mnem:<7} {operands}"),
+        }
+    }
+}
+
+/// Every direct branch and call in one executable region, in address order
+/// per pass: `(from, to, kind, mnemonic)`. The scanner for one target and the
+/// index are both built on this, so they find the same references.
+pub(crate) fn visit_branches(
+    e_machine: u32,
+    sec_vaddr: u64,
+    data: &[u8],
+    visit: &mut dyn FnMut(u64, u64, &'static str, Mnemonic<'_>),
+) {
+    if e_machine == 183 {
+        // Fast direct 4-byte ARM64 hardware decoding
+        let mut i = 0;
+        while i + 4 <= data.len() {
+            if stop_scan(i) {
+                break;
+            }
+            let word = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+            let from_addr = sec_vaddr + i as u64;
+            // Skip obvious padding/zero words — never valid branches.
+            if word != 0 {
+                if let Some((to_addr, kind, mnem)) = decode_arm64_branch_insn(word, from_addr) {
+                    visit(from_addr, to_addr, kind, Mnemonic::Fixed(mnem));
+                }
+            }
+            i += 4;
+        }
+    } else if e_machine == 40 {
+        // Direct ARM32 + Thumb-2 hardware decoding (never stops on literal pools)
+        // Thumb-2 32-bit BL / BLX scan (2-byte aligned)
+        let mut i = 0usize;
+        while i + 4 <= data.len() {
+            if stop_scan(i) {
+                break;
+            }
+            let hw1 = u16::from_le_bytes(data[i..i + 2].try_into().unwrap());
+            let hw2 = u16::from_le_bytes(data[i + 2..i + 4].try_into().unwrap());
+            if (hw1 & 0xF800) == 0xF000 && (hw2 & 0xC000) == 0xC000 {
+                let from_addr = sec_vaddr + i as u64;
+                let s = ((hw1 >> 10) & 1) as i64;
+                let imm10 = (hw1 & 0x03FF) as i64;
+                let j1 = ((hw2 >> 13) & 1) as i64;
+                let j2 = ((hw2 >> 11) & 1) as i64;
+                let i1 = (!(j1 ^ s)) & 1;
+                let i2 = (!(j2 ^ s)) & 1;
+                let imm11 = (hw2 & 0x07FF) as i64;
+                let is_bl = (hw2 & 0x1000) != 0;
+                let mut imm = (s << 24) | (i1 << 23) | (i2 << 22) | (imm10 << 12) | (imm11 << 1);
+                if s != 0 {
+                    imm |= !0x01FF_FFFF;
+                }
+                let to_addr = if is_bl {
+                    (from_addr + 4).wrapping_add(imm as u64)
+                } else {
+                    ((from_addr + 4) & !3).wrapping_add((imm & !3) as u64)
+                };
+                let mnem = if is_bl { "bl" } else { "blx" };
+                visit(from_addr, to_addr, "Call", Mnemonic::Fixed(mnem));
+            }
+            i += 2;
+        }
+        // ARM32 32-bit BL / BLX scan (4-byte aligned)
+        let mut j = 0usize;
+        while j + 4 <= data.len() {
+            if stop_scan(j) {
+                break;
+            }
+            let word = u32::from_le_bytes(data[j..j + 4].try_into().unwrap());
+            let from_addr = sec_vaddr + j as u64;
+            let is_arm_bl =
+                (word & 0x0F00_0000) == 0x0B00_0000 && (word & 0xF000_0000) != 0xF000_0000;
+            let is_arm_blx = (word & 0xFE00_0000) == 0xFA00_0000;
+            if is_arm_bl || is_arm_blx {
+                let mut imm24 = (word & 0x00FF_FFFF) as i64;
+                if (imm24 & 0x0080_0000) != 0 {
+                    imm24 |= !0x00FF_FFFF;
+                }
+                let h = if is_arm_blx {
+                    (((word >> 24) & 1) as i64) << 1
+                } else {
+                    0
+                };
+                let to_addr = (from_addr + 8).wrapping_add(((imm24 << 2) | h) as u64);
+                let mnem = if is_arm_bl { "bl" } else { "blx" };
+                visit(from_addr, to_addr, "Call", Mnemonic::Fixed(mnem));
+            }
+            j += 4;
+        }
+    } else {
+        crate::discovery::sweep_x86(
+            e_machine,
+            sec_vaddr,
+            data,
+            &mut |from_address, _, mnemonic, operands| {
+                // A jump to a function start is a tail call, as `b` is on AArch64.
+                let kind = match mnemonic {
+                    "call" => "Call",
+                    _ if mnemonic.starts_with('j') => "Jump",
+                    _ => return,
+                };
+                if let Some(to) = crate::discovery::immediate_target(operands) {
+                    visit(from_address, to, kind, Mnemonic::Text(mnemonic, operands));
+                }
+            },
+        );
+    }
 }
 
 /// Collect every reference to a data address (`target`) in `data_regions`:
@@ -1298,6 +1331,11 @@ fn jni_slot_operand(ops: &str, is_64: bool) -> Option<&'static str> {
         return None;
     }
     crate::jni_resolver::resolve_jni_offset(parse_imm_addr(off)?, is_64)
+}
+
+/// The address a call or branch names in its operands.
+pub(crate) fn parse_call_target(operands: &str) -> Option<u64> {
+    parse_imm_addr(operands)
 }
 
 fn parse_imm_addr(s: &str) -> Option<u64> {

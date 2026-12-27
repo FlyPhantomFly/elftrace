@@ -134,6 +134,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun dexClose0(session: Long): Boolean
 
+        @JvmStatic private external fun dexWritePatched0(session: Long, edits: String, dir: String, token: Long): String
+
         @JvmStatic private external fun apkComponents0(path: String): String
 
         @JvmStatic private external fun apkResources0(path: String, query: String): String
@@ -144,6 +146,22 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun dexOpen(paths: List<String>, token: Long): String = dexOpen0(paths.toTypedArray(), token)
         fun dexQuery(session: Long, query: String, token: Long): String = dexQuery0(session, query, token)
         fun dexClose(session: Long): Boolean = dexClose0(session)
+        fun dexWritePatched(session: Long, edits: String, dir: String, token: Long): String =
+            dexWritePatched0(session, edits, dir, token)
+
+        @JvmStatic private external fun manifestPreview0(
+            paths: Array<String>, labels: Array<String>, edits: String, token: Long
+        ): String
+
+        @JvmStatic private external fun manifestApply0(
+            paths: Array<String>, labels: Array<String>, dir: String, edits: String, token: Long
+        ): String
+
+        fun manifestPreview(paths: List<String>, labels: List<String>, edits: String, token: Long): String =
+            manifestPreview0(paths.toTypedArray(), labels.toTypedArray(), edits, token)
+
+        fun manifestApply(paths: List<String>, labels: List<String>, dir: String, edits: String, token: Long): String =
+            manifestApply0(paths.toTypedArray(), labels.toTypedArray(), dir, edits, token)
 
         // Code export: runs on a copy of the library ([exportOpen]), so it
         // needs neither the handle nor the native dispatcher. All return JSON.
@@ -159,6 +177,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun exportRun(session: Long, options: String, output: String, token: Long): String =
             exportRun0(session, options, output, token)
         fun exportClose(session: Long): Boolean = exportClose0(session)
+
+        @JvmStatic private external fun searchCode0(session: Long, query: String, from: Long, max: Long, token: Long): String
+
+        /** Search functions `from..from+max` of an export session ([exportOpen]); JSON with hits and `next`. */
+        fun searchCode(session: Long, query: String, from: Int, max: Int, token: Long): String =
+            searchCode0(session, query, from.toLong(), max.toLong(), token)
 
         @JvmStatic private external fun init0(path: String): Long
 
@@ -201,6 +225,10 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun pathToOffset0(handle: Long, address: Long): String
 
+        @JvmStatic private external fun readCrash0(handle: Long, text: String, name: String): String
+
+        @JvmStatic private external fun prepareXrefs0(handle: Long): Long
+
         // Quick Patcher
         @JvmStatic private external fun quickPatch(handle: Long, address: Long, patchType: Int, thumb: Boolean): String
 
@@ -213,6 +241,10 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun renameFunction(handle: Long, address: Long, newName: String): Boolean
 
         @JvmStatic private external fun renameFunctions0(handle: Long, names: String): Int
+
+        @JvmStatic private external fun setVariables0(handle: Long, variables: String): Int
+
+        @JvmStatic private external fun setVariable0(handle: Long, address: Long, variable: String, name: String, type: String): String?
 
         // The bundled and the user's signature libraries against the open file.
         @JvmStatic private external fun identifyFunctions0(handle: Long, token: Long): String
@@ -531,6 +563,27 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         }
     }
 
+    /** Indexes the library's branches so callers are found at once; -1 when it is too large. */
+    fun prepareXrefs(): Long = try {
+        prepareXrefs0(handle)
+    } catch (e: Throwable) {
+        -1L
+    }
+
+    /** The frames of a crash report, those of this library named. [name] is the file name the user knows. */
+    fun readCrash(text: String, name: String): CrashReport {
+        val json = try {
+            readCrash0(handle, text, name)
+        } catch (e: Exception) {
+            return CrashReport(error = e.message ?: "The report could not be read")
+        }
+        return try {
+            gson.fromJson(json, CrashReport::class.java) ?: CrashReport(error = "The engine gave no answer")
+        } catch (e: Exception) {
+            CrashReport(error = e.message ?: "The engine gave a bad answer")
+        }
+    }
+
     /** Static branch decisions on the path from the function entry to [address]. */
     fun pathToOffset(address: Long): PathToOffsetReport {
         val json = try {
@@ -576,6 +629,24 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         if (names.isEmpty()) return true
         val json = gson.toJson(names.map { (address, name) -> listOf(address, name) })
         return renameFunctions0(handle, json) == names.size
+    }
+
+    /** The saved variables of the open file, replacing the engine's. */
+    fun setVariables(variables: List<io.elftrace.app.core.db.VariableRecord>): Int {
+        val json = gson.toJson(
+            variables.map { mapOf("function" to it.function, "variable" to it.variable, "name" to it.name, "type" to it.type) }
+        )
+        return setVariables0(handle, json)
+    }
+
+    /**
+     * Names and types the variable of the function at [address]: the function's
+     * start, or the engine's reason it refused.
+     */
+    fun setVariable(address: Long, variable: String, name: String, type: String): Result<Long> {
+        val reply = setVariable0(handle, address, variable, name, type) ?: return Result.failure(IllegalStateException("No answer"))
+        return reply.toLongOrNull()?.let { Result.success(it) }
+            ?: Result.failure(IllegalArgumentException(reply.removePrefix("error: ")))
     }
 
     /** [query] is a byte pattern (`ff 03 ?? f?`), or plain text when [text] is set. */

@@ -137,6 +137,10 @@ pub enum Query {
         offset: usize,
         limit: usize,
     },
+    /// What an edit would change, without keeping it.
+    Patch {
+        edit: crate::dex_patch::DexEdit,
+    },
 }
 
 /// Answer a JSON [`Query`] about an opened package.
@@ -192,7 +196,83 @@ pub fn answer(session: u64, query: &str) -> Result<Value, String> {
             offset,
             limit,
         } => xrefs_in(&images, &kind, &target, exact, Page { offset, limit }),
+        Query::Patch { edit } => preview(&images, &edit),
     }
+}
+
+/// The instructions an edit replaces and what takes their place.
+fn preview(images: &Images, edit: &crate::dex_patch::DexEdit) -> Result<Value, String> {
+    let (_, image) = images
+        .iter()
+        .find(|(name, _)| *name == edit.dex)
+        .ok_or_else(|| format!("the package has no {}", edit.dex))?;
+    let planned = crate::dex_patch::plan(image, edit)?;
+    let mut after = image.clone();
+    after[planned.at..planned.at + planned.bytes.len()].copy_from_slice(&planned.bytes);
+    let range = planned.offset..planned.offset + planned.units;
+    let shown = |bytes: &[u8]| -> Result<Vec<String>, String> {
+        let dex = Dex::parse(bytes)?;
+        let wanted = descriptor(&edit.class);
+        let index = (0..dex.class_count())
+            .find(|&i| dex.class_name(i).is_ok_and(|n| n == wanted))
+            .ok_or("the class is gone")?;
+        let (_, methods) = dex.outline(index)?;
+        let method = methods
+            .iter()
+            .find(|m| m.name == edit.method && m.signature == edit.signature)
+            .ok_or("the method is gone")?;
+        Ok(dex
+            .disassemble(method.code_offset)?
+            .instructions
+            .into_iter()
+            .filter(|i| range.contains(&i.offset))
+            .map(|i| {
+                format!("{:04x}  {} {}", i.offset, i.mnemonic, i.operands)
+                    .trim_end()
+                    .to_string()
+            })
+            .collect())
+    };
+    Ok(json!({
+        "dex": edit.dex,
+        "offset": planned.offset,
+        "before": shown(image)?,
+        "after": shown(&after)?,
+    }))
+}
+
+/// Write each DEX image that `edits` change, with them applied, into `dir`.
+/// The answer names the image and the file it was written to.
+pub fn write_patched(
+    session: u64,
+    edits: &[crate::dex_patch::DexEdit],
+    dir: &std::path::Path,
+) -> Result<Value, String> {
+    let images = sessions()
+        .get(&session)
+        .cloned()
+        .ok_or("the package is no longer open")?;
+    let mut files = Vec::new();
+    for (index, (name, image)) in images.iter().enumerate() {
+        let mine: Vec<&crate::dex_patch::DexEdit> =
+            edits.iter().filter(|e| e.dex == *name).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        crate::request::check()?;
+        let patched = crate::dex_patch::apply(image, &mine)?;
+        let path = dir.join(format!("patched{index}.dex"));
+        std::fs::write(&path, patched)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        files.push(json!({"dex": name, "path": path.to_string_lossy()}));
+    }
+    if let Some(unknown) = edits
+        .iter()
+        .find(|e| !images.iter().any(|(name, _)| *name == e.dex))
+    {
+        return Err(format!("the package has no {}", unknown.dex));
+    }
+    Ok(json!({ "files": files }))
 }
 
 /// The answer of a `*_in` function with the file it is about.

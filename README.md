@@ -40,7 +40,9 @@ newer).
   from a `native` method to the library function behind it; the components and
   who can reach them; the resources and their values. Every installed app can be
   picked from a searchable list.
-- **Rebuild an app** with a patched library or bundle in place, signed on the
+- **Rebuild an app** with a patched library or bundle in place, code edits or
+  manifest switches (debuggable, cleartext traffic, exported components and
+  trusting user certificates, with the difference shown first), signed on the
   device, and install it.
 - **Code export** — decompile one function, what it calls or a whole library
   into a C listing or a JSON project.
@@ -59,9 +61,15 @@ newer).
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.
+- **Settings** — a tabbed dialog with the day/night theme and MCP server;
+  an Updates tab that checks GitHub Releases on request or, if turned on, in
+  the background with a notification, and installs a newer release after
+  checking its SHA-256 and signer; and an About tab with
+  the version, licence list, documentation and changelog for the installed
+  release, plus links to the source code and issue tracker.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
-- **MCP server** — 88 tools over the Streamable HTTP endpoint `/mcp`
+- **MCP server** — 64 tools over the Streamable HTTP endpoint `/mcp`
   (default `http://127.0.0.1:8765/mcp`), with per-client sessions
   (`Mcp-Session-Id`, or a `workspace` handle under the session-less protocol
   revision 2026-07-28), cancellation, progress notifications, paged replies and
@@ -130,6 +138,7 @@ signature libraries. [Desktop](docs/DESKTOP.md) says how to connect a client.
 New to ELFTrace? Start with the [user guide](docs/README.md).
 
 - [Getting started](docs/GETTING_STARTED.md)
+- [Advanced walkthrough](docs/ADVANCED_WALKTHROUGH.md)
 - [How it works](docs/HOW_IT_WORKS.md)
 - [MCP tool reference](docs/MCP_TOOLS.md)
 - [Desktop server](docs/DESKTOP.md)
@@ -138,9 +147,20 @@ New to ELFTrace? Start with the [user guide](docs/README.md).
 - [Changelog](CHANGELOG.md)
 - [Roadmap](ROADMAP.md)
 
+## Community
+
+<p align="center">
+  <a href="https://t.me/+WeB9czfzI54zNWY5">
+    <img src="https://img.shields.io/badge/Telegram-Reverse%20Engineering%20Discussion-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram: Reverse Engineering Discussion" />
+  </a><br />
+  <a href="https://t.me/Fly_Phantom_Fly">
+    <img src="https://img.shields.io/badge/Telegram-%40Fly__Phantom__Fly-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram: @Fly_Phantom_Fly" />
+  </a>
+</p>
+
 ## License
 
 The source is MIT, see [LICENSE](LICENSE). The app and the desktop server also
 contain components under their own licenses, among them Unicorn (GPL-2.0),
 Capstone and Ghidra's decompiler. The app lists them all under Licenses in the
-start screen's menu, and the desktop archive in `THIRD-PARTY-LICENSES.txt`.
+Settings dialog's About tab, and the desktop archive in `THIRD-PARTY-LICENSES.txt`.

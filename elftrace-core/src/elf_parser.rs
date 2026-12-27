@@ -414,6 +414,9 @@ pub struct ElfContext {
     /// Sorted (start, end, name) symbol bounds for O(log n) enclosing-symbol
     /// lookups. Built lazily on first use; invalidated together with info_cache.
     symbol_index: std::sync::RwLock<Option<Vec<(u64, u64, String)>>>,
+    /// The `.eh_frame` entries, read on first use. They say where functions
+    /// start and end in a library whose names are gone.
+    unwind_table: std::sync::OnceLock<std::sync::Arc<Vec<crate::discovery::UnwindRow>>>,
     /// LIFO undo log pushed before every in-place patch. `undo_last` restores
     /// the original bytes. Shared by every patch path (quick, assemble,
     /// plugin, propagation, hex) so a single Undo covers all.
@@ -443,6 +446,10 @@ pub struct ElfContext {
     /// be rewritten between opens, so the bridge keys its image on the bytes
     /// rather than on the path.
     image_id: u64,
+    /// Names and types the user gave parameters and local variables, by the
+    /// function's start and the name the decompiler wrote. Applied to every
+    /// listing afterwards (`decompiler::variables`).
+    pub variables: crate::decompiler::variables::Variables,
 }
 
 /// FNV-1a over the image bytes: a cheap identity for the loaded snapshot.
@@ -486,12 +493,14 @@ impl ElfContext {
             syms_map: BTreeMap::new(),
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
+            unwind_table: std::sync::OnceLock::new(),
             undo_stack: Vec::new(),
             renames: 0,
             got_imports: HashMap::new(),
             revision: 0,
             symbol_epoch: AtomicU64::new(0),
             image_id: 0,
+            variables: Default::default(),
         }
     }
 
@@ -525,12 +534,14 @@ impl ElfContext {
             syms_map: self.syms_map.clone(),
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
+            unwind_table: self.unwind_table.clone(),
             undo_stack: Vec::new(),
             renames: 0,
             got_imports: self.got_imports.clone(),
             revision: self.revision,
             symbol_epoch: AtomicU64::new(self.symbol_epoch()),
             image_id: self.image_id,
+            variables: self.variables.clone(),
         })
     }
 
@@ -1012,12 +1023,14 @@ impl ElfContext {
             syms_map,
             info_cache: std::sync::RwLock::new(None),
             symbol_index: std::sync::RwLock::new(None),
+            unwind_table: std::sync::OnceLock::new(),
             undo_stack: Vec::new(),
             renames: 0,
             got_imports,
             revision: next_revision(),
             symbol_epoch: AtomicU64::new(0),
             image_id,
+            variables: Default::default(),
         };
         ctx.scan_dynamic_jni();
         Ok(ctx)
@@ -1182,6 +1195,12 @@ impl ElfContext {
             }
         }
         Ok(info)
+    }
+
+    /// The `.eh_frame` entries by start address, read once per file.
+    pub(crate) fn unwind_table(&self) -> &[crate::discovery::UnwindRow] {
+        self.unwind_table
+            .get_or_init(|| std::sync::Arc::new(crate::discovery::read_unwind_table(&self.raw)))
     }
 
     /// Return the name of the symbol whose address range encloses `vaddr`.
@@ -1894,6 +1913,22 @@ impl ElfContext {
         } else {
             address
         }
+    }
+
+    /// Name (and, with `ty`, type) the variable the decompiler calls
+    /// `original` in the function containing `address`. An empty `name` with
+    /// no type forgets the variable. Returns the function's start.
+    pub fn set_variable(
+        &mut self,
+        address: u64,
+        original: &str,
+        name: &str,
+        ty: Option<&str>,
+    ) -> Result<u64, String> {
+        let start = self.code_address(crate::decompiler::find_function_range(self, address).start);
+        crate::decompiler::variables::set(&mut self.variables, start, original, name, ty)?;
+        self.renames += 1;
+        Ok(start)
     }
 
     /// True when the session holds work that exists only in memory: a patch

@@ -5,6 +5,8 @@ import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
 import io.elftrace.app.core.models.DexClass
 import io.elftrace.app.core.models.DexCode
+import io.elftrace.app.core.models.DexEdit
+import io.elftrace.app.core.models.DexEditPreview
 import io.elftrace.app.core.models.DexReference
 import io.elftrace.app.core.models.DexString
 import io.elftrace.app.core.models.PackageComponent
@@ -38,6 +40,12 @@ interface PackageEngine {
         session: Long, descriptor: String, method: String, signature: String, offset: Int, token: Long
     ): DexCode
     fun uses(session: Long, target: DexTarget, exact: Boolean, offset: Int, token: Long): DexPage<DexReference>
+
+    /** What [edit] would change; the engine's reason when it cannot. */
+    fun previewEdit(session: Long, edit: DexEdit, token: Long): DexEditPreview
+
+    /** Writes each DEX the [edits] change into [dir]: DEX name to file. */
+    fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): Map<String, String>
 
     /** Every component [path] declares; none for a split without a manifest. */
     fun components(path: String): List<PackageComponent>
@@ -104,6 +112,17 @@ object NativePackageEngine : PackageEngine {
         return DexPage(answer.references, -1, answer.truncated)
     }
 
+    override fun previewEdit(session: Long, edit: DexEdit, token: Long): DexEditPreview {
+        val query = JsonObject().apply {
+            addProperty("op", "patch")
+            add("edit", gson.toJsonTree(edit))
+        }
+        return parse(JNIBridge.dexQuery(session, query.toString(), token))
+    }
+
+    override fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): Map<String, String> =
+        parse<Written>(JNIBridge.dexWritePatched(session, gson.toJson(edits), dir, token)).files.associate { it.dex to it.path }
+
     override fun components(path: String): List<PackageComponent> =
         parse<Components>(JNIBridge.apkComponents(path)).components
 
@@ -166,6 +185,10 @@ object NativePackageEngine : PackageEngine {
         return gson.fromJson(reply, T::class.java)
     }
 }
+
+private class Written(val files: List<WrittenDex> = emptyList())
+
+private class WrittenDex(val dex: String = "", val path: String = "")
 
 /** `0x7f010000`, as code and logs name a resource. */
 private val RESOURCE_ID = Regex("0[xX][0-9a-fA-F]{8}")

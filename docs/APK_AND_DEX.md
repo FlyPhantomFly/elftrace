@@ -52,6 +52,29 @@ or `b`.
 A method marked **native** has no bytecode. Tap it to jump to the function in a
 `.so` library that implements it.
 
+### Change a method
+
+Tap **Change** under a method's facts to change what it does:
+
+- **Return**: the method returns at once, with a value you pick: `true` or
+  `false`, a number, or `null` for a method that returns an object. A `void`
+  method simply does nothing.
+- **Constant**: pick one of the numbers or texts the method loads and type a new
+  one. The new number must fit the same instruction (a `const/16` holds -32768 to
+  32767), and a new text must be one the app already contains somewhere.
+- **Condition**: pick an `if` and turn it round, so the code goes the other way.
+
+ELFTrace shows the instructions before and after; tap **Keep** to keep the
+change. Kept changes are listed in a bar above the package's pages, where you
+can remove one or tap **Rebuild App** to put them all into a copy of the app
+(see [Putting a change back into an app](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app)).
+They are kept until you open another package. The package screen's menu also
+offers **Rebuild App** without code changes, with switches for debuggable,
+cleartext traffic, exported components and trusting user certificates.
+
+The edits never move code around, so nothing else in the app changes. Code that
+an early return skips stays in the file but never runs.
+
 ## Strings and Uses
 
 **Strings** lists the text constants in the code. Tap one to find where it is
@@ -87,6 +110,6 @@ implementation are marked.
 ## Limits
 
 - Packages with more than 512 MB of unpacked DEX are refused.
-- ELFTrace cannot edit DEX files. It can
-  [put a changed library or Hermes bundle back](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app)
-  into an app.
+- Bytecode can be changed only in the three ways above: a new string that the
+  app does not already contain, or a number too large for its instruction, needs
+  code to move, which ELFTrace does not do.

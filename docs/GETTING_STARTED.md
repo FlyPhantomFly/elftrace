@@ -63,11 +63,38 @@ other wide window they run down the left side.
 |---|---|
 | **Files** | Open files and browse the list of functions |
 | **Code** | Read one function: **Disasm**, **Decompile**, **Flowchart** and **Hex** |
-| **Analysis** | Search the text in a file (**Strings**), run functions (**Emulate**) and check a library (**Security**) |
+| **Analysis** | Search the text in a file (**Strings**), run functions (**Emulate**), check a library (**Security**) and search all its code (**Search**) |
 | **Plugins** | Run ready-made searches, such as looking for root detection |
 
-The **Settings** button (the gear on the Files screen) switches between day and
-night colours, opens the MCP server and lists the licences.
+The **Settings** button (the gear on the Files screen) opens a dialog with
+three tabs. **General** switches between day and night colours and opens the
+MCP server. **Updates** checks GitHub Releases for a newer version when asked.
+**About** shows the app version, links to the documentation and changelog for
+that version, and lists the licences.
+
+### Keeping ELFTrace up to date
+
+On the **Updates** tab, **Check for updates** asks GitHub whether a newer
+version is out. ELFTrace contacts GitHub only when you tap it, unless you turn
+on **Notify me about new versions**: then it checks by itself, daily or weekly,
+and posts a notification once when a new version appears. Android picks the
+moment, so a notification can come a day or so after a release. On Android 13
+and later, ELFTrace asks for permission to show notifications when you turn
+the switch on.
+
+When a newer version is found, **Download and install** fetches it from GitHub
+and checks it before anything is installed:
+
+- the file's SHA-256 checksum must match the one published with the release
+  (`SHA256SUMS`), so a broken or altered download is thrown away;
+- it must be ELFTrace, newer than what you have, and signed with the same key.
+  Android itself refuses an update signed with another key; checking first
+  gives a clear message instead.
+
+Android then shows its own install question. The first time, it may ask you to
+allow ELFTrace to install apps: the tab opens that switch for you, and you tap
+**Install** again when you come back. ELFTrace closes while it updates. Your
+files, names and notes stay as they are.
 
 ## Read your first function
 
@@ -92,8 +119,18 @@ When no file is open, the Files screen lists what you used lately under
 and patches for a library are kept and return when you open it again, and so are
 your edits to a Hermes bundle.
 Tap **Manage** (or choose **Recent Files** from the menu on the file card) to pin,
-rename or remove entries, export your notes, and free the space used by cached
-copies.
+rename or remove entries, export and import your notes, and free the space used
+by cached copies.
+
+When an app updates, its libraries change and a new version of a library starts
+without your names. If an earlier version with the same file name has names or
+bookmarks, ELFTrace offers to **carry them over**: it compares the two builds
+function by function and lists each match with how sure it is (**Sure** for the
+same name or the same bytes, **Likely** or **Unsure** with a similarity score).
+Tick the ones you want and tap **Carry over**. Unsure matches start unticked.
+Patches stay behind, because the bytes they change differ between versions. You
+can also start it yourself: open the new version, then in Recent Files choose
+**Carry over to the open library** on the old one.
 
 ## Keyboard shortcuts
 

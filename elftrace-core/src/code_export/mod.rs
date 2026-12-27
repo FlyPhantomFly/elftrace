@@ -6,6 +6,7 @@
 //! file must stay usable, and patchable, meanwhile.
 
 pub mod bundle;
+pub mod search;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
@@ -476,6 +477,7 @@ pub fn open_bundle(bundle: &HermesBundle) -> Result<u64, String> {
 }
 
 pub fn close(id: u64) -> bool {
+    search::forget(id);
     sessions().remove(&id).is_some()
 }
 

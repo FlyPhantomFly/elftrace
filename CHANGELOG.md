@@ -1,5 +1,121 @@
 # Changelog
 
+## 4.2.0
+
+- **Edit the manifest before a rebuild.** **Rebuild App** now has switches for
+  what testers change most: `android:debuggable`, cleartext traffic, exporting
+  or unexporting components, and trusting user-installed certificates. Each
+  switch is Keep, On or Off (Keep leaves it as declared); before **Rebuild**
+  runs, ELFTrace shows the exact difference and any caveats. When an app has
+  no network security config, trusting user certificates adds a new one and a
+  resource for it without touching existing resources. **Rebuild App** is also
+  in the package screen and package bar menus now, so a package can be rebuilt
+  for its manifest alone. Checked with 766 Rust tests, 487 Kotlin tests, and on
+  a phone: smoke 16/16, screens 7/7 and 11/11 targeted checks; an update from
+  4.1.0 kept a pin, a name, a rename, a bookmark, a patch and a plugin (10/10).
+
+## 4.1.0
+
+- **Updates are tested.** `tools/update_test.py` installs the last release,
+  leaves a pinned file, a name, a bookmark, a patch and a plugin in it, updates
+  to the new APK and checks that all are kept; the emulator device test runs it
+  from the newest release.
+- **Callers found at once.** The calls and jumps of a library are indexed once,
+  in the background after it opens, and kept until it is patched. Twenty
+  callers questions on a 7 MB library took 0.73 s on a desktop and now take
+  0.06 s (2.7 MB library: 0.12 s to under 0.002 s). Callers, call hierarchies,
+  plugins and the MCP tools all use it, and the answers are the same.
+- **Saved emulator runs.** The last 10 runs of each function are kept with
+  their inputs. **Run** repeats one in a tap, holding it puts its inputs back
+  in the form, and two runs can be compared side by side, with the changed lines
+  marked; **Compare with last** shows what a patch or a new input changed.
+- **Read a crash report.** **Crash Report** on Analysis > Emulate reads a
+  tombstone or a logcat stack trace, pasted or from a file, and names every frame
+  that is in the open library, matched by build ID. Each opens its code or the
+  branches that lead to it, and a report from another build is pointed out. The
+  MCP tool `read_crash` does the same for an assistant.
+- **Search all the code.** The new **Search** tab under Analysis looks through
+  every function of a library for a word in the decompiled code, an instruction,
+  a number or calls to an imported function. Places show while it searches,
+  **Stop** ends it, and tapping one opens it. The MCP tool `search_code` does
+  the same for an assistant, page by page.
+- **Change Java and Kotlin code.** On a method's bytecode, **Change** makes it
+  return a fixed value at once, replaces one of its constants, or turns one of its
+  conditions round. You see the instructions before and after, and **Rebuild
+  App** puts the kept changes into a copy of the app. Rebuilding can now replace
+  several files of a package at once.
+- **Name and type variables in decompiled code.** Tap a parameter or local such
+  as `param_1` or `iVar2` in the code to give it a name and a type. They are
+  kept with your notes, exported with them, and an AI client can set them with
+  the new `rename_variable` tool.
+- **Carry your work over to a new version of a library.** When you open a
+  library that has no names yet and an earlier one of the same file name has,
+  ELFTrace offers to compare the two and carry names, bookmarks and their notes
+  across. Each match shows how sure it is; the unsure ones start unticked.
+  Recent Files can start it for any earlier copy.
+- **Import notes.** Recent Files has **Import notes**, which reads a file made
+  by **Export notes** and shows what it would add or change before merging:
+  new names, bookmarks and patches, functions it would rename, and notes it
+  would replace. A patch on bytes you already changed another way is left
+  out. Notes for a library that is not in Recent Files are kept and appear
+  when you open it, so work moves to a new phone or survives a reinstall.
+- **Update notifications, if you want them.** Settings > Updates has a switch,
+  off by default, that checks GitHub Releases daily or weekly in the
+  background and posts a notification once for each new version. Android 13
+  and later ask for the notification permission when you turn it on, not
+  before. A tap on the notification opens Settings at Updates. The tab shows
+  when the last background check ran and what it found, and says so when
+  Android is not showing ELFTrace's notifications. Repeated checks send
+  GitHub's ETag, so an unchanged release does not use up its hourly limit.
+- **Install an update from the app.** When a newer release is out, **Download
+  and install** fetches its APK and checks it before Android sees it: the
+  SHA-256 must match the release's `SHA256SUMS` and GitHub's own digest, and
+  the APK must be ELFTrace, newer, and signed with the same key as the app you
+  have. Android then asks you to install it. The download shows its progress
+  and can be cancelled; a verified APK is kept, so a declined install can be
+  tried again without downloading it twice. If Android first needs you to
+  allow ELFTrace to install apps, the tab takes you to that switch.
+
+## 4.0.0
+
+Version 3.7.0 is skipped. Another clone's release numbering conflicts with the
+next increment after 3.6.4, so this release is numbered 4.0.0.
+
+- **Settings is now a dialog with General, Updates and About.** General keeps
+  the day/night switch and opens the MCP Server. Updates shows the installed
+  version and checks GitHub Releases on request for a newer one; it links to
+  the release to download, without downloading or notifying by itself. About
+  describes the app and links to the documentation and changelog for the
+  installed version, plus the source code and issue tracker. Licenses moved
+  under About.
+
+## 3.6.4
+
+- **An update of the app no longer deletes your own plugins.** Rules and scripts
+  written on the Plugins screen were removed the first time a new version of
+  ELFTrace started. The screen also took the built-in plugins for your own.
+- **Pinned files no longer stop Android's backup.** They could take it past its
+  25 MB limit, and Android then backs up nothing, notes included. Pinned files,
+  and data the app can unpack again, now stay out of the cloud backup. A transfer
+  to a new phone still takes the pinned files along.
+
+## 3.6.3
+
+- **Run works for Java methods registered through a table.** A library can hand
+  Java a table of its methods instead of naming them `Java_…`. Those did not get
+  the Java environment they expect, so a run stopped at address 0. They now run
+  like any other native method, in the app and over MCP.
+- **An address inside a function without a name finds the whole function.** In a
+  stripped library, `path_to_offset`, `trace_value`, `function_info`, `decompile`
+  and others took the address for the start of a new function. They now read the
+  start and length from the library's unwind table, when it has one.
+- **The Referenced filter for strings no longer misses some.** It left out strings
+  loaded with a single `adr` instruction, and those followed by other data.
+- **References name the function they are in** when it was recovered, registered
+  with Java or has no name. The app showed **In: unknown**.
+- **New guide page:** the [advanced walkthrough](docs/ADVANCED_WALKTHROUGH.md)
+  takes a stripped library apart and explains how to read each result.
+
 ## 3.6.2
 
 - **Method names from an Il2Cpp JSON are kept.** They were gone the next time the

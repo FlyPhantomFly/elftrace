@@ -38,6 +38,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +48,8 @@ import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.CodeNames
+import io.elftrace.app.viewmodel.CodeVariable
+import io.elftrace.app.viewmodel.CodeVariables
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.ExportPhase
 import io.elftrace.app.viewmodel.KeyCommand
@@ -197,6 +200,8 @@ internal fun highlightPseudoC(
     colors: ELFTraceColors,
     activeStart: Int = -1,
     names: CodeNames? = null,
+    variables: CodeVariables? = null,
+    onVariable: (CodeVariable) -> Unit = {},
     onName: (CodeName) -> Unit = {}
 ): AnnotatedString {
     val commentColor = colors.textSecondary
@@ -217,7 +222,9 @@ internal fun highlightPseudoC(
             if (style != null) {
                 addStyle(style, m.range.first, m.range.last + 1)
             }
-            m.groups[5]?.let { word -> names?.find(word.value) }?.let { name ->
+            val word = m.groups[5]?.value
+            val name = word?.let { names?.find(it) }
+            if (name != null) {
                 addLink(
                     LinkAnnotation.Clickable(
                         tag = name.name,
@@ -227,6 +234,23 @@ internal fun highlightPseudoC(
                     m.range.first,
                     m.range.last + 1
                 )
+            } else {
+                word?.let { variables?.find(it) }?.let { variable ->
+                    // The colour of the text stays: a variable is everywhere in
+                    // the code, and a link colour on each would drown the calls.
+                    // A name the user gave is in italics.
+                    addLink(
+                        LinkAnnotation.Clickable(
+                            tag = "var:" + variable.original,
+                            styles = TextLinkStyles(
+                                SpanStyle(fontStyle = if (variable.name != variable.original) FontStyle.Italic else null)
+                            ),
+                            linkInteractionListener = { onVariable(variable) }
+                        ),
+                        m.range.first,
+                        m.range.last + 1
+                    )
+                }
             }
         }
 
@@ -308,6 +332,13 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
         )?.note.orEmpty()
     var asked by remember(info == null) { mutableStateOf<CodeName?>(null) }
     asked?.let { FunctionDialog(viewModel, it) { asked = null } }
+    // The parameters and locals of the function on screen, by any name.
+    val savedVariables by viewModel.variables.collectAsState()
+    val variables = remember(savedVariables, functionAddr, info, hermesJs) {
+        if (info == null || hermesJs != null) null else CodeVariables(functionAddr, savedVariables)
+    }
+    var askedVariable by remember(info == null) { mutableStateOf<CodeVariable?>(null) }
+    askedVariable?.let { VariableDialog(viewModel, it) { askedVariable = null } }
 
     // Cleaning pseudo-C, splitting lines and indexing matches all walk the whole
     // document, so they run off the main thread: a 50 KB Hermes function
@@ -559,8 +590,10 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         itemsIndexed(code.chunks, key = { index, _ -> index }) { index, chunk ->
                             val localActive = if (index == activeChunk) activeLocal else -1
                             Text(
-                                text = remember(chunk, searchQuery, colors, localActive, names) {
-                                    highlightPseudoC(chunk, searchQuery, colors, localActive, names) { asked = it }
+                                text = remember(chunk, searchQuery, colors, localActive, names, variables) {
+                                    highlightPseudoC(
+                                        chunk, searchQuery, colors, localActive, names, variables, { askedVariable = it }
+                                    ) { asked = it }
                                 },
                                 color = colors.operands,
                                 fontFamily = FontFamily.Monospace,

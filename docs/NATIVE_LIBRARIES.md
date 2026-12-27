@@ -4,7 +4,9 @@ A native library is a file of compiled code, usually ending in `.so`. Android
 apps use them for speed, to reuse C and C++ code, and sometimes to make their
 logic harder to read. The file format is called ELF.
 
-If you are new, try [Your first exercise](FIRST_EXERCISE.md) first.
+If you are new, try [Your first exercise](FIRST_EXERCISE.md) first. To see these
+tools used together on one library, follow the
+[advanced walkthrough](ADVANCED_WALKTHROUGH.md).
 
 ## The overview
 
@@ -64,6 +66,15 @@ Function names in the code can be tapped. You can **Open** the function,
 offers the same for the function you are reading. A note shows above the code and
 in your bookmark list, and adding one bookmarks the function.
 
+Variables can be tapped too: the names the decompiler makes up, such as
+`param_1`, `iVar2` or `local_28`. Give one a name that says what it holds, and
+if you know it, a type such as `char *` or `struct session *`. The name replaces
+the made-up one everywhere in the function, and the type shows in its
+declaration. A name you gave is shown in italics; tap it again to change it or
+**Reset** it. The type is only written into the declaration: the decompiler does
+not use it, so the casts in the rest of the code stay. Names and types are kept
+with your other notes and go into **Export notes**.
+
 Decompiling a large function can take a while. The screen shows the elapsed time
 and a **Cancel** button.
 
@@ -96,6 +107,10 @@ way into an unfamiliar library.
    code uses.
 3. Tap a string to see its cross-references, then tap one to open that code.
 
+After [**Recover Functions**](#when-names-are-missing), tapping a string goes
+straight to the code. The **Referenced** filter needs that step too; before it, the
+filter is empty.
+
 ## Cross-references
 
 A *cross-reference*, or XREF, is a place in the code that points at something:
@@ -119,6 +134,30 @@ whole file and for each section. Code scores about 6 out of 8. Compressed or
 encrypted data comes close to 8, which suggests that the real code is hidden.
 
 These are leads to check, not proof.
+
+## Search all the code
+
+Go to **Analysis**, then **Search**, to look through every function of the
+library at once. Choose what to look for:
+
+- **Code**: a word in the decompiled code, such as `strcmp` or `"licence"`.
+  This decompiles each function, so it is the slowest; leave **Quick
+  decompiler** on unless you need Ghidra's output.
+- **Instruction**: part of an instruction as the disassembly writes it, such as
+  `svc` or `mrs x0, tpidr_el0`. Spaces and capitals do not matter.
+- **Number**: a number the code uses, written `42`, `-1` or `0x2a`. Addresses
+  that a branch jumps to are not counted.
+- **Call**: calls to an imported function whose name contains the text, such
+  as `ptrace` or `dlopen`.
+
+Type it and tap **Search**. Places appear under the name of their function
+while the search goes on, and **Stop** ends it. Tap a place to open it: an
+instruction in **Disasm**, a line of code in **Decompile**. In a stripped
+library, turn on **Unnamed functions too** to include the functions ELFTrace
+finds itself.
+
+A function shows its first 20 places and the list stops at 2000; the count says
+how many more there were.
 
 ## When names are missing
 

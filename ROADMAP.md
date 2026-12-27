@@ -35,6 +35,22 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   development machine), `tools/host_test.sh` provides NDK-clang shims.
 - **Rebuild App.** It is offered while the app knows the package a file came
   from: open the library from its package, not from Recent Files.
+- **Update notifications.** Android decides when the background check runs:
+  at most once per interval, when the phone is online, and later in battery
+  saving. A notification can come a day or more after a release.
+- **Variable types.** A type the user gives a variable is written into its
+  declaration only. Neither decompiler takes it as input (the Ghidra library is
+  a committed build without an entry point for it), so the casts in the body
+  stay as they were.
+- **Bytecode edits.** Only three kinds, all the size of the code they replace:
+  an object method can return only `null`, a new constant must fit its
+  instruction, and a new string must already be in the DEX. The app keeps the
+  edits until another package is opened.
+- **Code search.** A text search decompiles every function, which takes minutes
+  on a large library even with the in-house decompiler; it lists at most 20
+  places a function and 2000 in all. Hermes bundles are not searched.
+- **Data references.** Only calls and jumps are indexed: who uses a string
+  or a global is still found by a pass over the code, each time.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
   and compressed request bodies are refused (`415`) rather than decoded.
 
@@ -42,7 +58,14 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ### High
 
+
+
+
+
 ### Medium
+
+
+
 
 ### Low
 
@@ -51,7 +74,7 @@ The Android app comes first; the desktop server is kept working, not extended.
 49. **macOS builds that do not depend on luck.** GitHub often has no free
     `macos-15` runner and cancels the job before it starts, so `macos.yml` is
     apart from `build.yml` and a release can go out without the macOS archive.
-    The macOS server was last built and tested at `a62f24d`. Find a runner that
+    The macOS server was last built and tested for 3.6.3. Find a runner that
     is there when needed (another image, a self-hosted Mac), make the archive
     part of the release again, and list it in `SHA256SUMS`. Touch `.github/workflows/macos.yml`,
     `.github/workflows/build.yml`.
@@ -71,6 +94,99 @@ Considered and left out, so they are not proposed again without a new reason:
   resources and are never installed on a device.
 
 ## Done
+
+### 4.2.0
+
+67. **Edit the manifest before a rebuild.** Rebuild App has Keep/On/Off
+    switches for debuggable and cleartext traffic, Keep/Export all/Unexport
+    all for components in base and split manifests, and trusting user
+    certificates. The difference and caveats come from the same planner that
+    builds, before Rebuild is enabled. `src/axml/edit.rs` writes binary XML
+    with sorted framework attributes and resource-map slots;
+    `src/manifest/edit.rs` edits base flags and network security config XML,
+    adding a new `xml` resource through `src/resources.rs` (never overwriting
+    an existing resource) when an app has no config. `core/ApkBuilder.kt` and
+    `core/ApkRewriter.kt` add new members and put all parts back; the switches
+    live in `viewmodel/ApkRebuilder.kt` and `ui/screens/RebuildSheet.kt`, opened
+    from the package screen and package bar menus too. Verified with Rust
+    tests (766 passed, 0 failed; host-Ghidra case run separately and passed),
+    Kotlin tests (487 passed), `aapt2` cross-checks on rewritten manifests and
+    extended tables, and on a phone: smoke 16/16, screens 7/7, and 11/11
+    targeted checks where rebuilt apps installed and showed `run-as` working
+    for debuggable, HTTP 200 for cleartext, external launch of an exported
+    component on a non-debuggable app, and a TLS handshake with a user-installed
+    CA succeeding; an update from 4.1.0 on an Android 14 emulator kept all 10
+    checks.
+
+### 4.1.0
+
+69. **Test an update of the app before each release.** `tools/update_test.py`
+    installs the last release, writes a pinned file with its own name, a rename,
+    a bookmark, a patch and a plugin the way the app stores them, updates and
+    checks every one after the database migrates; `device-test` runs it after
+    the smoke test from the newest GitHub release. First run: 4.0.0 (schema 2)
+    to this build (schema 4), all 10 checks passed on an API 34 emulator.
+
+68. **Remember the cross-references of a library.** Measured first: one callers
+    question on a 7 MB arm64 library cost 34 ms on a desktop, most of it
+    reading the export stubs and symbols again, the rest one pass over the code.
+    Both are now kept per image content and patch revision
+    (`src/xref_index.rs`): every direct branch by target, plus the symbol bounds
+    and export stubs. The index builds on the first question, and the app builds
+    it right after opening. Twenty questions: 0.73 s → 0.06 s. A test compares
+    it with the scan on four architectures.
+
+66. **Saved emulator runs.** Every finished run is kept with its inputs in a
+    `runs` table (newest 10 per function, dropped with the file's session;
+    `viewmodel/EmulationRuns.kt`). The panel lists them to run again or load,
+    and compares two side by side (`compareRuns`), also the newest with the one
+    before.
+
+65. **Read a crash report.** Tombstone and logcat frames are read
+    (`src/crash.rs`, `read_crash`), matched to the open library by GNU build ID
+    or else by name, and named by function and offset; another build of the
+    same library is reported, not matched. The Emulate pane's Crash Report
+    dialog opens each frame's code or its Path.
+
+64. **Search all the code.** Text in the decompiled code, an instruction, a
+    number or calls to an import, through every function, in batches on a copy
+    of the library (`src/code_export/search.rs`, `search_code`); the Analysis
+    screen's Search tab shows the places as they are found, stops at once and
+    opens each in the code.
+
+63. **Edit Java and Kotlin code.** Return a fixed value, replace a constant of
+    the same size (or a string the DEX holds), turn an `if` round. The edits
+    keep the code's size, so the DEX is changed in place and its checksum and
+    SHA-1 written again (`src/dex_patch.rs`); the package screen previews and
+    keeps them, and Rebuild App replaces every changed DEX in one build. Checked
+    with ART's verifier through `dalvikvm` on the phone.
+
+62. **Rename variables and set types in decompiled code.** The engine keeps
+    the names and types per function and writes them into every listing, from
+    Ghidra or the in-house decompiler (`decompiler/variables.rs`,
+    `rename_variable`); the app stores them in a `variables` table, exports
+    them with the notes and opens a card when a variable is tapped.
+
+61. **Carry work over to a new version of a library.** `diff_builds` pairs the
+    functions; names move to the partner, bookmarks keep their offset in an
+    unchanged function and go to the start of a changed one, and each match
+    says how sure it is (`viewmodel/CarryOver.kt`, `ui/screens/CarryOverSheet.kt`).
+
+60. **Import notes.** Recent Files reads a notes export back, lists what it
+    adds and changes, and merges it in one transaction; a file not opened yet
+    keeps the notes for when it is (`viewmodel/NotesImport.kt`,
+    `viewmodel/RecentFiles.kt`, `core/db/WorkspaceStore.kt`).
+
+70. **Update notifications.** Opt-in, daily or weekly, from a JobScheduler job
+    that needs a network and survives a reboot; each version is announced once
+    and a conditional request keeps GitHub's limit (`core/UpdateNotifications.kt`,
+    `ui/components/SettingsDialog.kt`).
+
+71. **Install an update from the app.** The release APK is downloaded, its hash
+    compared with `SHA256SUMS` and GitHub's digest, its package, version and
+    signer checked against the installed app, and Android's installer asked
+    (`core/UpdateDownload.kt`, `core/AndroidUpdateSteps.kt`,
+    `viewmodel/UpdateInstaller.kt`).
 
 ### 3.6.0
 

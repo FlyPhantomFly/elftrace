@@ -831,6 +831,33 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportRun0(
     })
 }
 
+/// Search the functions `from..from + max` of an export session's library;
+/// see `code_export::search::search`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_searchCode0(
+    mut env: JNIEnv,
+    _class: JClass,
+    session: jlong,
+    query: JString,
+    from: jlong,
+    max: jlong,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &query).and_then(|query| {
+            crate::request::with_token(token.max(0) as u64, || {
+                crate::code_export::search::search(
+                    session as u64,
+                    &query,
+                    from.max(0) as usize,
+                    max.max(1) as usize,
+                )
+            })
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_exportClose0(
     _env: JNIEnv,
@@ -928,6 +955,48 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_traceValue0(
     )
 }
 
+/// Index the library's branches now, so the first callers question is quick:
+/// how many it holds, or -1 when it is too large to index or failed.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_prepareXrefs0(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jlong {
+    if handle == 0 {
+        return -1;
+    }
+    guard_value(-1, || {
+        let ctx = &*(handle as *const ElfContext);
+        match crate::xref_index::prepare(ctx) {
+            Ok(Some(branches)) => branches as jlong,
+            _ => -1,
+        }
+    })
+}
+
+/// Match a crash report's frames to the open library; see `crash::Report`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_readCrash0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    text: JString,
+    name: JString,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = if handle == 0 {
+            Err("no library is open".to_string())
+        } else {
+            path_arg(env, &text).and_then(|text| {
+                let name = path_arg(env, &name)?;
+                crate::crash::read(&*(handle as *const ElfContext), &text, &name)
+            })
+        };
+        jstring_or_null(env, package_json(result))
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_pathToOffset0(
     mut env: JNIEnv,
@@ -985,11 +1054,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                 }
             };
             options.memory_diff = true;
-            let json = match crate::emulator::emulate_function(
-                &ctx.raw[..],
-                address as u64,
-                &options,
-            ) {
+            let json = match crate::emulator::emulate_in(ctx, address as u64, &options) {
                 Ok(run) => {
                     let mut warnings: Vec<serde_json::Value> = Vec::new();
                     if run.stop_reason == "instruction_limit" {
@@ -1853,6 +1918,30 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexQuery0(
     })
 }
 
+/// Write the DEX images of a `dexOpen0` package that the JSON list of
+/// `DexEdit`s changes into `dir`: `{"files": [{dex, path}]}` or an error.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexWritePatched0(
+    mut env: JNIEnv,
+    _class: JClass,
+    session: jlong,
+    edits: JString,
+    dir: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = path_arg(env, &edits).and_then(|edits| {
+            let dir = path_arg(env, &dir)?;
+            let edits: Vec<crate::dex_patch::DexEdit> =
+                serde_json::from_str(&edits).map_err(|e| format!("bad edits: {e}"))?;
+            crate::request::with_token(token.max(0) as u64, || {
+                crate::dex_query::write_patched(session as u64, &edits, std::path::Path::new(&dir))
+            })
+        });
+        jstring_or_null(env, package_json(result))
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexClose0(
     _env: JNIEnv,
@@ -1860,6 +1949,118 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_dexClose0(
     session: jlong,
 ) -> jboolean {
     guard_value(0, || crate::dex_query::close(session as u64).into())
+}
+
+/// Preview manifest switch edits on individual `.apk` files at `paths`:
+/// `{"lines":[...], "notes":[...]}` or `{"error":"..."}`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_manifestPreview0(
+    mut env: JNIEnv,
+    _class: JClass,
+    paths: JObjectArray,
+    labels: JObjectArray,
+    edits: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = (|| {
+            let paths = string_array(env, &paths)?;
+            let labels = string_array(env, &labels)?;
+            if labels.len() != paths.len() {
+                return Err("manifest labels do not match APK paths".to_string());
+            }
+            let edits: crate::manifest::ManifestEdits =
+                serde_json::from_str(&path_arg(env, &edits)?)
+                    .map_err(|e| format!("bad manifest edits: {e}"))?;
+            crate::request::with_token(token.max(0) as u64, || {
+                let mut images = Vec::with_capacity(paths.len());
+                for path in &paths {
+                    images.push(read_bytes(path)?);
+                }
+                let slices: Vec<(String, &[u8])> = labels
+                    .iter()
+                    .cloned()
+                    .zip(images.iter().map(|image| &image[..]))
+                    .collect();
+                let plan = crate::manifest::edit::plan(&slices, &edits)?;
+                crate::request::check()?;
+                Ok(plan.diff)
+            })
+        })();
+        jstring_or_null(env, package_json(result))
+    })
+}
+
+/// Apply the manifest switch edits on individual `.apk` files at `paths` and
+/// write each changed member into fresh files inside `dir`:
+/// `{"files":[{"part","member","path","add"}],"lines":[...],"notes":[...]}`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_manifestApply0(
+    mut env: JNIEnv,
+    _class: JClass,
+    paths: JObjectArray,
+    labels: JObjectArray,
+    dir: JString,
+    edits: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let result = (|| {
+            let paths = string_array(env, &paths)?;
+            let labels = string_array(env, &labels)?;
+            if labels.len() != paths.len() {
+                return Err("manifest labels do not match APK paths".to_string());
+            }
+            let dir = path_arg(env, &dir)?;
+            let edits: crate::manifest::ManifestEdits =
+                serde_json::from_str(&path_arg(env, &edits)?)
+                    .map_err(|e| format!("bad manifest edits: {e}"))?;
+            crate::request::with_token(token.max(0) as u64, || {
+                let mut images = Vec::with_capacity(paths.len());
+                for path in &paths {
+                    images.push(read_bytes(path)?);
+                }
+                let slices: Vec<(String, &[u8])> = labels
+                    .iter()
+                    .cloned()
+                    .zip(images.iter().map(|image| &image[..]))
+                    .collect();
+                let plan = crate::manifest::edit::plan(&slices, &edits)?;
+                crate::request::check()?;
+                std::fs::create_dir_all(&dir)
+                    .map_err(|e| format!("cannot create manifest work folder: {e}"))?;
+                let mut files = Vec::new();
+                let mut seq = 0usize;
+                for (part_idx, changes) in &plan.parts {
+                    let members = changes
+                        .replacements
+                        .iter()
+                        .map(|(m, b)| (m, b, false))
+                        .chain(changes.additions.iter().map(|(m, b)| (m, b, true)));
+                    for (member, bytes, is_add) in members {
+                        crate::request::check()?;
+                        let out_path = std::path::Path::new(&dir).join(format!("member{seq}.bin"));
+                        seq += 1;
+                        std::fs::write(&out_path, bytes)
+                            .map_err(|e| format!("cannot write {}: {e}", out_path.display()))?;
+                        files.push(serde_json::json!({
+                            "part": part_idx,
+                            "member": member,
+                            "path": out_path.to_string_lossy(),
+                            "add": is_add,
+                        }));
+                    }
+                }
+                crate::request::check()?;
+                Ok(serde_json::json!({
+                    "files": files,
+                    "lines": plan.diff.lines,
+                    "notes": plan.diff.notes,
+                }))
+            })
+        })();
+        jstring_or_null(env, package_json(result))
+    })
 }
 
 /// Every declared component of one APK (`package_report::components`); the
@@ -2349,6 +2550,90 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_renameFunctions0(
         names.len() as jint
     }))
     .unwrap_or(-1)
+}
+
+/// Replace the session's named variables with the app's saved ones, a JSON
+/// list of `{function, variable, name, type?}`. Returns how many were taken,
+/// or -1; an entry the engine refuses is skipped.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setVariables0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    variables: JString,
+) -> jint {
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        function: i64,
+        variable: String,
+        name: String,
+        #[serde(default, rename = "type")]
+        ty: Option<String>,
+    }
+    let text: String = match env.get_string(&variables) {
+        Ok(text) if handle != 0 => text.into(),
+        _ => return -1,
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(entries) = serde_json::from_str::<Vec<Entry>>(&text) else {
+            return -1;
+        };
+        let ctx = &mut *(handle as *mut ElfContext);
+        let mut fresh = crate::decompiler::variables::Variables::new();
+        let mut taken = 0;
+        for e in &entries {
+            let function = ctx.code_address(e.function as u64);
+            if crate::decompiler::variables::set(
+                &mut fresh,
+                function,
+                &e.variable,
+                &e.name,
+                e.ty.as_deref(),
+            )
+            .is_ok()
+            {
+                taken += 1;
+            }
+        }
+        ctx.variables = fresh;
+        taken
+    }))
+    .unwrap_or(-1)
+}
+
+/// Name and type one variable of the function containing `address`: the
+/// function's start, or the engine's reason as `"error: ..."`.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setVariable0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    address: jlong,
+    variable: JString,
+    name: JString,
+    ty: JString,
+) -> jstring {
+    guard_jstring(&mut env, "error: native panic", |env| {
+        let (Ok(variable), Ok(name), Ok(ty)) = (
+            env.get_string(&variable),
+            env.get_string(&name),
+            env.get_string(&ty),
+        ) else {
+            return jstring_or_null(env, "error: bad arguments".to_string());
+        };
+        let (variable, name, ty): (String, String, String) =
+            (variable.into(), name.into(), ty.into());
+        if handle == 0 {
+            return jstring_or_null(env, "error: no file is open".to_string());
+        }
+        let ctx = &mut *(handle as *mut ElfContext);
+        let ty = Some(ty.as_str()).filter(|t| !t.trim().is_empty());
+        let out = match ctx.set_variable(address as u64, &variable, &name, ty) {
+            Ok(start) => start.to_string(),
+            Err(e) => format!("error: {e}"),
+        };
+        jstring_or_null(env, out)
+    })
 }
 
 /// Compare the open bundle with an older one; the report of `diffBuilds0`.

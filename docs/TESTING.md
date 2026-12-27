@@ -161,8 +161,8 @@ copies the app's own libraries and three fixtures into `<home>/ci-smoke`, the
 scratch folder the tests read from, and a plugin into `<home>/plugins`. Then
 `tools/device_smoke.py` checks the server (16 checks with `--cancel`) and
 `tools/device_ui.py` drives the app: an APK opened from another app, the
-package screen with its tabs, the Security tab of its library, and the Plugins
-tab. `UI_DISPLAY=none` skips the screens, and
+package screen with its tabs, the Security tab of its library, the Plugins
+tab and the Settings dialog. `UI_DISPLAY=none` skips the screens, and
 `UI_DISPLAY=<id>` runs them on a second display (`scrcpy --new-display`) while
 the phone's own stays untouched. The script removes its files and the port
 forward on exit, including after a failure, and fails fast if the
@@ -175,6 +175,26 @@ and carries the release key's certificate (secrets
 `app/build.gradle.kts`. The release job names the asset
 `ELFTrace_<version>.apk` and uses the matching `CHANGELOG.md` section as the
 release body.
+
+### Updating from the last release
+
+A clean install cannot show that an update loses the user's work, as one once
+deleted the plugins. `tools/update_test.py` installs the last release, starts
+it once, writes a pinned file with a name of its own, a renamed function, a
+bookmark and a patch into its workspace database, and a plugin into its plugin
+folder, installs the new APK over it and checks that all of them are still
+there once the database has migrated to the newest schema in `app/schemas/`:
+
+```sh
+ANDROID_SERIAL=emulator-5554 tools/update_test.py ../releases/ELFTrace_4.0.0.apk app/build/outputs/apk/release/app-release.apk
+```
+
+It needs root, so an emulator with a `google_apis` image (which also runs the
+app's arm64 code), and it refuses a device where ELFTrace is installed:
+`--allow-replace` uninstalls it first, which deletes its data. When the two
+APKs have different signers, both are re-signed with a throwaway key so that
+Android accepts the update. The `device-test` job runs it after the smoke test,
+from the newest GitHub release, and keeps `update_test.json`.
 
 Release signing: Gradle signs every build with the debug key, then
 `tools/sign_release.sh <apk>` re-signs a release with key rotation (the
@@ -198,6 +218,11 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 4.2.0 | 766/766 | 487/487 | phone smoke 16/16, screens 7/7; targeted 11/11 (manifest switches: debuggable `run-as`, cleartext HTTP 200, exported component launched from outside on a non-debuggable app, user-CA TLS trust, in-place network security config edit, stale build discarded); update from 4.1.0 on an Android 14 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
+| 4.1.0 | 738/738 | 470/470 | phone smoke 16/16, screens 7/7 on a second display; targeted 7/7 (callers questions cost a round trip once indexed, `search_code` by import and instruction, `read_crash` by build ID and another build's); update from 4.0.0 on an Android 14 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
+| 4.0.0 | 715/715 | 395/395 | phone smoke 16/16, screens 7/7 (Settings dialog with General, Updates and About); on a second display while the phone was in use. Version 3.7.0 skipped: another clone's release numbering conflicts with the next increment after 3.6.4 |
+| 3.6.4 | 715/715 | 368/368 | phone smoke 16/16, screens 6/6, an update from 3.6.3 that keeps a plugin of one's own; on emulators (Android 11 and 16) a backup and restore with a 30 MB pinned file |
+| 3.6.3 | 709/709 | 363/363 | phone smoke 16/16, screens 6/6; by script, with the practice library of the advanced walkthrough: a registered Java method run with right and wrong input, addresses inside nameless functions, the Referenced filter, and references that name their function |
 | 3.6.2 | 709/709 | 363/363 | phone smoke 16/16, screens 6/6; by script, with a real Unity library and its `script.json`: 174,583 names kept over a restart, a name given by hand wins, clearing them, and a damaged copy |
 | 3.6.1 | 708/708 | 360/360 | phone smoke 16/16, screens 6/6; by script: callers, run, decompiled code, star and rename from the middle of a function, names in Compare Builds, the kept list filter |
 | 3.6.0 | 707/707 | 359/359 | phone smoke 16/16, screens 6/6; by script: bundle edits kept and undone, whole-file hex search, names in decompiled code, notes, Security tab, installed apps, a Java string in an emulation, and an app rebuilt, signed, uninstalled and installed through Android's own questions |

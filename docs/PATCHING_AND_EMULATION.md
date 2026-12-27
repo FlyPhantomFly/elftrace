@@ -45,6 +45,46 @@ real device.
 A function that needs files, a network connection or a running Android app may
 stop early. That is a limit of emulation, not necessarily a fault in the file.
 
+### Earlier runs
+
+ELFTrace keeps the last 10 runs of each function, with their inputs, for as
+long as the file is in Recent Files. They are listed under **Earlier runs** in
+the form:
+
+- **Run** runs it again with the same inputs, in one tap.
+- Touch and hold a run to put its inputs back in the form and change them.
+- Tap two runs, then **Compare**, to see them side by side. The lines that
+  differ are marked.
+
+After a run, **Compare with last** shows at once what changed since the run
+before: the effect of a patch, or of another input. **Forget** removes a run.
+
+## Read a crash report
+
+When an app crashes in a native library, Android writes a *tombstone* and prints
+a stack trace to logcat. Its lines look like this:
+
+```
+#00 pc 000000000006bc98  /data/app/…/lib/arm64/libfoo.so (BuildId: 1f2e…)
+```
+
+On **Analysis > Emulate**, tap **Crash Report**. Paste the report, or tap
+**Open File** to pick a tombstone or a saved logcat, then tap **Read**.
+
+ELFTrace lists the frames of the thread that crashed, and of any other thread
+that passes through the library. Frames in the open library are named by
+function and offset. For each one:
+
+- **Code** opens the instruction in **Disasm**.
+- **Path** lists the branches taken from the start of the function to that
+  place. Tap one to see it.
+
+A frame is matched by its *build ID*, a fingerprint of the exact build, when the
+report has one, and otherwise by the library's name. If the report names the
+library but with another build ID, ELFTrace says so and does not match it: the
+offsets belong to another version. Open the library from the app version that
+crashed.
+
 ## Patch a function
 
 A *patch* replaces instructions with different ones. ELFTrace applies patches to
@@ -107,19 +147,50 @@ Tap an instruction and choose **Export**. ELFTrace writes a new file, named like
 
 ## Putting a change back into an app
 
-ELFTrace can put a patched library, or a changed
-[Hermes bundle](HERMES.md), back into the app it came from. The file has to have
-been opened from that app or package, through **Apps** or **Open**.
+ELFTrace can put a patched library, a changed
+[Hermes bundle](HERMES.md), [code changes](APK_AND_DEX.md#change-a-method) or
+manifest switches back into an app. For a library or bundle, the file has to
+have been opened from that app or package, through **Apps** or **Open**;
+changes to code go back from the bar on the package screen. To rebuild for
+code or manifest changes alone, choose **Rebuild App** in the package screen's
+menu (or on the package bar on **Files**).
 
-1. Make your patch.
-2. On the **Files** screen, open the menu on the file card and choose
-   **Rebuild App**.
-3. Tap **Rebuild**. ELFTrace makes a copy of the app with your file in it and
+1. Make your patch, code changes or manifest switches.
+2. Open **Rebuild App** (from the file card menu on **Files**, or from the
+   package's menu).
+3. Under **Manifest switches**, flip any of the four switches you want:
+   - **Debuggable**: sets `android:debuggable` on `<application>` so `run-as`
+     and debuggers can attach.
+   - **Cleartext traffic**: sets `android:usesCleartextTraffic`. When the app
+     already uses a network security config, its `base-config` gets
+     `cleartextTrafficPermitted` too, because Android ignores the manifest
+     flag whenever a network security config is present.
+   - **Exported components**: sets `android:exported` on activities,
+     activity-aliases, services, receivers and providers in every APK part
+     (**Export all** or **Unexport all**).
+   - **Trust user certificates**: adds `certificates src="user"` to trust
+     anchors alongside the certificates already there (system CAs are kept).
+     If the app has no network security config, ELFTrace adds one — a new
+     resource in `resources.arsc` and a new XML file, never overwriting an
+     existing one — and points `android:networkSecurityConfig` at it. A newly
+     added config keeps the app's current cleartext setting.
+
+   Each switch starts at **Keep**, which leaves that setting alone. **Difference
+   before rebuild** lists what changes and any notes (for example components
+   that still require a permission, domain configs that set their own
+   `cleartextTrafficPermitted`, or a launcher activity that would stop being
+   exported). **Rebuild** stays off until that difference has loaded cleanly,
+   and stays off when nothing would change.
+4. Tap **Rebuild**. ELFTrace makes a copy of the app with your changes in it and
    signs it with a key that it keeps on your phone. Split apps are rebuilt with
-   all their parts.
-4. Choose **Save to Downloads** to keep the file, or **Install**. Android asks
+   all their parts; `android:exported` changes apply to split manifests too.
+5. Choose **Save to Downloads** to keep the file, or **Install**. Android asks
    you to confirm an install, and may first ask you to allow ELFTrace to
    install apps.
+
+Changing a switch after a copy is built clears that copy so you cannot install
+one built with different settings. Switch choices are not kept once you close
+the sheet.
 
 Read this before you install:
 

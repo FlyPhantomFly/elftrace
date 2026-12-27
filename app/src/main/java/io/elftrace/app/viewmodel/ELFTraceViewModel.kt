@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import android.widget.Toast
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
@@ -13,18 +14,22 @@ import androidx.lifecycle.viewModelScope
 import io.elftrace.app.core.ApkBuilder
 import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.CodeExportException
+import io.elftrace.app.core.CodeHit
+import io.elftrace.app.core.CodeSearchException
 import io.elftrace.app.core.HermesBridge
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.NativeCodeExportEngine
+import io.elftrace.app.core.NativeCodeSearchEngine
 import io.elftrace.app.core.NativePackageEngine
 import io.elftrace.app.core.PackageInstall
 import io.elftrace.app.core.PackageMember
 import io.elftrace.app.core.PluginShelf
 import io.elftrace.app.core.RebuildKey
 import io.elftrace.app.core.RebuiltPackage
+import io.elftrace.app.core.SearchKind
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.KIND_ELF
 import io.elftrace.app.core.db.KIND_HERMES
@@ -35,6 +40,7 @@ import io.elftrace.app.core.models.*
 import io.elftrace.app.ui.screens.ObfFinding
 import io.elftrace.app.ui.screens.parseHexBytes
 import kotlin.coroutines.resume
+import io.elftrace.app.core.readAtMost
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -162,8 +168,30 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         publish = { name, bytes -> BinaryExport.toDownloads(app, name, bytes) }
     )
 
+    /** Names and bookmarks carried from an earlier build of the open library (idea 61). */
+    val carryOver = CarryOver(
+        scope = viewModelScope,
+        store = store,
+        native = nativeDispatcher,
+        openKey = { if (_bridge.value != null) sessionKey else "" },
+        openName = { currentFileName.value },
+        compare = { path ->
+            _bridge.value?.diffBuilds(path, limit = 1_000_000, detailLimit = 1)
+                ?: io.elftrace.app.core.models.BuildDiffReport(error = "No library is open")
+        },
+        locate = { recentFiles.locate(it) },
+        reopen = {
+            _bridge.value?.path?.let { loadElf(it, currentFileName.value, knownKey = sessionKey, origin = _origin.value) }
+        }
+    )
+
     private val _bookmarks = MutableStateFlow<List<BookmarkRecord>>(emptyList())
     val bookmarks: StateFlow<List<BookmarkRecord>> = _bookmarks.asStateFlow()
+
+    private val _variables = MutableStateFlow<List<io.elftrace.app.core.db.VariableRecord>>(emptyList())
+
+    /** The names and types the user gave variables of the open library. */
+    val variables: StateFlow<List<io.elftrace.app.core.db.VariableRecord>> = _variables.asStateFlow()
 
     /** One entry of the in-session navigation history. */
     data class NavPoint(val address: Long, val name: String)
@@ -420,7 +448,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val idaJumpTarget = MutableStateFlow<Long?>(null)
     val codeSubTab = MutableStateFlow(0) // 0: Disasm, 1: Decompile, 2: Flowchart, 3: Hex View
 
-    val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate, 2: Security
+    val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate, 2: Security, 3: Search
 
     // Plugins tab scroll position and expanded card live here, not in the screen:
     // jumping to a finding swaps PluginsScreen out of composition, which would
@@ -622,6 +650,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 ?: PathToOffsetReport(error = "No file is open")
             launch(Dispatchers.Main) { onResult(report) }
         }
+    }
+
+    /** Set by a tap on the update notification; HomeScreen opens Settings at Updates. */
+    val updatesRequested = MutableStateFlow(false)
+
+    fun requestUpdates() {
+        if (currentScreen.value != Screen.Files && currentScreen.value != Screen.Code) navigateTo(Screen.Files)
+        updatesRequested.value = true
     }
 
     fun toggleTheme() {
@@ -935,6 +971,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         hermesBridge = null
         packageBrowser.reset()
         codeExporter.close()
+        codeSearch.close()
+        crashReader.reset()
         instructionEditor.reset()
         stringEditor.close()
         functionIdentifier.close()
@@ -968,20 +1006,83 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             private val installs = PackageInstall(app)
             private val folder = File(app.cacheDir, "rebuilt")
 
-            override suspend fun build(
-                origin: PackageOrigin, progress: (String) -> Unit, check: () -> Unit
-            ): RebuiltPackage {
-                val bytes = withContext(nativeDispatcher) {
-                    // The question was about this document; another may be open by now.
-                    if (_origin.value != origin) throw IOException("The file is no longer open")
-                    _bridge.value?.saveBinary() ?: hermesBridge?.export() ?: ByteArray(0)
+            override suspend fun manifestPreview(
+                source: ApkSource, edits: ManifestEdits, token: Long
+            ): ManifestDiff = withContext(Dispatchers.IO) {
+                val apks = materializeApk(source).map(::File)
+                if (apks.isEmpty()) throw IOException("Could not read ${source.label}")
+                val unpackDir = File(app.cacheDir, "manifest-unpack-$token")
+                try {
+                    val parts = ApkBuilder.prepareManifestParts(apks, unpackDir)
+                    ApkBuilder.manifestPreview(parts, edits, token)
+                } finally {
+                    unpackDir.deleteRecursively()
                 }
-                if (bytes.isEmpty()) throw IOException("The open file could not be read")
+            }
+
+            override fun newManifestToken(): Long = JNIBridge.createToken("manifest")
+
+            override fun cancelManifestToken(token: Long) {
+                JNIBridge.cancelToken(token)
+            }
+
+            override suspend fun build(
+                origin: PackageOrigin, manifestEdits: ManifestEdits, progress: (String) -> Unit, check: () -> Unit
+            ): RebuiltPackage {
                 val apks = materializeApk(origin.source).map(::File)
-                val apk = currentPath(origin.apk, apks.map { it.path }) ?: throw IOException("The package is no longer readable")
-                return ApkBuilder.build(
-                    apks, PackageMember(apk, origin.member), bytes, RebuildKey.get(), folder, progress, check
-                )
+                val changes = mutableListOf<Pair<PackageMember, ByteArray>>()
+                var manifestAdditions = emptyList<Pair<PackageMember, ByteArray>>()
+                if (origin.member.isNotEmpty()) {
+                    val bytes = withContext(nativeDispatcher) {
+                        // The question was about this document; another may be open by now.
+                        if (_origin.value?.copy(dexEdits = emptyList()) != origin.copy(dexEdits = emptyList())) {
+                            throw IOException("The file is no longer open")
+                        }
+                        _bridge.value?.saveBinary() ?: hermesBridge?.export() ?: ByteArray(0)
+                    }
+                    if (bytes.isEmpty()) throw IOException("The open file could not be read")
+                    val apk = currentPath(origin.apk, apks.map { it.path }) ?: throw IOException("The package is no longer readable")
+                    changes += PackageMember(apk, origin.member) to bytes
+                }
+                if (origin.dexEdits.isNotEmpty()) {
+                    progress("Changing the code")
+                    if (packageBrowser.sourceKey != origin.source.key) throw IOException("Another package is open now")
+                    val dexFolder = File(app.cacheDir, "rebuilt-dex")
+                    dexFolder.deleteRecursively()
+                    dexFolder.mkdirs()
+                    try {
+                        packageBrowser.writeEdits(dexFolder.path, origin.dexEdits).forEach { (dex, path) ->
+                            check()
+                            changes += dexMember(dex, apks) to File(path).readBytes()
+                        }
+                    } finally {
+                        dexFolder.deleteRecursively()
+                    }
+                }
+                if (!manifestEdits.isEmpty) {
+                    check()
+                    progress("Changing the manifest")
+                    val token = JNIBridge.createToken("manifest")
+                    val workDir = File(app.cacheDir, "manifest-apply-$token")
+                    val unpackDir = File(app.cacheDir, "manifest-unpack-$token")
+                    // Stops the native planner too if the build coroutine is cancelled.
+                    val cancellation = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion {
+                        JNIBridge.cancelToken(token)
+                    }
+                    try {
+                        val parts = ApkBuilder.prepareManifestParts(apks, unpackDir, check)
+                        val applied = ApkBuilder.manifestChanges(parts, manifestEdits, workDir, token)
+                        check()
+                        changes += applied.changes
+                        manifestAdditions = applied.additions
+                    } finally {
+                        cancellation?.dispose()
+                        workDir.deleteRecursively()
+                        unpackDir.deleteRecursively()
+                    }
+                }
+                if (changes.isEmpty() && manifestAdditions.isEmpty()) throw IOException("There are no changes to rebuild")
+                return ApkBuilder.build(apks, changes, RebuildKey.get(), folder, progress, check, manifestAdditions)
             }
 
             override fun existing(rebuilt: RebuiltPackage) =
@@ -1014,12 +1115,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         io = Dispatchers.IO
     )
 
+    /** Opens Rebuild App for the package on screen with its code and manifest changes. */
+    fun rebuildPackage() {
+        val source = _apkSource.value ?: return
+        val edits = packageBrowser.state.value.edits
+        rebuilder.show(PackageOrigin(source, apk = null, member = "", dexEdits = edits))
+    }
+
     /** The file behind the open document, for sharing it with another app. */
     fun currentDocumentPath(): String? = _bridge.value?.path ?: hermesPath
 
     /** What the sheets show is about the previous document. Runs on the main thread. */
     private fun closeDocumentSheets() {
         codeExporter.close()
+        codeSearch.close()
+        crashReader.reset()
         instructionEditor.reset()
         stringEditor.close()
         functionIdentifier.close()
@@ -1109,6 +1219,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             b.renameFunctions(store.renames(sessionKey).map { it.address to it.name })
+            store.variables(sessionKey).takeIf { it.isNotEmpty() }?.let { b.setVariables(it) }
             for (j in store.journal(sessionKey)) {
                 if (j.patched.isNotEmpty()) b.patchBytes(j.address, j.patched)
             }
@@ -1119,6 +1230,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         val info = b.getInfo()
         _elfInfo.value = info
         _bookmarks.value = if (sessionKey.isNotEmpty()) store.bookmarks(sessionKey) else emptyList()
+        _variables.value = if (sessionKey.isNotEmpty()) store.variables(sessionKey) else emptyList()
+        emulationRuns.reload()
 
         val previous = if (sessionKey.isNotEmpty()) {
             store.session(sessionKey)
@@ -1132,6 +1245,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             store.touchSession(sessionKey, path, currentFileName.value, KIND_ELF, File(path).length(), shelf.scriptKeys())
         }
         recentFiles.refresh()
+        carryOver.suggest()
 
         // The symbol table often starts with undefined imports (address 0, e.g.
         // strchr): start at the first symbol the library defines.
@@ -1144,6 +1258,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _stringsList.value = b.getStrings()
         _registerNatives.value = b.registerNatives()
         if (_autoDeobfOnOpen.value) runAutoDeobf()
+        // After the first screen's work, which is already queued: the first
+        // question about callers then needs no pass over the code.
+        viewModelScope.launch(nativeDispatcher) { if (_bridge.value === b) b.prepareXrefs() }
         return true
     }
 
@@ -1199,6 +1316,92 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         cacheDir = File(app.cacheDir, "code-export"),
         publish = { file, name -> BinaryExport.toDownloads(app, name, file) }
     )
+
+    /** The emulator runs kept for the open library. */
+    val emulationRuns = EmulationRuns(
+        object : EmulationRuns.RunStore {
+            override suspend fun save(function: Long, form: String, report: String) =
+                sessionKey.takeIf { it.isNotEmpty() }?.let { store.saveRun(it, function, form, report) }
+
+            override suspend fun load() = sessionKey.takeIf { it.isNotEmpty() }?.let { store.runs(it) }.orEmpty()
+
+            override suspend fun remove(id: Long) = store.removeRun(id)
+        }
+    )
+
+    /** Keeps a finished run with its function, to run again and compare. */
+    fun keepRun(function: Long, form: EmulationForm, withObject: Boolean, report: EmulationReport) {
+        viewModelScope.launch(nativeDispatcher) { emulationRuns.keep(function, form, withObject, report) }
+    }
+
+    fun removeRun(run: SavedRun) {
+        viewModelScope.launch(nativeDispatcher) { emulationRuns.remove(run) }
+    }
+
+    /** The Emulate pane's Crash report dialog. */
+    val crashReader = CrashReader(
+        scope = viewModelScope,
+        engine = object : CrashEngine {
+            override fun read(text: String) =
+                _bridge.value?.readCrash(text, currentFileName.value) ?: CrashReport(error = "No library is open")
+
+            override fun path(address: Long) =
+                _bridge.value?.pathToOffset(address) ?: PathToOffsetReport(error = "No library is open")
+        },
+        io = nativeDispatcher
+    )
+
+    /** Reads a crash report the user picked; a report is text and at most a few MB. */
+    fun readCrashFile(uri: Uri) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        val bytes = input.readAtMost(CRASH_FILE_LIMIT + 1)
+                        if (bytes.size > CRASH_FILE_LIMIT) null else bytes.toString(Charsets.UTF_8)
+                    }
+                }.getOrNull()
+            }
+            if (text == null) {
+                Toast.makeText(appContext, "The file could not be read, or is over 4 MB", Toast.LENGTH_SHORT).show()
+            } else {
+                crashReader.read(text)
+            }
+        }
+    }
+
+    /** A frame of the crash, or a branch on its path: the instruction in the disassembly. */
+    fun openCrashPlace(address: Long, name: String?) {
+        crashReader.hide()
+        selectFunction(address, name ?: "sub_%08X".format(address))
+        codeSubTab.value = CODE_TAB_DISASM
+        navigateTo(Screen.Code)
+    }
+
+    /** The Analysis screen's search through every function. */
+    val codeSearch = CodeSearch(
+        scope = viewModelScope,
+        engine = NativeCodeSearchEngine,
+        io = Dispatchers.IO,
+        openSession = {
+            withContext(nativeDispatcher) {
+                val copied = _bridge.value?.exportOpen() ?: throw CodeSearchException("No library is open")
+                NativeCodeExportEngine.session(copied)
+            }
+        }
+    )
+
+    /** A search result: its instruction in the disassembly, or its function's code. */
+    fun openSearchHit(hit: CodeHit, kind: SearchKind) {
+        if (kind == SearchKind.Text) {
+            selectFunction(hit.function, hit.name)
+            codeSubTab.value = CODE_TAB_DECOMPILE
+        } else {
+            selectFunction(hit.address, hit.name)
+            codeSubTab.value = CODE_TAB_DISASM
+        }
+        showCode()
+    }
 
     /** The Assemble dialog and the patch choices of the instruction sheet. */
     val instructionEditor = InstructionEditor(
@@ -1837,6 +2040,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _elfInfo.value = null
             sessionKey = ""
             _bookmarks.value = emptyList()
+            _variables.value = emptyList()
+            emulationRuns.clear()
             _undoDepth.value = 0
             _stringXrefs.value = emptyList()
             clearBuildDiff()
@@ -2629,6 +2834,29 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Names and types a parameter or local of the function at [address] in the
+     * decompiled code; [onComplete] gets null, or why it was refused. An empty
+     * name and type forget the variable.
+     */
+    fun renameVariable(address: Long, variable: String, name: String, type: String, onComplete: (String?) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onComplete("No library is open") }
+                return@launch
+            }
+            val result = b.setVariable(address, variable, name.trim(), type.trim())
+            result.getOrNull()?.let { function ->
+                if (sessionKey.isNotEmpty()) {
+                    store.saveVariable(sessionKey, function, variable, name.trim(), type.trim())
+                    _variables.value = store.variables(sessionKey)
+                }
+            }
+            launch(Dispatchers.Main) { onComplete(result.exceptionOrNull()?.message) }
+            if (result.isSuccess) refreshAfterPatch(null)
+        }
+    }
+
     fun assemblePatch(address: Long, text: String, onComplete: (PatchResult) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: run {
@@ -3396,6 +3624,18 @@ internal fun apkCacheName(uri: String, label: String): String {
 }
 
 /** Android moves an app's files when it is installed again; their names stay. */
+/**
+ * Where a DEX of the package screen lives: with one file its name is the
+ * member (`classes2.dex`, or `split.apk!/classes.dex` in a bundle); with
+ * several it starts with the file's name.
+ */
+internal fun dexMember(dex: String, apks: List<File>): PackageMember {
+    if (apks.size == 1) return PackageMember(apks.single().path, dex)
+    val file = dex.substringBefore("!/")
+    val apk = apks.firstOrNull { it.name == file } ?: throw IOException("The package no longer has $file")
+    return PackageMember(apk.path, dex.substringAfter("!/"))
+}
+
 internal fun currentPath(apk: String?, paths: List<String>): String? =
     if (apk == null) paths.firstOrNull() else paths.find { it == apk } ?: paths.find { File(it).name == File(apk).name }
 
@@ -3413,3 +3653,6 @@ internal fun linkedLibraryName(sourceKey: String, library: String, abi: String):
 
 /** `quickPatch` type of a NOP, as in `patchPresetsFor`. */
 private const val NOP_PATCH = 1
+
+/** Largest crash report read from a file, as much as the engine reads. */
+private const val CRASH_FILE_LIMIT = 4 * 1024 * 1024

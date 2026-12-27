@@ -1,0 +1,35 @@
+package io.elftrace.app.core
+
+import java.net.URI
+
+/**
+ * Public web locations for the app. Docs and changelog links point at the
+ * installed release's tag so they describe the build the user is running, not
+ * whatever is on `main` today.
+ */
+object AppLinks {
+    const val REPOSITORY = "https://github.com/FlyPhantomFly/elftrace"
+    const val RELEASES = "$REPOSITORY/releases"
+    const val ISSUES = "$REPOSITORY/issues"
+
+    /** Only ordinary https addresses may be handed to a browser. */
+    fun isHttps(url: String): Boolean {
+        val uri = try {
+            URI(url)
+        } catch (_: Exception) {
+            return false
+        }
+        return uri.scheme == "https" && !uri.host.isNullOrEmpty()
+    }
+
+    fun tag(versionName: String): String {
+        val version = versionName.trim().removePrefix("v")
+        return "v$version"
+    }
+
+    fun documentation(versionName: String): String =
+        "$REPOSITORY/blob/${tag(versionName)}/docs/README.md"
+
+    fun changelog(versionName: String): String =
+        "$REPOSITORY/blob/${tag(versionName)}/CHANGELOG.md"
+}

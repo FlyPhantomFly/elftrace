@@ -34,3 +34,31 @@ class CodeNames private constructor(private val info: ElfInfo, private val addre
         }
     }
 }
+
+/** A parameter or local in the code on screen: [original] is the decompiler's name. */
+data class CodeVariable(val function: Long, val original: String, val name: String, val type: String)
+
+/**
+ * The variables of the function on screen: the names the decompilers make up
+ * (`param_1`, `iVar2`, `local_28`, `a0`) and the ones the user gave them, each
+ * back to the decompiler's name the engine keys it by.
+ */
+class CodeVariables(private val function: Long, saved: List<io.elftrace.app.core.db.VariableRecord>) {
+    private val byName = saved.filter { it.function == function }.associateBy { it.name }
+    private val byOriginal = saved.filter { it.function == function }.associateBy { it.variable }
+
+    fun find(word: String): CodeVariable? {
+        byName[word]?.let { return CodeVariable(function, it.variable, it.name, it.type) }
+        // A generated name the user renamed is no longer in the listing.
+        if (byOriginal.containsKey(word) || !GENERATED.matches(word)) return null
+        return CodeVariable(function, word, word, "")
+    }
+
+    companion object {
+        /** Ghidra's and the in-house engine's names for values without one. */
+        private val GENERATED = Regex(
+            "param_\\d+|local_[0-9a-fA-F_]+|[a-z]{1,4}Var\\d+|[a-z]{1,4}Stack_[0-9a-fA-F_]+|" +
+                "(?:in|unaff|extraout|in_stack)_\\w+|a\\d{1,2}|v\\d{1,3}"
+        )
+    }
+}

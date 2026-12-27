@@ -8,6 +8,8 @@ import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.db.KIND_HERMES
 import io.elftrace.app.core.db.MIGRATION_1_2
+import io.elftrace.app.core.db.MIGRATION_2_3
+import io.elftrace.app.core.db.MIGRATION_3_4
 import io.elftrace.app.core.db.WorkspaceDatabase
 import io.elftrace.app.core.db.WorkspaceStore
 import java.io.File
@@ -275,6 +277,55 @@ class RecentFilesTest {
     }
 
     @Test
+    fun `an exported file imports into another workspace and the open file reloads`() = runBlocking {
+        val key = opened("a.so")
+        store.saveRename(key, 0x10, "check")
+        store.addBookmark(key, 0x10, "check", "the signature test")
+        store.appendJournal(key, 0x30, "quick", byteArrayOf(1, -1), byteArrayOf(2, 3))
+        recent.export(file(key))
+        until { it.message != null }
+        val exported = exports.getValue("a.so.notes.json").toByteArray()
+
+        // A fresh phone: the file is not known yet.
+        store.forgetSession(key)
+        recent.previewImport(exported)
+        val question = until { it.question != null }.question as RecentQuestion.Import
+        assertFalse(question.plan.known)
+        recent.import(question.plan)
+        val done = until { it.message?.startsWith("Imported") == true }
+        assertEquals("Imported into a.so. Open the file to use them", done.message)
+        assertEquals(listOf(0x10L to "check"), store.renames(key).map { it.address to it.name })
+        assertEquals(listOf("the signature test"), store.bookmarks(key).map { it.note })
+        val patch = store.journal(key).single()
+        assertEquals(0x30L, patch.address)
+        assertTrue(patch.patched.contentEquals(byteArrayOf(2, 3)))
+        assertEquals("the path is learnt when the file is opened", "", store.session(key)!!.path)
+
+        // The same file again finds nothing new.
+        open = key
+        recent.previewImport(exported)
+        assertEquals(
+            "Everything in this notes file is here already",
+            until { it.message?.startsWith("Everything") == true }.message
+        )
+
+        // A changed name merges, and the open file is opened again to show it.
+        val renamed = String(exported).replace("\"check\"", "\"verify_sig\"").toByteArray()
+        recent.previewImport(renamed)
+        val change = until { it.question != null }.question as RecentQuestion.Import
+        assertEquals(listOf(NoteChange(0x10, "check", "verify_sig")), change.plan.changedNames)
+        val before = reopened
+        recent.import(change.plan)
+        until { it.message == "Imported into a.so" }
+        assertEquals("verify_sig", store.renames(key).single().name)
+        assertEquals(before + 1, reopened)
+
+        recent.previewImport("{}".toByteArray())
+        assertEquals("This is not a notes file from ELFTrace", until { it.failed }.message)
+        Unit
+    }
+
+    @Test
     fun `the notes of an older version are kept`() = runBlocking {
         val file = context.getDatabasePath("old.db").also { it.parentFile?.mkdirs() }
         android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
@@ -287,12 +338,23 @@ class RecentFilesTest {
             old.version = 1
         }
         val migrated = Room.databaseBuilder(context, WorkspaceDatabase::class.java, "old.db")
-            .addMigrations(MIGRATION_1_2).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
         val notes = migrated.dao().files().single()
         assertEquals(1, notes.renames)
         assertEquals("a.so", notes.session.title)
         assertEquals(16L, notes.session.lastAddress)
         assertFalse(notes.session.pinned)
+        // The table 4.1 added is there and counts with the names.
+        migrated.dao().saveVariable(io.elftrace.app.core.db.VariableRecord("k", 16, "iVar1", "len", "size_t"))
+        assertEquals(2, migrated.dao().files().single().renames)
+        // So is the table of emulator runs, and it keeps the newest 10 of a function.
+        repeat(12) {
+            migrated.dao().addRun(io.elftrace.app.core.db.RunRecord(fileKey = "k", function = 16, form = "{}", report = "{\"return_value\":$it}"))
+        }
+        migrated.dao().keepNewestRuns("k", 16)
+        val runs = migrated.dao().runs("k")
+        assertEquals(10, runs.size)
+        assertEquals("{\"return_value\":11}", runs.first().report)
         migrated.close()
         context.deleteDatabase("old.db")
         Unit

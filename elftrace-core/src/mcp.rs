@@ -75,7 +75,7 @@ const MAX_HTTP_HEADER: usize = 64 * 1024;
 
 /// Connections served at once (each holds a thread). Past this a new one gets
 /// 503 straight away instead of another thread.
-const MAX_HTTP_CONNECTIONS: usize = 8;
+const MAX_HTTP_CONNECTIONS: usize = 64;
 
 /// How long a client may take to send its request line and headers, all of it
 /// together: a limit per read lets one byte every few seconds hold a place
@@ -1054,6 +1054,7 @@ const INSTRUCTIONS: &str =
      in tools/list change a session or write files: patch, undo and hbc_patch_* edit \
      the in-memory image (an HBC patch is reassembled and re-parsed before it is \
      accepted), rename_function and identify_functions(apply) rename functions, \
+     rename_variable names a variable in the decompiled code, \
      close_file discards a cached session, open_workspace and close_workspace manage \
      separate sets of edits, save / hbc_save / apk_extract / \
      export_code / build_signatures / emulate_function(output_out) write a file. The input file \
@@ -1254,6 +1255,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "disassemble",
     "decompile",
     "export_code",
+    "search_code",
     "xrefs",
     "call_hierarchy",
     "trace_value",
@@ -1264,29 +1266,17 @@ pub const TOOL_NAMES: &[&str] = &[
     "decode_string",
     "apk_rebuild",
     "load_il2cpp_script",
-    "recover_functions",
     "find_clones",
     "string_heatmap",
     "call_graph",
     "security_radar",
-    "hbc_diff",
-    "patch_history",
-    "bookmarks",
-    "notes",
-    "workspace_export",
-    "workspace_import",
     "deobf_patch",
     "deobf_emulate_decryptor",
     "deobf_stack_strings",
-    "patch_preview",
     "patch_ideas",
     "patch_callers",
     "validate_plugin",
     "add_plugin",
-    "open_file",
-    "apk_manifest",
-    "apk_signature",
-    "apk_packers",
     "discover_functions",
     "list_plugins",
     "run_plugin",
@@ -1298,12 +1288,14 @@ pub const TOOL_NAMES: &[&str] = &[
     "find_pattern",
     "list_patches",
     "rename_function",
+    "rename_variable",
     "assemble",
     "patch",
     "undo",
     "save",
     "emulate_function",
     "path_to_offset",
+    "read_crash",
     "build_signatures",
     "identify_functions",
     "diff_builds",
@@ -1340,12 +1332,13 @@ pub const TOOL_NAMES: &[&str] = &[
 /// Tools that change a session or write files: memory edits, renames,
 /// discarding a cached file, and tools that write an output file. Everything
 /// else is read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 24] = [
+pub const WRITE_TOOLS: [&str; 21] = [
     "export_code",
     "open_workspace",
     "close_workspace",
     "close_file",
     "rename_function",
+    "rename_variable",
     "patch",
     "undo",
     "save",
@@ -1358,13 +1351,9 @@ pub const WRITE_TOOLS: [&str; 24] = [
     "hbc_save",
     "apk_rebuild",
     "load_il2cpp_script",
-    "recover_functions",
-    "workspace_import",
     "deobf_patch",
     "patch_callers",
     "add_plugin",
-    "bookmarks",
-    "notes",
 ];
 
 fn tool_definitions() -> Value {
@@ -1440,6 +1429,19 @@ fn tool_definitions() -> Value {
                 "source_map": bool_prop("Bundles, format js: also write <output>.map (default false)"),
                 "timeout_ms": int_prop("Budget in milliseconds, default 600000, at most 7200000")
             }), &[])
+        },
+        {
+            "name": "search_code",
+            "description": "Search every function of a library at once and return {hits, more, next, total, done}. kind text looks for words in the decompiled code (slow: it decompiles each function), instruction for part of an instruction as the disassembly writes it ('svc', 'mrs x0, tpidr_el0'), constant for a number used as an immediate (42, -1 or 0x2a; branch targets are not counted), import for calls to an imported function whose name contains the text. Each hit is {function, name, address, line}. Functions are searched in order: 'next' is the 'offset' to go on from, 'total' how many functions there are, 'done' whether that was the last one, and 'more' how many hits were found but not listed (at most 20 per function, 500 per call). Reports progress per function.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "kind": string_prop("text, instruction, constant or import"),
+                "text": string_prop("What to look for; case does not matter"),
+                "scope": string_prop("named (functions with a symbol, default) or all (also those discovery finds; for stripped files)"),
+                "engine": string_prop("For kind text: best (Ghidra, else the in-house decompiler; default) or in_house (faster, rougher)"),
+                "offset": int_prop("The function to start from (default 0)"),
+                "limit": int_prop("Search at most this many functions (default all; at most 200 for kind text)")
+            }), &["path", "kind", "text"])
         },
         {
             "name": "xrefs",
@@ -1529,14 +1531,6 @@ fn tool_definitions() -> Value {
             }), &["path", "script"])
         },
         {
-            "name": "recover_functions",
-            "description": "Recover unnamed functions (BL targets, .eh_frame FDEs, PLT imports, vtables, string references) and add them to the session symbol table.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the ELF file"),
-                "max_scanned_bytes": int_prop("Cap on executable bytes decoded (default 32 MiB)")
-            }), &["path"])
-        },
-        {
             "name": "find_clones",
             "description": "Group functions whose normalized code is identical apart from operands and addresses.",
             "inputSchema": object_schema(json!({
@@ -1563,60 +1557,6 @@ fn tool_definitions() -> Value {
             "description": "Anti-analysis radar: aggregate score and findings grouped by category.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file")
-            }), &["path"])
-        },
-        {
-            "name": "hbc_diff",
-            "description": "Compare the open Hermes bundle with another .hbc bundle on disk.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the open Hermes bundle"),
-                "other": string_prop("Path to the other Hermes bundle"),
-                "limit": int_prop("Maximum rows per section (default 100)"),
-                "detail_limit": int_prop("Maximum detail rows per function (default 20)")
-            }), &["path", "other"])
-        },
-        {
-            "name": "patch_history",
-            "description": "List the session's patch history (undo journal): every applied patch with before/after bytes.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the ELF file")
-            }), &["path"])
-        },
-        {
-            "name": "bookmarks",
-            "description": "MCP workspace bookmarks: list, add or remove bookmarks for a file.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("File path the bookmark belongs to (defaults to the open file)"),
-                "action": string_prop("list (default), add or remove"),
-                "address": address_prop("Address for add/remove"),
-                "name": string_prop("Optional label for add"),
-                "note": string_prop("Optional note for add")
-            }), &[])
-        },
-        {
-            "name": "notes",
-            "description": "MCP workspace notes: list, set or remove an address note for a file.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("File path the note belongs to (defaults to the open file)"),
-                "action": string_prop("list (default), set or remove"),
-                "address": address_prop("Address for set/remove"),
-                "note": string_prop("Note text for set")
-            }), &[])
-        },
-        {
-            "name": "workspace_export",
-            "description": "Export MCP workspace bookmarks/notes plus the open file's patch history and renames as JSON.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Optional ELF path; defaults to the open file")
-            }), &[])
-        },
-        {
-            "name": "workspace_import",
-            "description": "Import workspace JSON: merge bookmarks/notes and apply patches (and renames) to the open ELF.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the ELF file"),
-                "data": string_prop("Workspace JSON object as a string"),
-                "file": string_prop("Or path to a workspace JSON file inside the home folder")
             }), &["path"])
         },
         {
@@ -1649,15 +1589,6 @@ fn tool_definitions() -> Value {
             }), &["path"])
         },
         {
-            "name": "patch_preview",
-            "description": "Preview an assembly/hex patch at an address without applying it.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the ELF file"),
-                "address": address_prop("Address to patch"),
-                "instruction": string_prop("Assembly or hex bytes to assemble")
-            }), &["path", "address", "instruction"])
-        },
-        {
             "name": "patch_ideas",
             "description": "Suggest suitable one-tap patches for an instruction (NOP, return true/false, always/never branch, skip call).",
             "inputSchema": object_schema(json!({
@@ -1688,34 +1619,6 @@ fn tool_definitions() -> Value {
             "inputSchema": object_schema(json!({
                 "plugin": string_prop("Plugin JSON text or path to a .json file")
             }), &["plugin"])
-        },
-        {
-            "name": "open_file",
-            "description": "Load a file from the home folder for MCP analysis and return a short summary.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the ELF file inside the home folder")
-            }), &["path"])
-        },
-        {
-            "name": "apk_manifest",
-            "description": "Decoded AndroidManifest.xml of an APK as structured JSON (package, permissions, components, sdk).",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the APK")
-            }), &["path"])
-        },
-        {
-            "name": "apk_signature",
-            "description": "APK signature verification result: schemes, signer SHA-256, key lineage and verdict.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the APK")
-            }), &["path"])
-        },
-        {
-            "name": "apk_packers",
-            "description": "Recognised packers, protections, frameworks and hooking libraries from the APK's shipped files.",
-            "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the APK")
-            }), &["path"])
         },
         {
             "name": "discover_functions",
@@ -1837,6 +1740,17 @@ fn tool_definitions() -> Value {
             }), &["path", "address", "name"])
         },
         {
+            "name": "rename_variable",
+            "description": "Give a parameter or local variable of a function a name, a type or both, for the rest of this session. 'variable' is the name decompile shows now (iVar1, param_2, local_28). Later decompile calls write the name in its place and the type in its declaration; the type does not change how the body is decompiled. An empty 'name' and no 'type' forget the variable. Reply: {function, variable, name, type, variables}, where 'function' is the start of the function, 'type' is null when none was given and 'variables' lists every named variable of the function as {variable, name, type}.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("An address inside the function"),
+                "variable": string_prop("The variable's name in the listing now, as the decompiler wrote it"),
+                "name": string_prop("New name: a C identifier. Empty keeps the decompiler's name"),
+                "type": string_prop("Type for its declaration, e.g. 'char *' or 'struct session *'")
+            }), &["path", "address", "variable", "name"])
+        },
+        {
             "name": "assemble",
             "description": "Assemble one or more instructions for an address and return their bytes without applying them: 'bytes', 'text' (the new code as disassemble will show it), 'replaces' (the instructions it covers now) and 'padding' (bytes of nop at the end, so that nothing of a longer x86 or Thumb instruction is left). AArch64, ARM, Thumb, x86 and x86-64, in the syntax disassemble prints; ARM or Thumb follows the address. Moves, arithmetic, compares, loads, stores, branches, calls and returns are covered; floating point and vector instructions are not, use raw hex bytes for those.",
             "inputSchema": object_schema(json!({
@@ -1939,7 +1853,7 @@ fn tool_definitions() -> Value {
                 },
                 "output_out": string_prop("Write the bytes read back to this file instead of returning them as hex in the reply (good for a decrypted payload of hundreds of KB); inside the app the file must lie in the MCP home folder. The reply then gives output_file, output_bytes and output_sha256"),
                 "stop_at": address_prop("Stop cleanly when execution reaches this image-relative address; stop_reason then reads 'reached target 0x...'"),
-                "jni": string_prop("Force the JNI dispatch table for this entry point: 'env' hands it a JNIEnv*, 'vm' a JavaVM*. Needed for a RegisterNatives target, which has no symbol naming it a JNI function"),
+                "jni": string_prop("Force the JNI dispatch table for this entry point: 'env' hands it a JNIEnv*, 'vm' a JavaVM*. A Java_* export, JNI_OnLoad and a method in a RegisterNatives table get theirs without it; give it for a native method nothing marks as one, or to pass args as well"),
                 "setup": {
                     "type": ["object", "integer", "string"],
                     "description": "Run this call first in the same image and keep what it leaves behind (carved code, heap, registered natives): {\"address\": \"0x84ed0\", \"args\": []}. Use it to run a packer's loader before a function it registers"
@@ -1959,6 +1873,15 @@ fn tool_definitions() -> Value {
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Target virtual address (hex or decimal), e.g. from a crash log or backtrace")
             }), &["path", "address"])
+        },
+        {
+            "name": "read_crash",
+            "description": "Read an Android crash report (a tombstone, or the stack trace logcat prints) and match its frames to the library at 'path'. Returns {library, process, signal, abort, frames, matched, different_build, stacks}. 'library' is {name, build_id} of the open file. Each stack (one per thread; the first is the one that crashed) has frames [{index, pc, library, symbol, build_id, match, function, function_address, offset}]: 'match' is build_id or name when the frame is in this library, and then 'function' and 'offset' name the place, ready for decompile or path_to_offset. 'different_build' is true when a frame names this library but another build ID: its offsets point at other code. Frames are lines like '#00 pc 000000000006bc98  /data/app/…/libfoo.so (BuildId: …)'.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "text": string_prop("The crash report, at most 4 MB"),
+                "name": string_prop("The library's file name as the report writes it, when the open file is a renamed copy")
+            }), &["path", "text"])
         },
         {
             "name": "apk_list",
@@ -2596,6 +2519,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "disassemble" => tool_disassemble(host, args),
         "decompile" => tool_decompile(host, args),
         "export_code" => tool_export_code(host, args),
+        "search_code" => tool_search_code(host, args),
         "xrefs" => tool_xrefs(host, args),
         "call_hierarchy" => tool_call_hierarchy(host, args),
         "trace_value" => tool_trace_value(host, args),
@@ -2606,29 +2530,17 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "decode_string" => tool_decode_string(args),
         "apk_rebuild" => tool_apk_rebuild(args),
         "load_il2cpp_script" => tool_load_il2cpp_script(host, args),
-        "recover_functions" => tool_recover_functions(host, args),
         "find_clones" => tool_find_clones(host, args),
         "string_heatmap" => tool_string_heatmap(host, args),
         "call_graph" => tool_call_graph(host, args),
         "security_radar" => tool_security_radar(host, args),
-        "hbc_diff" => tool_hbc_diff(host, args),
-        "patch_history" => tool_patch_history(host, args),
-        "bookmarks" => tool_bookmarks(args),
-        "notes" => tool_notes(args),
-        "workspace_export" => tool_workspace_export(host, args),
-        "workspace_import" => tool_workspace_import(host, args),
         "deobf_patch" => tool_deobf_patch(host, args),
         "deobf_emulate_decryptor" => tool_deobf_emulate_decryptor(host, args),
         "deobf_stack_strings" => tool_deobf_stack_strings(host, args),
-        "patch_preview" => tool_patch_preview(host, args),
         "patch_ideas" => tool_patch_ideas(host, args),
         "patch_callers" => tool_patch_callers(host, args),
         "validate_plugin" => tool_validate_plugin(host, args),
         "add_plugin" => tool_add_plugin(args),
-        "open_file" => tool_open_file(host, args),
-        "apk_manifest" => tool_apk_manifest(args),
-        "apk_signature" => tool_apk_signature(args),
-        "apk_packers" => tool_apk_packers(args),
         "discover_functions" => tool_discover_functions(host, args),
         "list_plugins" => tool_list_plugins(args),
         "run_plugin" => tool_run_plugin(host, args),
@@ -2691,12 +2603,14 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
             host.close(&path).map(|value| value.to_string())
         }
         "rename_function" => tool_rename_function(host, args),
+        "rename_variable" => tool_rename_variable(host, args),
         "assemble" => tool_assemble(host, args),
         "patch" => tool_patch(host, args),
         "undo" => tool_undo(host, args),
         "save" => tool_save(host, args),
         "emulate_function" => tool_emulate_function(host, args),
         "path_to_offset" => tool_path_to_offset(host, args),
+        "read_crash" => tool_read_crash(host, args),
         "build_signatures" => tool_build_signatures(host, args),
         "identify_functions" => tool_identify_functions(host, args),
         "diff_builds" => tool_diff_builds(host, args),
@@ -3091,6 +3005,36 @@ fn tool_rename_function(host: &Host, args: &Value) -> Result<String, String> {
     let ctx = &mut *ctx_guard;
     let address = ctx.rename_function(address, &name);
     Ok(json!({"address": hex(address), "name": name}).to_string())
+}
+
+fn tool_rename_variable(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let variable = string_arg(args, "variable")?;
+    let name = string_arg(args, "name")?;
+    let ty = optional_string(args, "type");
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let start = ctx.set_variable(address, &variable, &name, ty.as_deref())?;
+    let variables: Vec<Value> = ctx
+        .variables
+        .get(&start)
+        .into_iter()
+        .flatten()
+        .map(|(original, v)| json!({"variable": original, "name": v.name, "type": v.ty}))
+        .collect();
+    let set = ctx
+        .variables
+        .get(&start)
+        .and_then(|of| of.get(variable.trim()));
+    Ok(json!({
+        "function": hex(start),
+        "variable": variable.trim(),
+        "name": set.map(|v| v.name.as_str()).unwrap_or(variable.trim()),
+        "type": set.and_then(|v| v.ty.as_deref()),
+        "variables": variables,
+    })
+    .to_string())
 }
 
 fn tool_assemble(host: &Host, args: &Value) -> Result<String, String> {
@@ -3747,6 +3691,7 @@ pub(crate) fn emulation_options(args: &Value) -> Result<EmulationOptions, String
             _ => Some(address_arg(args, "stop_at")?),
         },
         jni: optional_string(args, "jni").filter(|s| !s.trim().is_empty()),
+        registered_natives: Vec::new(),
         instruction_trace: match optional_usize(args, "instruction_trace", 0)? {
             steps if steps > emulator::MAX_INSTRUCTION_TRACE => {
                 return Err(format!(
@@ -3829,7 +3774,7 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
     };
     reject_undefined_import(ctx, address)?;
 
-    let run = emulator::emulate_function(&ctx.raw[..], address, &options)?;
+    let run = emulator::emulate_in(ctx, address, &options)?;
     let mut warnings: Vec<String> = Vec::new();
     if run.stop_reason == "instruction_limit" {
         warnings.push(format!(
@@ -4029,6 +3974,15 @@ fn tool_path_to_offset(host: &Host, args: &Value) -> Result<String, String> {
         return Err(error.clone());
     }
     serde_json::to_string(&found).map_err(|e| format!("Failed to encode path: {}", e))
+}
+
+fn tool_read_crash(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let text = optional_string(args, "text").unwrap_or_default();
+    let name = optional_string(args, "name").unwrap_or_default();
+    let ctx = host.context(&path)?;
+    let report = crate::crash::read(&ctx, &text, &name)?;
+    serde_json::to_string(&report).map_err(|e| format!("cannot encode the report: {e}"))
 }
 
 fn tool_elf_info(host: &Host, args: &Value) -> Result<String, String> {
@@ -4413,6 +4367,49 @@ fn tool_export_code(host: &Host, args: &Value) -> Result<String, String> {
     Ok(reply.to_string())
 }
 
+fn tool_search_code(host: &Host, args: &Value) -> Result<String, String> {
+    use crate::code_export::search;
+    let path = file_arg(args)?;
+    let all = match optional_string(args, "scope")
+        .map(|s| s.trim().to_lowercase())
+        .as_deref()
+    {
+        None | Some("" | "named") => false,
+        Some("all") => true,
+        Some(other) => return Err(format!("unknown scope '{other}': use named or all")),
+    };
+    let in_house = match optional_string(args, "engine")
+        .map(|s| s.trim().to_lowercase())
+        .as_deref()
+    {
+        None | Some("" | "best") => false,
+        Some("in_house") => true,
+        Some(other) => return Err(format!("unknown engine '{other}': use best or in_house")),
+    };
+    let query = json!({
+        "kind": optional_string(args, "kind").unwrap_or_default().trim().to_lowercase(),
+        "text": optional_string(args, "text").unwrap_or_default(),
+        "all": all,
+        "in_house": in_house,
+    });
+    let query = search::parse_query(&query.to_string()).map_err(|e| {
+        if e.starts_with("bad search") {
+            "unknown kind: use text, instruction, constant or import".to_string()
+        } else {
+            e
+        }
+    })?;
+    let offset = optional_usize(args, "offset", 0)?;
+    let cap = if query.kind == search::Kind::Text {
+        200
+    } else {
+        usize::MAX
+    };
+    let limit = optional_usize(args, "limit", cap)?.clamp(1, cap);
+    let ctx = host.context(&path)?;
+    Ok(search::search_once(&ctx, &query, offset, limit)?.to_string())
+}
+
 fn tool_xrefs(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let address = address_arg(args, "address")?;
@@ -4714,18 +4711,6 @@ fn tool_load_il2cpp_script(host: &Host, args: &Value) -> Result<String, String> 
     .to_string())
 }
 
-fn tool_recover_functions(host: &Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let budget = match optional_usize(args, "max_scanned_bytes", 0)? {
-        0 => crate::discovery::MAX_SCANNED_BYTES,
-        n => n as u64,
-    };
-    let mut ctx_guard = host.context_mut(&path)?;
-    let ctx = &mut *ctx_guard;
-    let report = ctx.discover_functions(budget);
-    Ok(report.to_summary_json())
-}
-
 fn tool_find_clones(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let ctx_guard = host.context(&path)?;
@@ -4758,272 +4743,6 @@ fn tool_security_radar(host: &Host, args: &Value) -> Result<String, String> {
     let report = crate::scanner::scan_security(ctx);
     crate::request::check()?;
     serde_json::to_string(&report).map_err(|e| format!("could not serialize radar report: {e}"))
-}
-
-fn tool_hbc_diff(host: &Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let other = resolve_path(&string_arg(args, "other")?, "other")?;
-    let limit = optional_usize(args, "limit", 100)?.clamp(1, 5000);
-    let detail_limit = optional_usize(args, "detail_limit", 20)?.clamp(1, 5000);
-    let bundle_guard = host.bundle(&path)?;
-    let old = crate::hermes::HermesBundle::open_path(&other, "")?;
-    let options = crate::diff::DiffOptions {
-        limit,
-        detail_limit,
-        ..Default::default()
-    };
-    let name = bundle_guard.summary().file;
-    let report = crate::diff::diff_bundles(&old, &bundle_guard, (&other, &name), &options)?;
-    serde_json::to_string(&report).map_err(|e| format!("could not serialize diff: {e}"))
-}
-
-fn tool_patch_history(host: &Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let ctx_guard = host.context(&path)?;
-    let ctx = &*ctx_guard;
-    let patches = patch_rows(ctx);
-    let total = patches.len();
-    Ok(json!({
-        "path": path,
-        "count": total,
-        "undo_depth": ctx.undo_len(),
-        "patches": patches,
-    })
-    .to_string())
-}
-
-fn workspace_file_path() -> std::path::PathBuf {
-    match home_dir() {
-        Some(dir) => std::path::Path::new(dir.trim_end_matches('/')).join(".elftrace_workspace.json"),
-        None => std::path::PathBuf::from(".elftrace_workspace.json"),
-    }
-}
-
-fn read_workspace_json() -> Value {
-    let path = workspace_file_path();
-    let mut value: Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(|| json!({"bookmarks": {}, "notes": {}}));
-    if !value.get("bookmarks").is_some_and(Value::is_object) {
-        value["bookmarks"] = json!({});
-    }
-    if !value.get("notes").is_some_and(Value::is_object) {
-        value["notes"] = json!({});
-    }
-    value
-}
-
-fn write_workspace_json(value: &Value) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(value).map_err(|e| format!("cannot encode workspace: {e}"))?;
-    write_file(&workspace_file_path(), &bytes)
-}
-
-fn workspace_key(args: &Value) -> String {
-    optional_string(args, "path")
-        .filter(|p| !p.trim().is_empty())
-        .or_else(current_file)
-        .unwrap_or_else(|| "default".to_string())
-}
-
-fn tool_bookmarks(args: &Value) -> Result<String, String> {
-    let key = workspace_key(args);
-    let action = optional_string(args, "action")
-        .unwrap_or_else(|| "list".to_string())
-        .to_lowercase();
-    let mut ws = read_workspace_json();
-    match action.as_str() {
-        "list" => {}
-        "add" => {
-            let address = address_arg(args, "address")?;
-            let name = optional_string(args, "name")
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| format!("0x{:X}", address));
-            let note = optional_string(args, "note").unwrap_or_default();
-            let rows = ws["bookmarks"][&key].as_array().cloned().unwrap_or_default();
-            let mut rows: Vec<Value> = rows
-                .into_iter()
-                .filter(|r| r["address"].as_str() != Some(&hex(address)))
-                .collect();
-            rows.push(json!({"address": hex(address), "name": name, "note": note}));
-            if let Some(obj) = ws["bookmarks"].as_object_mut() {
-                obj.insert(key.clone(), Value::Array(rows));
-            }
-            write_workspace_json(&ws)?;
-        }
-        "remove" => {
-            let address = address_arg(args, "address")?;
-            let rows = ws["bookmarks"][&key].as_array().cloned().unwrap_or_default();
-            let rows: Vec<Value> = rows
-                .into_iter()
-                .filter(|r| r["address"].as_str() != Some(&hex(address)))
-                .collect();
-            if let Some(obj) = ws["bookmarks"].as_object_mut() {
-                obj.insert(key.clone(), Value::Array(rows));
-            }
-            write_workspace_json(&ws)?;
-        }
-        other => return Err(format!("unknown bookmarks action: {other}")),
-    }
-    Ok(json!({
-        "key": key,
-        "bookmarks": ws["bookmarks"][&key].as_array().cloned().unwrap_or_default(),
-        "all": ws["bookmarks"],
-    })
-    .to_string())
-}
-
-fn tool_notes(args: &Value) -> Result<String, String> {
-    let key = workspace_key(args);
-    let action = optional_string(args, "action")
-        .unwrap_or_else(|| "list".to_string())
-        .to_lowercase();
-    let mut ws = read_workspace_json();
-    match action.as_str() {
-        "list" => {}
-        "set" => {
-            let address = address_arg(args, "address")?;
-            let note = optional_string(args, "note").unwrap_or_default();
-            let mut map = ws["notes"][&key]
-                .as_object()
-                .cloned()
-                .unwrap_or_default();
-            if note.trim().is_empty() {
-                map.remove(&hex(address));
-            } else {
-                map.insert(hex(address), json!(note));
-            }
-            if let Some(obj) = ws["notes"].as_object_mut() {
-                obj.insert(key.clone(), Value::Object(map));
-            }
-            write_workspace_json(&ws)?;
-        }
-        "remove" => {
-            let address = address_arg(args, "address")?;
-            let mut map = ws["notes"][&key]
-                .as_object()
-                .cloned()
-                .unwrap_or_default();
-            map.remove(&hex(address));
-            if let Some(obj) = ws["notes"].as_object_mut() {
-                obj.insert(key.clone(), Value::Object(map));
-            }
-            write_workspace_json(&ws)?;
-        }
-        other => return Err(format!("unknown notes action: {other}")),
-    }
-    Ok(json!({
-        "key": key,
-        "notes": ws["notes"][&key].clone(),
-        "all": ws["notes"],
-    })
-    .to_string())
-}
-
-fn tool_workspace_export(host: &Host, args: &Value) -> Result<String, String> {
-    let ws = read_workspace_json();
-    let path = optional_string(args, "path")
-        .filter(|p| !p.trim().is_empty())
-        .or_else(current_file);
-    let mut patches = json!([]);
-    let mut symbols = json!([]);
-    if let Some(path) = path.as_deref() {
-        if let Ok(ctx_guard) = host.context(path) {
-            let ctx = &*ctx_guard;
-            patches = json!(patch_rows(ctx));
-            if let Ok(info) = ctx.get_info() {
-                symbols = json!(info
-                    .syms
-                    .iter()
-                    .filter(|s| s.value != 0)
-                    .take(5000)
-                    .map(|s| json!({"address": hex(s.value), "name": s.sym, "demangled": s.demangled}))
-                    .collect::<Vec<_>>());
-            }
-        }
-    }
-    Ok(json!({
-        "bookmarks": ws["bookmarks"],
-        "notes": ws["notes"],
-        "path": path,
-        "patches": patches,
-        "symbols": symbols,
-    })
-    .to_string())
-}
-
-fn tool_workspace_import(host: &Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let data_text = if let Some(data) = optional_string(args, "data").filter(|d| !d.trim().is_empty()) {
-        data
-    } else if let Some(file) = optional_string(args, "file").filter(|f| !f.trim().is_empty()) {
-        let file_path = resolve_path(&file, "file")?;
-        std::fs::read_to_string(&file_path)
-            .map_err(|e| format!("cannot read '{file_path}': {e}"))?
-    } else {
-        return Err("give 'data' (JSON string) or 'file' (path)".to_string());
-    };
-    let data: Value = serde_json::from_str(&data_text)
-        .map_err(|e| format!("invalid workspace JSON: {e}"))?;
-    let mut ws = read_workspace_json();
-    if let Some(bookmarks) = data.get("bookmarks").filter(|b| b.is_object()) {
-        ws["bookmarks"] = bookmarks.clone();
-    }
-    if let Some(notes) = data.get("notes").filter(|n| n.is_object()) {
-        ws["notes"] = notes.clone();
-    }
-    write_workspace_json(&ws)?;
-
-    let mut ctx_guard = host.context_mut(&path)?;
-    let ctx = &mut *ctx_guard;
-    let mut patched = 0usize;
-    let mut skipped = 0usize;
-    if let Some(patches) = data.get("patches").and_then(Value::as_array) {
-        for row in patches {
-            let address = match row.get("address") {
-                Some(value) => u64_value(value, "patches.address")?,
-                None => {
-                    skipped += 1;
-                    continue;
-                }
-            };
-            let bytes_text = row
-                .get("patched")
-                .or_else(|| row.get("bytes"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let Some(bytes) = crate::deobf::parse_hex_bytes(bytes_text) else {
-                skipped += 1;
-                continue;
-            };
-            match ctx.patch_bytes(address, &bytes) {
-                Ok(()) => patched += 1,
-                Err(_) => skipped += 1,
-            }
-        }
-    }
-    let mut renamed = 0usize;
-    if let Some(renames) = data.get("renames").and_then(Value::as_array) {
-        for row in renames {
-            let address = match row.get("address") {
-                Some(value) => u64_value(value, "renames.address")?,
-                None => continue,
-            };
-            let name = row.get("name").and_then(Value::as_str).unwrap_or("");
-            if !name.is_empty() {
-                ctx.rename_function(address, name);
-                renamed += 1;
-            }
-        }
-    }
-    Ok(json!({
-        "path": path,
-        "patched": patched,
-        "skipped": skipped,
-        "renamed": renamed,
-        "undo_entries": ctx.undo_len(),
-    })
-    .to_string())
 }
 
 fn tool_deobf_patch(host: &Host, args: &Value) -> Result<String, String> {
@@ -5169,16 +4888,6 @@ fn tool_deobf_stack_strings(host: &Host, args: &Value) -> Result<String, String>
     Ok(crate::deobf::stack_strings(ctx).to_string())
 }
 
-fn tool_patch_preview(host: &Host, args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let address = address_arg(args, "address")?;
-    let instruction = string_arg(args, "instruction")?;
-    let ctx_guard = host.context(&path)?;
-    let ctx = &*ctx_guard;
-    let plan = crate::patcher::plan_patch(ctx, address, &instruction)?;
-    Ok(json!({"plan": plan}).to_string())
-}
-
 fn tool_patch_ideas(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let address = address_arg(args, "address")?;
@@ -5309,52 +5018,6 @@ fn tool_add_plugin(args: &Value) -> Result<String, String> {
         "name": manifest.name,
         "rules": manifest.rules.len(),
         "has_script": manifest.script.is_some(),
-    })
-    .to_string())
-}
-
-fn tool_open_file(host: &Host, args: &Value) -> Result<String, String> {
-    let path = resolve_path(&string_arg(args, "path")?, "file")?;
-    let ctx_guard = host.context(&path)?;
-    let ctx = &*ctx_guard;
-    let info = ctx.get_info()?;
-    Ok(json!({
-        "loaded": true,
-        "path": path,
-        "e_machine": info.e_machine,
-        "arch": arch_name(info.e_machine),
-        "is_64": info.is_64,
-        "entry": hex(info.entry),
-        "symbols": info.syms.len(),
-        "note": "loaded for MCP tools; use the app UI to change the file on screen",
-    })
-    .to_string())
-}
-
-fn tool_apk_manifest(args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let (package, bytes) = read_package(&path)?;
-    let manifest = crate::apk::manifest(&package, &bytes)?;
-    serde_json::to_string(&manifest).map_err(|e| format!("could not serialize manifest: {e}"))
-}
-
-fn tool_apk_signature(args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let (package, bytes) = read_package(&path)?;
-    let signing = crate::signing::signing(&bytes, &package);
-    serde_json::to_string(&signing).map_err(|e| format!("could not serialize signature: {e}"))
-}
-
-fn tool_apk_packers(args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let (_, bytes) = read_package(&path)?;
-    let summary = crate::apk::summarize(&path, &bytes)?;
-    Ok(json!({
-        "path": path,
-        "packers": summary.fingerprints,
-        "anomalies": summary.anomalies,
-        "abis": summary.abis,
-        "splits": summary.splits,
     })
     .to_string())
 }

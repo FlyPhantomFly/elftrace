@@ -1,0 +1,20 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.elftrace.fixture.nscplain">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
+    <application android:label="Plain" android:usesCleartextTraffic="false" android:allowBackup="true">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".HiddenActivity" android:exported="false"/>
+        <activity android:name=".FilterActivity">
+            <intent-filter>
+                <action android:name="io.elftrace.fixture.SHOW"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".HiddenService" android:exported="false"/>
+        <receiver android:name=".GuardedReceiver" android:exported="false" android:permission="android.permission.DUMP"/>
+        <provider android:name=".HiddenProvider" android:authorities="io.elftrace.fixture.nscplain.provider" android:exported="false"/>
+    </application>
+</manifest>

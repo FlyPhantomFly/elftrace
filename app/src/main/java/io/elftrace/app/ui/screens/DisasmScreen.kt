@@ -1209,6 +1209,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             )
         }
 
+        val runs by viewModel.emulationRuns.runs.collectAsState()
         if (showEmulateDialog) {
             AlertDialog(onDismissRequest = { if (!emulateRunning) showEmulateDialog = false }) {
                 Surface(
@@ -1223,6 +1224,9 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         arch = elfInfo?.emuArch ?: EmuArch.UNKNOWN,
                         constructorName = elfInfo?.constructorFor(functionAddr)?.displayName,
                         emulate = viewModel::emulateFunction,
+                        runs = runs.filter { it.function == functionAddr },
+                        onRunDone = { form, withObject, report -> viewModel.keepRun(functionAddr, form, withObject, report) },
+                        onForgetRun = viewModel::removeRun,
                         app = origin?.app,
                         pathToOffset = viewModel::pathToOffset,
                         onRunningChange = { emulateRunning = it },

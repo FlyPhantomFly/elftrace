@@ -196,3 +196,37 @@ data class DexReference(
     val mnemonic: String = "",
     val target: String = ""
 )
+
+/**
+ * One change to a method's bytecode, in the engine's words: [kind] is
+ * `return` ([value]), `constant` ([at] and [value]) or `branch` ([at]).
+ */
+data class DexEdit(
+    val dex: String,
+    @SerializedName("class") val descriptor: String,
+    val method: String,
+    val signature: String,
+    val kind: String,
+    val at: Int? = null,
+    val value: String? = null
+) {
+    /** What it does, for a list. */
+    val label: String
+        get() = when (kind) {
+            "return" -> if (value.isNullOrEmpty()) "Return at once" else "Return $value"
+            "constant" -> "%04x: load $value".format(at ?: 0)
+            else -> "%04x: opposite condition".format(at ?: 0)
+        }
+
+    /** The method it changes, for a list. */
+    val where: String
+        get() = descriptor.removePrefix("L").removeSuffix(";").replace('/', '.') + "." + method
+}
+
+/** What a [DexEdit] replaces and with what, as `offset  instruction` lines. */
+data class DexEditPreview(
+    val dex: String = "",
+    val offset: Int = 0,
+    val before: List<String> = emptyList(),
+    val after: List<String> = emptyList()
+)
