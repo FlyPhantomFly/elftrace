@@ -9,6 +9,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.os.Build
 import android.os.Environment
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -52,6 +53,9 @@ object McpServer {
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    // The dialog and the service both ask: one caller at a time, so two cannot
+    // each make a first token and keep a different one.
+    @Synchronized
     fun token(context: Context): String {
         val p = prefs(context)
         readToken(p)?.let { return it }
@@ -60,6 +64,7 @@ object McpServer {
         return token
     }
 
+    @Synchronized
     fun regenerateToken(context: Context): String {
         val token = newToken()
         writeToken(prefs(context), token)
@@ -72,14 +77,20 @@ object McpServer {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
-    // AES-GCM with a device-bound Android Keystore key: the token in prefs is
-    // ciphertext, so neither a backup nor a rooted reader of the prefs file can
-    // recover it. A legacy plaintext token is migrated on first read.
+    // The token is stored AES-GCM encrypted with an Android Keystore key, so a
+    // copy of the settings file does not give it away. Root on the phone can
+    // still use the key as the app. A token stored in the clear by an earlier
+    // version is encrypted on first read; if the Keystore fails, the token is
+    // kept in the clear so the server still has one.
     private const val KEY_TOKEN_IV = "token_iv"
     private const val KEYSTORE = "AndroidKeyStore"
     private const val KEY_ALIAS = "elftrace_mcp_token"
 
-    private fun secretKey(): SecretKey {
+    /** The key the token is encrypted with. A JVM test has no Android Keystore. */
+    @VisibleForTesting
+    internal var tokenKey: () -> SecretKey = ::keystoreKey
+
+    private fun keystoreKey(): SecretKey {
         val keystore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (keystore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
             return it.secretKey
@@ -109,7 +120,7 @@ object McpServer {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(
                 Cipher.DECRYPT_MODE,
-                secretKey(),
+                tokenKey(),
                 GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP))
             )
             String(cipher.doFinal(Base64.decode(stored, Base64.NO_WRAP)), Charsets.UTF_8)
@@ -122,7 +133,7 @@ object McpServer {
     private fun writeToken(p: SharedPreferences, token: String) {
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+            cipher.init(Cipher.ENCRYPT_MODE, tokenKey())
             val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
             p.edit {
                 putString(KEY_TOKEN, Base64.encodeToString(encrypted, Base64.NO_WRAP))

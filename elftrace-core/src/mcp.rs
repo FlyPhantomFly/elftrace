@@ -1080,7 +1080,7 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
     PATIENCE.with(|patience| patience.set(None));
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
         contracts::check_arguments(name, &args)?;
-        if read_only() && WRITE_TOOLS.contains(&name) {
+        if read_only() && writes(name, &args) {
             return Err(format!(
                 "MCP server is in read-only mode: '{name}' changes a session or writes a file. Switch MCP Settings → Access mode to Read & write to allow it."
             ));
@@ -1355,6 +1355,16 @@ pub const WRITE_TOOLS: [&str; 21] = [
     "patch_callers",
     "add_plugin",
 ];
+
+/// Whether this call changes a session or writes a file: every write tool,
+/// but for the two that only do so when asked to.
+fn writes(name: &str, args: &Value) -> bool {
+    match name {
+        "emulate_function" => optional_string(args, "output_out").is_some(),
+        "identify_functions" => optional_bool(args, "apply", false),
+        _ => WRITE_TOOLS.contains(&name),
+    }
+}
 
 fn tool_definitions() -> Value {
     let defs = json!([
@@ -7482,6 +7492,23 @@ fn status_reason(status: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_only_refuses_the_calls_that_write_and_no_others() {
+        let none = json!({});
+        for name in WRITE_TOOLS {
+            let conditional = matches!(name, "emulate_function" | "identify_functions");
+            assert_eq!(writes(name, &none), !conditional, "{name}");
+        }
+        assert!(writes(
+            "emulate_function",
+            &json!({"output_out": "out.bin"})
+        ));
+        assert!(writes("identify_functions", &json!({"apply": true})));
+        assert!(writes("identify_functions", &json!({"apply": "TRUE"})));
+        assert!(!writes("identify_functions", &json!({"apply": false})));
+        assert!(!writes("decompile", &none));
+    }
 
     #[test]
     fn parses_addresses_in_every_shape_a_model_sends() {
