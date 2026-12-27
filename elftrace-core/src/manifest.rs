@@ -9,6 +9,10 @@
 
 use crate::axml::{self, Element, Value};
 
+pub mod edit;
+
+pub use edit::{ManifestDiff, ManifestEdits};
+
 /// What the manifest declares. Every field is optional because hostile or
 /// hand-built packages routinely omit required ones.
 #[derive(Debug, Clone, Default, serde::Serialize)]

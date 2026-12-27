@@ -144,6 +144,20 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         fun dexWritePatched(session: Long, edits: String, dir: String, token: Long): String =
             dexWritePatched0(session, edits, dir, token)
 
+        @JvmStatic private external fun manifestPreview0(
+            paths: Array<String>, labels: Array<String>, edits: String, token: Long
+        ): String
+
+        @JvmStatic private external fun manifestApply0(
+            paths: Array<String>, labels: Array<String>, dir: String, edits: String, token: Long
+        ): String
+
+        fun manifestPreview(paths: List<String>, labels: List<String>, edits: String, token: Long): String =
+            manifestPreview0(paths.toTypedArray(), labels.toTypedArray(), edits, token)
+
+        fun manifestApply(paths: List<String>, labels: List<String>, dir: String, edits: String, token: Long): String =
+            manifestApply0(paths.toTypedArray(), labels.toTypedArray(), dir, edits, token)
+
         // Code export: runs on a copy of the library ([exportOpen]), so it
         // needs neither the handle nor the native dispatcher. All return JSON.
         @JvmStatic private external fun exportOpen0(handle: Long): String

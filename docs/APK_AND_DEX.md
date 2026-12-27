@@ -68,7 +68,9 @@ ELFTrace shows the instructions before and after; tap **Keep** to keep the
 change. Kept changes are listed in a bar above the package's pages, where you
 can remove one or tap **Rebuild App** to put them all into a copy of the app
 (see [Putting a change back into an app](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app)).
-They are kept until you open another package.
+They are kept until you open another package. The package screen's menu also
+offers **Rebuild App** without code changes, with switches for debuggable,
+cleartext traffic, exported components and trusting user certificates.
 
 The edits never move code around, so nothing else in the app changes. Code that
 an early return skips stays in the file but never runs.

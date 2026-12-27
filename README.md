@@ -40,7 +40,9 @@ newer).
   from a `native` method to the library function behind it; the components and
   who can reach them; the resources and their values. Every installed app can be
   picked from a searchable list.
-- **Rebuild an app** with a patched library or bundle in place, signed on the
+- **Rebuild an app** with a patched library or bundle in place, code edits or
+  manifest switches (debuggable, cleartext traffic, exported components and
+  trusting user certificates, with the difference shown first), signed on the
   device, and install it.
 - **Code export** — decompile one function, what it calls or a whole library
   into a C listing or a JSON project.

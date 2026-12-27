@@ -759,11 +759,32 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             private val installs = PackageInstall(app)
             private val folder = File(app.cacheDir, "rebuilt")
 
+            override suspend fun manifestPreview(
+                source: ApkSource, edits: ManifestEdits, token: Long
+            ): ManifestDiff = withContext(Dispatchers.IO) {
+                val apks = materializeApk(source).map(::File)
+                if (apks.isEmpty()) throw IOException("Could not read ${source.label}")
+                val unpackDir = File(app.cacheDir, "manifest-unpack-$token")
+                try {
+                    val parts = ApkBuilder.prepareManifestParts(apks, unpackDir)
+                    ApkBuilder.manifestPreview(parts, edits, token)
+                } finally {
+                    unpackDir.deleteRecursively()
+                }
+            }
+
+            override fun newManifestToken(): Long = JNIBridge.createToken("manifest")
+
+            override fun cancelManifestToken(token: Long) {
+                JNIBridge.cancelToken(token)
+            }
+
             override suspend fun build(
-                origin: PackageOrigin, progress: (String) -> Unit, check: () -> Unit
+                origin: PackageOrigin, manifestEdits: ManifestEdits, progress: (String) -> Unit, check: () -> Unit
             ): RebuiltPackage {
                 val apks = materializeApk(origin.source).map(::File)
                 val changes = mutableListOf<Pair<PackageMember, ByteArray>>()
+                var manifestAdditions = emptyList<Pair<PackageMember, ByteArray>>()
                 if (origin.member.isNotEmpty()) {
                     val bytes = withContext(nativeDispatcher) {
                         // The question was about this document; another may be open by now.
@@ -791,7 +812,30 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                         dexFolder.deleteRecursively()
                     }
                 }
-                return ApkBuilder.build(apks, changes, RebuildKey.get(), folder, progress, check)
+                if (!manifestEdits.isEmpty) {
+                    check()
+                    progress("Changing the manifest")
+                    val token = JNIBridge.createToken("manifest")
+                    val workDir = File(app.cacheDir, "manifest-apply-$token")
+                    val unpackDir = File(app.cacheDir, "manifest-unpack-$token")
+                    // Stops the native planner too if the build coroutine is cancelled.
+                    val cancellation = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion {
+                        JNIBridge.cancelToken(token)
+                    }
+                    try {
+                        val parts = ApkBuilder.prepareManifestParts(apks, unpackDir, check)
+                        val applied = ApkBuilder.manifestChanges(parts, manifestEdits, workDir, token)
+                        check()
+                        changes += applied.changes
+                        manifestAdditions = applied.additions
+                    } finally {
+                        cancellation?.dispose()
+                        workDir.deleteRecursively()
+                        unpackDir.deleteRecursively()
+                    }
+                }
+                if (changes.isEmpty() && manifestAdditions.isEmpty()) throw IOException("There are no changes to rebuild")
+                return ApkBuilder.build(apks, changes, RebuildKey.get(), folder, progress, check, manifestAdditions)
             }
 
             override fun existing(rebuilt: RebuiltPackage) =
@@ -824,11 +868,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         io = Dispatchers.IO
     )
 
-    /** Opens Rebuild App for the package on screen with its changes to the code. */
+    /** Opens Rebuild App for the package on screen with its code and manifest changes. */
     fun rebuildPackage() {
         val source = _apkSource.value ?: return
         val edits = packageBrowser.state.value.edits
-        if (edits.isEmpty()) return
         rebuilder.show(PackageOrigin(source, apk = null, member = "", dexEdits = edits))
     }
 

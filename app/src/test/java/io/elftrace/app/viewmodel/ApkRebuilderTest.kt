@@ -2,6 +2,8 @@ package io.elftrace.app.viewmodel
 
 import io.elftrace.app.core.PackageInstall.Existing
 import io.elftrace.app.core.RebuiltPackage
+import io.elftrace.app.core.models.ManifestDiff
+import io.elftrace.app.core.models.ManifestEdits
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -24,13 +26,16 @@ class ApkRebuilderTest {
     private val rebuilder = ApkRebuilder(
         CoroutineScope(Dispatchers.Unconfined),
         object : RebuildEngine {
-            override suspend fun build(origin: PackageOrigin, progress: (String) -> Unit, check: () -> Unit): RebuiltPackage {
+            override suspend fun build(
+                origin: PackageOrigin, manifestEdits: ManifestEdits, progress: (String) -> Unit, check: () -> Unit
+            ): RebuiltPackage {
                 asked += "build"
                 progress("Signing")
                 hold?.await()
                 failure?.let { throw IOException(it) }
                 return built
             }
+            override suspend fun manifestPreview(source: ApkSource, edits: ManifestEdits, token: Long) = ManifestDiff()
             override fun existing(rebuilt: RebuiltPackage) = there
             override fun save(rebuilt: RebuiltPackage, label: String) = if (saves) "Download/$label.apk" else throw IOException("disk full")
             override suspend fun install(rebuilt: RebuiltPackage) = failure

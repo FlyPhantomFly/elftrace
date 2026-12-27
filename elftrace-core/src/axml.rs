@@ -5,6 +5,8 @@
 //! and their typed values — and every offset, count and length is checked
 //! against the buffer because a hostile package controls all of them.
 
+pub mod edit;
+
 pub const CHUNK_XML: u16 = 0x0003;
 const CHUNK_STRING_POOL: u16 = 0x0001;
 const START_ELEMENT: u16 = 0x0102;
@@ -487,4 +489,105 @@ pub fn parse(bytes: &[u8]) -> Result<Element, String> {
         }
     }
     root.ok_or_else(|| "binary XML has no elements".to_string())
+}
+
+/// Write a `ResStringPool` chunk holding [strings] (UTF-8 when `utf8`, else
+/// UTF-16), padded to a four-byte boundary. `SORTED_FLAG` is left clear so
+/// `indexOfString` scans linearly and a pool in any order still finds its
+/// strings. Strings longer than 15-bit lengths (`0x7fff`) are refused rather
+/// than written with lengths `read_len` could not read back.
+pub(crate) fn encode_string_pool(strings: &[String], utf8: bool) -> Result<Vec<u8>, String> {
+    fn len8(len: usize, out: &mut Vec<u8>) {
+        if len < 0x80 {
+            out.push(len as u8);
+        } else {
+            out.push(0x80 | ((len >> 8) as u8));
+            out.push((len & 0xff) as u8);
+        }
+    }
+    for value in strings {
+        let units = value.encode_utf16().count();
+        if units > 0x7fff || (utf8 && value.len() > 0x7fff) {
+            return Err(format!(
+                "string is too long for a string pool ({} UTF-16 units)",
+                units
+            ));
+        }
+    }
+
+    let count = strings.len();
+    let header = 28usize;
+    let strings_start = header + count * 4;
+    let mut data = Vec::new();
+    let mut offsets = Vec::with_capacity(count);
+    for value in strings {
+        offsets.push(data.len() as u32);
+        if utf8 {
+            let bytes = value.as_bytes();
+            let units = value.encode_utf16().count();
+            len8(units, &mut data);
+            len8(bytes.len(), &mut data);
+            data.extend_from_slice(bytes);
+            data.push(0);
+        } else {
+            let units: Vec<u16> = value.encode_utf16().collect();
+            pool_len16(units.len(), &mut data);
+            for unit in &units {
+                out_u16(*unit, &mut data);
+            }
+            out_u16(0, &mut data);
+        }
+    }
+    while !(strings_start + data.len()).is_multiple_of(4) {
+        data.push(0);
+    }
+    let size = strings_start + data.len();
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(&CHUNK_STRING_POOL.to_le_bytes());
+    out.extend_from_slice(&(header as u16).to_le_bytes());
+    out.extend_from_slice(&(size as u32).to_le_bytes());
+    out.extend_from_slice(&(count as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes()); // styleCount
+    out.extend_from_slice(&(if utf8 { 0x100u32 } else { 0 }).to_le_bytes());
+    out.extend_from_slice(&(strings_start as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes()); // stylesStart
+    for offset in offsets {
+        out.extend_from_slice(&offset.to_le_bytes());
+    }
+    out.extend_from_slice(&data);
+    Ok(out)
+}
+
+/// UTF-16 pool length (`decodeLength` on u16: 15 bits, or high bit set + 31 bits
+/// in two u16 words).
+fn pool_len16(len: usize, out: &mut Vec<u8>) {
+    if len < 0x8000 {
+        out.extend_from_slice(&(len as u16).to_le_bytes());
+    } else {
+        let hi = 0x8000u16 | ((len >> 16) & 0x7fff) as u16;
+        out.extend_from_slice(&hi.to_le_bytes());
+        out.extend_from_slice(&((len & 0xffff) as u16).to_le_bytes());
+    }
+}
+
+fn out_u16(value: u16, out: &mut Vec<u8>) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(test)]
+mod pool_len_tests {
+    use super::pool_len16;
+
+    #[test]
+    fn utf16_pool_lengths_encode_all_31_bits() {
+        let mut out = Vec::new();
+        pool_len16(0x7fff, &mut out);
+        assert_eq!(out, vec![0xff, 0x7f]);
+        out.clear();
+        pool_len16(0x8000, &mut out);
+        assert_eq!(out, vec![0x00, 0x80, 0x00, 0x80]);
+        out.clear();
+        pool_len16(0x12345, &mut out);
+        assert_eq!(out, vec![0x01, 0x80, 0x45, 0x23]);
+    }
 }
