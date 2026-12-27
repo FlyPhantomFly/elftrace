@@ -50,10 +50,11 @@ pub fn disassemble(
     disassemble_with_resolver(code_bytes, address, size, e_machine, thumb, None, false)
 }
 
-/// Build a reusable Capstone engine for an ELF `e_machine` / Thumb state.
-/// Detail is enabled for exact branch targets; skipdata emits `.byte 0xNN` for
-/// undecodable words instead of aborting the whole function listing.
-pub fn build_capstone(e_machine: u32, thumb: bool) -> Result<Capstone, String> {
+/// Build a reusable Capstone engine for an ELF `e_machine` / Thumb state, with
+/// detail enabled for exact branch targets. With `skipdata`, undecodable bytes
+/// become `.byte` rows instead of ending the listing, which the whole-image
+/// listing wants; a single function stops at them.
+pub fn build_capstone(e_machine: u32, thumb: bool, skipdata: bool) -> Result<Capstone, String> {
     let mut cs = match e_machine {
         183 => Capstone::new()
             .arm64()
@@ -98,7 +99,10 @@ pub fn build_capstone(e_machine: u32, thumb: bool) -> Result<Capstone, String> {
 
     cs.set_detail(true)
         .map_err(|e| format!("Failed to enable Capstone detail: {}", e))?;
-    let _ = cs.set_skipdata(true);
+    if skipdata {
+        cs.set_skipdata(true)
+            .map_err(|e| format!("Failed to enable Capstone skipdata: {}", e))?;
+    }
     Ok(cs)
 }
 
@@ -111,8 +115,16 @@ pub fn disassemble_with_resolver(
     resolver: Option<&dyn Fn(u64) -> Option<String>>,
     is_jni_function: bool,
 ) -> Result<CodeIns, String> {
-    let cs = build_capstone(e_machine, thumb)?;
-    disassemble_with_cs(&cs, e_machine, code_bytes, address, size, resolver, is_jni_function)
+    let cs = build_capstone(e_machine, thumb, false)?;
+    disassemble_with_cs(
+        &cs,
+        e_machine,
+        code_bytes,
+        address,
+        size,
+        resolver,
+        is_jni_function,
+    )
 }
 
 /// Decode using a caller-owned Capstone engine, so a full listing over
@@ -170,7 +182,7 @@ pub fn disassemble_with_cs(
         let mut display: Option<String> = None;
         // Exact target from Capstone's operand detail, falling back to operand
         // text for architectures/forms where no immediate operand is exposed.
-        let target_of = || detail_branch_target(&cs, insn).or_else(|| parse_imm_target(&ops));
+        let target_of = || detail_branch_target(cs, insn).or_else(|| parse_imm_target(&ops));
 
         if let Some(state) = jni_version_arg_write(e_machine, &mnem, &ops, jni_version_arg) {
             jni_version_arg = state;
@@ -257,9 +269,12 @@ pub fn disassemble_with_cs(
                     };
                     if let Some(off) = off_opt {
                         let target_vaddr = page + off;
-                        if let Some(res) = resolver {
-                            if let Some(s) = res(target_vaddr) {
-                                comment = Some(format!("; {}", s));
+                        if let Some(s) = resolver.and_then(|res| res(target_vaddr)) {
+                            comment = Some(format!("; {}", s));
+                            if is_symbolic_name(&s) {
+                                label_page(&mut items, adrp_items.get(src_reg), &s);
+                                display =
+                                    Some(format!("{}, {}, #{}@PAGEOFF", parts[0], src_reg, s));
                             }
                         }
                     }
@@ -284,9 +299,15 @@ pub fn disassemble_with_cs(
                             if let Some(&page) = adrp_regs.get(base_reg) {
                                 if let Some(off) = off_opt {
                                     let target_vaddr = page + off;
-                                    if let Some(res) = resolver {
-                                        if let Some(s) = res(target_vaddr) {
-                                            comment = Some(format!("; {}", s));
+                                    if let Some(s) = resolver.and_then(|res| res(target_vaddr)) {
+                                        comment = Some(format!("; {}", s));
+                                        if is_symbolic_name(&s) {
+                                            label_page(&mut items, adrp_items.get(base_reg), &s);
+                                            let dst = ops.split(',').next().unwrap_or("").trim();
+                                            display = Some(format!(
+                                                "{}, [{}, #{}@PAGEOFF]",
+                                                dst, base_reg, s
+                                            ));
                                         }
                                     }
                                 }
@@ -338,41 +359,11 @@ pub fn disassemble_with_cs(
             }
         }
 
-        // Resolved address annotation: an `adrp` page plus a following `add`/
-        // `ldr` immediate names the target, so the listing shows the symbol a
-        // register is built from, not just the arithmetic.
-        if comment.is_none() && matches!(mnem.as_str(), "add" | "ldr" | "adr") {
-            if let Some(base) = ops.split(',').next() {
-                let base = base.trim().trim_start_matches('[');
-                if let Some(page) = adrp_regs.get(base) {
-                    for part in ops.split(',').skip(1) {
-                        let imm = part.trim().trim_start_matches('#');
-                        let value = if let Some(hex) = imm.strip_prefix("0x") {
-                            u64::from_str_radix(hex, 16).ok()
-                        } else {
-                            imm.parse::<u64>().ok()
-                        };
-                        if let Some(value) = value {
-                            let target = page.wrapping_add(value);
-                            if let Some(name) = resolver.and_then(|res| res(target)) {
-                                comment = Some(format!("; {name}"));
-                                if display.is_none() {
-                                    display = symbolic_adrp_add(
-                                        &ops, &name, &adrp_items, &mut items, &adrp_regs,
-                                    );
-                                }
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // PC-relative `adr` can name its target directly.
-        if mnem == "adr" && display.is_none() {
+        if mnem == "adr" {
             if let Some(target) = parse_imm_target(&ops) {
                 if let Some(name) = resolver.and_then(|res| res(target)) {
+                    comment = comment.or_else(|| Some(format!("; {name}")));
                     if is_symbolic_name(&name) {
                         let dst = ops.split(',').next().unwrap_or("").trim();
                         display = Some(format!("{}, #{}", dst, name));
@@ -470,45 +461,22 @@ fn symbolic_operand(ops: &str, target: u64, name: &str) -> Option<String> {
         return None;
     }
     let mut parts: Vec<String> = ops.split(',').map(str::to_string).collect();
-    let idx = parts.iter().position(|part| {
-        parse_imm(part.trim().trim_start_matches('#')) == Some(target)
-    })?;
+    let idx = parts
+        .iter()
+        .position(|part| parse_imm(part.trim().trim_start_matches('#')) == Some(target))?;
     parts[idx] = name.to_string();
     Some(parts.join(", "))
 }
 
-/// Label an ADRP + ADD (or ADRP + LDR) pair IDA-style:
-/// `x0, #sym@PAGE` / `x0, x0, #sym@PAGEOFF`.
-fn symbolic_adrp_add(
-    ops: &str,
-    name: &str,
-    adrp_items: &HashMap<String, usize>,
-    items: &mut [CodeInsItem],
-    adrp_regs: &HashMap<String, u64>,
-) -> Option<String> {
-    if !is_symbolic_name(name) {
-        return None;
-    }
-    let dst_and_base = ops.split(',').next()?.trim().trim_start_matches('[').to_string();
-    let base = if ops.contains('[') {
-        dst_and_base.clone()
-    } else {
-        ops.split(',').nth(1)?.trim().to_string()
+/// Name the ADRP line of a resolved ADRP + ADD / LDR pair IDA-style
+/// (`x0, #sym@PAGE`), so the two lines read as one symbol.
+fn label_page(items: &mut [CodeInsItem], adrp: Option<&usize>, name: &str) {
+    let Some(item) = adrp.and_then(|&at| items.get_mut(at)) else {
+        return;
     };
-    let adrp_idx = *adrp_items.get(&base)?;
-    let adrp_dst = items[adrp_idx].op_str.split(',').next()?.trim().to_string();
-    if adrp_regs.get(&base).is_none() {
-        return None;
-    }
-    // Retroactively name the ADRP line too, so the pair reads as one symbol.
-    if items[adrp_idx].display_op_str.is_none() {
-        items[adrp_idx].display_op_str =
-            Some(format!("{}, #{}@PAGE", adrp_dst, name));
-    }
-    if ops.contains('[') {
-        Some(format!("{}, [{}@PAGEOFF]", dst_and_base, name))
-    } else {
-        Some(format!("{}, {}, #{}@PAGEOFF", dst_and_base, base, name))
+    if item.display_op_str.is_none() {
+        let register = item.op_str.split(',').next().unwrap_or("").trim();
+        item.display_op_str = Some(format!("{register}, #{name}@PAGE"));
     }
 }
 
@@ -971,7 +939,10 @@ mod tests {
             false,
         )
         .expect("disassemble");
-        assert_eq!(out.data[0].op_str, "#0x1000", "numeric op_str must stay intact");
+        assert_eq!(
+            out.data[0].op_str, "#0x1000",
+            "numeric op_str must stay intact"
+        );
         assert_eq!(out.data[0].display_op_str.as_deref(), Some("malloc"));
         assert_eq!(out.data[0].comment.as_deref(), Some("; malloc"));
     }
@@ -991,12 +962,42 @@ mod tests {
             false,
         )
         .expect("disassemble");
-        assert_eq!(out.data[0].display_op_str.as_deref(), Some("x1, #my_data@PAGE"));
+        assert_eq!(
+            out.data[0].display_op_str.as_deref(),
+            Some("x1, #my_data@PAGE")
+        );
         assert_eq!(
             out.data[1].display_op_str.as_deref(),
             Some("x0, x1, #my_data@PAGEOFF")
         );
         assert_eq!(out.data[1].op_str, "x0, x1, #0x10");
+    }
+
+    #[test]
+    fn adrp_ldr_through_another_register_is_named() {
+        // adrp x1, #0x5000 ; ldr x0, [x1, #0x10] — the load's base is x1, not
+        // the destination.
+        let code = a64(&[0x9000_0021, 0xf940_0820]);
+        let only_sym = |addr: u64| (addr == 0x5010).then(|| "my_ptr".to_string());
+        let out = disassemble_with_resolver(
+            &code,
+            0x1000,
+            code.len() as u64,
+            183,
+            false,
+            Some(&only_sym),
+            false,
+        )
+        .expect("disassemble");
+        assert_eq!(
+            out.data[0].display_op_str.as_deref(),
+            Some("x1, #my_ptr@PAGE")
+        );
+        assert_eq!(
+            out.data[1].display_op_str.as_deref(),
+            Some("x0, [x1, #my_ptr@PAGEOFF]")
+        );
+        assert_eq!(out.data[1].comment.as_deref(), Some("; my_ptr"));
     }
 
     #[test]
@@ -1022,10 +1023,11 @@ mod tests {
         // 0xffffffff is not a valid AArch64 instruction; the following `ret`
         // must still be decoded rather than losing the rest of the function.
         let code = a64(&[0xffff_ffff, 0xd65f_03c0]);
-        let out = disassemble(&code, 0x1000, code.len() as u64, 183, false).expect("disassemble");
+        let cs = super::build_capstone(183, false, true).expect("capstone");
+        let out = super::disassemble_with_cs(&cs, 183, &code, 0x1000, 8, None, false)
+            .expect("disassemble");
         assert_eq!(out.data.len(), 2, "skipdata should emit a .byte row");
         assert_eq!(out.data[0].mnemonic, ".byte");
         assert_eq!(out.data[1].mnemonic, "ret");
     }
-
 }

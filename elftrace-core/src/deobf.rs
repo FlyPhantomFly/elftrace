@@ -30,7 +30,7 @@ pub fn parse_hex_bytes(text: &str) -> Option<Vec<u8>> {
             return None;
         }
     }
-    if clean.is_empty() || clean.len() % 2 != 0 {
+    if clean.is_empty() || !clean.len().is_multiple_of(2) {
         return None;
     }
     Some(clean.chunks(2).map(|p| (p[0] << 4) | p[1]).collect())
@@ -49,7 +49,7 @@ fn b64_val(c: u8) -> Option<u8> {
 
 pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
     let compact: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if compact.len() < 4 || compact.len() % 4 != 0 {
+    if compact.len() < 4 || !compact.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(compact.len() / 4 * 3);
@@ -84,14 +84,22 @@ pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
 fn looks_base64(text: &str) -> bool {
     let t = text.trim();
     t.len() >= 4
-        && t.len() % 4 == 0
-        && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=' || b == b'-' || b == b'_')
-        && t.bytes().any(|b| b.is_ascii_uppercase() || b == b'+' || b == b'/' || b == b'=')
+        && t.len().is_multiple_of(4)
+        && t.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || b == b'+'
+                || b == b'/'
+                || b == b'='
+                || b == b'-'
+                || b == b'_'
+        })
+        && t.bytes()
+            .any(|b| b.is_ascii_uppercase() || b == b'+' || b == b'/' || b == b'=')
 }
 
 fn looks_hex(text: &str) -> bool {
     let t = text.trim();
-    t.len() >= 8 && t.len() % 2 == 0 && t.bytes().all(|b| b.is_ascii_hexdigit())
+    t.len() >= 8 && t.len().is_multiple_of(2) && t.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn looks_suspicious(text: &str) -> bool {
@@ -104,7 +112,10 @@ fn looks_suspicious(text: &str) -> bool {
     }
     let letters = t.chars().filter(|c| c.is_alphabetic()).count();
     if letters >= 4 {
-        let vowels = t.chars().filter(|c| "aeiou".contains(c.to_ascii_lowercase())).count();
+        let vowels = t
+            .chars()
+            .filter(|c| "aeiou".contains(c.to_ascii_lowercase()))
+            .count();
         if (vowels as f32) / (letters as f32) < 0.12 {
             return true;
         }
@@ -128,7 +139,7 @@ pub fn printable_score(bytes: &[u8]) -> f32 {
             b'A'..=b'Z' => 1.9,
             b' ' => 2.0,
             b'0'..=b'9' => 1.4,
-            0x20..=0x7E => 1.0,
+            0x21..=0x7E => 1.0,
             b'\n' | b'\t' => 0.3,
             _ => -4.0,
         };
@@ -170,7 +181,10 @@ pub fn render_text(bytes: &[u8]) -> String {
 }
 
 fn render_key(key: &[u8]) -> String {
-    key.iter().map(|b| format!("{:02x}", b)).collect::<Vec<_>>().join(" ")
+    key.iter()
+        .map(|b| format!("{:02x}", b))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn xor_repeating(bytes: &[u8], key: &[u8]) -> Vec<u8> {
@@ -209,7 +223,10 @@ fn rc4(data: &[u8], key: &[u8]) -> Vec<u8> {
 
 fn parse_key(text: &str) -> Vec<u8> {
     let trimmed = text.trim();
-    if let Some(rest) = trimmed.strip_prefix("hex:").or_else(|| trimmed.strip_prefix("HEX:")) {
+    if let Some(rest) = trimmed
+        .strip_prefix("hex:")
+        .or_else(|| trimmed.strip_prefix("HEX:"))
+    {
         if let Some(bytes) = parse_hex_bytes(rest) {
             return bytes;
         }
@@ -217,14 +234,18 @@ fn parse_key(text: &str) -> Vec<u8> {
     }
     if (trimmed.starts_with("0x") || trimmed.starts_with("0X"))
         && trimmed.len() > 2
-        && trimmed.len() % 2 == 0
+        && trimmed.len().is_multiple_of(2)
     {
         if let Some(bytes) = parse_hex_bytes(trimmed) {
             return bytes;
         }
     }
     let bytes = trimmed.as_bytes().to_vec();
-    if bytes.is_empty() { vec![0] } else { bytes }
+    if bytes.is_empty() {
+        vec![0]
+    } else {
+        bytes
+    }
 }
 
 fn brute_single(bytes: &[u8]) -> Vec<(u8, f32, Vec<u8>)> {
@@ -255,7 +276,7 @@ fn brute_two(bytes: &[u8]) -> Vec<(u8, u8, f32, Vec<u8>)> {
                     b'A'..=b'Z' => 1.9,
                     b' ' => 2.0,
                     b'0'..=b'9' => 1.4,
-                    0x20..=0x7E => 1.0,
+                    0x21..=0x7E => 1.0,
                     _ => -4.0,
                 };
             }
@@ -291,7 +312,10 @@ pub fn decode_tool(args: &Value) -> Result<Value, String> {
             .and_then(Value::as_str)
             .map(|f| f.eq_ignore_ascii_case("hex"))
             .unwrap_or(false);
-    let brute_two_flag = args.get("brute_two").and_then(Value::as_bool).unwrap_or(false);
+    let brute_two_flag = args
+        .get("brute_two")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     let trimmed = input.trim();
     let bytes: Vec<u8> = if hex_input {
@@ -301,7 +325,8 @@ pub fn decode_tool(args: &Value) -> Result<Value, String> {
             "base64" => decode_base64(trimmed).ok_or_else(|| "invalid base64 input".to_string())?,
             "hex" => parse_hex_bytes(trimmed).ok_or_else(|| "invalid hex input".to_string())?,
             _ => {
-                let spaced = trimmed.contains(' ') || trimmed.contains(',') || trimmed.contains(':');
+                let spaced =
+                    trimmed.contains(' ') || trimmed.contains(',') || trimmed.contains(':');
                 let starts_0x = trimmed.starts_with("0x") || trimmed.starts_with("0X");
                 if let Some(hex) = parse_hex_bytes(trimmed).filter(|_| spaced || starts_0x) {
                     hex
@@ -503,13 +528,24 @@ fn parse_imm(raw: &str) -> Option<i64> {
 }
 
 fn norm_reg(raw: &str) -> String {
-    raw.trim().to_lowercase().trim_start_matches('#').to_string()
+    raw.trim()
+        .to_lowercase()
+        .trim_start_matches('#')
+        .to_string()
 }
 
 fn parse_shift(text: &str) -> i64 {
-    let t: String = text.trim().to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    let t: String = text
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     if let Some(pos) = t.find("lsl") {
-        let digits: String = t[pos + 3..].chars().filter(|c| c.is_ascii_digit()).collect();
+        let digits: String = t[pos + 3..]
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .collect();
         return digits.parse::<i64>().unwrap_or(0);
     }
     0
@@ -544,7 +580,10 @@ fn scan_stack_strings(full: &FullListing) -> Vec<StackString> {
             let mut text = String::new();
             let mut start_addr = 0u64;
             let mut prev: Option<(i64, i64)> = None;
-            let mut emit = |text: &mut String, start: u64, out: &mut Vec<StackString>, seen: &mut HashSet<String>| {
+            let emit = |text: &mut String,
+                        start: u64,
+                        out: &mut Vec<StackString>,
+                        seen: &mut HashSet<String>| {
                 if text.chars().count() >= 4 && seen.insert(text.clone()) && out.len() < 300 {
                     out.push(StackString {
                         address: format!("0x{:08X}", start),
@@ -582,7 +621,14 @@ fn scan_stack_strings(full: &FullListing) -> Vec<StackString> {
         let mut new_function = false;
         while header_idx < headers.len() && headers[header_idx].0 <= ins.address {
             if started {
-                flush(&mut regs, &mut ptrs, &mut slots, &mut slot_addr, &mut out, &mut seen);
+                flush(
+                    &mut regs,
+                    &mut ptrs,
+                    &mut slots,
+                    &mut slot_addr,
+                    &mut out,
+                    &mut seen,
+                );
                 started = false;
             }
             new_function = true;
@@ -592,7 +638,12 @@ fn scan_stack_strings(full: &FullListing) -> Vec<StackString> {
             started = true;
         }
         let m = ins.mnemonic.to_lowercase();
-        let op: String = ins.op_str.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+        let op: String = ins
+            .op_str
+            .to_lowercase()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
         if op.is_empty() {
             continue;
         }
@@ -603,11 +654,19 @@ fn scan_stack_strings(full: &FullListing) -> Vec<StackString> {
             if !dst.is_empty() {
                 let starts_imm = src.starts_with('#')
                     || src.starts_with("0x")
-                    || src.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false);
+                    || src
+                        .chars()
+                        .next()
+                        .map(|c| c.is_ascii_digit())
+                        .unwrap_or(false);
                 if starts_imm {
                     let shift = parse_shift(parts.get(2).copied().unwrap_or("")) as u32;
                     if let Some(imm) = parse_imm(src) {
-                        let mask: u64 = if m == "movz" || m == "movw" { 0xFFFF } else { u64::MAX };
+                        let mask: u64 = if m == "movz" || m == "movw" {
+                            0xFFFF
+                        } else {
+                            u64::MAX
+                        };
                         let value = ((imm as u64) & mask).wrapping_shl(shift);
                         regs.insert(dst.clone(), value);
                         ptrs.remove(&dst);
@@ -685,7 +744,11 @@ fn scan_stack_strings(full: &FullListing) -> Vec<StackString> {
                 2
             } else if m.starts_with("str") || m.starts_with("stur") {
                 let src = norm_reg(op.split(',').next().unwrap_or(""));
-                if src.starts_with('x') { 8 } else { 4 }
+                if src.starts_with('x') {
+                    8
+                } else {
+                    4
+                }
             } else {
                 0
             };
@@ -732,8 +795,12 @@ fn scan_stack_strings(full: &FullListing) -> Vec<StackString> {
                         let rest = &op[start + end_rel + 1..];
                         if let Some(imm_text) = rest.strip_prefix(',') {
                             if let Some(imm) = parse_imm(imm_text) {
-                                let base = inside.trim_start_matches(|c: char| c.is_alphabetic() && c != 'r' && c != 'e');
-                                let base_name = if inside.starts_with("rsp") || inside.starts_with("esp") {
+                                let base = inside.trim_start_matches(|c: char| {
+                                    c.is_alphabetic() && c != 'r' && c != 'e'
+                                });
+                                let base_name = if inside.starts_with("rsp")
+                                    || inside.starts_with("esp")
+                                {
                                     "rsp"
                                 } else if inside.starts_with("rbp") || inside.starts_with("ebp") {
                                     "rbp"
@@ -761,7 +828,14 @@ fn scan_stack_strings(full: &FullListing) -> Vec<StackString> {
             }
         }
     }
-    flush(&mut regs, &mut ptrs, &mut slots, &mut slot_addr, &mut out, &mut seen);
+    flush(
+        &mut regs,
+        &mut ptrs,
+        &mut slots,
+        &mut slot_addr,
+        &mut out,
+        &mut seen,
+    );
     out.sort_by_key(|s| s.address.clone());
     out
 }
@@ -780,17 +854,42 @@ pub struct PatternFinding {
 }
 
 const ANTI_DEBUG_CALLS: &[&str] = &[
-    "ptrace", "prctl", "syscall", "tgkill", "tkill", "kill", "raise", "abort",
-    "sigaction", "signal", "waitpid", "fork", "vfork", "pthread_kill",
-    "debugger", "frida", "xposed", "magisk", "isDebuggerConnected",
+    "ptrace",
+    "prctl",
+    "syscall",
+    "tgkill",
+    "tkill",
+    "kill",
+    "raise",
+    "abort",
+    "sigaction",
+    "signal",
+    "waitpid",
+    "fork",
+    "vfork",
+    "pthread_kill",
+    "debugger",
+    "frida",
+    "xposed",
+    "magisk",
+    "isDebuggerConnected",
 ];
 
 const ANTI_DEBUG_STRINGS: &[&str] = &[
-    "tracerpid", "/proc/self/status", "/proc/self/maps", "frida", "xposed",
-    "magisk", "ro.debuggable", "ro.secure", "isdebuggerconnected", "jdwp", "gdb",
+    "tracerpid",
+    "/proc/self/status",
+    "/proc/self/maps",
+    "frida",
+    "xposed",
+    "magisk",
+    "ro.debuggable",
+    "ro.secure",
+    "isdebuggerconnected",
+    "jdwp",
+    "gdb",
 ];
 
-fn scan_patterns(full: &FullListing, info: &ElfInfo) -> Vec<PatternFinding> {
+fn scan_patterns(full: &FullListing, info: &ElfInfo, strings: &[SDataItem]) -> Vec<PatternFinding> {
     let mut out: Vec<PatternFinding> = Vec::new();
     let mut sym_by_addr: HashMap<u64, String> = HashMap::new();
     for s in &info.syms {
@@ -809,9 +908,16 @@ fn scan_patterns(full: &FullListing, info: &ElfInfo) -> Vec<PatternFinding> {
 
     for (idx, &ins) in insns.iter().enumerate() {
         let m = ins.mnemonic.to_lowercase();
-        let op = ins.display_op_str.clone().unwrap_or_else(|| ins.op_str.clone());
+        let op = ins
+            .display_op_str
+            .clone()
+            .unwrap_or_else(|| ins.op_str.clone());
         let op_lower = op.to_lowercase();
-        let target_name = ins.target.and_then(|t| sym_by_addr.get(&t)).cloned().unwrap_or_default();
+        let target_name = ins
+            .target
+            .and_then(|t| sym_by_addr.get(&t))
+            .cloned()
+            .unwrap_or_default();
         let resolved = format!("{} {}", op_lower, target_name.to_lowercase());
 
         if m.starts_with("bl") || m == "call" || m == "callq" {
@@ -838,7 +944,12 @@ fn scan_patterns(full: &FullListing, info: &ElfInfo) -> Vec<PatternFinding> {
             let mut number: Option<i64> = None;
             for prev in window.iter().rev() {
                 let pm = prev.mnemonic.to_lowercase();
-                let pop: String = prev.op_str.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+                let pop: String = prev
+                    .op_str
+                    .to_lowercase()
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect();
                 if pm == "mov" || pm == "movz" || pm == "movw" {
                     let parts: Vec<&str> = pop.split(',').collect();
                     let dst = norm_reg(parts.first().copied().unwrap_or(""));
@@ -861,7 +972,12 @@ fn scan_patterns(full: &FullListing, info: &ElfInfo) -> Vec<PatternFinding> {
             }
         }
         if (m == "b" || m == "b.w" || m == "jmp") && ins.target.is_some() {
-            let next = ins.address + if ins.bytes.is_empty() { 4 } else { ins.bytes.len() as u64 };
+            let next = ins.address
+                + if ins.bytes.is_empty() {
+                    4
+                } else {
+                    ins.bytes.len() as u64
+                };
             if ins.target == Some(next) {
                 out.push(PatternFinding {
                     kind: "OLLVM pattern".into(),
@@ -896,7 +1012,10 @@ fn scan_patterns(full: &FullListing, info: &ElfInfo) -> Vec<PatternFinding> {
                     if next.mnemonic.to_lowercase().starts_with('b') {
                         out.push(PatternFinding {
                             kind: "OLLVM pattern".into(),
-                            title: format!("Opaque predicate ({} {} + {})", ins.mnemonic, op, next.mnemonic),
+                            title: format!(
+                                "Opaque predicate ({} {} + {})",
+                                ins.mnemonic, op, next.mnemonic
+                            ),
                             detail: format!("0x{:08X}  {} {}", ins.address, ins.mnemonic, op),
                             address: format!("0x{:08X}", next.address),
                             patchable: false,
@@ -911,13 +1030,17 @@ fn scan_patterns(full: &FullListing, info: &ElfInfo) -> Vec<PatternFinding> {
         }
     }
 
-    for s in &full.strings {
+    for s in strings {
         let lower = s.string.to_lowercase();
         if let Some(hit) = ANTI_DEBUG_STRINGS.iter().find(|k| lower.contains(*k)) {
             out.push(PatternFinding {
                 kind: "Anti-debug string".into(),
                 title: format!("Marker \"{}\"", hit),
-                detail: format!("0x{:08X}  {}", s.vaddr, s.string.chars().take(120).collect::<String>()),
+                detail: format!(
+                    "0x{:08X}  {}",
+                    s.vaddr,
+                    s.string.chars().take(120).collect::<String>()
+                ),
                 address: format!("0x{:08X}", s.vaddr),
                 patchable: false,
             });
@@ -933,7 +1056,11 @@ fn scan_patterns(full: &FullListing, info: &ElfInfo) -> Vec<PatternFinding> {
 // ---------------------------------------------------------------------------
 
 fn emulation_candidates(full: &FullListing) -> Vec<(u64, String)> {
-    let mut headers: Vec<(u64, String)> = full.headers.iter().map(|h| (h.address, h.name.clone())).collect();
+    let mut headers: Vec<(u64, String)> = full
+        .headers
+        .iter()
+        .map(|h| (h.address, h.name.clone()))
+        .collect();
     headers.sort_by_key(|h| h.0);
     let mut insns: Vec<&CodeInsItem> = full.instructions.iter().collect();
     insns.sort_by_key(|i| i.address);
@@ -955,22 +1082,26 @@ fn emulation_candidates(full: &FullListing) -> Vec<(u64, String)> {
             let m = i.mnemonic.to_lowercase();
             m.contains("eor") || m.starts_with("xor") || m == "pxor" || m == "veor"
         });
-        let has_loop = body.iter().any(|i| i.target.map(|t| t < i.address).unwrap_or(false));
-        let lower = name.to_lowercase();
-        let named = ["decrypt", "deobf", "unxor", "xor", "rc4", "decode", "obfusc"]
+        let has_loop = body
             .iter()
-            .any(|k| lower.contains(k));
-        if (has_xor && (has_loop || named)) || named {
+            .any(|i| i.target.map(|t| t < i.address).unwrap_or(false));
+        let lower = name.to_lowercase();
+        let named = [
+            "decrypt", "deobf", "unxor", "xor", "rc4", "decode", "obfusc",
+        ]
+        .iter()
+        .any(|k| lower.contains(k));
+        if named || (has_xor && has_loop) {
             out.push((*addr, name.clone()));
         }
     }
     out
 }
 
-fn emulation_inputs(full: &FullListing) -> Vec<String> {
+fn emulation_inputs(strings: &[SDataItem]) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    for item in &full.strings {
+    for item in strings {
         let s = &item.string;
         if s.len() < 6 || s.len() > 64 || !looks_suspicious(s) {
             continue;
@@ -985,9 +1116,13 @@ fn emulation_inputs(full: &FullListing) -> Vec<String> {
     out
 }
 
-fn emulate_decryptors(ctx: &ElfContext, full: &FullListing) -> Vec<DecodedString> {
+fn emulate_decryptors(
+    ctx: &ElfContext,
+    full: &FullListing,
+    strings: &[SDataItem],
+) -> Vec<DecodedString> {
     let candidates = emulation_candidates(full);
-    let inputs = emulation_inputs(full);
+    let inputs = emulation_inputs(strings);
     if candidates.is_empty() || inputs.is_empty() {
         return Vec::new();
     }
@@ -1040,33 +1175,37 @@ fn emulate_decryptors(ctx: &ElfContext, full: &FullListing) -> Vec<DecodedString
     out
 }
 
+/// Rows of the listing one scan reads.
+const SCAN_ROWS: usize = 120_000;
+
 /// The `deobf_stack_strings` MCP tool: stack-built string candidates only.
-pub fn stack_strings(ctx: &ElfContext) -> Value {
-    let full = ctx.full_listing(60_000);
+pub fn stack_strings(ctx: &ElfContext) -> Result<Value, String> {
+    let full = ctx.full_listing(None, SCAN_ROWS)?;
     let rows = scan_stack_strings(&full);
-    json!({
+    Ok(json!({
         "count": rows.len(),
         "stack_strings": rows,
         "truncated": full.truncated,
-    })
+    }))
 }
 
 /// The `deobf_scan` MCP tool: automatic scan of the open ELF file.
 pub fn auto_scan(ctx: &ElfContext, with_emulation: bool) -> Result<Value, String> {
-    let full = ctx.full_listing(60_000);
+    let full = ctx.full_listing(None, SCAN_ROWS)?;
+    let strings = ctx.extract_strings()?.data;
     let info = ctx.get_info()?;
-    let decoded = auto_decode_strings(&full.strings);
+    let decoded = auto_decode_strings(&strings);
     let decryptors: Vec<Value> = emulation_candidates(&full)
         .into_iter()
         .map(|(address, name)| json!({ "address": format!("0x{:08X}", address), "name": name }))
         .collect();
     let emulated = if with_emulation {
-        emulate_decryptors(ctx, &full)
+        emulate_decryptors(ctx, &full, &strings)
     } else {
         Vec::new()
     };
     let stack = scan_stack_strings(&full);
-    let patterns = scan_patterns(&full, &info);
+    let patterns = scan_patterns(&full, &info, &strings);
     Ok(json!({
         "decoded": decoded,
         "emulated": emulated,

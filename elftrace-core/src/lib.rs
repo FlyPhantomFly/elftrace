@@ -8,18 +8,20 @@ pub fn plural(count: u64, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
+pub mod analysis;
 pub mod apk;
 pub mod assembler;
 pub mod axml;
 pub mod batch;
+pub mod call_graph;
 pub mod clones;
 pub mod code_export;
 pub mod crash;
 pub mod cross;
 pub mod dataflow;
-pub mod deobf;
 pub mod decompile_queue;
 pub mod decompiler;
+pub mod deobf;
 pub mod dex;
 pub mod dex_patch;
 pub mod dex_query;

@@ -3663,8 +3663,7 @@ pub(crate) fn emulation_options(args: &Value) -> Result<EmulationOptions, String
         }
         Some(_) => {
             return Err(
-                "stub_returns is an object like {\"fgets\": 0, \"getenv\": \"value\"}"
-                    .to_string(),
+                "stub_returns is an object like {\"fgets\": 0, \"getenv\": \"value\"}".to_string(),
             )
         }
     };
@@ -4647,8 +4646,8 @@ fn tool_apk_rebuild(args: &Value) -> Result<String, String> {
     let entry_name = string_arg(args, "entry")?;
     let source = string_arg(args, "source")?;
     let source_path = resolve_path(&source, "source")?;
-    let new_bytes = std::fs::read(&source_path)
-        .map_err(|e| format!("cannot read '{source_path}': {e}"))?;
+    let new_bytes =
+        std::fs::read(&source_path).map_err(|e| format!("cannot read '{source_path}': {e}"))?;
     let (package, bytes) = read_package(&path)?;
     if !package.parts.is_empty() {
         return Err(
@@ -4715,17 +4714,42 @@ fn tool_find_clones(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    let value: Value = serde_json::from_str(&crate::clones::detect_json(ctx))
-        .map_err(|e| format!("could not encode clones: {e}"))?;
-    let count = value.as_array().map(|a| a.len()).unwrap_or(0);
-    Ok(json!({"path": path, "count": count, "clones": value}).to_string())
+    let groups = crate::clones::detect(ctx)?;
+    let clones: Vec<Value> = groups
+        .iter()
+        .map(|group| {
+            json!({
+                "fingerprint": group.fingerprint,
+                "size": group.size,
+                "members": group.members.iter().map(|&a| hex(a)).collect::<Vec<_>>(),
+                "names": group.names,
+            })
+        })
+        .collect();
+    Ok(json!({"path": path, "count": clones.len(), "clones": clones}).to_string())
 }
 
 fn tool_string_heatmap(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    Ok(crate::string_heatmap::build_json(ctx))
+    let heat = crate::string_heatmap::build(ctx)?;
+    let rows: Vec<Value> = heat
+        .rows
+        .iter()
+        .map(|row| {
+            json!({
+                "function": hex(row.function),
+                "function_name": row.function_name,
+                "strings": row.strings,
+                "sample": row.sample,
+            })
+        })
+        .collect();
+    Ok(
+        json!({"path": path, "rows": rows, "cells": heat.cells, "truncated": heat.truncated})
+            .to_string(),
+    )
 }
 
 fn tool_call_graph(host: &Host, args: &Value) -> Result<String, String> {
@@ -4733,7 +4757,28 @@ fn tool_call_graph(host: &Host, args: &Value) -> Result<String, String> {
     let max_edges = optional_usize(args, "max_edges", 20_000)?.clamp(1, 200_000);
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    Ok(crate::xref::call_graph_json(ctx, max_edges))
+    let graph = crate::call_graph::build(ctx, max_edges)?;
+    let rows: Vec<Value> = graph
+        .rows
+        .iter()
+        .map(|edge| {
+            json!({
+                "from": hex(edge.from),
+                "to": hex(edge.to),
+                "from_name": edge.from_name,
+                "to_name": edge.to_name,
+                "count": edge.count,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "path": path,
+        "nodes": graph.nodes,
+        "edges": graph.edges,
+        "truncated": graph.truncated,
+        "rows": rows,
+    })
+    .to_string())
 }
 
 fn tool_security_radar(host: &Host, args: &Value) -> Result<String, String> {
@@ -4742,7 +4787,9 @@ fn tool_security_radar(host: &Host, args: &Value) -> Result<String, String> {
     let ctx = &*ctx_guard;
     let report = crate::scanner::scan_security(ctx);
     crate::request::check()?;
-    serde_json::to_string(&report).map_err(|e| format!("could not serialize radar report: {e}"))
+    let mut radar = crate::scanner::radar(&report);
+    radar["path"] = json!(path);
+    Ok(radar.to_string())
 }
 
 fn tool_deobf_patch(host: &Host, args: &Value) -> Result<String, String> {
@@ -4808,7 +4855,10 @@ fn tool_deobf_patch(host: &Host, args: &Value) -> Result<String, String> {
 
 fn parse_hex_u64(text: &str) -> Result<u64, String> {
     let trimmed = text.trim();
-    if let Some(hex_text) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+    if let Some(hex_text) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
         u64::from_str_radix(hex_text, 16).map_err(|_| format!("invalid address: {trimmed}"))
     } else {
         trimmed
@@ -4826,19 +4876,24 @@ fn tool_deobf_emulate_decryptor(host: &Host, args: &Value) -> Result<String, Str
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| "buffer".to_string());
     if mode != "buffer" && mode != "stack" {
-        return Err("mode is 'buffer' (in-place buffer) or 'stack' (char* on the stack)".to_string());
+        return Err(
+            "mode is 'buffer' (in-place buffer) or 'stack' (char* on the stack)".to_string(),
+        );
     }
     let hex_text = optional_string(args, "input_hex").filter(|s| !s.trim().is_empty());
     let input_text = optional_string(args, "input").unwrap_or_default();
     if mode == "stack" && hex_text.is_some() {
-        return Err("stack mode takes text 'input' only; use buffer mode for input_hex".to_string());
+        return Err(
+            "stack mode takes text 'input' only; use buffer mode for input_hex".to_string(),
+        );
     }
     let input_bytes = if let Some(hex_text) = hex_text {
         crate::deobf::parse_hex_bytes(&hex_text).ok_or_else(|| "invalid input_hex".to_string())?
     } else {
         input_text.clone().into_bytes()
     };
-    let max_instructions = optional_usize(args, "max_instructions", 200_000)?.clamp(1, 10_000_000) as u64;
+    let max_instructions =
+        optional_usize(args, "max_instructions", 200_000)?.clamp(1, 10_000_000) as u64;
     let timeout_ms = optional_usize(args, "timeout_ms", 3000)?.clamp(1, 60_000) as u64;
     let options = if mode == "stack" {
         crate::emulator::EmulationOptions {
@@ -4885,7 +4940,7 @@ fn tool_deobf_stack_strings(host: &Host, args: &Value) -> Result<String, String>
     let path = file_arg(args)?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    Ok(crate::deobf::stack_strings(ctx).to_string())
+    Ok(crate::deobf::stack_strings(ctx)?.to_string())
 }
 
 fn tool_patch_ideas(host: &Host, args: &Value) -> Result<String, String> {
@@ -4953,7 +5008,11 @@ fn tool_validate_plugin(host: &Host, args: &Value) -> Result<String, String> {
     let text = read_plugin_text(args)?;
     let manifest: crate::plugins::PluginManifest = match serde_json::from_str(&text) {
         Ok(m) => m,
-        Err(e) => return Ok(json!({"valid": false, "error": format!("invalid plugin JSON: {e}")}).to_string()),
+        Err(e) => {
+            return Ok(
+                json!({"valid": false, "error": format!("invalid plugin JSON: {e}")}).to_string(),
+            )
+        }
     };
     let mut errors: Vec<String> = Vec::new();
     if manifest.id.trim().is_empty() {
@@ -4994,8 +5053,8 @@ fn tool_validate_plugin(host: &Host, args: &Value) -> Result<String, String> {
 
 fn tool_add_plugin(args: &Value) -> Result<String, String> {
     let text = read_plugin_text(args)?;
-    let manifest: crate::plugins::PluginManifest = serde_json::from_str(&text)
-        .map_err(|e| format!("invalid plugin JSON: {e}"))?;
+    let manifest: crate::plugins::PluginManifest =
+        serde_json::from_str(&text).map_err(|e| format!("invalid plugin JSON: {e}"))?;
     if manifest.id.trim().is_empty() || manifest.name.trim().is_empty() {
         return Err("plugin needs a non-empty id and name".to_string());
     }
@@ -5006,7 +5065,13 @@ fn tool_add_plugin(args: &Value) -> Result<String, String> {
     let safe_id: String = manifest
         .id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let dir = std::path::Path::new(home.trim_end_matches('/')).join("plugins");
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create plugins folder: {e}"))?;

@@ -92,13 +92,17 @@ pub struct SData {
     pub data: Vec<SDataItem>,
 }
 
-/// Whole-image sweep for the IDA view: the listing plus the full string table.
+/// One page of the whole-image listing for the IDA view.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FullListing {
     pub instructions: Vec<CodeInsItem>,
-    pub strings: Vec<SDataItem>,
+    /// More rows follow; `next` is the address they start at.
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
+    /// Functions in the whole image.
     pub functions: usize,
+    /// Banners of the functions that start on this page.
     #[serde(default)]
     pub headers: Vec<ListingHeader>,
     /// Non-code data lines (string addresses, pointer slots) in address order,
@@ -125,6 +129,28 @@ pub struct ListingData {
     pub value: String,
 }
 
+/// The caller to callee graph of an image.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CallGraph {
+    /// Functions that call or are called.
+    pub nodes: usize,
+    /// Distinct caller and callee pairs in the whole image.
+    pub edges: usize,
+    /// `rows` holds only the first edges.
+    pub truncated: bool,
+    pub rows: Vec<CallGraphEdge>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CallGraphEdge {
+    pub from: u64,
+    pub to: u64,
+    pub from_name: String,
+    pub to_name: String,
+    /// Call sites in `from` that reach `to`.
+    pub count: u32,
+}
+
 /// A group of functions whose normalized code is identical.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloneGroup {
@@ -149,13 +175,4 @@ pub struct StringHeatRow {
     pub function_name: String,
     pub strings: usize,
     pub sample: Vec<String>,
-}
-
-/// One string reference, kept for a future address-level view.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StringHeatCell {
-    pub function: u64,
-    pub function_name: String,
-    pub string: String,
-    pub string_address: u64,
 }

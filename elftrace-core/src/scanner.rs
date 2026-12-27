@@ -221,6 +221,33 @@ fn unmask(masked: &[u8]) -> Vec<u8> {
     masked.iter().map(|b| b ^ XOR_KEY).collect()
 }
 
+/// The findings of a scan by category, the heaviest first: what each adds to
+/// the score, how many there are and which.
+pub fn radar(report: &ScanReport) -> serde_json::Value {
+    let mut grouped: std::collections::BTreeMap<&str, (u32, Vec<&SecurityFinding>)> =
+        Default::default();
+    for finding in &report.findings {
+        let group = grouped.entry(finding.category.as_str()).or_default();
+        group.0 += category_weight(&finding.category, &finding.severity);
+        group.1.push(finding);
+    }
+    let mut categories: Vec<_> = grouped.into_iter().collect();
+    categories.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
+    serde_json::json!({
+        "radar_score": report.radar_score,
+        "total_findings": report.total_findings,
+        "categories": categories
+            .into_iter()
+            .map(|(category, (weight, findings))| serde_json::json!({
+                "category": category,
+                "weight": weight.min(100),
+                "count": findings.len(),
+                "findings": findings,
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
 pub fn scan_security(ctx: &ElfContext) -> ScanReport {
     let mut findings = Vec::new();
     let raw = &ctx.raw;

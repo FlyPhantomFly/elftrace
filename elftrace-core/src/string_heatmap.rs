@@ -1,72 +1,63 @@
-//! String-to-function heatmap: which function loads which strings, so a
-//! cluster of related strings points at the code that owns them.
+//! String-to-function heatmap: which function's code addresses which strings,
+//! so a cluster of related strings points at the code that owns them.
 
 use crate::elf_parser::ElfContext;
-use crate::model::{StringHeat, StringHeatCell, StringHeatRow};
-use std::collections::HashMap;
+use crate::model::{StringHeat, StringHeatRow};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Rows returned at most; the report says how many were cut.
-const MAX_ROWS: usize = 20_000;
+/// Functions listed at most, those with the most strings first.
+const MAX_ROWS: usize = 200;
+/// Strings quoted per function.
+const SAMPLE: usize = 5;
 
-fn function_of(ctx: &ElfContext, address: u64) -> Option<(u64, String)> {
-    let info = ctx.get_info().ok()?;
-    let mut best: Option<&crate::model::SymsDTO> = None;
-    for sym in &info.syms {
-        if sym.value == 0 || sym.value > address {
-            continue;
-        }
-        let end = sym.value + sym.size.max(1);
-        if address < end && best.map(|b| sym.value > b.value).unwrap_or(true) {
-            best = Some(sym);
-        }
-    }
-    best.map(|b| (b.value, b.sym.clone()))
-}
-
-/// For every string the image references, the function that references it.
-/// A string can be loaded by several functions: each pair is one cell.
-pub fn build(ctx: &ElfContext) -> StringHeat {
-    let mut cells: Vec<StringHeatCell> = Vec::new();
-    let mut per_function: HashMap<(u64, String), Vec<String>> = HashMap::new();
-
-    if let Ok(strings) = ctx.extract_strings() {
-        for item in strings.data {
-            let Some((function, name)) = function_of(ctx, item.vaddr) else {
-                continue;
-            };
-            if cells.len() >= MAX_ROWS {
-                break;
-            }
-            cells.push(StringHeatCell {
-                function,
-                function_name: name.clone(),
-                string: item.string.clone(),
-                string_address: item.vaddr,
-            });
-            per_function.entry((function, name)).or_default().push(item.string);
-        }
-    }
-
-    let mut rows: Vec<StringHeatRow> = per_function
-        .into_iter()
-        .map(|((function, function_name), strings)| StringHeatRow {
-            function,
-            function_name,
-            strings: strings.len(),
-            sample: strings.into_iter().take(5).collect(),
-        })
+/// For every function, the strings its code loads the address of. A string
+/// loaded by several functions counts for each of them.
+pub fn build(ctx: &ElfContext) -> Result<StringHeat, String> {
+    let strings = ctx.extract_strings()?;
+    let by_address: HashMap<u64, &str> = strings
+        .data
+        .iter()
+        .filter(|item| item.vaddr != 0)
+        .map(|item| (item.vaddr, item.string.as_str()))
         .collect();
-    rows.sort_by(|a, b| b.strings.cmp(&a.strings).then(a.function.cmp(&b.function)));
-    let truncated = rows.len() > 200;
-    rows.truncate(200);
-    StringHeat {
-        rows,
-        cells: cells.len(),
-        truncated,
-    }
-}
+    crate::request::check()?;
+    let refs = crate::xref::data_refs_in_code(ctx, &|address| by_address.contains_key(&address))?;
 
-/// The heatmap as JSON, for the JNI bridge.
-pub fn build_json(ctx: &ElfContext) -> String {
-    serde_json::to_string(&build(ctx)).unwrap_or_else(|_| "{}".to_string())
+    let starts = ctx.code_functions();
+    let mut per_function: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+    for (site, string_address) in refs {
+        if let Some(&function) = starts.range(..=site).next_back() {
+            per_function
+                .entry(function)
+                .or_default()
+                .insert(string_address);
+        }
+    }
+
+    let cells = per_function.values().map(BTreeSet::len).sum();
+    let truncated = per_function.len() > MAX_ROWS;
+    let mut ranked: Vec<(u64, BTreeSet<u64>)> = per_function.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    ranked.truncate(MAX_ROWS);
+    let stubs: HashMap<u64, &str> = ctx.plt_stubs().collect();
+    Ok(StringHeat {
+        rows: ranked
+            .into_iter()
+            .map(|(function, addresses)| StringHeatRow {
+                function,
+                function_name: ctx
+                    .code_name(&stubs, function)
+                    .unwrap_or_else(|| format!("sub_{function:08X}")),
+                strings: addresses.len(),
+                sample: addresses
+                    .iter()
+                    .take(SAMPLE)
+                    .filter_map(|address| by_address.get(address))
+                    .map(|text| text.to_string())
+                    .collect(),
+            })
+            .collect(),
+        cells,
+        truncated,
+    })
 }
