@@ -1571,16 +1571,16 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "deobf_patch",
-            "description": "NOP-patch patchable findings from the deobfuscation scan (anti-debug calls, syscalls, traps, dead branches).",
+            "description": "NOP-patch findings of the deobfuscation scan. Without 'addresses', only the ones safe to skip (ptrace calls and system calls, jumps to the next instruction); 'all' adds the other patchable ones (other anti-debug calls, traps), which can change what the program does.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "addresses": json!({"type": "array", "items": {"type": "string"}, "description": "Optional explicit addresses to NOP"}),
-                "all": bool_prop("Patch all patchable findings when addresses is omitted (default true)")
+                "all": bool_prop("Patch every patchable finding, not only the safe ones, when addresses is omitted (default false)")
             }), &["path"])
         },
         {
             "name": "deobf_emulate_decryptor",
-            "description": "Run one detected/custom string decryptor under Unicorn and read back its output: buffer mode passes the input as the first argument buffer and reads it back in place (decrypt(buf, len)); stack mode places the input as a C string on the stack and returns the string the function returns in x0. Use deobf_scan (field 'decryptors') or list_functions to find candidates.",
+            "description": "Run one detected/custom string decryptor under Unicorn and read back its output: buffer mode passes the input as the first argument buffer and reads it back in place (decrypt(buf, len)); stack mode places the input as a C string on the stack and returns the string the function returns in x0. Use deobf_scan (field 'decryptors') to find candidates.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Function address"),
@@ -4572,13 +4572,63 @@ fn tool_strings(host: &Host, args: &Value) -> Result<String, String> {
 
 fn tool_deobf_scan(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let emulate = args.get("emulate").and_then(Value::as_bool).unwrap_or(true);
+    let emulate = optional_bool(args, "emulate", true);
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
     crate::request::check()?;
     let report = crate::deobf::auto_scan(ctx, emulate)?;
     crate::request::check()?;
-    serde_json::to_string(&report).map_err(|e| format!("could not serialize deobf report: {e}"))
+    let decoded = |rows: &[crate::deobf::Decoded]| -> Vec<Value> {
+        rows.iter()
+            .map(|row| {
+                json!({
+                    "address": hex(row.address),
+                    "original": row.original,
+                    "text": row.text,
+                    "label": row.label,
+                    "source": row.source,
+                })
+            })
+            .collect()
+    };
+    Ok(json!({
+        "decoded": decoded(&report.decoded),
+        "emulated": decoded(&report.emulated),
+        "decryptors": report
+            .decryptors
+            .iter()
+            .map(|c| json!({"address": hex(c.address), "name": c.name}))
+            .collect::<Vec<_>>(),
+        "decryptor_inputs": report.decryptor_inputs,
+        "stack_strings": stack_string_rows(&report.stack_strings),
+        "patterns": report
+            .patterns
+            .iter()
+            .map(|f| json!({
+                "kind": f.kind,
+                "title": f.title,
+                "detail": f.detail,
+                "address": hex(f.address),
+                "patchable": f.patchable,
+                "safe": f.safe,
+            }))
+            .collect::<Vec<_>>(),
+        "summary": {
+            "decoded": report.decoded.len(),
+            "emulated": report.emulated.len(),
+            "decryptors": report.decryptors.len(),
+            "stack_strings": report.stack_strings.len(),
+            "patterns": report.patterns.len(),
+        },
+        "truncated": report.truncated,
+    })
+    .to_string())
+}
+
+fn stack_string_rows(rows: &[crate::deobf::StackString]) -> Vec<Value> {
+    rows.iter()
+        .map(|row| json!({"address": hex(row.address), "text": row.text}))
+        .collect()
 }
 
 fn tool_decode_string(args: &Value) -> Result<String, String> {
@@ -4820,29 +4870,18 @@ fn tool_deobf_patch(host: &Host, args: &Value) -> Result<String, String> {
         }
         Some(_) => return Err("'addresses' must be an array".to_string()),
     };
-    let all = optional_bool(args, "all", true);
+    let all = optional_bool(args, "all", false);
     let mut ctx_guard = host.context_mut(&path)?;
     let ctx = &mut *ctx_guard;
     let addresses: Vec<u64> = if let Some(list) = explicit {
         list
     } else {
-        let scan = crate::deobf::auto_scan(&*ctx, false)?;
-        let mut out = Vec::new();
-        if let Some(patterns) = scan.get("patterns").and_then(Value::as_array) {
-            for row in patterns {
-                if row.get("patchable").and_then(Value::as_bool) == Some(true) {
-                    if let Some(addr) = row.get("address").and_then(Value::as_str) {
-                        if let Ok(a) = parse_hex_u64(addr) {
-                            out.push(a);
-                        }
-                    }
-                }
-            }
-        }
-        if !all {
-            out.truncate(1);
-        }
-        out
+        crate::deobf::auto_scan(&*ctx, false)?
+            .patterns
+            .iter()
+            .filter(|finding| finding.safe || (all && finding.patchable))
+            .map(|finding| finding.address)
+            .collect()
     };
     let mut patched = Vec::new();
     let mut skipped = Vec::new();
@@ -4929,10 +4968,11 @@ fn tool_deobf_emulate_decryptor(host: &Host, args: &Value) -> Result<String, Str
     let ctx = &*ctx_guard;
     let run = crate::emulator::emulate_function(&ctx.raw[..], address, &options)?;
     let output = run.output.clone().unwrap_or_default();
-    let output_text = run
-        .return_string
-        .clone()
-        .unwrap_or_else(|| crate::deobf::render_text(&output));
+    // Buffer mode decrypts in place; stack mode returns the string.
+    let output_text = match run.return_string.clone() {
+        Some(text) if mode == "stack" => text,
+        _ => crate::deobf::render_text(&output),
+    };
     Ok(json!({
         "function": hex(address),
         "mode": mode,
@@ -4951,7 +4991,13 @@ fn tool_deobf_stack_strings(host: &Host, args: &Value) -> Result<String, String>
     let path = file_arg(args)?;
     let ctx_guard = host.context(&path)?;
     let ctx = &*ctx_guard;
-    Ok(crate::deobf::stack_strings(ctx)?.to_string())
+    let (rows, truncated) = crate::deobf::stack_strings(ctx)?;
+    Ok(json!({
+        "count": rows.len(),
+        "stack_strings": stack_string_rows(&rows),
+        "truncated": truncated,
+    })
+    .to_string())
 }
 
 fn tool_patch_ideas(host: &Host, args: &Value) -> Result<String, String> {

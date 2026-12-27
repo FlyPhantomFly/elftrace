@@ -39,7 +39,7 @@ pub fn run(ctx: Option<&ElfContext>, kind: &str, args: &Value) -> Result<String,
                 .get("emulate")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            crate::deobf::auto_scan(ctx, emulate).map(|value| value.to_string())
+            json(&crate::deobf::auto_scan(ctx, emulate)?)
         }
         other => Err(format!("unknown analysis: {other}")),
     };

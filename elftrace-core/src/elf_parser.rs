@@ -1,4 +1,6 @@
-use crate::model::{ElfInfo, ElfSectionDTO, ElfSegmentDTO, FullListing, SData, SDataItem, SymsDTO};
+use crate::model::{
+    CodeInsItem, ElfInfo, ElfSectionDTO, ElfSegmentDTO, FullListing, SData, SDataItem, SymsDTO,
+};
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -1427,50 +1429,8 @@ impl ElfContext {
         let max_rows = max_rows.max(1);
         let obj =
             object::File::parse(&*self.raw).map_err(|e| format!("Failed to parse ELF: {e}"))?;
-        let arch = self.get_info()?.e_machine;
-        let sections: Vec<(u64, u64, String)> = obj
-            .sections()
-            .filter(|sec| sec.size() > 0 && sec.address() > 0)
-            .filter_map(|sec| Some((sec.address(), sec.size(), sec.name().ok()?.to_string())))
-            .collect();
-        let section_of = |address: u64| {
-            sections
-                .iter()
-                .find(|(start, size, _)| address >= *start && address - start < *size)
-                .map(|(_, _, name)| name.clone())
-        };
-        let regions = self.executable_regions();
         let starts = self.code_functions();
-        let thumb_at = |address: u64| self.is_thumb_function(address);
         let stubs: HashMap<u64, &str> = self.plt_stubs().collect();
-        let name_of = |address: u64| self.code_name(&stubs, address);
-
-        // Pieces of code to decode: each region, cut at every function start
-        // and at least every 64 KiB, so a page decodes only what it shows.
-        const PIECE: u64 = 0x1_0000;
-        let mut pieces: Vec<(u64, u64, u64, bool)> = Vec::new(); // (start, end, file offset, thumb)
-        for &(region, offset, len) in &regions {
-            let region_end = region.saturating_add(len);
-            let inside: Vec<u64> = starts.range(region..region_end).copied().collect();
-            // Before the first function the state is that function's.
-            let mut thumb = inside.first().is_some_and(|&a| thumb_at(a));
-            let mut at = region;
-            let mut next_function = 0;
-            while at < region_end {
-                while next_function < inside.len() && inside[next_function] <= at {
-                    thumb = thumb_at(inside[next_function]);
-                    next_function += 1;
-                }
-                let stop = inside
-                    .get(next_function)
-                    .copied()
-                    .unwrap_or(region_end)
-                    .min(at.saturating_add(PIECE));
-                pieces.push((at, stop, offset + (at - region), thumb));
-                at = stop;
-            }
-        }
-        pieces.sort_by_key(|piece| piece.0);
 
         let data = self.listing_data(&obj)?;
         let mut data_at = data.partition_point(|line| line.address < from);
@@ -1479,7 +1439,6 @@ impl ElfContext {
             ..Default::default()
         };
         let mut rows = 0usize;
-        let mut engines: HashMap<bool, capstone::Capstone> = HashMap::new();
         // Data rows below `limit`; false when the page filled up first.
         let push_data =
             |page: &mut FullListing, rows: &mut usize, data_at: &mut usize, limit: u64| {
@@ -1495,7 +1454,82 @@ impl ElfContext {
                 true
             };
 
-        'pieces: for &(start, end, offset, thumb) in pieces.iter().filter(|p| p.1 > from) {
+        self.decode_code(from, &starts, &mut |ins, thumb| {
+            if !push_data(&mut page, &mut rows, &mut data_at, ins.address) {
+                return false;
+            }
+            if rows >= max_rows {
+                page.next = Some(ins.address);
+                return false;
+            }
+            if starts.contains(&ins.address) {
+                page.headers.push(crate::model::ListingHeader {
+                    address: ins.address,
+                    name: self
+                        .code_name(&stubs, ins.address)
+                        .unwrap_or_else(|| format!("sub_{:08X}", ins.address)),
+                    thumb,
+                });
+            }
+            page.instructions.push(ins);
+            rows += 1;
+            true
+        })?;
+        if page.next.is_none() {
+            push_data(&mut page, &mut rows, &mut data_at, u64::MAX);
+        }
+        page.truncated = page.next.is_some();
+        Ok(page)
+    }
+
+    /// Decode the code from `from` on, in address order: every executable
+    /// region, cut at each function start in `starts` (and at least every
+    /// 64 KiB), so a caller that stops early decodes little more than it saw.
+    /// `visit` gets each instruction and whether it is Thumb, and returns false
+    /// to stop. Cancellable.
+    pub(crate) fn decode_code(
+        &self,
+        from: u64,
+        starts: &BTreeSet<u64>,
+        visit: &mut dyn FnMut(CodeInsItem, bool) -> bool,
+    ) -> Result<(), String> {
+        const PIECE: u64 = 0x1_0000;
+        let obj =
+            object::File::parse(&*self.raw).map_err(|e| format!("Failed to parse ELF: {e}"))?;
+        let arch = crate::elf_parser::machine_of(&obj);
+        let sections: Vec<(u64, u64, String)> = obj
+            .sections()
+            .filter(|sec| sec.size() > 0 && sec.address() > 0)
+            .filter_map(|sec| Some((sec.address(), sec.size(), sec.name().ok()?.to_string())))
+            .collect();
+        let stubs: HashMap<u64, &str> = self.plt_stubs().collect();
+
+        let mut pieces: Vec<(u64, u64, u64, bool)> = Vec::new(); // (start, end, file offset, thumb)
+        for (region, offset, len) in self.executable_regions() {
+            let region_end = region.saturating_add(len);
+            let inside: Vec<u64> = starts.range(region..region_end).copied().collect();
+            // Before the first function the state is that function's.
+            let mut thumb = inside.first().is_some_and(|&a| self.is_thumb_function(a));
+            let mut at = region;
+            let mut next_function = 0;
+            while at < region_end {
+                while next_function < inside.len() && inside[next_function] <= at {
+                    thumb = self.is_thumb_function(inside[next_function]);
+                    next_function += 1;
+                }
+                let stop = inside
+                    .get(next_function)
+                    .copied()
+                    .unwrap_or(region_end)
+                    .min(at.saturating_add(PIECE));
+                pieces.push((at, stop, offset + (at - region), thumb));
+                at = stop;
+            }
+        }
+        pieces.sort_by_key(|piece| piece.0);
+
+        let mut engines: HashMap<bool, capstone::Capstone> = HashMap::new();
+        for &(start, end, offset, thumb) in pieces.iter().filter(|p| p.1 > from) {
             crate::request::check()?;
             let file_start = (offset as usize).min(self.raw.len());
             let file_end = file_start
@@ -1513,7 +1547,7 @@ impl ElfContext {
             // Only exact names: a branch into the middle of a function is not
             // a call to it.
             let resolver = |address: u64| {
-                name_of(address).or_else(|| {
+                self.code_name(&stubs, address).or_else(|| {
                     self.get_string_at_vaddr(address)
                         .map(|text| crate::decompiler::c_string_literal(&text))
                 })
@@ -1528,31 +1562,16 @@ impl ElfContext {
                 is_jni,
             )?;
             for mut ins in code.data.into_iter().filter(|ins| ins.address >= from) {
-                if !push_data(&mut page, &mut rows, &mut data_at, ins.address) {
-                    break 'pieces;
+                ins.section = sections
+                    .iter()
+                    .find(|(base, size, _)| ins.address >= *base && ins.address - base < *size)
+                    .map(|(_, _, name)| name.clone());
+                if !visit(ins, thumb) {
+                    return Ok(());
                 }
-                if rows >= max_rows {
-                    page.next = Some(ins.address);
-                    break 'pieces;
-                }
-                if starts.contains(&ins.address) {
-                    page.headers.push(crate::model::ListingHeader {
-                        address: ins.address,
-                        name: name_of(ins.address)
-                            .unwrap_or_else(|| format!("sub_{:08X}", ins.address)),
-                        thumb,
-                    });
-                }
-                ins.section = section_of(ins.address);
-                page.instructions.push(ins);
-                rows += 1;
             }
         }
-        if page.next.is_none() {
-            push_data(&mut page, &mut rows, &mut data_at, u64::MAX);
-        }
-        page.truncated = page.next.is_some();
-        Ok(page)
+        Ok(())
     }
 
     /// The listing's data rows by address: the strings, and the pointer slots
