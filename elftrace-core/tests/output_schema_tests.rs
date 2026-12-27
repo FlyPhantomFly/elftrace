@@ -243,6 +243,34 @@ fn every_tool_reply_matches_its_schema_strictly() {
         .unwrap()
         .to_string();
 
+    // The deobfuscation fixture's decryptor, and a call it makes to ptrace.
+    let deobf = fixture("deobf_aarch64.so");
+    let scan = call(
+        &host,
+        "deobf_scan",
+        json!({"path": deobf, "emulate": false}),
+    )["structuredContent"]
+        .clone();
+    let decryptor = scan["decryptors"][0]["address"]
+        .as_str()
+        .expect("a decryptor")
+        .to_string();
+    let call_site = scan["patterns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["title"] == "Call to ptrace")
+        .expect("the ptrace call")["address"]
+        .clone();
+    let script = scratch("script.json");
+    std::fs::write(
+        &script,
+        r#"{"ScriptMethod": [{"Address": 4096, "Name": "Player$$Add"}]}"#,
+    )
+    .unwrap();
+    let plugin = r#"{"id": "schema-check", "name": "Schema check",
+        "rules": [{"name": "ret", "type": "byte_pattern", "pattern": "c0 03 5f d6"}]}"#;
+
     let calls: Vec<(&str, Value)> = vec![
         ("current_file", json!({})),
         ("list_imports", json!({})),
@@ -259,6 +287,38 @@ fn every_tool_reply_matches_its_schema_strictly() {
             json!({"path": print, "address": "0x6a4", "target": "x0"}),
         ),
         ("security_scan", json!({"path": jni})),
+        ("security_radar", json!({"path": jni})),
+        ("deobf_scan", json!({"path": deobf})),
+        (
+            "decode_string",
+            json!({"input": "33 2e 2e 2a", "hex": true}),
+        ),
+        ("deobf_stack_strings", json!({"path": deobf})),
+        (
+            "deobf_emulate_decryptor",
+            json!({"path": deobf, "address": decryptor, "input": "hello"}),
+        ),
+        ("patch_ideas", json!({"path": deobf, "address": call_site})),
+        (
+            "patch_callers",
+            json!({"path": deobf, "address": decryptor, "dry_run": true}),
+        ),
+        ("deobf_patch", json!({"path": deobf})),
+        ("find_clones", json!({"path": fixture("clones_aarch64.so")})),
+        ("string_heatmap", json!({"path": print})),
+        ("call_graph", json!({"path": print, "max_edges": 50})),
+        ("load_il2cpp_script", json!({"path": jni, "script": script})),
+        ("validate_plugin", json!({"plugin": plugin, "path": jni})),
+        ("validate_plugin", json!({"plugin": "{"})),
+        (
+            "apk_rebuild",
+            json!({"path": apk, "entry": "resources.arsc", "source": script,
+                "out": scratch("rebuilt.apk")}),
+        ),
+        (
+            "emulate_function",
+            json!({"path": print, "address": "0x6a4", "stub_log": true}),
+        ),
         ("entropy", json!({"path": print})),
         ("strings", json!({"path": print, "limit": 10})),
         ("discover_functions", json!({"path": print, "limit": 10})),
@@ -419,6 +479,24 @@ fn every_tool_reply_matches_its_schema_strictly() {
         validate(&schema_of(name), &parsed, name, &mut errors);
         seen.insert(name);
     }
+    // add_plugin installs into the home folder, so it needs one.
+    mcp::set_home_dir(Some(scratch("plugin_home")));
+    let added = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        call(
+            &host,
+            "add_plugin",
+            json!({"plugin": plugin, "replace": true}),
+        )
+    }));
+    mcp::set_home_dir(None);
+    validate(
+        &schema_of("add_plugin"),
+        &added.expect("add_plugin")["structuredContent"],
+        "add_plugin",
+        &mut errors,
+    );
+    seen.insert("add_plugin");
+
     assert!(
         errors.is_empty(),
         "replies off their schema:\n{}",

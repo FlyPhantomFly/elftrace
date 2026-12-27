@@ -84,10 +84,10 @@ pub fn load_script_json(ctx: &mut ElfContext, json_path: &str) -> Result<usize, 
         }
     }
 
-    // Symbols were injected into syms_map; drop the memoized ElfInfo and the
-    // enclosing-symbol index so the refreshed UI sees the new C# method names.
+    // The names are in syms_map only: count them as unsaved work, and drop the
+    // memoized ElfInfo and symbol index so the next question sees them.
     if count > 0 {
-        ctx.invalidate_symbol_caches();
+        ctx.names_added();
     }
 
     Ok(count)

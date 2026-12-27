@@ -29,6 +29,16 @@ const PIECES: &[(&str, &str)] = &[
     ),
     ("$DIRS", "[{dir: str, source: str}]"),
     (
+        "$SECURITY",
+        "{category: str, name: str, address: int, offset: int, matched_value: str, \
+          severity: str, description: str}",
+    ),
+    (
+        "$DECODED",
+        "{address: str, original: str, text: str, label: str, source: str}",
+    ),
+    ("$STACKSTRINGS", "[{address: str, text: str}]"),
+    (
         "$PAGE",
         "{line_offset: int, returned_lines: int, total_lines: int, next_line_offset: int?, note?: str}",
     ),
@@ -83,8 +93,80 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     (
         "security_scan",
-        "{total_findings: int, findings: [{category: str, name: str, address: int, offset: int, \
-          matched_value: str, severity: str, description: str}]}",
+        "{total_findings: int, radar_score: int, findings: [$SECURITY]}",
+    ),
+    (
+        "security_radar",
+        "{path: str, radar_score: int, total_findings: int, \
+          categories: [{category: str, weight: int, count: int, findings: [$SECURITY]}]}",
+    ),
+    (
+        "deobf_scan",
+        "{decoded: [$DECODED], emulated: [$DECODED], decryptors: [{address: str, name: str}], \
+          decryptor_inputs: [str], stack_strings: $STACKSTRINGS, \
+          patterns: [{kind: str, title: str, detail: str, address: str, patchable: bool, \
+          safe: bool}], \
+          summary: {decoded: int, emulated: int, decryptors: int, stack_strings: int, \
+          patterns: int}, truncated: bool}",
+    ),
+    (
+        "decode_string",
+        "{results: [{label: str, text: str}], status: str}",
+    ),
+    (
+        "deobf_stack_strings",
+        "{count: int, stack_strings: $STACKSTRINGS, truncated: bool}",
+    ),
+    (
+        "deobf_emulate_decryptor",
+        "{function: str, mode: str, returned: bool, stop_reason: str, return_value: str, \
+          return_string: str?, output: str, output_text: str, input_len: int}",
+    ),
+    (
+        "deobf_patch",
+        "{path: str, patched: [str], skipped: [str], undo_entries: int}",
+    ),
+    (
+        "find_clones",
+        "{path: str, count: int, \
+          clones: [{fingerprint: str, size: int, members: [str], names: [str]}]}",
+    ),
+    (
+        "string_heatmap",
+        "{path: str, cells: int, truncated: bool, \
+          rows: [{function: str, function_name: str, strings: int, sample: [str]}]}",
+    ),
+    (
+        "call_graph",
+        "{path: str, nodes: int, edges: int, truncated: bool, \
+          rows: [{from: str, to: str, from_name: str, to_name: str, count: int}]}",
+    ),
+    (
+        "patch_ideas",
+        "{address: str, ideas: [{kind: str, instruction: str}]}",
+    ),
+    (
+        "patch_callers",
+        "{path: str, target: str, dry_run: bool, callers: [str], patched: [str], \
+          skipped: [str], undo_entries: int}",
+    ),
+    (
+        "apk_rebuild",
+        "{output: str, entry: str, bytes: int, removed: [str], signed: bool, note: str}",
+    ),
+    (
+        "load_il2cpp_script",
+        "{path: str, script: str, methods: int, symbols: int}",
+    ),
+    (
+        "validate_plugin",
+        "{valid: bool, errors: [str], id?: str, name?: str, version?: str, rules?: int, \
+          has_script?: bool, \
+          test?: {plugin_id: str, findings: int, error: str?, truncated: bool}}",
+    ),
+    (
+        "add_plugin",
+        "{path: str, id: str, name: str, rules: int, has_script: bool, replaced: bool}",
     ),
     (
         "entropy",
@@ -160,7 +242,7 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     (
         "server_status",
-        "{version: str, \
+        "{version: str, read_only: bool, \
           build: {rustc: str?, target: str?, profile: str?, ndk: str?, cargo_ndk: str?, \
           hermes_decomp: str?}, \
           decompiler: {mode: str, helper?: str, restarts?: int, stderr_tail?: str, note?: str}, \
@@ -195,6 +277,8 @@ const SHAPES: &[(&str, &str)] = &[
           return_value: int, return_value_hex: str, return_string: str?, return_jstring: str?, \
           arg_registers: [str], stack_pointer: str, \
           imports_called: [{name: str, calls: int}], syscalls: [{name: str, calls: int}], \
+          stub_log: [{name: str, args: [str], return_value: str?, handled: str, \
+          return_string: str?}], \
           instructions?: {executed: int, steps: [{address: str, text: str, changed: str}]}, \
           memory_changes?: {changes: [{region: str, address: str, size: int, before: str, \
           after: str}], dropped: int}, \

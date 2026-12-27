@@ -1110,8 +1110,9 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
 }
 
 /// Tools whose own `timeout_ms` says something else or has other bounds.
-const OWN_TIMEOUT: [&str; 4] = [
+const OWN_TIMEOUT: [&str; 5] = [
     "decompile",
+    "deobf_emulate_decryptor",
     "export_code",
     "emulate_function",
     "triage_constant",
@@ -1141,7 +1142,10 @@ fn set_common_deadline(tool: &str, args: &Value) -> Result<(), String> {
     // An emulation budget is about the emulated code, not about the queue.
     if !given
         || NO_TIMEOUT.contains(&tool)
-        || matches!(tool, "emulate_function" | "triage_constant")
+        || matches!(
+            tool,
+            "emulate_function" | "triage_constant" | "deobf_emulate_decryptor"
+        )
     {
         return Ok(());
     }
@@ -1357,11 +1361,12 @@ pub const WRITE_TOOLS: [&str; 21] = [
 ];
 
 /// Whether this call changes a session or writes a file: every write tool,
-/// but for the two that only do so when asked to.
+/// but for the three that only do so when asked to (or not).
 fn writes(name: &str, args: &Value) -> bool {
     match name {
         "emulate_function" => optional_string(args, "output_out").is_some(),
         "identify_functions" => optional_bool(args, "apply", false),
+        "patch_callers" => !optional_bool(args, "dry_run", false),
         _ => WRITE_TOOLS.contains(&name),
     }
 }
@@ -1524,7 +1529,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_rebuild",
-            "description": "Replace one member (native library or bundle) in an APK and write a rebuilt copy into the MCP home folder. The output is unsigned; sign and install through the app's Rebuild App screen.",
+            "description": "Replace one member (native library or bundle) in an APK and write a copy into the MCP home folder. Every other member keeps its compressed bytes, stored libraries stay page aligned, and the old signature files are left out ('removed'). The copy is unsigned: it has to be signed before Android installs it. Split bundles are not handled.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the APK"),
                 "entry": string_prop("Entry name inside the APK to replace, e.g. lib/arm64-v8a/libx.so"),
@@ -1534,7 +1539,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "load_il2cpp_script",
-            "description": "Load an Il2CppDumper script.json and name the C# methods in the open ELF by address.",
+            "description": "Load an Il2CppDumper script.json and name the C# methods of the ELF by address, for this session. 'methods' counts the script entries applied; a symbol the file already names keeps its name.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "script": string_prop("Path to script.json (plain or .gz, inside the home folder)")
@@ -1542,7 +1547,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "find_clones",
-            "description": "Group functions whose normalized code is identical apart from operands and addresses.",
+            "description": "Group functions whose code is identical once what depends on where it was placed is taken out (copies of one template or inlined helper). At most 40000 functions are compared.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file")
             }), &["path"])
@@ -1574,7 +1579,7 @@ fn tool_definitions() -> Value {
             "description": "NOP-patch findings of the deobfuscation scan. Without 'addresses', only the ones safe to skip (ptrace calls and system calls, jumps to the next instruction); 'all' adds the other patchable ones (other anti-debug calls, traps), which can change what the program does.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
-                "addresses": json!({"type": "array", "items": {"type": "string"}, "description": "Optional explicit addresses to NOP"}),
+                "addresses": json!({"type": "array", "items": {"type": ["integer", "string"]}, "description": "Optional explicit addresses to NOP"}),
                 "all": bool_prop("Patch every patchable finding, not only the safe ones, when addresses is omitted (default false)")
             }), &["path"])
         },
@@ -1608,7 +1613,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "patch_callers",
-            "description": "NOP every call site that calls the target address (only true call references are patched).",
+            "description": "NOP every instruction that calls the target (calls through its own import stub included; jumps and data references are left alone). The result register then holds whatever it held before the call. dry_run lists the sites without patching.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Target function/address"),
@@ -1617,7 +1622,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "validate_plugin",
-            "description": "Validate a plugin manifest (JSON string or path to a JSON file) and optionally test-run it against a file.",
+            "description": "Check a plugin manifest (JSON text or a .json file) without installing it: id and name, rule types, byte patterns, match modes, architectures and whether the script parses. With 'path' a valid plugin is also run against that file ('test').",
             "inputSchema": object_schema(json!({
                 "plugin": string_prop("Plugin JSON text or path to a .json file"),
                 "path": string_prop("Optional ELF path to test-run the plugin against")
@@ -1625,9 +1630,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "add_plugin",
-            "description": "Validate and install a plugin manifest into the MCP home folder's plugins directory.",
+            "description": "Check a plugin manifest as validate_plugin does and install it into <home folder>/plugins. An installed plugin with the same id is only overwritten with replace=true.",
             "inputSchema": object_schema(json!({
-                "plugin": string_prop("Plugin JSON text or path to a .json file")
+                "plugin": string_prop("Plugin JSON text or path to a .json file"),
+                "replace": bool_prop("Overwrite an installed plugin with the same id (default false)")
             }), &["plugin"])
         },
         {
@@ -4642,114 +4648,46 @@ fn tool_decode_string(args: &Value) -> Result<String, String> {
 // Hermes diff, workspace, deobf automation, patch helpers, plugins, APK info
 // ---------------------------------------------------------------------------
 
-fn write_zip_entries(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut central: Vec<u8> = Vec::new();
-    for (name, data) in entries {
-        let name_bytes = name.as_bytes();
-        let offset = out.len() as u32;
-        let mut crc = flate2::Crc::new();
-        crc.update(data);
-        let crc = crc.sum();
-        let size = data.len() as u32;
-        let name_len = name_bytes.len() as u16;
-        // Local file header
-        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0x0800u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // stored
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&name_len.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name_bytes);
-        out.extend_from_slice(data);
-        // Central directory header
-        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&0x0800u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&size.to_le_bytes());
-        central.extend_from_slice(&size.to_le_bytes());
-        central.extend_from_slice(&name_len.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u32.to_le_bytes());
-        central.extend_from_slice(&offset.to_le_bytes());
-        central.extend_from_slice(name_bytes);
-    }
-    let cd_offset = out.len() as u32;
-    let cd_size = central.len() as u32;
-    let count = entries.len().min(u16::MAX as usize) as u16;
-    out.extend_from_slice(&central);
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
-}
-
 fn tool_apk_rebuild(args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let entry_name = string_arg(args, "entry")?;
     let source = string_arg(args, "source")?;
     let source_path = resolve_path(&source, "source")?;
+    let length = std::fs::metadata(&source_path)
+        .map_err(|e| format!("cannot read '{source_path}': {e}"))?
+        .len();
+    if length > crate::apk::MAX_ENTRY {
+        return Err(format!(
+            "'{source_path}' is {length} bytes; over the {} byte limit",
+            crate::apk::MAX_ENTRY
+        ));
+    }
     let new_bytes =
         std::fs::read(&source_path).map_err(|e| format!("cannot read '{source_path}': {e}"))?;
     let (package, bytes) = read_package(&path)?;
     if !package.parts.is_empty() {
         return Err(
-            "split bundles are not supported by apk_rebuild; use the app's Rebuild App screen"
-                .to_string(),
+            "apk_rebuild takes one APK, not a split bundle; use the app's Rebuild App".to_string(),
         );
     }
-    if !package.entries.iter().any(|e| e.name == entry_name) {
-        return Err(format!("no entry named '{entry_name}' in {path}"));
-    }
-    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut replaced = false;
-    for entry in &package.entries {
-        if entry.name.ends_with('/') {
-            continue;
-        }
-        let data = if entry.name == entry_name {
-            replaced = true;
-            new_bytes.clone()
-        } else {
-            crate::apk::extract(&bytes, entry)?
-        };
-        entries.push((entry.name.clone(), data));
-    }
-    if !replaced {
-        return Err(format!("entry '{entry_name}' was not replaced"));
-    }
-    let rebuilt = write_zip_entries(&entries);
     let stem = std::path::Path::new(&path)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "app".to_string());
-    let default_name = format!("{stem}_rebuilt.apk");
     let out = optional_string(args, "out").unwrap_or_default();
-    let written = write_output(Some(&path), &out, &default_name, &rebuilt)?;
+    let target = output_target(Some(&path), &out, &format!("{stem}_rebuilt.apk"))?;
+    let rebuilt = write_file_with(&target, |file| {
+        crate::apk::rewrite::replace_member(&bytes, &entry_name, &new_bytes, file)
+    })?;
     Ok(json!({
-        "output": written,
+        "output": target.to_string_lossy(),
         "entry": entry_name,
-        "bytes": rebuilt.len(),
+        "bytes": rebuilt.bytes,
+        "removed": rebuilt.removed,
         "signed": false,
-        "note": "APK written unsigned; sign and install through the app's Rebuild App screen",
+        "note": "The APK is unsigned: sign it (apksigner or any APK signer) before installing. \
+                 A copy signed with another key than the installed app only installs after that \
+                 app is uninstalled.",
     })
     .to_string())
 }
@@ -4765,7 +4703,7 @@ fn tool_load_il2cpp_script(host: &Host, args: &Value) -> Result<String, String> 
     Ok(json!({
         "path": path,
         "script": script_path,
-        "renamed": count,
+        "methods": count,
         "symbols": syms,
     })
     .to_string())
@@ -5022,13 +4960,12 @@ fn tool_patch_callers(host: &Host, args: &Value) -> Result<String, String> {
         .filter(|r| r.kind.eq_ignore_ascii_case("call"))
         .map(|r| r.from_address)
         .collect();
+    // Sorted by address, and one patch per site.
+    let mut callers = callers;
+    callers.dedup();
     let mut patched = Vec::new();
     let mut skipped = Vec::new();
-    if dry_run {
-        for addr in &callers {
-            patched.push(hex(*addr));
-        }
-    } else {
+    if !dry_run {
         for addr in &callers {
             let is_thumb = crate::patcher::is_thumb_at(ctx, *addr);
             let res = crate::patcher::apply_quick_patch(ctx, *addr, QuickPatchType::Nop, is_thumb);
@@ -5051,14 +4988,29 @@ fn tool_patch_callers(host: &Host, args: &Value) -> Result<String, String> {
     .to_string())
 }
 
+/// Largest plugin manifest read or installed.
+const MAX_PLUGIN: u64 = 1 << 20;
+
+/// The `plugin` argument: the manifest itself, or a file holding it.
 fn read_plugin_text(args: &Value) -> Result<String, String> {
+    let too_large = || format!("the plugin is over {} KB", MAX_PLUGIN / 1024);
     let plugin = string_arg(args, "plugin")?;
     if plugin.trim_start().starts_with('{') {
-        Ok(plugin)
-    } else {
-        let path = resolve_path(&plugin, "plugin")?;
-        std::fs::read_to_string(&path).map_err(|e| format!("cannot read plugin '{path}': {e}"))
+        if plugin.len() as u64 > MAX_PLUGIN {
+            return Err(too_large());
+        }
+        return Ok(plugin);
     }
+    let path = resolve_path(&plugin, "plugin")?;
+    let fail = |e: std::io::Error| format!("cannot read plugin '{path}': {e}");
+    let meta = std::fs::metadata(&path).map_err(fail)?;
+    if !meta.is_file() {
+        return Err(format!("cannot read plugin '{path}': not a file"));
+    }
+    if meta.len() > MAX_PLUGIN {
+        return Err(too_large());
+    }
+    std::fs::read_to_string(&path).map_err(fail)
 }
 
 fn tool_validate_plugin(host: &Host, args: &Value) -> Result<String, String> {
@@ -5067,35 +5019,13 @@ fn tool_validate_plugin(host: &Host, args: &Value) -> Result<String, String> {
         Ok(m) => m,
         Err(e) => {
             return Ok(
-                json!({"valid": false, "error": format!("invalid plugin JSON: {e}")}).to_string(),
+                json!({"valid": false, "errors": [format!("invalid plugin JSON: {e}")]})
+                    .to_string(),
             )
         }
     };
-    let mut errors: Vec<String> = Vec::new();
-    if manifest.id.trim().is_empty() {
-        errors.push("id is empty".to_string());
-    }
-    if manifest.name.trim().is_empty() {
-        errors.push("name is empty".to_string());
-    }
-    if manifest.rules.is_empty() && manifest.script.is_none() {
-        errors.push("plugin has neither rules nor a script".to_string());
-    }
-    let mut test = Value::Null;
-    if errors.is_empty() {
-        if let Some(path) = optional_string(args, "path").filter(|p| !p.trim().is_empty()) {
-            let ctx_guard = host.context(&path)?;
-            let ctx = &*ctx_guard;
-            let report = crate::plugins::run_plugin(ctx, &text);
-            test = json!({
-                "plugin_id": report.plugin_id,
-                "findings": report.total_findings,
-                "error": report.error,
-                "truncated": report.truncated,
-            });
-        }
-    }
-    Ok(json!({
+    let errors = crate::plugins::check_manifest(&manifest);
+    let mut reply = json!({
         "valid": errors.is_empty(),
         "errors": errors,
         "id": manifest.id,
@@ -5103,43 +5033,78 @@ fn tool_validate_plugin(host: &Host, args: &Value) -> Result<String, String> {
         "version": manifest.version,
         "rules": manifest.rules.len(),
         "has_script": manifest.script.is_some(),
-        "test": test,
-    })
-    .to_string())
+    });
+    let test_run = optional_string(args, "path").is_some_and(|p| !p.trim().is_empty());
+    if test_run && reply["valid"] == json!(true) {
+        // Confined like every other file the server reads.
+        let path = file_arg(args)?;
+        let ctx_guard = host.context(&path)?;
+        let report = crate::plugins::run_plugin(&ctx_guard, &text);
+        reply["test"] = json!({
+            "plugin_id": report.plugin_id,
+            "findings": report.total_findings,
+            "error": report.error,
+            "truncated": report.truncated,
+        });
+    }
+    Ok(reply.to_string())
 }
 
 fn tool_add_plugin(args: &Value) -> Result<String, String> {
     let text = read_plugin_text(args)?;
     let manifest: crate::plugins::PluginManifest =
         serde_json::from_str(&text).map_err(|e| format!("invalid plugin JSON: {e}"))?;
-    if manifest.id.trim().is_empty() || manifest.name.trim().is_empty() {
-        return Err("plugin needs a non-empty id and name".to_string());
+    let errors = crate::plugins::check_manifest(&manifest);
+    if !errors.is_empty() {
+        return Err(errors.join("; "));
     }
-    if manifest.rules.is_empty() && manifest.script.is_none() {
-        return Err("plugin has neither rules nor a script".to_string());
+    if home_dir().is_none() {
+        return Err("MCP home folder is not set".to_string());
     }
-    let home = home_dir().ok_or_else(|| "MCP home folder is not set".to_string())?;
-    let safe_id: String = manifest
-        .id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let dir = std::path::Path::new(home.trim_end_matches('/')).join("plugins");
+    // Resolved like any other path, so that a `plugins` link cannot carry the
+    // write out of the home folder.
+    let dir = resolve_path("plugins", "plugin")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create plugins folder: {e}"))?;
-    let target = dir.join(format!("{safe_id}.json"));
-    write_file(&target, text.as_bytes())?;
+    let dir = std::path::Path::new(&dir);
+    let replace = optional_bool(args, "replace", false);
+    // The file that already holds this id keeps it: two files with one id
+    // would leave one of them silently unused.
+    let installed = manifest_files(dir)?.into_iter().find(|file| {
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<crate::plugins::PluginManifest>(&text).ok())
+            .is_some_and(|other| other.id == manifest.id)
+    });
+    let file = installed.unwrap_or_else(|| {
+        let safe_id: String = manifest
+            .id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        dir.join(format!("{safe_id}.json"))
+    });
+    let replaced = file.exists();
+    if replaced && !replace {
+        return Err(format!(
+            "{} is already installed; pass replace=true to overwrite it",
+            file.display()
+        ));
+    }
+    let target = resolve_path(&file.to_string_lossy(), "plugin")?;
+    write_file(std::path::Path::new(&target), text.as_bytes())?;
     Ok(json!({
-        "path": target.to_string_lossy(),
+        "path": target,
         "id": manifest.id,
         "name": manifest.name,
         "rules": manifest.rules.len(),
         "has_script": manifest.script.is_some(),
+        "replaced": replaced,
     })
     .to_string())
 }
@@ -7546,6 +7511,8 @@ mod tests {
             let conditional = matches!(name, "emulate_function" | "identify_functions");
             assert_eq!(writes(name, &none), !conditional, "{name}");
         }
+        assert!(!writes("patch_callers", &json!({"dry_run": true})));
+        assert!(writes("patch_callers", &json!({"dry_run": false})));
         assert!(writes(
             "emulate_function",
             &json!({"output_out": "out.bin"})

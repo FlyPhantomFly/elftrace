@@ -2030,6 +2030,13 @@ impl ElfContext {
         Ok(start)
     }
 
+    /// Names added to the session by other means than [`Self::rename_function`]
+    /// (an imported script): they exist only in memory too.
+    pub(crate) fn names_added(&mut self) {
+        self.renames += 1;
+        self.invalidate_symbol_caches();
+    }
+
     /// True when the session holds work that exists only in memory: a patch
     /// on the undo stack or a rename.
     pub fn has_unsaved_edits(&self) -> bool {

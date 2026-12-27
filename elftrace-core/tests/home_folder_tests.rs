@@ -515,3 +515,146 @@ fn a_tilde_path_expands_before_it_is_confined() {
     assert!(outside_error, "{outside}");
     assert!(outside.contains("outside the MCP home folder"), "{outside}");
 }
+
+#[test]
+fn the_analysis_patch_and_plugin_tools_confine_their_paths() {
+    let _guard = lock_home();
+    let home = fresh_home("new-tools");
+    let fixtures = format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"));
+    std::fs::copy(
+        format!("{fixtures}/emu_sample.so"),
+        format!("{home}/lib.so"),
+    )
+    .unwrap();
+    std::fs::copy(format!("{fixtures}/sample.apk"), format!("{home}/app.apk")).unwrap();
+    std::fs::write(format!("{home}/new.bin"), b"new").unwrap();
+    mcp::set_home_dir(Some(home.clone()));
+    let host = Host::new();
+    let refused = |tool: &str, arguments: Value| {
+        let (text, is_error) = call_tool(&host, tool, arguments.clone());
+        assert!(
+            is_error && text.contains("outside the MCP home folder"),
+            "{tool} {arguments}: {text}"
+        );
+    };
+
+    let outside = format!("{fixtures}/emu_sample.so");
+    for (tool, mut arguments) in [
+        ("deobf_scan", json!({})),
+        ("deobf_patch", json!({})),
+        ("deobf_stack_strings", json!({})),
+        ("deobf_emulate_decryptor", json!({"address": "0x1000"})),
+        ("find_clones", json!({})),
+        ("string_heatmap", json!({})),
+        ("call_graph", json!({})),
+        ("security_radar", json!({})),
+        ("patch_ideas", json!({"address": "0x1000"})),
+        ("patch_callers", json!({"address": "0x1000"})),
+        ("load_il2cpp_script", json!({"script": "new.bin"})),
+        (
+            "apk_rebuild",
+            json!({"entry": "classes.dex", "source": "new.bin"}),
+        ),
+    ] {
+        arguments["path"] = json!(outside);
+        refused(tool, arguments);
+    }
+
+    // The second path arguments.
+    refused(
+        "load_il2cpp_script",
+        json!({"path": "lib.so", "script": "/etc/hostname"}),
+    );
+    refused(
+        "apk_rebuild",
+        json!({"path": "app.apk", "entry": "classes.dex", "source": "/etc/hostname"}),
+    );
+    let escaped = format!(
+        "{}/elftrace-outside-{}.apk",
+        std::env::temp_dir().display(),
+        std::process::id()
+    );
+    let _ = std::fs::remove_file(&escaped);
+    refused(
+        "apk_rebuild",
+        json!({"path": "app.apk", "entry": "classes.dex", "source": "new.bin", "out": escaped}),
+    );
+    assert!(!std::path::Path::new(&escaped).exists());
+
+    // A plugin file, and the file a plugin is test-run against.
+    let plugin = r#"{"id": "x", "name": "x",
+        "rules": [{"name": "r", "type": "string", "pattern": "a"}]}"#;
+    refused("validate_plugin", json!({"plugin": "/etc/hostname"}));
+    refused(
+        "validate_plugin",
+        json!({"plugin": plugin, "path": outside}),
+    );
+    refused("add_plugin", json!({"plugin": "/etc/hostname"}));
+
+    // An APK is never rebuilt over itself.
+    let before = std::fs::read(format!("{home}/app.apk")).unwrap();
+    let (text, is_error) = call_tool(
+        &host,
+        "apk_rebuild",
+        json!({"path": "app.apk", "entry": "classes.dex", "source": "new.bin", "out": "app.apk"}),
+    );
+    assert!(
+        is_error && text.contains("overwrite the input file"),
+        "{text}"
+    );
+    assert_eq!(std::fs::read(format!("{home}/app.apk")).unwrap(), before);
+
+    // A `plugins` link cannot carry an installed plugin out of the folder.
+    let elsewhere = fresh_home("plugin-target");
+    std::os::unix::fs::symlink(&elsewhere, format!("{home}/plugins")).unwrap();
+    refused("add_plugin", json!({"plugin": plugin}));
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+
+    mcp::set_home_dir(None);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&elsewhere);
+}
+
+#[test]
+fn an_installed_plugin_is_replaced_only_when_asked() {
+    let _guard = lock_home();
+    let home = fresh_home("plugin-replace");
+    mcp::set_home_dir(Some(home.clone()));
+    let host = Host::new();
+    let manifest = |version: &str| {
+        format!(
+            r#"{{"id": "mine", "name": "Mine", "version": "{version}",
+                "rules": [{{"name": "r", "type": "string", "pattern": "a"}}]}}"#
+        )
+    };
+    let add = |arguments: Value| call_tool(&host, "add_plugin", arguments);
+
+    let (text, is_error) = add(json!({"plugin": manifest("1")}));
+    assert!(!is_error && text.contains(r#""replaced":false"#), "{text}");
+    let installed = format!("{home}/plugins/mine.json");
+    let (text, is_error) = add(json!({"plugin": manifest("2")}));
+    assert!(is_error && text.contains("replace=true"), "{text}");
+    assert!(std::fs::read_to_string(&installed)
+        .unwrap()
+        .contains(r#""version": "1""#));
+
+    // The file that holds the id keeps it, whatever it is called.
+    std::fs::rename(&installed, format!("{home}/plugins/renamed.json")).unwrap();
+    let (text, is_error) = add(json!({"plugin": manifest("2"), "replace": true}));
+    assert!(!is_error && text.contains("renamed.json"), "{text}");
+    assert_eq!(
+        std::fs::read_dir(format!("{home}/plugins"))
+            .unwrap()
+            .count(),
+        1
+    );
+
+    // A manifest that would not work is not installed.
+    let (text, is_error) = add(json!({"plugin":
+        r#"{"id": "bad", "name": "Bad", "rules": [{"name": "r", "type": "byte_pattern", "pattern": "zz"}]}"#}));
+    assert!(is_error && text.contains("Rule 'r'"), "{text}");
+    assert!(!std::path::Path::new(&format!("{home}/plugins/bad.json")).exists());
+
+    mcp::set_home_dir(None);
+    let _ = std::fs::remove_dir_all(&home);
+}

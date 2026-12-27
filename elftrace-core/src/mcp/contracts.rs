@@ -121,6 +121,12 @@ const VALUES: &[(&str, &str, &[&str])] = &[
     ("emulate_function", "jni", &["env", "vm"]),
     ("dex_xrefs", "kind", &["string", "method", "field", "type"]),
     (
+        "decode_string",
+        "mode",
+        &["auto", "xor", "rc4", "base64", "hex"],
+    ),
+    ("deobf_emulate_decryptor", "mode", &["buffer", "stack"]),
+    (
         "apk_components",
         "kind",
         &[
@@ -186,6 +192,14 @@ const EXAMPLES: &[(&str, &[&str])] = &[
         &[r#"{"signatures": "flutter", "apply": true}"#],
     ),
     ("hbc_functions", &[r#"{"filter": "1:48213"}"#]),
+    (
+        "decode_string",
+        &[r#"{"input": "33 2e 2e 2a", "mode": "xor", "hex": true}"#],
+    ),
+    (
+        "deobf_emulate_decryptor",
+        &[r#"{"address": "0x1c4b0", "input_hex": "8a 1f 02"}"#],
+    ),
 ];
 
 /// Adds the title, the values and the examples to a tool definition.
