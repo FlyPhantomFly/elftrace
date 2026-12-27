@@ -102,7 +102,7 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
-### Unreleased
+### 4.1.0
 
 69. **Test an update of the app before each release.** `tools/update_test.py`
     installs the last release, writes a pinned file with its own name, a rename,

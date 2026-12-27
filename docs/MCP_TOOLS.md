@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The 64 tools ELFTrace offers (4.0.0 had 61; `rename_variable`, `search_code` and `read_crash` are new since) an AI assistant. You do not need to learn
+The 64 tools ELFTrace 4.1.0 offers an AI assistant. You do not need to learn
 them: the assistant reads their descriptions and picks. This page is for seeing
 what is possible. To set up a connection, see [AI clients](AI_CLIENTS.md).
 
@@ -53,9 +53,9 @@ How the pieces connect.
 | `call_hierarchy` | Who calls a function and what it calls. | **`address`**, `path` |
 | `trace_value` | Follows a register or stack slot through one function. | **`address`**, **`target`**, `path` |
 | `path_to_offset` | The decisions that lead to an address, for example from a crash report. | **`address`**, `path` |
-| `read_crash` | Reads a tombstone or logcat stack trace and names each frame that is in the library. | `name`, `path`, **`text`** |
 | `resolve_import` | Names the outside function behind an address. | **`address`**, `path` |
 | `resolve_jni` | Names the Java interface function behind a table offset. | **`offset`**, `path` |
+| `read_crash` | Reads a tombstone or logcat stack trace and names each frame that is in the library. | **`text`**, `name`, `path` |
 
 ## Checks and recognition
 
@@ -91,7 +91,7 @@ Changes stay in memory until `save`.
 | `list_patches` | Lists the changes not yet saved. | `path` |
 | `undo` ✎ | Takes back the latest patches. | `count`, `path` |
 | `rename_function` ✎ | Gives a function a readable name for this session. | **`address`**, **`name`**, `path` |
-| `rename_variable` ✎ | Names a parameter or local variable in the decompiled code, and gives it a type for its declaration. | **`address`**, **`variable`**, **`name`**, `type`, `path` |
+| `rename_variable` ✎ | Names a parameter or local variable in the decompiled code, and gives it a type for its declaration. | **`address`**, **`name`**, **`variable`**, `path`, `type` |
 | `save` ✎ | Writes the patched library to a new file. | `output`, `path` |
 
 ## Comparing and exporting
@@ -100,7 +100,7 @@ Changes stay in memory until `save`.
 |---|---|---|
 | `diff_builds` | What changed between two versions of a library or bundle. | **`new`**, **`old`**, `detail_limit`, `filter`, `limit`, `offset` |
 | `export_code` ✎ | Decompiles many functions into one file. | `address`, `depth`, `engine`, `filter`, `format`, `id`, `limit`, `offset`, `output`, `path`, `scope`, `source_map` |
-| `search_code` | Searches every function for a text in the decompiled code, an instruction, a constant or calls to an import. | `engine`, `kind`, `limit`, `offset`, `path`, `scope`, `text` |
+| `search_code` | Searches every function for a text in the decompiled code, an instruction, a constant or calls to an import. | **`kind`**, **`text`**, `engine`, `limit`, `offset`, `path`, `scope` |
 
 ## Android packages
 

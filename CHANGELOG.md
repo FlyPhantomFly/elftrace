@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.1.0
 
 - **Updates are tested.** `tools/update_test.py` installs the last release,
   leaves a pinned file, a name, a bookmark, a patch and a plugin in it, updates

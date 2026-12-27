@@ -218,6 +218,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 4.1.0 | 738/738 | 470/470 | phone smoke 16/16, screens 7/7 on a second display; targeted 7/7 (callers questions cost a round trip once indexed, `search_code` by import and instruction, `read_crash` by build ID and another build's); update from 4.0.0 on an Android 14 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.0.0 | 715/715 | 395/395 | phone smoke 16/16, screens 7/7 (Settings dialog with General, Updates and About); on a second display while the phone was in use. Version 3.7.0 skipped: another clone's release numbering conflicts with the next increment after 3.6.4 |
 | 3.6.4 | 715/715 | 368/368 | phone smoke 16/16, screens 6/6, an update from 3.6.3 that keeps a plugin of one's own; on emulators (Android 11 and 16) a backup and restore with a 30 MB pinned file |
 | 3.6.3 | 709/709 | 363/363 | phone smoke 16/16, screens 6/6; by script, with the practice library of the advanced walkthrough: a registered Java method run with right and wrong input, addresses inside nameless functions, the Referenced filter, and references that name their function |
