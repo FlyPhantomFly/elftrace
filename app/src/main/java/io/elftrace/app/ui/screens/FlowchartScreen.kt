@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.elftrace.app.core.Clipboard
+import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
@@ -122,6 +123,7 @@ internal data class CfgGraph(
 // / text it was built from, so the tab can tell "still parsing" from "empty".
 private data class CfgView(
     val forText: String,
+    val orientation: CfgOrientation,
     val graph: CfgGraph,
     val layouts: Map<Int, NodeLayout>
 )
@@ -188,10 +190,11 @@ internal fun flowchartCalleeTargets(block: CfgBlock): List<Long> =
         .mapNotNull { flowchartJumpTarget(it.mnemonic, it.operands) }
         .distinct()
 
-// / Pan that puts a block's centre on the point the tab opens at (horizontal
-// / centre, upper third) at [scale]. Used both when the canvas draws itself for
-// / the first time and when a block is centred on demand, so an untouched view
-// / and a reset one land in the same place.
+// / Pan that puts a block's centre on the point the tab opens at (a third of
+// / the way in from the side the flow starts, centred the other way) at [scale].
+// / Used both when the canvas draws itself for the first time and when a block
+// / is centred on demand, so an untouched view and a reset one land in the same
+// / place.
 internal fun flowchartPanFor(
     x: Float,
     y: Float,
@@ -199,18 +202,25 @@ internal fun flowchartPanFor(
     height: Float,
     viewportWidth: Float,
     viewportHeight: Float,
-    scale: Float
-): Offset = Offset(
-    x = viewportWidth / 2f - (x + width / 2f) * scale,
-    y = viewportHeight / 3f - (y + height / 2f) * scale
-)
+    scale: Float,
+    orientation: CfgOrientation = CfgOrientation.TopDown
+): Offset {
+    val along = if (orientation.reversed) 2f / 3f else 1f / 3f
+    val across = 0.5f
+    return Offset(
+        x = viewportWidth * (if (orientation.vertical) across else along) - (x + width / 2f) * scale,
+        y = viewportHeight * (if (orientation.vertical) along else across) - (y + height / 2f) * scale
+    )
+}
 
 internal data class NodeLayout(
     val block: CfgBlock,
     val x: Float,
     val y: Float,
     val width: Float,
-    val height: Float
+    val height: Float,
+    /** How far the block is from the entry block, in layers. */
+    val layer: Int = 0
 )
 
 // Sizes the block cards draw at, in dp. The graph layout predicts each block's
@@ -382,8 +392,8 @@ internal fun parseCfgText(text: String): CfgGraph {
     )
 }
 
-/// How the graph is drawn: layers top-to-bottom or left-to-right, read forwards
-/// or reversed. Only the layout changes; edges still connect the same blocks.
+// / How the graph is drawn: layers top-to-bottom or left-to-right, read forwards
+// / or reversed. Only the layout changes; edges still connect the same blocks.
 internal enum class CfgOrientation(val vertical: Boolean, val reversed: Boolean) {
     TopDown(true, false),
     BottomUp(true, true),
@@ -450,14 +460,10 @@ internal fun layoutCfgGraph(
         }
     }
 
-    var byLevel = graph.blocks.groupBy { level[it.id] ?: 0 }.toSortedMap()
-    if (orientation.reversed) {
-        // Mirror the flow: the deepest layer is drawn first, so the entry block
-        // ends up at the bottom (or the right) of the canvas.
-        byLevel = byLevel.entries
-            .sortedByDescending { it.key }
-            .associateTo(java.util.TreeMap()) { it.key to it.value }
-    }
+    val layers = graph.blocks.groupBy { level[it.id] ?: 0 }
+        .toList()
+        .sortedBy { it.first }
+        .let { if (orientation.reversed) it.asReversed() else it }
 
     // Every block reserves a footer. An exit badge, branch chips or callee chips
     // fill it, and reserving it unconditionally means the card can never draw
@@ -465,36 +471,84 @@ internal fun layoutCfgGraph(
     fun blockHeight(b: CfgBlock): Float =
         metrics.blockHeight(b.instructions.size, hasFooter = true)
 
+    // "Along" is the direction control flows in, "across" the one a layer
+    // spreads in: y and x when the graph runs vertically, x and y when not.
     val result = mutableMapOf<Int, NodeLayout>()
-    var curY = 40f
-    val layerGap = maxOf(metrics.vGapPx, metrics.minLayerGapPx)
+    val vertical = orientation.vertical
+    val minGap = maxOf(metrics.vGapPx, metrics.minLayerGapPx)
+    // Sideways, the gap holds curves between cards' short sides.
+    val layerGap = if (vertical) minGap else maxOf(minGap, hGapPx)
+    var along = 40f
 
-    for ((_, rowBlocks) in byLevel) {
-        val sortedRow = rowBlocks.sortedBy { it.id }
-        val widths = sortedRow.map { widthPx(it) }
-        val totalRowWidth = widths.sum() + (sortedRow.size - 1) * hGapPx
-        var curX = -totalRowWidth / 2f
-        var rowMaxH = 0f
-
-        for ((index, b) in sortedRow.withIndex()) {
-            val w = widths[index]
-            val h = blockHeight(b)
-            // Along the layer axis: the row's own extent. Across it: the
-            // layer's running position. Vertical keeps the old (x = across,
-            // y = along) shape; horizontal swaps the axes while keeping each
-            // card's own width and height.
-            result[b.id] = if (orientation.vertical) {
-                NodeLayout(b, curX, curY, w, h)
+    for ((depthOfLayer, rowBlocks) in layers) {
+        val row = rowBlocks.sortedBy { it.id }
+        val widths = row.map(widthPx)
+        val heights = row.map(::blockHeight)
+        val spread = if (vertical) widths else heights
+        var across = -(spread.sum() + (row.size - 1) * hGapPx) / 2f
+        for ((index, b) in row.withIndex()) {
+            result[b.id] = if (vertical) {
+                NodeLayout(b, across, along, widths[index], heights[index], depthOfLayer)
             } else {
-                NodeLayout(b, curY, curX, w, h)
+                NodeLayout(b, along, across, widths[index], heights[index], depthOfLayer)
             }
-            curX += w + hGapPx
-            if (h > rowMaxH) rowMaxH = h
+            across += spread[index] + hGapPx
         }
-        curY += rowMaxH + layerGap
+        along += (if (vertical) heights else widths).max() + layerGap
     }
 
     return result
+}
+
+/** One edge as a cubic curve; [back] marks a loop, routed around the side. */
+internal data class CfgRoute(
+    val start: Offset,
+    val control1: Offset,
+    val control2: Offset,
+    val end: Offset,
+    val back: Boolean
+)
+
+/** The curve from [from] to [to] in a graph that runs in [orientation]. */
+internal fun cfgEdgeRoute(
+    from: NodeLayout,
+    to: NodeLayout,
+    kind: CfgEdgeKind,
+    orientation: CfgOrientation
+): CfgRoute {
+    // Worked out with the flow going towards larger values, then turned.
+    val vertical = orientation.vertical
+    val sign = if (orientation.reversed) -1f else 1f
+    fun acrossStart(n: NodeLayout) = if (vertical) n.x else n.y
+    fun acrossSize(n: NodeLayout) = if (vertical) n.width else n.height
+    fun alongStart(n: NodeLayout) = if (vertical) n.y else n.x
+    fun alongSize(n: NodeLayout) = if (vertical) n.height else n.width
+    fun entrySide(n: NodeLayout) = if (sign > 0) alongStart(n) else -(alongStart(n) + alongSize(n))
+    fun exitSide(n: NodeLayout) = if (sign > 0) alongStart(n) + alongSize(n) else -alongStart(n)
+    fun point(across: Float, flow: Float) =
+        if (vertical) Offset(across, flow * sign) else Offset(flow * sign, across)
+
+    val fromCentre = acrossStart(from) + acrossSize(from) / 2f
+    val toCentre = acrossStart(to) + acrossSize(to) / 2f
+    // The two branches of a condition leave from different points.
+    val branch = kind == CfgEdgeKind.TRUE || kind == CfgEdgeKind.FALSE
+    val startAcross = when {
+        branch && toCentre < fromCentre -> acrossStart(from) + acrossSize(from) * 0.3f
+        branch && toCentre > fromCentre -> acrossStart(from) + acrossSize(from) * 0.7f
+        else -> fromCentre
+    }
+    val startFlow = exitSide(from)
+    val endFlow = entrySide(to)
+    val start = point(startAcross, startFlow)
+    val end = point(toCentre, endFlow)
+
+    return if (to.layer <= from.layer) {
+        val side = maxOf(acrossStart(from) + acrossSize(from), acrossStart(to) + acrossSize(to)) + 48f
+        CfgRoute(start, point(side, startFlow + 40f), point(side, endFlow - 40f), end, back = true)
+    } else {
+        val middle = (startFlow + endFlow) / 2f
+        CfgRoute(start, point(startAcross, middle), point(toCentre, middle), end, back = false)
+    }
 }
 
 @Composable
@@ -554,6 +608,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             val widths = g.blocks.associate { it.id to with(density) { nodeWidthFor(it).dp.toPx() } }
             CfgView(
                 forText = flowchartText,
+                orientation = orientation,
                 graph = g,
                 layouts = layoutCfgGraph(
                     graph = g,
@@ -567,11 +622,10 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val ready = parsed?.takeIf { it.forText == flowchartText }
     val graph = ready?.graph ?: CfgGraph("", emptyList(), emptyList())
     val layouts = ready?.layouts ?: emptyMap()
-    // Block filter: a block stays visible when its range, an instruction or its
-    // callee names the query, so "find 0x2EBC" or a symbol narrows the canvas.
-    var blockQuery by remember(currentAddr) { mutableStateOf("") }
-    // Whole-graph text filter: a block matches when any instruction line, its
-    // label or its footer chips contain the query.
+    // The direction [layouts] was made for, which may lag the chosen one a frame.
+    val drawnOrientation = ready?.orientation ?: orientation
+    // The search: a block matches when its range or an instruction line holds
+    // the text. The others are dimmed, so no edge points at a missing block.
     var searchQuery by remember(currentAddr) { mutableStateOf("") }
     var showSearch by remember(currentAddr) { mutableStateOf(false) }
     val matchingBlockIds: Set<Int>? = remember(layouts, searchQuery) {
@@ -621,6 +675,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     var showFrida by remember(currentAddr) { mutableStateOf(false) }
     var fridaText by remember(currentAddr) { mutableStateOf("") }
     val undoDepth by viewModel.undoDepth.collectAsState()
+    var xrefs by remember(currentAddr) { mutableStateOf<Pair<String, List<XRefItem>>?>(null) }
 
     fun toast(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -642,7 +697,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             node.height,
             viewportSize.width.toFloat(),
             viewportSize.height.toFloat(),
-            scale
+            scale,
+            drawnOrientation
         )
         selectedBlockId = blockId
         if (!smooth) {
@@ -854,34 +910,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
 
         Spacer(Modifier.height(4.dp))
 
-        // One-line filter over the graph; empty means every block.
-        BasicTextField(
-            value = blockQuery,
-            onValueChange = { blockQuery = it },
-            singleLine = true,
-            textStyle = TextStyle(
-                color = colors.textPrimary,
-                fontFamily = LocalCodeFontFamily.current,
-                fontSize = 11.sp
-            ),
-            cursorBrush = SolidColor(colors.primary),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp)
-                .background(colors.card, RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            decorationBox = { inner ->
-                if (blockQuery.isEmpty()) {
-                    Text(
-                        "Filter blocks by address, instruction or symbol",
-                        color = colors.textSecondary,
-                        fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 11.sp
-                    )
-                }
-                inner()
-            }
-        )
         Spacer(Modifier.height(4.dp))
 
         if (graph.blocks.isEmpty()) {
@@ -911,7 +939,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     .background(colors.card, RoundedCornerShape(8.dp))
                     .clipToBounds()
                     .onSizeChanged { viewportSize = it }
-                    .pointerInput(Unit) {
+                    // Restarted with the layout, so a first drag starts from where
+                    // the graph is now drawn.
+                    .pointerInput(drawnOrientation, entryLayout) {
                         detectTransformGestures { centroid, panChange, zoomChange, _ ->
                             val oldScale = scale
                             val newScale = (oldScale * zoomChange).coerceIn(0.25f, 2.2f)
@@ -919,7 +949,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             val base = pan ?: entryLayout?.let {
                                 flowchartPanFor(
                                     it.x, it.y, it.width, it.height,
-                                    size.width.toFloat(), size.height.toFloat(), scale
+                                    size.width.toFloat(), size.height.toFloat(), scale,
+                                    drawnOrientation
                                 )
                             } ?: Offset.Zero
                             pan = (base - centroid) * factor + centroid + panChange
@@ -937,7 +968,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             val drawn = pan ?: entryLayout?.let {
                                 flowchartPanFor(
                                     it.x, it.y, it.width, it.height,
-                                    size.width, size.height, scale
+                                    size.width, size.height, scale,
+                                    drawnOrientation
                                 )
                             } ?: Offset.Zero
                             translationX = drawn.x
@@ -953,7 +985,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             val from = layouts[edge.fromId] ?: continue
                             val to = layouts[edge.toId] ?: continue
 
-                            val isBackEdge = to.y <= from.y
+                            val route = cfgEdgeRoute(from, to, edge.kind, drawnOrientation)
+                            val isBackEdge = route.back
                             val isHighlighted = selectedBlockId == edge.fromId || selectedBlockId == edge.toId
 
                             val baseColor = when {
@@ -969,41 +1002,12 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             }
                             val strokeWidth = if (isHighlighted) 4f else 2.5f
 
-                            val startX = when (edge.kind) {
-                                CfgEdgeKind.TRUE, CfgEdgeKind.FALSE -> {
-                                    val fromCenter = from.x + from.width * 0.5f
-                                    val toCenter = to.x + to.width * 0.5f
-                                    if (toCenter < fromCenter) {
-                                        from.x + from.width * 0.3f
-                                    } else if (toCenter > fromCenter) {
-                                        from.x + from.width * 0.7f
-                                    } else {
-                                        fromCenter
-                                    }
-                                }
-                                else -> from.x + from.width * 0.5f
-                            }
-                            val startY = from.y + from.height
-                            val endX = to.x + to.width * 0.5f
-                            val endY = to.y
-
-                            val path = Path()
-                            if (isBackEdge) {
-                                // Route loop back-edge around the right side
-                                val sideX = max(from.x + from.width, to.x + to.width) + 48f
-                                path.moveTo(startX, startY)
-                                path.cubicTo(
-                                    sideX, startY + 40f,
-                                    sideX, endY - 40f,
-                                    endX, endY
-                                )
-                            } else {
-                                val midY = (startY + endY) / 2f
-                                path.moveTo(startX, startY)
-                                path.cubicTo(
-                                    startX, midY,
-                                    endX, midY,
-                                    endX, endY
+                            val path = Path().apply {
+                                moveTo(route.start.x, route.start.y)
+                                cubicTo(
+                                    route.control1.x, route.control1.y,
+                                    route.control2.x, route.control2.y,
+                                    route.end.x, route.end.y
                                 )
                             }
 
@@ -1017,11 +1021,10 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 )
                             )
 
-                            val angle = if (isBackEdge) {
-                                atan2(endY - (endY - 40f), endX - (max(from.x + from.width, to.x + to.width) + 48f))
-                            } else {
-                                Math.PI.toFloat() / 2f
-                            }
+                            // The head points the way the curve arrives.
+                            val endX = route.end.x
+                            val endY = route.end.y
+                            val angle = atan2(endY - route.control2.y, endX - route.control2.x)
                             val arrowLen = 12f
                             val a1 = angle - 0.45f
                             val a2 = angle + 0.45f
@@ -1040,16 +1043,6 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     }
 
                     for ((id, node) in layouts) {
-                        if (blockQuery.isNotBlank()) {
-                            val q = blockQuery.trim().lowercase()
-                            val hit = node.block.rangeLabel.lowercase().contains(q) ||
-                                node.block.instructions.any {
-                                    it.addr.lowercase().contains(q) ||
-                                        it.mnemonic.lowercase().contains(q) ||
-                                        it.operands.lowercase().contains(q)
-                                }
-                            if (!hit) continue
-                        }
                         val isSelected = selectedBlockId == id
                         val outEdges = graph.edges.filter { it.fromId == id }
                         // Mnemonic column: the widest mnemonic this block holds
@@ -1074,8 +1067,11 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 // that block's own longest line, not the graph's.
                                 .width(with(density) { node.width.toDp() })
                                 .alpha(
-                                    if (matchingBlockIds == null || id in matchingBlockIds) 1f
-                                    else 0.22f
+                                    if (matchingBlockIds == null || id in matchingBlockIds) {
+                                        1f
+                                    } else {
+                                        0.22f
+                                    }
                                 )
                                 .clip(RoundedCornerShape(10.dp))
                                 .combinedClickable(
@@ -1383,7 +1379,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 },
                                 FlowchartAction("Find XREFs", Icons.Default.AccountTree) {
                                     viewModel.loadXrefsFor(insn.address) { list ->
-                                        toast("${list.size} cross-reference(s)")
+                                        xrefs = "Cross-references to ${insn.addr}" to list
                                     }
                                     sheetInsn = null
                                 },
@@ -1404,11 +1400,11 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     sheetInsn = null
                                 },
                                 FlowchartAction("Frida", Icons.Default.Bolt) {
-                                    fridaText = "// hook ${symbolName.ifEmpty { "sub_%08X".format(insn.address) } } at ${insn.addr}\n" +
-                                        "var base = Module.findBaseAddress(\"${viewModel.currentFileName.value.ifEmpty { "libtarget.so" }}\");\n" +
-                                        "if (base) Interceptor.attach(base.add(0x${"%X".format(insn.address)}), {\n" +
-                                        "  onEnter: function (args) { console.log(\"called\", this.returnAddress); }\n" +
-                                        "});"
+                                    fridaText = generateFridaHook(
+                                        viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
+                                        symbolName,
+                                        insn.address
+                                    )
                                     showFrida = true
                                     sheetInsn = null
                                 }
@@ -1447,6 +1443,19 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
+    xrefs?.let { (title, refs) ->
+        XrefListDialog(
+            title = title,
+            refs = refs,
+            onPick = { ref ->
+                xrefs = null
+                viewModel.selectFunction(ref.from_address, ref.caller_func.orEmpty())
+                viewModel.codeSubTab.value = 0
+            },
+            onDismiss = { xrefs = null }
+        )
+    }
+
     if (showAssemble) {
         FlowchartTextDialog(
             title = "Assemble / Edit Instruction",
@@ -1472,7 +1481,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             onValueChange = { renameText = it },
             confirmLabel = "Rename",
             onConfirm = {
-                viewModel.renameFunction(currentAddr, renameText) { ok ->
+                val start = elfInfo?.functionStart(currentAddr) ?: currentAddr
+                viewModel.renameFunction(start, renameText) { ok ->
                     toast(if (ok) "Renamed" else "Rename failed")
                 }
                 showRename = false
