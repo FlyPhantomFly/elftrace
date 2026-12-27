@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The 64 tools ELFTrace 4.1.0 offers an AI assistant. You do not need to learn
+The 64 tools ELFTrace 4.2.0 offers an AI assistant. You do not need to learn
 them: the assistant reads their descriptions and picks. This page is for seeing
 what is possible. To set up a connection, see [AI clients](AI_CLIENTS.md).
 

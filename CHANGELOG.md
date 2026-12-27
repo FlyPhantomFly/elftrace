@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.2.0
+
+- **Edit the manifest before a rebuild.** **Rebuild App** now has switches for
+  what testers change most: `android:debuggable`, cleartext traffic, exporting
+  or unexporting components, and trusting user-installed certificates. Each
+  switch is Keep, On or Off (Keep leaves it as declared); before **Rebuild**
+  runs, ELFTrace shows the exact difference and any caveats. When an app has
+  no network security config, trusting user certificates adds a new one and a
+  resource for it without touching existing resources. **Rebuild App** is also
+  in the package screen and package bar menus now, so a package can be rebuilt
+  for its manifest alone. Checked with 766 Rust tests, 487 Kotlin tests, and on
+  a phone: smoke 16/16, screens 7/7 and 11/11 targeted checks; an update from
+  4.1.0 kept a pin, a name, a rename, a bookmark, a patch and a plugin (10/10).
+
 ## 4.1.0
 
 - **Updates are tested.** `tools/update_test.py` installs the last release,
@@ -61,15 +75,6 @@
   and can be cancelled; a verified APK is kept, so a declined install can be
   tried again without downloading it twice. If Android first needs you to
   allow ELFTrace to install apps, the tab takes you to that switch.
-- **Edit the manifest before a rebuild.** **Rebuild App** now has switches for
-  what testers change most: `android:debuggable`, cleartext traffic, exporting
-  or unexporting components, and trusting user-installed certificates. Each
-  switch is Keep, On or Off (Keep leaves it as declared); before **Rebuild**
-  runs, ELFTrace shows the exact difference and any caveats. When an app has
-  no network security config, trusting user certificates adds a new one and a
-  resource for it without touching existing resources. **Rebuild App** is also
-  in the package screen and package bar menus now, so a package can be rebuilt
-  for its manifest alone.
 
 ## 4.0.0
 

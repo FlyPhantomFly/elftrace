@@ -95,6 +95,29 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
+### 4.2.0
+
+67. **Edit the manifest before a rebuild.** Rebuild App has Keep/On/Off
+    switches for debuggable and cleartext traffic, Keep/Export all/Unexport
+    all for components in base and split manifests, and trusting user
+    certificates. The difference and caveats come from the same planner that
+    builds, before Rebuild is enabled. `src/axml/edit.rs` writes binary XML
+    with sorted framework attributes and resource-map slots;
+    `src/manifest/edit.rs` edits base flags and network security config XML,
+    adding a new `xml` resource through `src/resources.rs` (never overwriting
+    an existing resource) when an app has no config. `core/ApkBuilder.kt` and
+    `core/ApkRewriter.kt` add new members and put all parts back; the switches
+    live in `viewmodel/ApkRebuilder.kt` and `ui/screens/RebuildSheet.kt`, opened
+    from the package screen and package bar menus too. Verified with Rust
+    tests (766 passed, 0 failed; host-Ghidra case run separately and passed),
+    Kotlin tests (487 passed), `aapt2` cross-checks on rewritten manifests and
+    extended tables, and on a phone: smoke 16/16, screens 7/7, and 11/11
+    targeted checks where rebuilt apps installed and showed `run-as` working
+    for debuggable, HTTP 200 for cleartext, external launch of an exported
+    component on a non-debuggable app, and a TLS handshake with a user-installed
+    CA succeeding; an update from 4.1.0 on an Android 14 emulator kept all 10
+    checks.
+
 ### 4.1.0
 
 69. **Test an update of the app before each release.** `tools/update_test.py`
@@ -164,25 +187,6 @@ Considered and left out, so they are not proposed again without a new reason:
     signer checked against the installed app, and Android's installer asked
     (`core/UpdateDownload.kt`, `core/AndroidUpdateSteps.kt`,
     `viewmodel/UpdateInstaller.kt`).
-
-67. **Edit the manifest before a rebuild.** Rebuild App has Keep/On/Off
-    switches for debuggable and cleartext traffic, Keep/Export all/Unexport
-    all for components in base and split manifests, and trusting user
-    certificates. The difference and caveats come from the same planner that
-    builds, before Rebuild is enabled. `src/axml/edit.rs` writes binary XML
-    with sorted framework attributes and resource-map slots;
-    `src/manifest/edit.rs` edits base flags and network security config XML,
-    adding a new `xml` resource through `src/resources.rs` (never overwriting
-    an existing resource) when an app has no config. `core/ApkBuilder.kt` and
-    `core/ApkRewriter.kt` add new members and put all parts back; the switches
-    live in `viewmodel/ApkRebuilder.kt` and `ui/screens/RebuildSheet.kt`, opened
-    from the package screen and package bar menus too. Verified with Rust
-    tests (766 passed, 0 failed; host-Ghidra case run separately and passed),
-    `aapt2` cross-checks on rewritten manifests and extended tables, and on a
-    phone: smoke 16/16, screens 7/7, and 11/11 targeted checks where rebuilt
-    apps installed and showed `run-as` working for debuggable, HTTP 200 for
-    cleartext, external launch of an exported component on a non-debuggable
-    app, and a TLS handshake with a user-installed CA succeeding.
 
 ### 3.6.0
 
