@@ -305,8 +305,9 @@ pub struct EmulationOptions {
     pub instruction_trace: usize,
     /// Report the memory that is different after the run, stack excluded.
     pub memory_diff: bool,
-    /// Import stub overrides: name or wildcard (`*suffix`, `prefix*`) → what
-    /// the stub returns. Numbers become the return register; strings are
+    /// Import stub overrides: name or wildcard (`*suffix`, `prefix*`, `*`) →
+    /// what the stub returns. An exact name wins over a wildcard, and a longer
+    /// wildcard over a shorter one. Numbers become the return register; strings are
     /// allocated as C strings on the emulator heap and their pointer returned.
     pub stub_returns: Vec<(String, StubReturn)>,
     /// Record every intercepted import call (arguments, return value, how it
@@ -330,8 +331,8 @@ pub struct StubCall {
     pub name: String,
     /// First arguments (up to four) passed to the import.
     pub args: Vec<u64>,
-    /// Value left in the return register.
-    pub return_value: u64,
+    /// Value left in the return register; none when the call ended the run.
+    pub return_value: Option<u64>,
     /// `override` for stub_returns, `serviced` for a built-in answer,
     /// `unserviced` for the plain 0 fallback, `aborted` when the call stopped
     /// the run.
@@ -682,22 +683,30 @@ fn stub_pattern_matches(pattern: &str, name: &str) -> bool {
     pattern == name
 }
 
+/// How closely a pattern that matches `name` names it.
+fn stub_pattern_rank(pattern: &str, name: &str) -> usize {
+    if pattern == name {
+        usize::MAX
+    } else {
+        pattern.trim_matches('*').len()
+    }
+}
+
 /// Resolved override for an import name: return value and, for string
-/// overrides, the heap pointer's text.
+/// overrides, the heap pointer's text. The closest pattern answers, whatever
+/// order they were given in.
 fn match_stub_override<'a>(
     overrides: &'a [(String, StubReturn, Option<u64>)],
     name: &str,
 ) -> Option<(u64, Option<&'a str>)> {
-    for (pattern, value, pointer) in overrides {
-        if !stub_pattern_matches(pattern, name) {
-            continue;
-        }
-        return Some(match value {
-            StubReturn::Value(fixed) => (*fixed, None),
-            StubReturn::String(text) => (pointer.unwrap_or(0), Some(text.as_str())),
-        });
-    }
-    None
+    let (_, value, pointer) = overrides
+        .iter()
+        .filter(|(pattern, ..)| stub_pattern_matches(pattern, name))
+        .max_by_key(|(pattern, ..)| stub_pattern_rank(pattern, name))?;
+    Some(match value {
+        StubReturn::Value(fixed) => (*fixed, None),
+        StubReturn::String(text) => (pointer.unwrap_or(0), Some(text.as_str())),
+    })
 }
 
 fn trace_symbol_at(syms: &[(u64, u64, String)], addr: u64) -> Option<String> {
@@ -4897,7 +4906,7 @@ pub fn emulate_function(
                     st.stub_log.push(StubCall {
                         name: name.clone(),
                         args,
-                        return_value: ret,
+                        return_value: Some(ret),
                         handled: "override".to_string(),
                         return_string: text.map(str::to_string),
                     });
@@ -4916,7 +4925,7 @@ pub fn emulate_function(
                     st.stub_log.push(StubCall {
                         name: name.clone(),
                         args,
-                        return_value: 0,
+                        return_value: None,
                         handled: "aborted".to_string(),
                         return_string: None,
                     });
@@ -4979,7 +4988,7 @@ pub fn emulate_function(
                     st.stub_log.push(StubCall {
                         name: name.clone(),
                         args,
-                        return_value: 0,
+                        return_value: Some(0),
                         handled: "unserviced".to_string(),
                         return_string: None,
                     });
@@ -4987,8 +4996,11 @@ pub fn emulate_function(
                 return;
             }
             if let Some(args) = log_args {
-                let return_value = call_arg(uc, guest, 0);
-                let handled = if st.aborted.is_some() { "aborted" } else { "serviced" };
+                let (return_value, handled) = if st.aborted.is_some() {
+                    (None, "aborted")
+                } else {
+                    (Some(call_arg(uc, guest, 0)), "serviced")
+                };
                 st.stub_log.push(StubCall {
                     name: name.clone(),
                     args,

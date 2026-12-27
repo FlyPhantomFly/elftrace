@@ -1,6 +1,7 @@
 /* Fixture of tests/analysis_tests.rs: the listing, call graph, clone, string
  * heatmap and radar engines are checked against what this file says. */
 extern int puts(const char *);
+extern void abort(void) __attribute__((noreturn));
 
 __attribute__((visibility("default"))) const char *const names[] = {
     "alpha_table_entry", "beta_table_entry"};
@@ -34,6 +35,14 @@ __attribute__((noinline)) void watch(void) {
     puts("/proc/self/status");
     puts("TracerPid:");
     puts("frida-server");
+}
+
+/* For the emulator's import stubs: ends the process when puts fails. */
+__attribute__((visibility("default"))) int guarded(const char *text) {
+    if (puts(text) < 0) {
+        abort();
+    }
+    return 7;
 }
 
 __attribute__((visibility("default"))) int entry(int x) {

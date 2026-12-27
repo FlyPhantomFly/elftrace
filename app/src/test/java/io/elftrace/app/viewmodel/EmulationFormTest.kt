@@ -47,4 +47,26 @@ class EmulationFormTest {
         assertNotNull(EmulationForm(app = JavaApp("com.example")).problem())
         assertNull("an empty string is a value", EmulationForm(java = listOf(JavaArgument("2"))).problem())
     }
+
+    @Test
+    fun `stub returns take names, patterns and register values`() {
+        same(
+            """{"stub_returns": {"*printf": -1, "getenv": "on", "open": -1}, "stub_log": true}""",
+            EmulationForm(stubReturns = "*printf=-1, getenv=on, open=0xFFFFFFFFFFFFFFFF", stubLog = true)
+        )
+        assertNull(stubReturnsJson("open"))
+        assertNull(stubReturnsJson("open=0x1FFFFFFFFFFFFFFFF"))
+    }
+
+    @Test
+    fun `an import log reads back with a call that never returned`() {
+        val report = com.google.gson.Gson().fromJson(
+            """{"return_value": -1, "stub_log": [
+                {"name": "puts", "args": [-1], "return_value": -1, "handled": "override"},
+                {"name": "abort", "args": [], "return_value": null, "handled": "aborted"}]}""",
+            io.elftrace.app.core.models.EmulationReport::class.java
+        )
+        assertEquals(-1L, report.return_value)
+        assertEquals(listOf(-1L, null), report.stub_log.map { it.return_value })
+    }
 }

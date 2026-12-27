@@ -1860,10 +1860,10 @@ fn tool_definitions() -> Value {
                 },
                 "stub_returns": {
                     "type": "object",
-                    "description": "Override imported-function stubs before built-in servicing: {\"name-or-pattern\": integer-or-string}. A number is returned directly (e.g. {\"fgets\": 0, \"strlen\": 16}); a string is allocated as a C string on the emulator heap and its pointer is returned (e.g. {\"getenv\": \"1\"}); patterns support '*' at the start or end (\"*printf\", \"rand*\") and \"*\" matches every import. Overrides run before terminating imports too, so an overridden abort returns normally.",
+                    "description": "Override imported-function stubs before built-in servicing: {\"name-or-pattern\": integer-or-string}. A number is returned directly (e.g. {\"fgets\": 0, \"open\": -1}); a string is allocated as a C string on the emulator heap and its pointer is returned (e.g. {\"getenv\": \"1\"}); patterns support '*' at the start or end (\"*printf\", \"rand*\") and \"*\" matches every import; an exact name wins over a pattern, and a longer pattern over a shorter one. Overrides run before terminating imports too, so an overridden abort returns normally.",
                     "additionalProperties": {"type": ["integer", "string"]}
                 },
-                "stub_log": bool_prop("Record every intercepted import call with its first four arguments, return value and how it was handled ('override', 'serviced', 'unserviced', 'aborted') as 'stub_log' (default false; capped at 128 calls)")
+                "stub_log": bool_prop("Record every intercepted import call with its first four arguments, return value (null when the call ended the run) and how it was handled ('override', 'serviced', 'unserviced', 'aborted') as 'stub_log' (default false; capped at 128 calls)")
             }), &["path"])
         },
         {
@@ -3642,13 +3642,14 @@ pub(crate) fn emulation_options(args: &Value) -> Result<EmulationOptions, String
                     return Err("stub_returns names cannot be empty".to_string());
                 }
                 let spec = match value {
+                    // A negative number is its two's complement: -1 is how
+                    // most imports fail.
                     Value::Number(number) => number
                         .as_u64()
+                        .or_else(|| number.as_i64().map(|value| value as u64))
                         .map(emulator::StubReturn::Value)
                         .ok_or_else(|| {
-                            format!(
-                                "stub_returns.{name} must be a non-negative integer or a string"
-                            )
+                            format!("stub_returns.{name} must be an integer or a string")
                         })?,
                     Value::String(text) => emulator::StubReturn::String(text.clone()),
                     _ => {
@@ -3872,7 +3873,7 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
             .map(|call| json!({
                 "name": call.name,
                 "args": call.args.iter().map(|arg| hex(*arg)).collect::<Vec<_>>(),
-                "return_value": hex(call.return_value),
+                "return_value": call.return_value.map(hex),
                 "handled": call.handled,
                 "return_string": call.return_string,
             }))

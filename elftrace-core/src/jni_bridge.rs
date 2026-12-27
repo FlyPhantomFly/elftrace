@@ -1002,8 +1002,10 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                             "access": fault.access,
                             "address": fault.address,
                         })),
-                        "return_value": run.return_value,
-                        "arg_registers": run.arg_registers,
+                        // Registers go to Kotlin as signed: its Long cannot
+                        // hold 2^63 and above, and -1 reads as -1.
+                        "return_value": run.return_value as i64,
+                        "arg_registers": run.arg_registers.iter().map(|&v| v as i64).collect::<Vec<_>>(),
                         "imports_called": run
                             .imports_called
                             .iter()
@@ -1014,8 +1016,8 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                             .iter()
                             .map(|call| serde_json::json!({
                                 "name": call.name,
-                                "args": call.args,
-                                "return_value": call.return_value,
+                                "args": call.args.iter().map(|&v| v as i64).collect::<Vec<_>>(),
+                                "return_value": call.return_value.map(|v| v as i64),
                                 "handled": call.handled,
                                 "return_string": call.return_string,
                             }))

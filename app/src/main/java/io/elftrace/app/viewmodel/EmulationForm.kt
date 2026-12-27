@@ -122,8 +122,10 @@ internal fun stubReturnsJson(text: String): JsonObject? {
         val value = entry.substring(sep + 1).trim()
         if (name.isEmpty() || value.isEmpty()) return null
         val number = when {
+            // A register value: 0xFFFFFFFFFFFFFFFF is -1.
             value.startsWith("0x", ignoreCase = true) ->
-                value.substring(2).toLongOrNull(16) ?: return null
+                runCatching { java.lang.Long.parseUnsignedLong(value.substring(2), 16) }
+                    .getOrNull() ?: return null
             else -> value.toLongOrNull()
         }
         if (number != null) out.addProperty(name, number) else out.addProperty(name, value)

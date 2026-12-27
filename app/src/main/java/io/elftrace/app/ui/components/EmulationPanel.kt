@@ -569,10 +569,11 @@ private fun EmuResultBody(
                 val args = call.args.joinToString(", ") { arg ->
                     if (arg > 0xFFF) "0x${"%X".format(arg)}" else arg.toString()
                 }
-                val ret = if (call.return_string != null) {
-                    "\"${call.return_string}\" → 0x${"%X".format(call.return_value)}"
-                } else {
-                    "0x${"%X".format(call.return_value)}"
+                val value = call.return_value?.let { "0x${"%X".format(it)}" }
+                val ret = when {
+                    value == null -> "did not return"
+                    call.return_string != null -> "\"${call.return_string}\" → $value"
+                    else -> value
                 }
                 EmuResultRow(
                     "Stub calls",

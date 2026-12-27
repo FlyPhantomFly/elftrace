@@ -337,3 +337,51 @@ fn thumb_code_that_loads_a_string_is_a_reference_to_it() {
         "{refs:?}"
     );
 }
+
+/// Run `guarded` with these import overrides and the call log on.
+fn guarded(stubs: &[(&str, i64)]) -> elftrace::emulator::Emulation {
+    let (ctx, address) = common::function("analysis_aarch64.so", "guarded");
+    let options = elftrace::emulator::EmulationOptions {
+        args: vec![0],
+        stub_returns: stubs
+            .iter()
+            .map(|&(name, value)| {
+                let value = elftrace::emulator::StubReturn::Value(value as u64);
+                (name.to_string(), value)
+            })
+            .collect(),
+        stub_log: true,
+        ..Default::default()
+    };
+    elftrace::emulator::emulate_function(&ctx.raw, address, &options).unwrap()
+}
+
+#[test]
+fn the_closest_stub_override_answers_whatever_the_order() {
+    let calls = |run: &elftrace::emulator::Emulation| {
+        run.stub_log
+            .iter()
+            .map(|call| (call.name.clone(), call.return_value, call.handled.clone()))
+            .collect::<Vec<_>>()
+    };
+    // "*" sorts before every name, and must still not shadow one.
+    let run = guarded(&[("*", 0), ("pu*", 3), ("puts", 5)]);
+    assert_eq!(
+        calls(&run),
+        [("puts".to_string(), Some(5), "override".to_string())]
+    );
+    assert_eq!(run.return_value, 7);
+    let run = guarded(&[("*", 0), ("*ts", 4), ("put*", 3)]);
+    assert_eq!(run.stub_log[0].return_value, Some(3), "{:?}", calls(&run));
+}
+
+#[test]
+fn a_call_that_ends_the_run_returns_nothing() {
+    let run = guarded(&[("puts", -1)]);
+    assert_eq!(run.stub_log[0].return_value, Some(u64::MAX));
+    let last = run.stub_log.last().unwrap();
+    assert_eq!(
+        (last.name.as_str(), last.return_value, last.handled.as_str()),
+        ("abort", None, "aborted")
+    );
+}

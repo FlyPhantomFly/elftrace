@@ -443,7 +443,8 @@ data class EmuImportCall(
 data class EmuStubCall(
     val name: String = "",
     val args: List<Long> = emptyList(),
-    val return_value: Long = 0,
+    /** Null when the call ended the run. */
+    val return_value: Long? = null,
     /** `override`, `serviced`, `unserviced` or `aborted`. */
     val handled: String = "",
     /** Text of the heap C string a string override returned, when one was used. */
