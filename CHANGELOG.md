@@ -12,7 +12,8 @@
   strings (Base64, hex, XOR, with the key the code holds when there is one),
   text built on the stack, anti-debugging calls, system calls and traps, and
   functions that look like decryptors, which it can run in the emulator on your
-  input. There is a decoder for one string, and the findings that are safe to
+  input. There is a decoder for one string, which shows the plain Base64 or
+  hex decoding before its XOR guesses, and the findings that are safe to
   skip can be replaced with NOPs, on request or each time a file opens.
 - **Views of the whole library.** **Security radar** (a score out of 100 and
   the findings by category), **Call graph**, **String heatmap**, **Clone

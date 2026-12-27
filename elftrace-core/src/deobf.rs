@@ -339,6 +339,7 @@ pub fn decode_tool(args: &Value) -> Result<Value, String> {
     let trimmed = input.trim();
     let mut read_as = "";
     let bytes: Vec<u8> = if hex_input || mode == "hex" {
+        read_as = " (input read as hex)";
         parse_hex_bytes(trimmed).ok_or_else(|| "invalid hex input".to_string())?
     } else if mode == "base64" {
         decode_base64(trimmed).ok_or_else(|| "invalid base64 input".to_string())?
@@ -365,6 +366,14 @@ pub fn decode_tool(args: &Value) -> Result<Value, String> {
     let mut result = |label: String, text: String| {
         results.push(json!({"label": label, "text": text}));
     };
+    // Text read as hex or base64 may need no key at all, and key 0 is not among
+    // the XOR guesses: give the plain decoding first.
+    if !read_as.is_empty() && matches!(mode.as_str(), "auto" | "xor") && key_text.is_empty() {
+        result(
+            format!("No key{read_as} ({} bytes)", bytes.len()),
+            render_text(&bytes),
+        );
+    }
     let status = match mode.as_str() {
         "base64" => {
             result(
@@ -1344,6 +1353,25 @@ mod tests {
 
     fn decode(args: Value) -> Result<Value, String> {
         decode_tool(&args)
+    }
+
+    #[test]
+    fn auto_mode_gives_the_plain_decoding_before_the_guesses() {
+        for (input, hex) in [
+            ("aGVsbG8gd29ybGQ=", false),
+            ("68656c6c6f20776f726c64", false),
+            ("68656c6c6f20776f726c64", true),
+        ] {
+            let reply = decode(json!({"input": input, "hex": hex})).unwrap();
+            assert_eq!(reply["results"][0]["text"], "hello world", "{reply}");
+            assert!(reply["results"].as_array().unwrap().len() > 1, "{reply}");
+        }
+        // Text that is neither is what gets decrypted, not an answer.
+        let reply = decode(json!({"input": "23>>?4z7?));=?"})).unwrap();
+        assert!(reply["results"][0]["label"]
+            .as_str()
+            .unwrap()
+            .starts_with("XOR"));
     }
 
     #[test]
