@@ -1,10 +1,13 @@
 package io.elftrace.app.ui.theme
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.edit
 
 /** Language choices. English is the source language; Hindi is the second UI. */
 enum class AppLanguage(val tag: String, val label: String, val nativeLabel: String) {
@@ -16,6 +19,13 @@ enum class AppLanguage(val tag: String, val label: String, val nativeLabel: Stri
     }
 }
 
+/** The language of the navigation and settings labels. */
+val LocalUiLanguage = compositionLocalOf { AppLanguage.English }
+
+/** [key], the English text, in the chosen language. */
+@Composable
+fun tr(key: String): String = UiStrings.t(key, LocalUiLanguage.current)
+
 /**
  * Short UI strings in each language. Keys are the English source text, so a
  * missing Hindi entry falls back to English instead of showing a key.
@@ -26,6 +36,12 @@ object UiStrings {
     private val hindi: Map<String, String> = mapOf(
         "Settings" to "सेटिंग्स",
         "Appearance" to "दिखावट",
+        "General" to "सामान्य",
+        "Updates" to "अपडेट",
+        "Dark theme" to "गहरी थीम",
+        "Theme default" to "थीम का रंग",
+        "Choose" to "चुनें",
+        "Remove" to "हटाएँ",
         "Code" to "कोड",
         "MCP Server" to "MCP सर्वर",
         "AI" to "AI",
@@ -107,11 +123,13 @@ class CustomAppearance internal constructor(private val prefs: android.content.S
         prefs.getInt(KEY_WALLPAPER, 0).takeIf { prefs.contains(KEY_WALLPAPER) }
     )
         private set
+
     /** Absolute path of the imported font file, if any. */
     var fontPath: String? by androidx.compose.runtime.mutableStateOf(
         prefs.getString(KEY_FONT_PATH, null)
     )
         private set
+
     /** Display name of the imported font. */
     var fontName: String? by androidx.compose.runtime.mutableStateOf(
         prefs.getString(KEY_FONT_NAME, null)
@@ -120,25 +138,25 @@ class CustomAppearance internal constructor(private val prefs: android.content.S
 
     fun setAccent(color: Color?) {
         accent = color?.toArgb()
-        prefs.edit().apply {
+        prefs.edit {
             if (accent == null) remove(KEY_ACCENT) else putInt(KEY_ACCENT, accent!!)
-        }.apply()
+        }
     }
 
     fun setWallpaper(color: Color?) {
         wallpaper = color?.toArgb()
-        prefs.edit().apply {
+        prefs.edit {
             if (wallpaper == null) remove(KEY_WALLPAPER) else putInt(KEY_WALLPAPER, wallpaper!!)
-        }.apply()
+        }
     }
 
     fun setFont(path: String?, name: String?) {
         fontPath = path
         fontName = name
-        prefs.edit().apply {
+        prefs.edit {
             if (path == null) remove(KEY_FONT_PATH) else putString(KEY_FONT_PATH, path)
             if (name == null) remove(KEY_FONT_NAME) else putString(KEY_FONT_NAME, name)
-        }.apply()
+        }
     }
 
     val accentColor: Color? get() = accent?.let { Color(it) }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -63,6 +64,7 @@ import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SegmentedTabs
 import io.elftrace.app.ui.theme.ThemedSwitch
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.UpdateCheckState
 import io.elftrace.app.viewmodel.UpdateInstallState
 import java.text.DateFormat
@@ -109,7 +111,8 @@ internal fun SettingsDialog(
     initialTab: Int = 0,
     notify: UpdateNotifyUi = UpdateNotifyUi(),
     install: UpdateInstallState = UpdateInstallState.Idle,
-    updateActions: UpdateActions = UpdateActions()
+    updateActions: UpdateActions = UpdateActions(),
+    onOpenAppearance: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -147,7 +150,8 @@ internal fun SettingsDialog(
                 initialTab = initialTab,
                 notify = notify,
                 install = install,
-                updateActions = updateActions
+                updateActions = updateActions,
+                onOpenAppearance = onOpenAppearance
             )
         }
     }
@@ -170,13 +174,14 @@ internal fun SettingsSheet(
     initialTab: Int = 0,
     notify: UpdateNotifyUi = UpdateNotifyUi(),
     install: UpdateInstallState = UpdateInstallState.Idle,
-    updateActions: UpdateActions = UpdateActions()
+    updateActions: UpdateActions = UpdateActions(),
+    onOpenAppearance: () -> Unit = {}
 ) {
     val colors = LocalELFTraceColors.current
     var tab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp)) {
         Text(
-            "Settings",
+            tr("Settings"),
             color = colors.textPrimary,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold
@@ -190,7 +195,7 @@ internal fun SettingsSheet(
         )
         Spacer(Modifier.height(12.dp))
         SegmentedTabs(
-            labels = listOf("General", "Updates", "About"),
+            labels = listOf(tr("General"), tr("Updates"), tr("About")),
             selected = tab,
             onSelect = { tab = it },
             minTabHeight = 48.dp
@@ -209,7 +214,8 @@ internal fun SettingsSheet(
                         isDark = isDark,
                         mcpRunning = mcpRunning,
                         onToggleTheme = onToggleTheme,
-                        onOpenMcp = onOpenMcp
+                        onOpenMcp = onOpenMcp,
+                        onOpenAppearance = onOpenAppearance
                     )
                     1 -> UpdatesTab(
                         versionName = versionName,
@@ -241,12 +247,13 @@ private fun GeneralTab(
     isDark: Boolean,
     mcpRunning: Boolean,
     onToggleTheme: () -> Unit,
-    onOpenMcp: () -> Unit
+    onOpenMcp: () -> Unit,
+    onOpenAppearance: () -> Unit
 ) {
     val colors = LocalELFTraceColors.current
     Column {
         SettingRow(
-            title = "Dark theme",
+            title = tr("Dark theme"),
             subtitle = "Use the dark colour scheme.",
             leading = {
                 ThemeToggleIcon(
@@ -261,7 +268,29 @@ private fun GeneralTab(
             onToggle = onToggleTheme
         )
         SettingRow(
-            title = "MCP Server",
+            title = tr("Appearance"),
+            subtitle = "Theme, colours, text size, code font and language",
+            leading = {
+                Icon(
+                    Icons.Default.Palette,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            trailing = {
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            onClick = onOpenAppearance,
+            onClickLabel = "Open Appearance"
+        )
+        SettingRow(
+            title = tr("MCP Server"),
             subtitle = if (mcpRunning) {
                 "Running — port, token and home folder"
             } else {

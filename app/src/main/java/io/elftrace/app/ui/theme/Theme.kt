@@ -8,8 +8,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 
 private val DarkScheme = darkColorScheme(
     primary = DarkThemeColors.primary,
@@ -26,6 +26,9 @@ private val LightScheme = lightColorScheme(
     onBackground = LightThemeColors.textPrimary,
     onSurface = LightThemeColors.textPrimary
 )
+
+/** How much of the wallpaper colour goes into the page background. */
+internal const val WALLPAPER_TINT = 0.18f
 
 /** Upstream callers pass just the day/night switch. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -58,6 +61,7 @@ fun ELFTraceTheme(
     customAccent: Color? = null,
     wallpaper: Color? = null,
     customCodeFont: FontFamily? = null,
+    language: AppLanguage = AppLanguage.English,
     content: @Composable () -> Unit
 ) {
     val dark = when (mode) {
@@ -72,7 +76,8 @@ fun ELFTraceTheme(
     }
     val accentColor = customAccent ?: accent.color
     val colors = base.withAccent(accentColor).let { palette ->
-        wallpaper?.let { palette.copy(bg = it) } ?: palette
+        // A tint, so text stays readable whatever colour was picked.
+        wallpaper?.let { palette.copy(bg = lerp(palette.bg, it, WALLPAPER_TINT)) } ?: palette
     }
     val scheme = (if (dark) DarkScheme else LightScheme).copy(
         primary = accentColor,
@@ -82,6 +87,7 @@ fun ELFTraceTheme(
     CompositionLocalProvider(
         LocalELFTraceColors provides colors,
         LocalCodeFontFamily provides (customCodeFont ?: codeFont.family),
+        LocalUiLanguage provides language,
         LocalOverscrollConfiguration provides null
     ) {
         MaterialTheme(

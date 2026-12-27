@@ -17,7 +17,9 @@ import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.CodeExportException
 import io.elftrace.app.core.CodeHit
 import io.elftrace.app.core.CodeSearchException
+import io.elftrace.app.core.FontImport
 import io.elftrace.app.core.HermesBridge
+import io.elftrace.app.core.ImageColor
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.JNIBridge
@@ -464,11 +466,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Persisted across launches in a private SharedPreferences file. */
     private val prefs = app.getSharedPreferences("elftrace_prefs", Context.MODE_PRIVATE)
 
-    val isDarkMode = MutableStateFlow(prefs.getBoolean(KEY_DARK_MODE, true)) // Light / Dark mode toggle
+    // Theme, accent, font, text size and UI language, each persisted.
+    val appearance = io.elftrace.app.ui.theme.AppearanceState.load(
+        appContext,
+        legacyDark = if (prefs.contains(KEY_DARK_MODE)) prefs.getBoolean(KEY_DARK_MODE, true) else null
+    )
 
-    // Appearance engine (ELFTrace additions): mode, accent, font, text scale
-    // and UI language, all persisted in private SharedPreferences.
-    val appearance = io.elftrace.app.ui.theme.AppearanceState.load(appContext)
+    /** What the theme in use resolves to; the system bars follow it. */
+    val isDarkMode = MutableStateFlow(appearance.isDark(isSystemDark()))
     val customAppearance = io.elftrace.app.ui.theme.CustomAppearance.load(appContext)
     var language: io.elftrace.app.ui.theme.AppLanguage by
         androidx.compose.runtime.mutableStateOf(
@@ -485,13 +490,62 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             .edit { putString("language", value.tag) }
     }
 
+    private var codeFontCache: Pair<String, androidx.compose.ui.text.font.FontFamily?>? = null
+
+    /** The imported code font, read from its file once. */
     fun customCodeFontFamily(): androidx.compose.ui.text.font.FontFamily? {
         val path = customAppearance.fontPath ?: return null
-        return runCatching {
+        codeFontCache?.takeIf { it.first == path }?.let { return it.second }
+        val family = runCatching {
             androidx.compose.ui.text.font.FontFamily(
                 android.graphics.Typeface.createFromFile(java.io.File(path))
             )
         }.getOrNull()
+        codeFontCache = path to family
+        return family
+    }
+
+    fun importCodeFont(context: Context, uri: Uri, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val (font, name) = withContext(Dispatchers.IO) {
+                    val name = InputCache.displayName(context, uri, "font.ttf")
+                    val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read the file")
+                    val font = input.use { FontImport.copy(it, context.filesDir) }
+                    // Android hands back the default face for a file it cannot read.
+                    if (android.graphics.Typeface.createFromFile(font) == android.graphics.Typeface.DEFAULT) {
+                        font.delete()
+                        throw IOException("Android cannot read this font")
+                    }
+                    FontImport.keepOnly(context.filesDir, font)
+                    font to name
+                }
+                customAppearance.setFont(font.absolutePath, name)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onError(e.message ?: "Cannot read the font")
+            }
+        }
+    }
+
+    fun removeCodeFont() {
+        customAppearance.setFont(null, null)
+        viewModelScope.launch(Dispatchers.IO) { FontImport.keepOnly(appContext.filesDir, null) }
+    }
+
+    /** Takes the accent colour from a picture. */
+    fun pickAccentFromImage(context: Context, uri: Uri, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            val color = withContext(Dispatchers.IO) {
+                runCatching { ImageColor.average { context.contentResolver.openInputStream(uri) } }.getOrNull()
+            }
+            if (color == null) {
+                onError("Cannot read that image")
+            } else {
+                customAppearance.setAccent(androidx.compose.ui.graphics.Color(ImageColor.legible(color)))
+            }
+        }
     }
 
     fun isSystemDark(): Boolean =
@@ -669,10 +723,19 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleTheme() {
-        val next = if (appearance.isDark(isSystemDark())) io.elftrace.app.ui.theme.ThemeMode.Light else io.elftrace.app.ui.theme.ThemeMode.Dark
-        appearance.updateMode(next)
-        isDarkMode.value = appearance.isDark(isSystemDark())
-        prefs.edit { putBoolean(KEY_DARK_MODE, isDarkMode.value) }
+        updateThemeMode(
+            if (appearance.isDark(isSystemDark())) io.elftrace.app.ui.theme.ThemeMode.Light else appearance.darkChoice
+        )
+    }
+
+    fun updateThemeMode(mode: io.elftrace.app.ui.theme.ThemeMode) {
+        appearance.updateMode(mode)
+        syncDarkMode(isSystemDark())
+    }
+
+    /** Also called when the system switches day or night under Auto. */
+    fun syncDarkMode(systemDark: Boolean) {
+        isDarkMode.value = appearance.isDark(systemDark)
     }
 
     private companion object {

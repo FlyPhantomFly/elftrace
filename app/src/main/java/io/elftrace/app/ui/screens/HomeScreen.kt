@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -192,6 +193,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showStringHeat by remember { mutableStateOf(false) }
     var showCloneSheet by remember { mutableStateOf(false) }
     var showDeobf by remember { mutableStateOf(false) }
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
     val journalRows by viewModel.journalRows.collectAsState()
     val deobf by viewModel.insights.deobf.state.collectAsState()
     // Registered here, not when asked for: the answer must find it again after a rotation.
@@ -1529,6 +1531,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        AppearanceHost(viewModel, showAppearance, onDismiss = { showAppearance = false })
+
         if (showSettings) {
             SettingsDialog(
                 versionName = BuildConfig.VERSION_NAME,
@@ -1538,6 +1542,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 updateState = updateState,
                 onDismiss = { showSettings = false },
                 onToggleTheme = viewModel::toggleTheme,
+                onOpenAppearance = {
+                    showSettings = false
+                    showAppearance = true
+                },
                 onOpenMcp = {
                     showSettings = false
                     showMcpDialog = true

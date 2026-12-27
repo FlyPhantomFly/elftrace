@@ -1,0 +1,62 @@
+package io.elftrace.app.ui.screens
+
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
+import io.elftrace.app.ui.components.AppearanceActions
+import io.elftrace.app.ui.components.AppearanceDialog
+import io.elftrace.app.ui.components.AppearanceUi
+import io.elftrace.app.viewmodel.ELFTraceViewModel
+
+/**
+ * The Appearance dialog over the view model's settings. Call it whether or not
+ * it is [visible]: the file pickers must stay registered to receive their answer
+ * after the activity is recreated behind them.
+ */
+@Composable
+internal fun AppearanceHost(viewModel: ELFTraceViewModel, visible: Boolean, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val report: (String) -> Unit = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.pickAccentFromImage(context.applicationContext, it, report) }
+    }
+    val font = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.importCodeFont(context.applicationContext, it, report) }
+    }
+    if (!visible) return
+    val appearance = viewModel.appearance
+    val custom = viewModel.customAppearance
+    AppearanceDialog(
+        ui = AppearanceUi(
+            mode = appearance.mode,
+            accent = appearance.accent,
+            customAccent = custom.accentColor,
+            wallpaper = custom.wallpaperColor,
+            textScale = appearance.textScale,
+            codeFont = appearance.codeFont,
+            fontName = custom.fontPath?.let { custom.fontName ?: "font" },
+            language = viewModel.language
+        ),
+        actions = AppearanceActions(
+            onMode = viewModel::updateThemeMode,
+            onAccent = {
+                custom.setAccent(null)
+                appearance.updateAccent(it)
+            },
+            onCustomAccent = { custom.setAccent(it) },
+            onAccentFromImage = { image.launch(arrayOf("image/*")) },
+            onWallpaper = { custom.setWallpaper(it) },
+            onTextScale = appearance::updateTextScale,
+            onCodeFont = {
+                viewModel.removeCodeFont()
+                appearance.updateCodeFont(it)
+            },
+            onImportFont = { font.launch(arrayOf("font/*", "application/octet-stream", "*/*")) },
+            onRemoveFont = viewModel::removeCodeFont,
+            onLanguage = viewModel::updateLanguage
+        ),
+        onDismiss = onDismiss
+    )
+}

@@ -104,7 +104,7 @@ internal fun CodePane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
     Column(modifier = Modifier.fillMaxSize()) {
         ELFTraceTopTabBar(
             selectedTabIndex = selectedTab,
-            tabs = codeTabs,
+            tabs = codeTabs.map { tr(it) },
             onTabSelected = { index ->
                 viewModel.codeSubTab.value = if (hermesActive && index == 2) 3 else index
             }
@@ -136,7 +136,7 @@ internal fun AnalysisPane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
     Column(modifier = Modifier.fillMaxSize()) {
         ELFTraceTopTabBar(
             selectedTabIndex = pane,
-            tabs = analysisTabs,
+            tabs = analysisTabs.map { tr(it) },
             onTabSelected = { viewModel.analysisSubTab.value = it }
         )
         states.SaveableStateProvider("analysis$pane") {
@@ -273,7 +273,7 @@ private fun NavItem(
         }
         Spacer(Modifier.height(2.dp))
         Text(
-            text = destination.label,
+            text = tr(destination.label),
             color = if (selected) colors.textPrimary else colors.textSecondary,
             fontSize = 10.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,

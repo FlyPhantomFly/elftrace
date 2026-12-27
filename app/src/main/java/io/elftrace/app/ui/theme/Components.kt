@@ -407,7 +407,7 @@ fun DialogCloseButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    DialogSecondaryButton(label = "Close", onClick = onClick, modifier = modifier)
+    DialogSecondaryButton(label = tr("Close"), onClick = onClick, modifier = modifier)
 }
 
 /**
