@@ -1056,6 +1056,97 @@ fn scan_data_refs_x86_64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'sta
 
 /// Extracts the Call Hierarchy (Callers & Callees) for a specific function on demand
 /// Of the function `address` lies in, which need not be its first instruction.
+/// Extracts the Call Hierarchy (Callers & Callees) for a specific function on demand
+/// Every caller -> callee edge in the image's function graph, as flat rows for
+/// the call-graph explorer. Each function is disassembled once (direct
+/// `bl`/`blx`/`call` targets only) and edges are deduplicated, so a loop that
+/// calls one function ten times is one edge with a count.
+pub fn call_graph_json(ctx: &ElfContext, max_edges: usize) -> String {
+    let e_machine = ctx.get_info().map(|i| i.e_machine).unwrap_or(183);
+    let name_of = |addr: u64| -> String {
+        ctx.enclosing_symbol(addr)
+            .or_else(|| ctx.syms_map.get(&addr).map(|s| {
+                s.demangled.clone()
+                    .or_else(|| s.jni_method.clone().map(|m| match &s.jni_class {
+                        Some(class) => format!("{class} -> {m}"),
+                        None => m,
+                    }))
+                    .unwrap_or_else(|| s.sym.clone())
+            }))
+            .unwrap_or_else(|| format!("sub_{addr:08X}"))
+    };
+
+    // Seed nodes from every known function start, then walk their bodies.
+    let mut starts: Vec<u64> = ctx.function_addresses().into_iter().collect();
+    starts.sort_unstable();
+    let mut edges: Vec<(u64, u64, String, String, usize)> = Vec::new();
+    let mut seen: HashMap<(u64, u64), usize> = HashMap::new();
+
+    for &start in &starts {
+        if edges.len() >= max_edges {
+            break;
+        }
+        let Some(offset) = ctx.vaddr_to_offset(start) else { continue };
+        let size = ctx
+            .syms_map
+            .get(&start)
+            .map(|s| s.size)
+            .filter(|s| *s > 0)
+            .unwrap_or(512)
+            .min(64 * 1024);
+        let end = (offset as usize).saturating_add(size as usize).min(ctx.raw.len());
+        if offset as usize >= end {
+            continue;
+        }
+        let slice = &ctx.raw[offset as usize..end];
+        let Ok(code) = crate::disasm::disassemble(slice, start, size, e_machine, false) else {
+            continue;
+        };
+        for ins in code.data {
+            if !matches!(ins.mnemonic.as_str(), "bl" | "blx" | "call") {
+                continue;
+            }
+            let Some(target) = parse_imm_addr(&ins.op_str) else { continue };
+            if target == start || target == 0 {
+                continue;
+            }
+            let key = (start, target);
+            match seen.get_mut(&key) {
+                Some(count) => *count += 1,
+                None => {
+                    seen.insert(key, 1);
+                    edges.push((
+                        start,
+                        target,
+                        name_of(start),
+                        name_of(target),
+                        1,
+                    ));
+                }
+            }
+        }
+    }
+    let rows: Vec<serde_json::Value> = edges
+        .iter()
+        .map(|(from, to, from_name, to_name, count)| {
+            serde_json::json!({
+                "from": from,
+                "to": to,
+                "from_name": from_name,
+                "to_name": to_name,
+                "count": count,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "nodes": starts.len(),
+        "edges": rows.len(),
+        "truncated": edges.len() >= max_edges,
+        "rows": rows,
+    })
+    .to_string()
+}
+
 pub fn get_hierarchy(ctx: &ElfContext, address: u64) -> Result<CallHierarchy, String> {
     let fn_range = crate::decompiler::find_function_range(ctx, address);
     Ok(CallHierarchy {

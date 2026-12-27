@@ -1,13 +1,42 @@
+import java.util.Base64
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
-    id("org.jlleitschuh.gradle.ktlint")
 }
 
 // The one place the app version is written; tools/check_version.py checks it
 // against elftrace-core/Cargo.toml and CHANGELOG.md (CI runs it).
 val appVersion = "3.6.2"
+
+// Release signing: local signing/keystore.properties (sdude.jks) or CI env
+// base64. Both v1-off and v2+v3+v4-on are required for this build.
+val keystoreProperties = Properties()
+val ciKeystore = (System.getenv("ELFT_KEYSTORE_BASE64")
+    ?: System.getenv("ELFT_RELEASE_KEYSTORE_B64"))?.let { encoded ->
+    val file = layout.buildDirectory.file("ci-signing/ci.jks").get().asFile
+    file.parentFile.mkdirs()
+    file.writeBytes(Base64.getDecoder().decode(encoded))
+    file
+}
+val localKeystoreProperties = rootProject.file("signing/keystore.properties")
+if (localKeystoreProperties.exists()) {
+    localKeystoreProperties.inputStream().use { keystoreProperties.load(it) }
+}
+val releaseStoreFile = ciKeystore ?: keystoreProperties.getProperty("storeFile")
+    ?.let { rootProject.file("signing/$it") }
+val releaseStorePassword = System.getenv("ELFT_KEYSTORE_PASSWORD")
+    ?: System.getenv("ELFT_RELEASE_KEYSTORE_PASSWORD")
+    ?: keystoreProperties.getProperty("storePassword")
+val releaseKeyAlias = System.getenv("ELFT_KEY_ALIAS")
+    ?: System.getenv("ELFT_RELEASE_KEYSTORE_ALIAS")
+    ?: keystoreProperties.getProperty("keyAlias")
+val releaseKeyPassword = System.getenv("ELFT_KEY_PASSWORD")
+    ?: System.getenv("ELFT_RELEASE_KEYSTORE_PASS")
+    ?: keystoreProperties.getProperty("keyPassword")
+val hasReleaseKey = releaseStoreFile?.exists() == true
 
 // major*1000 + minor*100 + patch: 3100 for 3.1.0, 3200 for 3.2.0, 3201 for
 // 3.2.1. One digit for the minor and two for the patch, so the code always
@@ -44,6 +73,21 @@ android {
         localeFilters += listOf("en")
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -52,7 +96,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

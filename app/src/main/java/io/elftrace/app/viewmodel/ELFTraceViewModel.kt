@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
@@ -30,6 +32,9 @@ import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.installedPaths
 import io.elftrace.app.core.models.*
+import io.elftrace.app.ui.screens.ObfFinding
+import io.elftrace.app.ui.screens.parseHexBytes
+import kotlin.coroutines.resume
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -49,6 +54,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 sealed class Screen {
@@ -230,11 +236,188 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _bridge = MutableStateFlow<JNIBridge?>(null)
     val bridge: StateFlow<JNIBridge?> = _bridge.asStateFlow()
 
+    // IDA View, call graph and anti-analysis radar (ELFTrace additions).
+    private val _fullListing = MutableStateFlow<FullListing?>(null)
+    val fullListing: StateFlow<FullListing?> = _fullListing.asStateFlow()
+    private val _callGraph = MutableStateFlow<CallGraph?>(null)
+    val callGraph: StateFlow<CallGraph?> = _callGraph.asStateFlow()
+    private val _radar = MutableStateFlow<RadarReport?>(null)
+    val radar: StateFlow<RadarReport?> = _radar.asStateFlow()
+    private val _cloneGroups = MutableStateFlow<List<CloneGroup>>(emptyList())
+    val cloneGroups: StateFlow<List<CloneGroup>> = _cloneGroups.asStateFlow()
+    private val _stringHeat = MutableStateFlow<StringHeat?>(null)
+    val stringHeat: StateFlow<StringHeat?> = _stringHeat.asStateFlow()
+
+    /** One durable journal row, for the patch-history sheet. */
+    data class JournalRow(
+        val address: Long,
+        val kind: String,
+        val original: ByteArray,
+        val patched: ByteArray,
+        val created: Long
+    )
+
+    private val _journalRows = MutableStateFlow<List<JournalRow>>(emptyList())
+    val journalRows: StateFlow<List<JournalRow>> = _journalRows.asStateFlow()
+
+    // Deobfuscation toolkit: automatic scan state and its two settings.
+    private val deobfPrefs = appContext.getSharedPreferences("deobf_toolkit", Context.MODE_PRIVATE)
+    private val _autoDeobfOnOpen = MutableStateFlow(deobfPrefs.getBoolean("auto_on_open", false))
+    val autoDeobfOnOpen: StateFlow<Boolean> = _autoDeobfOnOpen.asStateFlow()
+    private val _autoDeobfPatch = MutableStateFlow(deobfPrefs.getBoolean("auto_patch", false))
+    val autoDeobfPatch: StateFlow<Boolean> = _autoDeobfPatch.asStateFlow()
+    private val _deobfReport = MutableStateFlow<DeobfReport?>(null)
+    val deobfReport: StateFlow<DeobfReport?> = _deobfReport.asStateFlow()
+    private val _deobfScanning = MutableStateFlow(false)
+    val deobfScanning: StateFlow<Boolean> = _deobfScanning.asStateFlow()
+    private val _decryptorRunning = MutableStateFlow(false)
+    val decryptorRunning: StateFlow<Boolean> = _decryptorRunning.asStateFlow()
+    private val _decryptorResult = MutableStateFlow<DecryptorRun?>(null)
+    val decryptorResult: StateFlow<DecryptorRun?> = _decryptorResult.asStateFlow()
+
+    fun setAutoDeobfOnOpen(enabled: Boolean) {
+        deobfPrefs.edit { putBoolean("auto_on_open", enabled) }
+        _autoDeobfOnOpen.value = enabled
+        if (enabled && _bridge.value != null) runAutoDeobf()
+    }
+
+    fun setAutoDeobfPatch(enabled: Boolean) {
+        deobfPrefs.edit { putBoolean("auto_patch", enabled) }
+        _autoDeobfPatch.value = enabled
+    }
+
+    /** Clear the cached automatic report (called when another file opens). */
+    fun clearDeobfReport() {
+        _deobfReport.value = null
+        _decryptorResult.value = null
+    }
+
+    fun clearDecryptorResult() {
+        _decryptorResult.value = null
+    }
+
+    /**
+     * One-tap decryptor lab: run a detected function on [input] under Unicorn.
+     * [mode] is `buffer` (input copied into a writable buffer passed as x0
+     * with its length in x1, read back in place) or `stack` (C string at x0,
+     * returns what the function yields in x0 or writes as a string). Never
+     * writes to the file; the result lands in [decryptorResult].
+     */
+    fun tryDecryptor(candidate: EmuCandidate, input: String, mode: String, hexInput: Boolean = false) {
+        if (_decryptorRunning.value) return
+        viewModelScope.launch {
+            val b = _bridge.value ?: return@launch
+            _decryptorRunning.value = true
+            try {
+                val run = withContext(nativeDispatcher) {
+                    val bytes = (if (hexInput) parseHexBytes(input) else input.toByteArray(Charsets.UTF_8))
+                    if (bytes == null || bytes.isEmpty()) {
+                        return@withContext DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            note = if (hexInput) "Enter non-empty hex bytes (e.g. 41 42 00)" else "Enter an input string",
+                            failed = true
+                        )
+                    }
+                    if (mode == "stack" && hexInput) {
+                        return@withContext DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            note = "Stack mode takes text input; switch Hex off or use Buffer mode",
+                            failed = true
+                        )
+                    }
+                    val argsJson = if (mode == "stack") {
+                        "{\"stack_string\":${gson.toJson(input)},\"max_instructions\":400000,\"timeout_ms\":2500}"
+                    } else {
+                        val hex = bytes.joinToString("") { "%02x".format(it) }
+                        "{\"input_bytes\":\"$hex\",\"output_len\":${bytes.size},\"args\":[${bytes.size}]," +
+                            "\"max_instructions\":400000,\"timeout_ms\":2500}"
+                    }
+                    val rep = b.emulateFunction(candidate.address, argsJson)
+                    if (rep.error != null) {
+                        return@withContext DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            note = rep.error, failed = true
+                        )
+                    }
+                    val imports = rep.imports_called.map { "${it.name} ×${it.calls}" }
+                    val warn = rep.warnings.take(2).joinToString("; ")
+                    val baseNote = "return 0x%X · %s".format(rep.return_value, rep.stop_reason) +
+                        (if (warn.isNotBlank()) " · $warn" else "")
+                    if (mode == "stack") {
+                        val outBytes = parseEmuOutput(rep.output)
+                        val text = rep.return_string?.takeIf { it.isNotBlank() }
+                            ?: rep.strings.firstOrNull { it.isNotBlank() }
+                            ?: outBytes?.let(::decodedBytesPreview)
+                        DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            outputText = text,
+                            outputHex = outBytes?.takeIf { it.isNotEmpty() }?.joinToString("") { "%02x".format(it) },
+                            note = baseNote + if (text == null) " · no string returned (try Buffer mode)" else "",
+                            imports = imports,
+                            failed = text == null
+                        )
+                    } else {
+                        val out = parseEmuOutput(rep.output)
+                        val text = out?.let(::decodedBytesPreview)
+                        val hex = out?.takeIf { it.isNotEmpty() }?.joinToString("") { "%02x".format(it) }
+                        val same = out != null && out.contentEquals(bytes)
+                        DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            outputText = text,
+                            outputHex = hex,
+                            note = baseNote + when {
+                                out == null -> " · no output read back"
+                                same -> " · output equals input (not decrypted)"
+                                else -> ""
+                            },
+                            imports = imports
+                        )
+                    }
+                }
+                _decryptorResult.value = run
+            } finally {
+                _decryptorRunning.value = false
+            }
+        }
+    }
+
+    /** NOP-patch one finding from the automatic report and mark it patched. */
+    fun patchDeobfFinding(finding: ObfFinding, onDone: (Boolean) -> Unit = {}) {
+        if (finding.patched) return
+        applyQuickPatch(finding.address, 1) { result ->
+            if (result.success) {
+                finding.patched = true
+                _deobfReport.value = _deobfReport.value?.let { report ->
+                    report.copy(patterns = report.patterns.map {
+                        if (it === finding || it.address == finding.address) it.copy(patched = true) else it
+                    })
+                }
+            }
+            onDone(result.success)
+        }
+    }
+
+    /** Reload the durable patch journal of the open binary. */
+    fun refreshJournal() {
+        val key = sessionKey
+        viewModelScope.launch(nativeDispatcher) {
+            _journalRows.value = if (key.isEmpty()) {
+                emptyList()
+            } else {
+                store.journal(key).map {
+                    JournalRow(it.address, it.kind, it.original, it.patched, it.created)
+                }
+            }
+        }
+    }
+
     private val _currentScreen = MutableStateFlow<Screen>(Screen.Files)
     val currentScreen: StateFlow<Screen> = _currentScreen.asStateFlow()
 
     /** Files list filter: "all", "funcs" or "jni". Kept until another library opens. */
     val symbolFilter = MutableStateFlow("all")
+    /** Address the IDA View should jump to when opened from another screen. */
+    val idaJumpTarget = MutableStateFlow<Long?>(null)
     val codeSubTab = MutableStateFlow(0) // 0: Disasm, 1: Decompile, 2: Flowchart, 3: Hex View
 
     val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate, 2: Security
@@ -248,6 +431,39 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Persisted across launches in a private SharedPreferences file. */
     private val prefs = app.getSharedPreferences("elftrace_prefs", Context.MODE_PRIVATE)
     val isDarkMode = MutableStateFlow(prefs.getBoolean(KEY_DARK_MODE, true)) // Light / Dark mode toggle
+
+    // Appearance engine (ELFTrace additions): mode, accent, font, text scale
+    // and UI language, all persisted in private SharedPreferences.
+    val appearance = io.elftrace.app.ui.theme.AppearanceState.load(appContext)
+    val customAppearance = io.elftrace.app.ui.theme.CustomAppearance.load(appContext)
+    var language: io.elftrace.app.ui.theme.AppLanguage by
+        androidx.compose.runtime.mutableStateOf(
+            io.elftrace.app.ui.theme.AppLanguage.of(
+                appContext.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+                    .getString("language", null)
+            )
+        )
+        private set
+
+    fun updateLanguage(value: io.elftrace.app.ui.theme.AppLanguage) {
+        language = value
+        appContext.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+            .edit { putString("language", value.tag) }
+    }
+
+    fun customCodeFontFamily(): androidx.compose.ui.text.font.FontFamily? {
+        val path = customAppearance.fontPath ?: return null
+        return runCatching {
+            androidx.compose.ui.text.font.FontFamily(
+                android.graphics.Typeface.createFromFile(java.io.File(path))
+            )
+        }.getOrNull()
+    }
+
+    fun isSystemDark(): Boolean =
+        (appContext.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
 
     val currentFileName = MutableStateFlow("")
 
@@ -409,8 +625,39 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleTheme() {
-        isDarkMode.value = !isDarkMode.value
+        val next = if (appearance.isDark(isSystemDark())) io.elftrace.app.ui.theme.ThemeMode.Light else io.elftrace.app.ui.theme.ThemeMode.Dark
+        appearance.updateMode(next)
+        isDarkMode.value = appearance.isDark(isSystemDark())
         prefs.edit { putBoolean(KEY_DARK_MODE, isDarkMode.value) }
+    }
+
+    /** Whole-image IDA listing, computed on the native dispatcher. */
+    fun loadFullListing() {
+        if (_fullListing.value != null) return
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            val full = b.fullListing(60_000L)
+            withContext(Dispatchers.Main) { _fullListing.value = full }
+        }
+    }
+
+    /** Caller -> callee graph for the IDA View CODE XREF annotations. */
+    fun loadCallGraph() {
+        if (_callGraph.value != null) return
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            val graph = b.callGraph(20_000L)
+            withContext(Dispatchers.Main) { _callGraph.value = graph }
+        }
+    }
+
+    /** Anti-analysis radar: findings with a 0-100 score. */
+    fun loadSecurityRadar() {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            val report = b.securityRadar()
+            withContext(Dispatchers.Main) { _radar.value = report }
+        }
     }
 
     private companion object {
@@ -810,6 +1057,13 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         clearHermesStringXrefs()
         clearHermesCalls()
 
+        _fullListing.value = null
+        _callGraph.value = null
+        _radar.value = null
+        _cloneGroups.value = emptyList()
+        _stringHeat.value = null
+        _deobfReport.value = null
+        _decryptorResult.value = null
         currentFileName.value = name
         _origin.value = origin
         symbolFilter.value = "all"
@@ -860,6 +1114,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         _undoDepth.value = b.undoLen()
+        refreshJournal()
 
         val info = b.getInfo()
         _elfInfo.value = info
@@ -888,6 +1143,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         selectFunction(firstAddr, firstName, pushHistory = false)
         _stringsList.value = b.getStrings()
         _registerNatives.value = b.registerNatives()
+        if (_autoDeobfOnOpen.value) runAutoDeobf()
         return true
     }
 
@@ -2190,6 +2446,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (sessionKey.isEmpty() || address == 0L) return
         if (original.isEmpty() || patched.isEmpty()) return
         store.appendJournal(sessionKey, address, kind, original, patched)
+        _journalRows.value = store.journal(sessionKey).map {
+            JournalRow(it.address, it.kind, it.original, it.patched, it.created)
+        }
     }
 
     fun applyQuickPatch(address: Long, patchType: Int, isThumb: Boolean = false, onComplete: (PatchResult) -> Unit) {
@@ -2246,7 +2505,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val addr = b.undoLast()
             _undoDepth.value = b.undoLen()
             if (addr >= 0) {
-                if (sessionKey.isNotEmpty()) store.removeLatestJournalAt(sessionKey, addr)
+                if (sessionKey.isNotEmpty()) {
+                    store.removeLatestJournalAt(sessionKey, addr)
+                    _journalRows.value = store.journal(sessionKey).map {
+                        JournalRow(it.address, it.kind, it.original, it.patched, it.created)
+                    }
+                }
                 _hexBytes.value = b.readBytes(_hexStartAddress.value, 2048)
             }
             // Same order as the patches: confirm first, reload after. The undone
@@ -2765,6 +3029,322 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 refreshAfterPatch(touched)
             }
         }
+    }
+
+    /** Groups of functions whose normalized code is identical. */
+    fun loadClones() {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            _cloneGroups.value = b.findClones()
+        }
+    }
+
+    /** Per-function string counts for the heatmap. */
+    fun loadStringHeatmap() {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: return@launch
+            _stringHeat.value = b.stringHeatmap()
+        }
+    }
+
+    /** Write this binary's signature file into Download/ as JSON. */
+    fun exportSignatures(context: Context, onResult: (SaveOutcome) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onResult(SaveOutcome.Failed) }
+                return@launch
+            }
+            val json = b.buildSignatures()
+            val outcome = try {
+                SaveOutcome.Public(
+                    BinaryExport.toDownloads(
+                        context,
+                        "elftrace_${currentFileName.value.substringBeforeLast('.').ifEmpty { "lib" }}.sig.json",
+                        json.toByteArray()
+                    )
+                )
+            } catch (_: Exception) {
+                SaveOutcome.Failed
+            }
+            launch(Dispatchers.Main) { onResult(outcome) }
+        }
+    }
+
+    /** Apply a signature file (JSON) to name this binary's `sub_*` functions. */
+    fun applySignatures(json: String, onResult: (IdentifyReport) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val b = _bridge.value ?: run {
+                launch(Dispatchers.Main) { onResult(IdentifyReport()) }
+                return@launch
+            }
+            val report = b.identifySignatures(json)
+            if (report.matches.isNotEmpty()) {
+                _elfInfo.value = b.getInfo()
+            }
+            launch(Dispatchers.Main) { onResult(report) }
+        }
+    }
+
+    /** The current analysis as a Markdown report, written into Download/. */
+    fun exportAnalysisReport(context: Context, onResult: (SaveOutcome) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val info = _elfInfo.value
+            val text = buildString {
+                appendLine("# ELFTrace analysis report")
+                appendLine()
+                appendLine("Generated: ${java.util.Date()}")
+                appendLine()
+                appendLine("## Target")
+                appendLine()
+                appendLine("- File: `${currentFileName.value.ifEmpty { "unknown" }}`")
+                appendLine("- Architecture: ${info?.e_machine ?: 0} (${if (info?.is_64 == true) "64-bit" else "32-bit"})")
+                appendLine("- Entry: 0x%08X".format(info?.entry ?: 0))
+                appendLine("- Symbols: ${info?.syms?.size ?: 0}")
+                appendLine("- Sections: ${info?.sections?.size ?: 0} · Segments: ${info?.segments?.size ?: 0}")
+                info?.libraries?.takeIf { it.isNotEmpty() }?.let { libs ->
+                    appendLine("- Dependencies: ${libs.joinToString(", ")}")
+                }
+                appendLine()
+                val radar = _radar.value
+                if (radar != null) {
+                    appendLine("## Anti-analysis radar: ${radar.radar_score}/100")
+                    appendLine()
+                    if (radar.findings.isEmpty()) {
+                        appendLine("No anti-analysis indicators found.")
+                    } else {
+                        radar.findings.groupBy { it.category }.forEach { (category, findings) ->
+                            appendLine("### $category")
+                            appendLine()
+                            findings.forEach { f ->
+                                appendLine("- **${f.name}** (${f.severity}) at 0x%08X".format(f.address))
+                                appendLine("  - ${f.description}")
+                                if (f.matched_value.isNotBlank()) {
+                                    appendLine("  - matched: `${f.matched_value.take(120)}`")
+                                }
+                            }
+                            appendLine()
+                        }
+                    }
+                    appendLine()
+                }
+                val findings = _plugins.value.flatMap { plugin ->
+                    plugin.lastReport?.findings.orEmpty().map { plugin.manifest.name to it }
+                }
+                if (findings.isNotEmpty()) {
+                    appendLine("## Plugin findings: ${findings.size}")
+                    appendLine()
+                    findings.take(300).forEach { (plugin, f) ->
+                        appendLine("- [$plugin] **${f.rule_name}** (${f.severity}) at 0x%08X".format(f.address))
+                        if (f.description.isNotBlank()) appendLine("  - ${f.description}")
+                    }
+                    if (findings.size > 300) appendLine("- … ${findings.size - 300} more")
+                    appendLine()
+                }
+                val journal = _journalRows.value
+                if (journal.isNotEmpty()) {
+                    appendLine("## Patch journal: ${journal.size}")
+                    appendLine()
+                    journal.forEach { row ->
+                        appendLine(
+                            "- 0x%08X · %s · before %s → after %s".format(
+                                row.address, row.kind,
+                                row.original.joinToString(" ") { "%02x".format(it) }.take(64),
+                                row.patched.joinToString(" ") { "%02x".format(it) }.take(64)
+                            )
+                        )
+                    }
+                    appendLine()
+                }
+                appendLine("---")
+                appendLine("Made with ELFTrace.")
+            }
+            val outcome: SaveOutcome = try {
+                SaveOutcome.Public(
+                    BinaryExport.toDownloads(
+                        context,
+                        "elftrace_report_${System.currentTimeMillis()}.md",
+                        text.toByteArray()
+                    )
+                )
+            } catch (_: Exception) {
+                SaveOutcome.Failed
+            }
+            launch(Dispatchers.Main) { onResult(outcome) }
+        }
+    }
+
+    /** The same report as standalone HTML, viewable without a Markdown reader. */
+    fun exportAnalysisReportHtml(context: Context, onResult: (SaveOutcome) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val info = _elfInfo.value
+            fun esc(text: String): String = text
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+            val radar = _radar.value
+            val html = buildString {
+                appendLine("<!doctype html><html><head><meta charset=\"utf-8\">")
+                appendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+                appendLine("<title>ELFTrace report</title>")
+                appendLine("<style>body{font-family:system-ui,sans-serif;margin:16px;max-width:760px}")
+                appendLine("h1{font-size:20px}h2{font-size:15px;margin-top:20px}")
+                appendLine("code,pre{font-family:monospace;font-size:12px}")
+                appendLine(".k{color:#666}.bad{color:#b3261e}.good{color:#1a7f37}")
+                appendLine("table{border-collapse:collapse;width:100%}td{padding:3px 6px;border-bottom:1px solid #eee}</style>")
+                appendLine("</head><body>")
+                appendLine("<h1>ELFTrace analysis report</h1>")
+                appendLine("<p class=\"k\">Generated: ${java.util.Date()} · Version 3.6.2</p>")
+                appendLine("<h2>Target</h2><table>")
+                appendLine("<tr><td>File</td><td><code>${esc(currentFileName.value.ifEmpty { "unknown" })}</code></td></tr>")
+                appendLine("<tr><td>Architecture</td><td><code>${info?.e_machine ?: 0}</code> (${if (info?.is_64 == true) "64-bit" else "32-bit"})</td></tr>")
+                appendLine("<tr><td>Entry</td><td><code>0x%08X</code></td></tr>".format(info?.entry ?: 0))
+                appendLine("<tr><td>Symbols / sections / segments</td><td>${info?.syms?.size ?: 0} / ${info?.sections?.size ?: 0} / ${info?.segments?.size ?: 0}</td></tr>")
+                appendLine("</table>")
+                if (radar != null) {
+                    appendLine("<h2>Anti-analysis radar</h2>")
+                    appendLine("<p><b>${radar.radar_score}/100</b> · higher means more effort hiding itself.</p>")
+                    appendLine("<table>")
+                    radar.findings.forEach { f ->
+                        appendLine(
+                            "<tr><td>${esc(f.category)}</td><td>${esc(f.name)}</td>" +
+                                "<td><code>0x%08X</code></td><td class=\"${if (f.severity == "High") "bad" else "k"}\">${esc(f.severity)}</td></tr>".format(f.address)
+                        )
+                    }
+                    appendLine("</table>")
+                }
+                val findings = _plugins.value.flatMap { plugin ->
+                    plugin.lastReport?.findings.orEmpty().map { plugin.manifest.name to it }
+                }
+                if (findings.isNotEmpty()) {
+                    appendLine("<h2>Plugin findings · ${findings.size}</h2><table>")
+                    findings.take(300).forEach { (plugin, f) ->
+                        appendLine(
+                            "<tr><td>${esc(plugin)}</td><td>${esc(f.rule_name)}</td>" +
+                                "<td><code>0x%08X</code></td><td>${esc(f.severity)}</td></tr>".format(f.address)
+                        )
+                    }
+                    appendLine("</table>")
+                }
+                val journal = _journalRows.value
+                if (journal.isNotEmpty()) {
+                    appendLine("<h2>Patch journal · ${journal.size}</h2><table>")
+                    journal.forEach { row ->
+                        appendLine(
+                            "<tr><td><code>0x%08X</code></td><td>${esc(row.kind)}</td>" +
+                                "<td><code>${row.original.joinToString(" ") { "%02x".format(it) }.take(40)}</code></td>" +
+                                "<td><code>${row.patched.joinToString(" ") { "%02x".format(it) }.take(40)}</code></td></tr>".format(row.address)
+                        )
+                    }
+                    appendLine("</table>")
+                }
+                appendLine("<hr><p class=\"k\">Made with ELFTrace.</p></body></html>")
+            }
+            val outcome: SaveOutcome = try {
+                SaveOutcome.Public(
+                    BinaryExport.toDownloads(
+                        context,
+                        "elftrace_report_${System.currentTimeMillis()}.html",
+                        html.toByteArray()
+                    )
+                )
+            } catch (_: Exception) {
+                SaveOutcome.Failed
+            }
+            launch(Dispatchers.Main) { onResult(outcome) }
+        }
+    }
+
+    /**
+     * Automatic deobfuscation pass: decodes suspicious strings, reconstructs
+     * stack strings, scans anti-debug / OLLVM patterns, tries detected
+     * decryptor functions under Unicorn, and optionally NOP-patches safe
+     * findings when the setting is enabled.
+     */
+    fun runAutoDeobf(withEmulation: Boolean = true) {
+        if (_deobfScanning.value) return
+        viewModelScope.launch {
+            val b = _bridge.value ?: return@launch
+            _deobfScanning.value = true
+            try {
+                val full = _fullListing.value ?: withContext(nativeDispatcher) {
+                    val listing = b.fullListing(60_000L)
+                    _fullListing.value = listing
+                    listing
+                }
+                val syms = _elfInfo.value?.syms.orEmpty()
+                var report = withContext(Dispatchers.Default) { runStaticDeobfScan(full, syms) }
+                _deobfReport.value = report
+                if (withEmulation) {
+                    val emulated = emulateDecryptors(full)
+                    if (emulated.isNotEmpty()) {
+                        report = report.copy(emulated = emulated)
+                        _deobfReport.value = report
+                    }
+                }
+                if (_autoDeobfPatch.value) {
+                    val patchable = report.patterns.filter { it.patchable && !it.patched }.take(40)
+                    for (finding in patchable) {
+                        val res = suspendCancellableCoroutine<PatchResult> { cont ->
+                            applyQuickPatch(finding.address, 1) { result ->
+                                if (cont.isActive) cont.resume(result)
+                            }
+                        }
+                        if (res.success) finding.patched = true
+                    }
+                    if (patchable.isNotEmpty()) {
+                        _deobfReport.value = _deobfReport.value?.let { rep ->
+                            rep.copy(patterns = rep.patterns.map {
+                                if (it.patched) it.copy(patched = true) else it
+                            })
+                        }
+                        _fullListing.value = null
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the last report; a failed pass must not crash the UI.
+            } finally {
+                _deobfScanning.value = false
+            }
+        }
+    }
+
+    /** Try detected XOR/decryptor functions on suspicious strings under Unicorn. */
+    private suspend fun emulateDecryptors(full: FullListing): List<DeobfDecoded> {
+        val candidates = emulationCandidates(full)
+        val inputs = emulationInputs(full)
+        if (candidates.isEmpty() || inputs.isEmpty()) return emptyList()
+        val out = ArrayList<DeobfDecoded>()
+        var attempts = 0
+        outer@ for (c in candidates) {
+            for (input in inputs) {
+                if (attempts >= 12 || out.size >= 8) break@outer
+                val bytes = input.toByteArray(Charsets.UTF_8)
+                val hex = bytes.joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }
+                val argsJson = "{\"input_bytes\":\"$hex\",\"output_len\":${bytes.size}," +
+                    "\"args\":[${bytes.size}],\"max_instructions\":200000,\"timeout_ms\":1200}"
+                val report = suspendCancellableCoroutine<EmulationReport> { cont ->
+                    emulateFunction(c.address, argsJson) { rep ->
+                        if (cont.isActive) cont.resume(rep)
+                    }
+                }
+                attempts++
+                val outputBytes = parseEmuOutput(report.output)
+                    ?: report.return_string?.takeIf { it.isNotBlank() }?.toByteArray(Charsets.UTF_8)
+                val text = renderEmulated(input, outputBytes) ?: continue
+                out.add(
+                    DeobfDecoded(
+                        address = c.address,
+                        original = input,
+                        text = text,
+                        label = "Emulated 0x%08X".format(c.address),
+                        source = "emulation"
+                    )
+                )
+            }
+        }
+        return out
     }
 }
 

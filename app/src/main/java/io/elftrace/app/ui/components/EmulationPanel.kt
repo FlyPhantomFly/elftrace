@@ -505,6 +505,24 @@ private fun EmuResultBody(
                 )
             }
         }
+        if (current.stub_log.isNotEmpty()) {
+            current.stub_log.forEachIndexed { index, call ->
+                val args = call.args.joinToString(", ") { arg ->
+                    if (arg > 0xFFF) "0x${"%X".format(arg)}" else arg.toString()
+                }
+                val ret = if (call.return_string != null) {
+                    "\"${call.return_string}\" → 0x${"%X".format(call.return_value)}"
+                } else {
+                    "0x${"%X".format(call.return_value)}"
+                }
+                EmuResultRow(
+                    "Stub calls",
+                    "${call.name}($args) → $ret [${call.handled}]",
+                    colors,
+                    showLabel = index == 0
+                )
+            }
+        }
         if (current.writes.isNotEmpty()) {
             current.writes.forEachIndexed { index, write ->
                 EmuResultRow(

@@ -43,6 +43,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun mcpStatus0(): String
 
+        @JvmStatic private external fun setMcpReadOnly0(readOnly: Boolean)
+
         @JvmStatic private external fun setCurrentFile0(path: String?, name: String?)
 
         @JvmStatic private external fun setMcpHomeDir0(path: String?)
@@ -69,6 +71,9 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             return stopped
         }
         fun mcpStatus(): String = mcpStatus0()
+
+        /** Read-only mode refuses every MCP tool that patches, renames or writes. */
+        fun setMcpReadOnly(readOnly: Boolean) = setMcpReadOnly0(readOnly)
 
         /**
          * Tells the MCP server which file is open, so tools can omit `path`.
@@ -160,6 +165,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         @JvmStatic private external fun finalize0(handle: Long)
 
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String
+        @JvmStatic private external fun fullListing0(handle: Long, maxInstructions: Long): String
+        @JvmStatic private external fun callGraph0(handle: Long, maxEdges: Long): String
+        @JvmStatic private external fun securityRadar0(handle: Long): String
+        @JvmStatic private external fun findClones0(handle: Long): String
+        @JvmStatic private external fun stringHeatmap0(handle: Long): String
+        @JvmStatic private external fun signatureTool0(handle: Long, mode: String, payload: String): String
 
         @JvmStatic private external fun disasm0(handle: Long, address: Long, size: Long, thumb: Boolean): String
 
@@ -358,12 +369,74 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         }
     }
 
+    /** Whole-image IDA-style listing (code, data lines, function banners). */
+    fun fullListing(maxInstructions: Long): FullListing {
+        val json = fullListing0(handle, maxInstructions)
+        return try {
+            gson.fromJson(json, FullListing::class.java) ?: FullListing()
+        } catch (_: Exception) {
+            FullListing()
+        }
+    }
+
     fun disassemble(address: Long, size: Long = 128, thumb: Boolean = false): List<Instruction> {
         val json = disasm0(handle, address, size, thumb)
         return try {
             gson.fromJson(json, CodeIns::class.java)?.data ?: emptyList()
         } catch (e: Exception) {
             emptyList()
+        }
+    }
+
+    fun callGraph(maxEdges: Long = 20_000): CallGraph {
+        val json = callGraph0(handle, maxEdges)
+        return try {
+            gson.fromJson(json, CallGraph::class.java) ?: CallGraph()
+        } catch (_: Exception) {
+            CallGraph()
+        }
+    }
+
+    /** Anti-analysis radar: findings with a 0-100 score. */
+    fun securityRadar(): RadarReport {
+        val json = securityRadar0(handle)
+        return try {
+            gson.fromJson(json, RadarReport::class.java) ?: RadarReport()
+        } catch (_: Exception) {
+            RadarReport()
+        }
+    }
+
+    /** Groups of functions whose normalized code is identical. */
+    fun findClones(): List<CloneGroup> {
+        val json = findClones0(handle)
+        return try {
+            gson.fromJson(json, Array<CloneGroup>::class.java)?.toList() ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Per-function string counts, busiest first. */
+    fun stringHeatmap(): StringHeat {
+        val json = stringHeatmap0(handle)
+        return try {
+            gson.fromJson(json, StringHeat::class.java) ?: StringHeat()
+        } catch (_: Exception) {
+            StringHeat()
+        }
+    }
+
+    /** Build a signature file from this binary. */
+    fun buildSignatures(): String = signatureTool0(handle, "build", "")
+
+    /** Name unnamed functions from a signature file, returning the report. */
+    fun identifySignatures(signaturesJson: String): IdentifyReport {
+        val json = signatureTool0(handle, "identify", signaturesJson)
+        return try {
+            gson.fromJson(json, IdentifyReport::class.java) ?: IdentifyReport()
+        } catch (_: Exception) {
+            IdentifyReport()
         }
     }
 

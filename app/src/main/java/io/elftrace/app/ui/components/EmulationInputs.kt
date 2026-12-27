@@ -91,6 +91,14 @@ internal fun MoreInputs(form: EmulationForm, open: Boolean, onOpen: (Boolean) ->
         Field("Call first", form.setup, "0x84ed0, 1") { onForm(form.copy(setup = it)) }
         Hint("An address and its arguments, run before the function in the same memory.")
 
+        Field("Stub returns", form.stubReturns, "fgets=0, getenv=hello") {
+            onForm(form.copy(stubReturns = it))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SelectableChip("Log import calls", form.stubLog, { onForm(form.copy(stubLog = !form.stubLog)) })
+        }
+        Hint("Override imported function stubs: name=number returns that value, name=text returns a heap C string. *suffix / prefix* match names, * matches all. Log records each call's arguments and return value.")
+
         Field("Package name", form.app.packageName, "com.example.app") {
             onForm(form.copy(app = form.app.copy(packageName = it)))
         }

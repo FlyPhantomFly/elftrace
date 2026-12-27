@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Star
@@ -64,6 +65,7 @@ import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
+import io.elftrace.app.viewmodel.Screen
 
 /**
  * One decoded instruction: address, bytes, mnemonic and operands are the
@@ -528,6 +530,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                         xrefDialogTitle = "XREFs to 0x${"%08X".format(target)}"
                                         showXrefDialog = true
                                     }
+                                    selectedInsn = null
+                                }
+                            )
+                            add(
+                                SheetAction("Go to IDA View", Icons.Default.List) {
+                                    viewModel.idaJumpTarget.value = ins.address
+                                    viewModel.symbolFilter.value = "ida"
+                                    viewModel.navigateTo(Screen.Files)
                                     selectedInsn = null
                                 }
                             )

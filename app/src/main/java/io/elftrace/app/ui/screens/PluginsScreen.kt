@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -65,6 +66,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
     // confirmation (generic symbol names could match benign functions).
     var confirmPatchAllFor by remember { mutableStateOf<LoadedPlugin?>(null) }
     var showEditor by remember { mutableStateOf(false) }
+    var showRadar by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -95,7 +97,48 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Paste a shared plugin bundle (one object, an array or
+                // blank-line separated objects) into the plugin list.
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                            as android.content.ClipboardManager
+                        val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                        var imported = 0
+                        if (!text.isNullOrBlank()) {
+                            val trimmed = text.trim()
+                            val parts = if (trimmed.startsWith("[")) {
+                                runCatching {
+                                    org.json.JSONArray(trimmed).let { arr ->
+                                        (0 until arr.length()).map { arr.getJSONObject(it).toString() }
+                                    }
+                                }.getOrDefault(listOf(trimmed))
+                            } else {
+                                trimmed.split(Regex("\\n\\s*\\n")).filter { it.contains('{') }
+                            }
+                            parts.forEach { part ->
+                                if (viewModel.importPluginJson(part).isSuccess) imported++
+                            }
+                        }
+                        Toast.makeText(
+                            context,
+                            if (imported > 0) "Imported $imported plugin(s)" else "Clipboard has no plugin JSON",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
                 OutlinedButton(
                     onClick = { showEditor = true },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -116,9 +159,46 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     Spacer(Modifier.width(6.dp))
                     Text("Rule", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
+                // Share user plugins as JSON text: the same format the import
+                // accepts, so a script can travel between devices by clipboard.
+                OutlinedButton(
+                    onClick = {
+                        val shareable = plugins.filterNot { it.isBuiltIn }
+                        if (shareable.isEmpty()) {
+                            Toast.makeText(context, "No custom plugins to share", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val text = shareable.joinToString("\n") { it.rawJson }
+                            io.elftrace.app.core.Clipboard.copy(context, text, "ELFTrace plugins")
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Icon(Icons.Default.IosShare, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                // Anti-analysis radar: one aggregate score over the security
+                // findings, so a packed/root-checked library is obvious at a glance.
+                OutlinedButton(
+                    onClick = {
+                        viewModel.loadSecurityRadar()
+                        showRadar = true
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Icon(Icons.Default.Security, contentDescription = null, tint = colors.address, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Radar", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
+            Spacer(Modifier.width(8.dp))
             // One labelled button instead of a bare ▶ icon: the action names
             // itself, and its tint carries the only accent in the header.
+            // Pinned outside the scrolling action row so it is always visible.
             val runEnabled = bridge != null
             Button(
                 enabled = runEnabled,
@@ -147,7 +227,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                 }
                 Spacer(Modifier.width(4.dp))
-                Text(if (isRunning) "Stop" else "Run All", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (isRunning) "Stop" else "Scan All", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -206,8 +286,16 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 onToggleExpand = {
                     val willExpand = expandedPluginId != plugin.manifest.id
                     viewModel.expandedPluginId.value = if (willExpand) plugin.manifest.id else null
-                    if (willExpand && bridge != null && plugin.lastReport == null) {
-                        viewModel.runPlugin(plugin.manifest.id)
+                    // Expanding scans this plugin, and also runs every other
+                    // script once when findings are shown for the first time,
+                    // so a finding list never hides another plugin's hits.
+                    if (willExpand && bridge != null) {
+                        if (plugin.lastReport == null) {
+                            viewModel.runPlugin(plugin.manifest.id)
+                        }
+                        if (plugins.none { it.lastReport != null }) {
+                            viewModel.runAllEnabledPlugins()
+                        }
                     }
                 },
                 onRemove = { viewModel.removePlugin(plugin.manifest.id) },
@@ -437,6 +525,10 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 }
             }
         }
+    }
+
+    if (showRadar) {
+        RadarSheet(viewModel, onDismiss = { showRadar = false })
     }
 }
 

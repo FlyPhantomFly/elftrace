@@ -1,4 +1,4 @@
-use crate::model::{ElfInfo, ElfSectionDTO, ElfSegmentDTO, SData, SDataItem, SymsDTO};
+use crate::model::{ElfInfo, ElfSectionDTO, ElfSegmentDTO, FullListing, SData, SDataItem, SymsDTO};
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -1300,6 +1300,240 @@ impl ElfContext {
     /// pass or Il2Cpp symbol injection.
     pub fn symbol_epoch(&self) -> u64 {
         self.symbol_epoch.load(Ordering::Relaxed)
+    }
+
+    pub fn executable_regions(&self) -> Vec<(u64, u64, u64)> {
+        let mut regions: Vec<(u64, u64, u64)> = Vec::new();
+        if let Ok(obj) = object::File::parse(&*self.raw) {
+            let mut ranges: Vec<(u64, u64, u64)> = obj
+                .sections()
+                .filter(|sec| {
+                    matches!(
+                        sec.flags(),
+                        object::SectionFlags::Elf { sh_flags, .. } if sh_flags.0 & 0x4 != 0
+                    )
+                })
+                .filter_map(|sec| {
+                    let (file_off, file_size) = sec.file_range()?;
+                    Some((sec.address(), file_off, sec.size().min(file_size)))
+                })
+                .collect();
+            if ranges.is_empty() {
+                ranges = obj
+                    .segments()
+                    .filter(|seg| {
+                        matches!(
+                            seg.flags(),
+                            object::SegmentFlags::Elf { p_flags, .. } if p_flags.0 & 1 != 0
+                        )
+                    })
+                    .filter_map(|seg| {
+                        let (file_off, file_size) = seg.file_range();
+                        Some((seg.address(), file_off, seg.size().min(file_size)))
+                    })
+                    .collect();
+            }
+            regions = ranges;
+        }
+        regions.sort_by_key(|r| r.0);
+        regions.dedup_by_key(|r| r.0);
+        regions
+    }
+
+    pub fn full_listing(&self, max_instructions: u64) -> FullListing {
+        let mut instructions = Vec::new();
+        let mut headers = Vec::new();
+        let mut truncated = false;
+        let arch = self.get_info().map(|i| i.e_machine).unwrap_or(0);
+        // Build one Capstone engine per (arch, thumb) state for the whole
+        // listing instead of rebuilding it for every function.
+        let mut engines: std::collections::HashMap<(u32, bool), Result<capstone::Capstone, String>> =
+            std::collections::HashMap::new();
+
+        // Function starts drive both the Thumb bit and the headers. A symbol
+        // value with bit 0 set is a Thumb function on ARM32; decoding it as ARM
+        // (what this used to do) shows plausible-looking garbage.
+        let mut starts: Vec<(u64, String, bool)> = self
+            .syms_map
+            .iter()
+            .filter(|(addr, _)| **addr != 0)
+            .map(|(addr, sym)| {
+                let thumb = arch == 40 && (sym.thumb || (sym.value & 1) != 0);
+                (*addr & !1, sym.sym.clone(), thumb)
+            })
+            .collect();
+        starts.sort_by_key(|(addr, _, _)| *addr);
+        let function_at = |addr: u64| -> Option<(u64, bool)> {
+            // The nearest start at or below the address owns it.
+            let idx = starts.partition_point(|(start, _, _)| *start <= addr);
+            idx.checked_sub(1).map(|i| (starts[i].0, starts[i].2))
+        };
+
+        for (start, offset, len) in self.executable_regions() {
+            let off = offset as usize;
+            let end = off.saturating_add(len as usize).min(self.raw.len());
+            if off >= end {
+                continue;
+            }
+            let slice = &self.raw[off..end];
+            let region_functions: Vec<(u64, String, bool)> = starts
+                .iter()
+                .filter(|(addr, _, _)| *addr >= start && *addr < start.saturating_add(len))
+                .cloned()
+                .collect();
+            if region_functions.is_empty() {
+                let cs = match engines.entry((arch, false)).or_insert_with(|| {
+                    crate::disasm::build_capstone(arch, false)
+                }) {
+                    Ok(cs) => cs,
+                    Err(_) => continue,
+                };
+                if let Ok(code) =
+                    crate::disasm::disassemble_with_cs(cs, arch, slice, start, len, None, false)
+                {
+                    for ins in code.data {
+                        instructions.push(ins);
+                        if instructions.len() as u64 >= max_instructions {
+                            truncated = true;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                // Functions are sorted by start; a start inside the previous
+                // function's decoded range is an alias (Thumb bit, IFUNC, local
+                // label) and would re-list the same instructions. Skip it.
+                let mut covered_until: u64 = 0;
+                for (fn_start, name, thumb) in &region_functions {
+                    let (fn_start, name, thumb) = (*fn_start, name.clone(), *thumb);
+                    if fn_start < covered_until {
+                        continue;
+                    }
+                    let rel = (fn_start - start) as usize;
+                    if rel >= slice.len() {
+                        continue;
+                    }
+                    // Never let a linear sweep run past the next function's
+                    // start: padding or undecodable bytes inside this function
+                    // must not desync it into the sibling function. Aliases
+                    // within 8 bytes are skipped by `covered_until` below.
+                    let next_start = region_functions
+                        .iter()
+                        .map(|(a, _, _)| *a)
+                        .find(|&a| a >= covered_until && a >= fn_start.saturating_add(8));
+                    let bound_by_next = next_start
+                        .map(|a| a.saturating_sub(fn_start))
+                        .unwrap_or(u64::MAX);
+                    let size = len
+                        .saturating_sub(rel as u64)
+                        .min(bound_by_next)
+                        .min(256 * 1024);
+                    let cs = match engines.entry((arch, thumb)).or_insert_with(|| {
+                        crate::disasm::build_capstone(arch, thumb)
+                    }) {
+                        Ok(cs) => cs,
+                        Err(_) => continue,
+                    };
+                    headers.push(crate::model::ListingHeader {
+                        address: fn_start,
+                        name,
+                        thumb,
+                    });
+                    // Resolve call/branch targets to import or symbol names, so
+                    // the listing reads `bl malloc` instead of a bare address.
+                    let resolver = |addr: u64| -> Option<String> {
+                        self.stub_import(addr)
+                            .map(str::to_string)
+                            .or_else(|| self.enclosing_symbol(addr))
+                    };
+                    match crate::disasm::disassemble_with_cs(
+                        cs,
+                        arch,
+                        &slice[rel..],
+                        fn_start,
+                        size,
+                        Some(&resolver),
+                        true,
+                    ) {
+                        Ok(mut code) => {
+                            let mut last_end = fn_start;
+                            for mut ins in code.data {
+                                ins.section = self.get_section_name_for_vaddr(ins.address);
+                                last_end = ins.address.saturating_add(ins.bytes.len() as u64);
+                                instructions.push(ins);
+                                if instructions.len() as u64 >= max_instructions {
+                                    truncated = true;
+                                    break;
+                                }
+                            }
+                            covered_until = covered_until.max(last_end);
+                        }
+                        Err(_) => continue,
+                    }
+                    if truncated {
+                        break;
+                    }
+                }
+            }
+            if truncated {
+                break;
+            }
+        }
+        // A region with no symbol still decodes for the fallback above; the
+        // function lookup is unused there, so silence the helper when empty.
+        let _ = &function_at;
+        let strings = self.extract_strings().map(|data| data.data).unwrap_or_default();
+        // Data lines: the string table entries (address + text) plus pointer
+        // slots found in writable sections. They are interleaved with the code
+        // by address in the viewer, so a listing reads like IDA's.
+        let mut data: Vec<crate::model::ListingData> = strings
+            .iter()
+            .map(|item| crate::model::ListingData {
+                address: item.vaddr,
+                kind: "string".to_string(),
+                value: format!("\"{}\"", item.string.replace('\\', "\\\\").replace('"', "\\\"")),
+            })
+            .collect();
+        if let Ok(obj) = object::File::parse(&*self.raw) {
+            use object::{Object, ObjectSection};
+            for section in obj.sections() {
+                let is_pointer_section = matches!(
+                    section.name().unwrap_or(""),
+                    ".data.rel.ro" | ".got" | ".init_array" | ".fini_array"
+                );
+                if !is_pointer_section {
+                    continue;
+                }
+                if let (Ok(bytes), Some((file_off, _))) = (section.data(), section.file_range()) {
+                    let mut at = 0usize;
+                    while at + 8 <= bytes.len() {
+                        let value = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+                        if value != 0 && self.offset_to_vaddr(file_off + at as u64).is_some() {
+                            data.push(crate::model::ListingData {
+                                address: section.address() + at as u64,
+                                kind: "pointer".to_string(),
+                                value: format!(
+                                    "0x{value:x} -> {}",
+                                    self.enclosing_symbol(value)
+                                        .unwrap_or_else(|| format!("sub_{value:08X}"))
+                                ),
+                            });
+                        }
+                        at += 8;
+                    }
+                }
+            }
+        }
+        data.sort_by_key(|line| line.address);
+        data.dedup_by_key(|line| line.address);
+        FullListing {
+            instructions,
+            strings,
+            truncated,
+            functions: self.syms_map.len(),
+            headers,
+            data,
+        }
     }
 
     pub fn vaddr_to_offset(&self, vaddr: u64) -> Option<u64> {

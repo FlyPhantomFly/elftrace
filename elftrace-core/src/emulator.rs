@@ -93,6 +93,8 @@ const MAX_RECORDED_WRITE_BYTES: u64 = 256 * 1024;
 /// Control-flow trace entries kept per run. A loop only raises the count of an
 /// address already listed, so this bounds distinct targets, not total hits.
 const TRACE_MAX_ENTRIES: usize = 200;
+/// Import calls kept in `stub_log`; further calls only bump the import count.
+const STUB_LOG_LIMIT: usize = 128;
 const MAX_STRINGS: usize = 16;
 /// `SHF_EXECINSTR`: the section holds machine instructions.
 const SHF_EXECINSTR: u64 = 0x4;
@@ -300,6 +302,39 @@ pub struct EmulationOptions {
     pub instruction_trace: usize,
     /// Report the memory that is different after the run, stack excluded.
     pub memory_diff: bool,
+    /// Import stub overrides: name or wildcard (`*suffix`, `prefix*`) → what
+    /// the stub returns. Numbers become the return register; strings are
+    /// allocated as C strings on the emulator heap and their pointer returned.
+    pub stub_returns: Vec<(String, StubReturn)>,
+    /// Record every intercepted import call (arguments, return value, how it
+    /// was handled), not just the import counts.
+    pub stub_log: bool,
+}
+
+/// What an overridden import stub returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StubReturn {
+    /// A fixed register value (x0 / r0 / rax).
+    Value(u64),
+    /// A C string placed on the emulator heap; the stub returns its pointer.
+    String(String),
+}
+
+/// One import stub call recorded while `stub_log` is on.
+#[derive(Debug, Clone)]
+pub struct StubCall {
+    /// Imported symbol name as the image names it.
+    pub name: String,
+    /// First arguments (up to four) passed to the import.
+    pub args: Vec<u64>,
+    /// Value left in the return register.
+    pub return_value: u64,
+    /// `override` for stub_returns, `serviced` for a built-in answer,
+    /// `unserviced` for the plain 0 fallback, `aborted` when the call stopped
+    /// the run.
+    pub handled: String,
+    /// Text of the heap C string returned by a string override.
+    pub return_string: Option<String>,
 }
 
 /// A call made before the function under test, in the same loaded image.
@@ -333,6 +368,8 @@ impl Default for EmulationOptions {
             jni: None,
             instruction_trace: 0,
             memory_diff: false,
+            stub_returns: Vec::new(),
+            stub_log: false,
         }
     }
 }
@@ -372,6 +409,8 @@ pub struct Emulation {
     /// What a serviced import (malloc, memcpy, strlen, ...) could not do:
     /// unreadable source, unwritable destination, or a transfer over the cap.
     pub stub_notes: Vec<String>,
+    /// Per-call import log, present when `stub_log` was on (capped at 128).
+    pub stub_log: Vec<StubCall>,
     /// Memory writes the run made, merged and capped.
     pub writes: Vec<(u64, u64)>,
     pub write_bytes: u64,
@@ -515,6 +554,8 @@ struct HookState {
     by_slot: BTreeMap<u64, u64>,
     /// What a serviced import could not do (unreadable source, capped length).
     notes: Vec<String>,
+    /// Intercepted import calls, when the run asked for the per-call log.
+    stub_log: Vec<StubCall>,
     writes: Vec<(u64, u64)>,
     write_bytes: u64,
     fault: Option<Fault>,
@@ -619,6 +660,42 @@ fn trace_symbols(raw: &[u8]) -> Vec<(u64, u64, String)> {
 }
 
 /// The symbol covering `addr`, as `name` on its first byte and `name+0x8` after.
+/// Import-name pattern: exact, `*suffix`, `prefix*`, or `*` for everything.
+fn stub_pattern_matches(pattern: &str, name: &str) -> bool {
+    if pattern == "*" {
+        return true;
+    }
+    if let Some(suffix) = pattern.strip_prefix('*') {
+        if !suffix.is_empty() {
+            return name.ends_with(suffix);
+        }
+    }
+    if let Some(prefix) = pattern.strip_suffix('*') {
+        if !prefix.is_empty() {
+            return name.starts_with(prefix);
+        }
+    }
+    pattern == name
+}
+
+/// Resolved override for an import name: return value and, for string
+/// overrides, the heap pointer's text.
+fn match_stub_override<'a>(
+    overrides: &'a [(String, StubReturn, Option<u64>)],
+    name: &str,
+) -> Option<(u64, Option<&'a str>)> {
+    for (pattern, value, pointer) in overrides {
+        if !stub_pattern_matches(pattern, name) {
+            continue;
+        }
+        return Some(match value {
+            StubReturn::Value(fixed) => (*fixed, None),
+            StubReturn::String(text) => (pointer.unwrap_or(0), Some(text.as_str())),
+        });
+    }
+    None
+}
+
 fn trace_symbol_at(syms: &[(u64, u64, String)], addr: u64) -> Option<String> {
     let index = syms.partition_point(|(start, _, _)| *start <= addr);
     let (start, end, name) = syms.get(index.checked_sub(1)?)?;
@@ -4727,6 +4804,29 @@ pub fn emulate_function(
     let heap = Rc::new(RefCell::new(Heap::new(heap_start, HEAP_SIZE)));
     let dyn_symbols = dynamic_symbol_values(raw);
     let stubs = Rc::new(RefCell::new(stubs));
+    // String stub overrides live on the emulator heap for the whole run, so
+    // every call returning one hands back a valid pointer to read.
+    let mut stub_overrides: Vec<(String, StubReturn, Option<u64>)> = Vec::new();
+    for (pattern, value) in &opts.stub_returns {
+        match value {
+            StubReturn::Value(_) => stub_overrides.push((pattern.clone(), value.clone(), None)),
+            StubReturn::String(text) => {
+                let mut bytes = text.as_bytes().to_vec();
+                bytes.push(0);
+                let ptr = heap.borrow_mut().alloc(bytes.len() as u64);
+                if ptr == 0 {
+                    return Err(
+                        "stub_returns: the emulator heap has no room for the return string"
+                            .to_string(),
+                    );
+                }
+                emu.mem_write(ptr, &bytes)
+                    .map_err(|e| format!("Failed to write stub return string: {}", e))?;
+                stub_overrides.push((pattern.clone(), value.clone(), Some(ptr)));
+            }
+        }
+    }
+    let stub_log_enabled = opts.stub_log;
     if !stubs.borrow().names.is_empty() {
         let heap = Rc::clone(&heap);
         let stubs = Rc::clone(&stubs);
@@ -4753,6 +4853,29 @@ pub fn emulate_function(
             // address is synthetic, so it is no jump target for the UI.
             let caller = st.last_block;
             record_trace(&mut st, "call", caller, Some(name.clone()));
+            // Arguments as the caller passed them, before any handler writes
+            // the return register (which is x0/r0/rax, the first argument too).
+            let log_args: Option<Vec<u64>> =
+                if stub_log_enabled && st.stub_log.len() < STUB_LOG_LIMIT {
+                    Some((0..4).map(|index| call_arg(uc, guest, index)).collect())
+                } else {
+                    None
+                };
+            // A caller override answers the call before any built-in handler,
+            // so it can replace fgets/strlen, or let abort return normally.
+            if let Some((ret, text)) = match_stub_override(&stub_overrides, &name) {
+                set_return(uc, guest, ret);
+                if let Some(args) = log_args {
+                    st.stub_log.push(StubCall {
+                        name: name.clone(),
+                        args,
+                        return_value: ret,
+                        handled: "override".to_string(),
+                        return_string: text.map(str::to_string),
+                    });
+                }
+                return;
+            }
             if is_terminating_import(&name) {
                 // These never return on a device. Letting one fall through would
                 // run code written as unreachable and can loop until the cap.
@@ -4761,6 +4884,15 @@ pub fn emulate_function(
                     name
                 ));
                 st.aborted = Some(name.clone());
+                if let Some(args) = log_args {
+                    st.stub_log.push(StubCall {
+                        name: name.clone(),
+                        args,
+                        return_value: 0,
+                        handled: "aborted".to_string(),
+                        return_string: None,
+                    });
+                }
                 let _ = uc.emu_stop();
                 return;
             }
@@ -4815,6 +4947,27 @@ pub fn emulate_function(
                     st.notes.push(note);
                 }
                 set_return(uc, guest, 0);
+                if let Some(args) = log_args {
+                    st.stub_log.push(StubCall {
+                        name: name.clone(),
+                        args,
+                        return_value: 0,
+                        handled: "unserviced".to_string(),
+                        return_string: None,
+                    });
+                }
+                return;
+            }
+            if let Some(args) = log_args {
+                let return_value = call_arg(uc, guest, 0);
+                let handled = if st.aborted.is_some() { "aborted" } else { "serviced" };
+                st.stub_log.push(StubCall {
+                    name: name.clone(),
+                    args,
+                    return_value,
+                    handled: handled.to_string(),
+                    return_string: None,
+                });
             }
         };
         emu.add_code_hook(stub_base, stub_end, move |uc, addr, _size| {
@@ -5091,6 +5244,7 @@ pub fn emulate_function(
             st.writes.clear();
             st.write_bytes = 0;
             st.by_slot.clear();
+            st.stub_log.clear();
             st.syscalls.clear();
             st.notes.clear();
             st.trace.clear();
@@ -5232,6 +5386,7 @@ pub fn emulate_function(
         st.writes.clear();
         st.write_bytes = 0;
         st.by_slot.clear();
+        st.stub_log.clear();
         st.syscalls.clear();
         st.notes.clear();
         st.trace.clear();
@@ -5373,7 +5528,16 @@ pub fn emulate_function(
         }
     }
 
-    let (st_calls, st_writes, st_fault, st_write_bytes, st_notes, st_trace, st_trace_dropped) = {
+    let (
+        st_calls,
+        st_writes,
+        st_fault,
+        st_write_bytes,
+        st_notes,
+        st_stub_log,
+        st_trace,
+        st_trace_dropped,
+    ) = {
         let st = state.borrow();
         (
             st.by_slot.clone(),
@@ -5381,6 +5545,7 @@ pub fn emulate_function(
             st.fault.clone(),
             st.write_bytes,
             st.notes.clone(),
+            st.stub_log.clone(),
             st.trace.clone(),
             st.trace_dropped,
         )
@@ -5556,6 +5721,7 @@ pub fn emulate_function(
         trace: st_trace,
         trace_dropped: st_trace_dropped,
         stub_notes: st_notes,
+        stub_log: st_stub_log,
         writes: merged,
         write_bytes: st_write_bytes,
         strings: strings.into_iter().take(MAX_STRINGS).collect(),

@@ -50,15 +50,10 @@ pub fn disassemble(
     disassemble_with_resolver(code_bytes, address, size, e_machine, thumb, None, false)
 }
 
-pub fn disassemble_with_resolver(
-    code_bytes: &[u8],
-    address: u64,
-    size: u64,
-    e_machine: u32,
-    thumb: bool,
-    resolver: Option<&dyn Fn(u64) -> Option<String>>,
-    is_jni_function: bool,
-) -> Result<CodeIns, String> {
+/// Build a reusable Capstone engine for an ELF `e_machine` / Thumb state.
+/// Detail is enabled for exact branch targets; skipdata emits `.byte 0xNN` for
+/// undecodable words instead of aborting the whole function listing.
+pub fn build_capstone(e_machine: u32, thumb: bool) -> Result<Capstone, String> {
     let mut cs = match e_machine {
         183 => Capstone::new()
             .arm64()
@@ -101,10 +96,36 @@ pub fn disassemble_with_resolver(
         }
     };
 
-    // Operand detail is what yields exact branch and call targets below.
     cs.set_detail(true)
         .map_err(|e| format!("Failed to enable Capstone detail: {}", e))?;
+    let _ = cs.set_skipdata(true);
+    Ok(cs)
+}
 
+pub fn disassemble_with_resolver(
+    code_bytes: &[u8],
+    address: u64,
+    size: u64,
+    e_machine: u32,
+    thumb: bool,
+    resolver: Option<&dyn Fn(u64) -> Option<String>>,
+    is_jni_function: bool,
+) -> Result<CodeIns, String> {
+    let cs = build_capstone(e_machine, thumb)?;
+    disassemble_with_cs(&cs, e_machine, code_bytes, address, size, resolver, is_jni_function)
+}
+
+/// Decode using a caller-owned Capstone engine, so a full listing over
+/// thousands of functions does not rebuild the engine for every function.
+pub fn disassemble_with_cs(
+    cs: &Capstone,
+    e_machine: u32,
+    code_bytes: &[u8],
+    address: u64,
+    size: u64,
+    resolver: Option<&dyn Fn(u64) -> Option<String>>,
+    is_jni_function: bool,
+) -> Result<CodeIns, String> {
     // Clamp the requested size to what we actually have. If the caller asks for
     // more than is available, disassemble everything remaining (up to a hard
     // cap) rather than silently truncating to a small fixed size.
@@ -124,6 +145,9 @@ pub fn disassemble_with_resolver(
 
     // Tracking registers for in-line string annotations & syscall resolution
     let mut adrp_regs: HashMap<String, u64> = HashMap::new();
+    // Index of the ADRP item that loaded each page register, so it can be
+    // retroactively labelled `#sym@PAGE` once ADD/LDR resolves the page.
+    let mut adrp_items: HashMap<String, usize> = HashMap::new();
     let mut last_w8_val: Option<u64> = None;
     // x86-64 syscall number: `mov eax, <num>` immediately before `syscall`.
     let mut last_rax_val: Option<u64> = None;
@@ -142,6 +166,8 @@ pub fn disassemble_with_resolver(
         let mnem = insn.mnemonic().unwrap_or("").to_string();
         let ops = insn.op_str().unwrap_or("").to_string();
         let mut comment: Option<String> = None;
+        // IDA-style operand text; `op_str` remains numeric for the lifters.
+        let mut display: Option<String> = None;
         // Exact target from Capstone's operand detail, falling back to operand
         // text for architectures/forms where no immediate operand is exposed.
         let target_of = || detail_branch_target(&cs, insn).or_else(|| parse_imm_target(&ops));
@@ -214,7 +240,8 @@ pub fn disassemble_with_resolver(
                     imm_str.parse::<u64>().ok()
                 };
                 if let Some(page) = target {
-                    adrp_regs.insert(reg, page);
+                    adrp_regs.insert(reg.clone(), page);
+                    adrp_items.insert(reg, items.len());
                 }
             }
         } else if mnem == "add" {
@@ -311,13 +338,64 @@ pub fn disassemble_with_resolver(
             }
         }
 
+        // Resolved address annotation: an `adrp` page plus a following `add`/
+        // `ldr` immediate names the target, so the listing shows the symbol a
+        // register is built from, not just the arithmetic.
+        if comment.is_none() && matches!(mnem.as_str(), "add" | "ldr" | "adr") {
+            if let Some(base) = ops.split(',').next() {
+                let base = base.trim().trim_start_matches('[');
+                if let Some(page) = adrp_regs.get(base) {
+                    for part in ops.split(',').skip(1) {
+                        let imm = part.trim().trim_start_matches('#');
+                        let value = if let Some(hex) = imm.strip_prefix("0x") {
+                            u64::from_str_radix(hex, 16).ok()
+                        } else {
+                            imm.parse::<u64>().ok()
+                        };
+                        if let Some(value) = value {
+                            let target = page.wrapping_add(value);
+                            if let Some(name) = resolver.and_then(|res| res(target)) {
+                                comment = Some(format!("; {name}"));
+                                if display.is_none() {
+                                    display = symbolic_adrp_add(
+                                        &ops, &name, &adrp_items, &mut items, &adrp_regs,
+                                    );
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // PC-relative `adr` can name its target directly.
+        if mnem == "adr" && display.is_none() {
+            if let Some(target) = parse_imm_target(&ops) {
+                if let Some(name) = resolver.and_then(|res| res(target)) {
+                    if is_symbolic_name(&name) {
+                        let dst = ops.split(',').next().unwrap_or("").trim();
+                        display = Some(format!("{}, #{}", dst, name));
+                    }
+                }
+            }
+        }
+
         // Function call and branch symbol annotation (bl, blx, call).
         if (mnem == "bl" || mnem == "blx" || mnem == "call") && comment.is_none() {
             if let Some(target) = target_of() {
-                if let Some(res) = resolver {
-                    if let Some(name) = res(target) {
-                        comment = Some(format!("; {}", name));
-                    }
+                if let Some(name) = resolver.and_then(|res| res(target)) {
+                    comment = Some(format!("; {}", name));
+                    display = symbolic_operand(&ops, target, &name);
+                }
+            }
+        }
+        // Conditional / unconditional branches get symbolic targets too.
+        if display.is_none() && is_direct_branch(&mnem) && comment.is_none() {
+            if let Some(target) = target_of() {
+                if let Some(name) = resolver.and_then(|res| res(target)) {
+                    comment = Some(format!("; {}", name));
+                    display = symbolic_operand(&ops, target, &name);
                 }
             }
         }
@@ -343,6 +421,7 @@ pub fn disassemble_with_resolver(
                 let dst = dst.trim().trim_start_matches('[');
                 if !dst.is_empty() {
                     adrp_regs.remove(dst);
+                    adrp_items.remove(dst);
                 }
             }
         }
@@ -353,17 +432,84 @@ pub fn disassemble_with_resolver(
             jni_version_arg = None;
         }
 
+        // A branch's numeric target, kept beside the operand text so the IDA
+        // view can show both without re-parsing the mnemonic in Kotlin.
+        let target = if is_direct_branch(&mnem) || matches!(mnem.as_str(), "bl" | "blx" | "call") {
+            target_of()
+        } else {
+            None
+        };
         items.push(CodeInsItem {
             address: insn.address(),
             bytes: insn.bytes().to_vec(),
             mnemonic: mnem,
             op_str: ops,
+            display_op_str: display,
+            section: None,
             comment,
+            target,
             json: None,
         });
     }
 
     Ok(CodeIns { data: items })
+}
+
+/// Only identifier-like names can be substituted into operand text; quoted
+/// string literals stay as `; "..."` comments.
+fn is_symbolic_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_' || c == '.')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$' | '@' | ':'))
+}
+
+/// Replace the immediate whose value equals [target] with a resolved symbol
+/// name, so `bl #0x401020` becomes `bl malloc` in the IDA listing.
+fn symbolic_operand(ops: &str, target: u64, name: &str) -> Option<String> {
+    if !is_symbolic_name(name) {
+        return None;
+    }
+    let mut parts: Vec<String> = ops.split(',').map(str::to_string).collect();
+    let idx = parts.iter().position(|part| {
+        parse_imm(part.trim().trim_start_matches('#')) == Some(target)
+    })?;
+    parts[idx] = name.to_string();
+    Some(parts.join(", "))
+}
+
+/// Label an ADRP + ADD (or ADRP + LDR) pair IDA-style:
+/// `x0, #sym@PAGE` / `x0, x0, #sym@PAGEOFF`.
+fn symbolic_adrp_add(
+    ops: &str,
+    name: &str,
+    adrp_items: &HashMap<String, usize>,
+    items: &mut [CodeInsItem],
+    adrp_regs: &HashMap<String, u64>,
+) -> Option<String> {
+    if !is_symbolic_name(name) {
+        return None;
+    }
+    let dst_and_base = ops.split(',').next()?.trim().trim_start_matches('[').to_string();
+    let base = if ops.contains('[') {
+        dst_and_base.clone()
+    } else {
+        ops.split(',').nth(1)?.trim().to_string()
+    };
+    let adrp_idx = *adrp_items.get(&base)?;
+    let adrp_dst = items[adrp_idx].op_str.split(',').next()?.trim().to_string();
+    if adrp_regs.get(&base).is_none() {
+        return None;
+    }
+    // Retroactively name the ADRP line too, so the pair reads as one symbol.
+    if items[adrp_idx].display_op_str.is_none() {
+        items[adrp_idx].display_op_str =
+            Some(format!("{}, #{}@PAGE", adrp_dst, name));
+    }
+    if ops.contains('[') {
+        Some(format!("{}, [{}@PAGEOFF]", dst_and_base, name))
+    } else {
+        Some(format!("{}, {}, #{}@PAGEOFF", dst_and_base, base, name))
+    }
 }
 
 fn parse_imm_target(ops: &str) -> Option<u64> {
@@ -809,4 +955,77 @@ mod tests {
         assert_eq!(super::jump_target("0x1234"), Some(0x1234));
         assert_eq!(super::jump_target("x8"), None);
     }
+
+    #[test]
+    fn direct_calls_get_symbolic_display_operands() {
+        // bl #0x1000 (offset 0 from PC 0x1000)
+        let code = a64(&[0x9400_0000, 0xd65f_03c0]);
+        let only_malloc = |addr: u64| (addr == 0x1000).then(|| "malloc".to_string());
+        let out = disassemble_with_resolver(
+            &code,
+            0x1000,
+            code.len() as u64,
+            183,
+            false,
+            Some(&only_malloc),
+            false,
+        )
+        .expect("disassemble");
+        assert_eq!(out.data[0].op_str, "#0x1000", "numeric op_str must stay intact");
+        assert_eq!(out.data[0].display_op_str.as_deref(), Some("malloc"));
+        assert_eq!(out.data[0].comment.as_deref(), Some("; malloc"));
+    }
+
+    #[test]
+    fn adrp_add_pair_gets_page_and_pageoff_display() {
+        // adrp x1, #0x5000 ; add x0, x1, #0x10
+        let code = a64(&[0x9000_0021, 0x9100_4020]);
+        let only_sym = |addr: u64| (addr == 0x5010).then(|| "my_data".to_string());
+        let out = disassemble_with_resolver(
+            &code,
+            0x1000,
+            code.len() as u64,
+            183,
+            false,
+            Some(&only_sym),
+            false,
+        )
+        .expect("disassemble");
+        assert_eq!(out.data[0].display_op_str.as_deref(), Some("x1, #my_data@PAGE"));
+        assert_eq!(
+            out.data[1].display_op_str.as_deref(),
+            Some("x0, x1, #my_data@PAGEOFF")
+        );
+        assert_eq!(out.data[1].op_str, "x0, x1, #0x10");
+    }
+
+    #[test]
+    fn quoted_string_literals_keep_comments_only() {
+        let code = a64(&[0x9000_0021, 0x9100_4020]);
+        let any = |_: u64| Some("\"str_here\"".to_string());
+        let out = disassemble_with_resolver(
+            &code,
+            0x1000,
+            code.len() as u64,
+            183,
+            false,
+            Some(&any),
+            false,
+        )
+        .expect("disassemble");
+        assert!(out.data[0].display_op_str.is_none());
+        assert_eq!(out.data[1].comment.as_deref(), Some("; \"str_here\""));
+    }
+
+    #[test]
+    fn skipdata_keeps_listing_complete_on_invalid_words() {
+        // 0xffffffff is not a valid AArch64 instruction; the following `ret`
+        // must still be decoded rather than losing the rest of the function.
+        let code = a64(&[0xffff_ffff, 0xd65f_03c0]);
+        let out = disassemble(&code, 0x1000, code.len() as u64, 183, false).expect("disassemble");
+        assert_eq!(out.data.len(), 2, "skipdata should emit a .byte row");
+        assert_eq!(out.data[0].mnemonic, ".byte");
+        assert_eq!(out.data[1].mnemonic, "ret");
+    }
+
 }

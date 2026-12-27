@@ -75,7 +75,7 @@ const MAX_HTTP_HEADER: usize = 64 * 1024;
 
 /// Connections served at once (each holds a thread). Past this a new one gets
 /// 503 straight away instead of another thread.
-const MAX_HTTP_CONNECTIONS: usize = 64;
+const MAX_HTTP_CONNECTIONS: usize = 8;
 
 /// How long a client may take to send its request line and headers, all of it
 /// together: a limit per read lets one byte every few seconds hold a place
@@ -984,6 +984,20 @@ fn handle_one(host: &Host, caller: &str, msg: &Value) -> Option<Value> {
     Some(crate::request::with_request(&state, run))
 }
 
+/// Access mode set from the app's MCP settings: when true, every tool that
+/// changes a session or writes a file is refused.
+static READ_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Set the MCP access mode (read-only blocks every write tool).
+pub fn set_read_only(value: bool) {
+    READ_ONLY.store(value, Ordering::Relaxed);
+}
+
+/// Whether the server is currently in read-only mode.
+pub fn read_only() -> bool {
+    READ_ONLY.load(Ordering::Relaxed)
+}
+
 fn dispatch(host: &Host, method: &str, params: &Value) -> Result<Value, RpcError> {
     match method {
         "initialize" => Ok(initialize_result(params)),
@@ -1065,6 +1079,11 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
     PATIENCE.with(|patience| patience.set(None));
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
         contracts::check_arguments(name, &args)?;
+        if read_only() && WRITE_TOOLS.contains(&name) {
+            return Err(format!(
+                "MCP server is in read-only mode: '{name}' changes a session or writes a file. Switch MCP Settings → Access mode to Read & write to allow it."
+            ));
+        }
         set_common_deadline(name, &args)?;
         let text = match workspace_host(host, name, &args)? {
             Some(workspace) => call_tool(&workspace, name, &args),
@@ -1241,6 +1260,33 @@ pub const TOOL_NAMES: &[&str] = &[
     "security_scan",
     "entropy",
     "strings",
+    "deobf_scan",
+    "decode_string",
+    "apk_rebuild",
+    "load_il2cpp_script",
+    "recover_functions",
+    "find_clones",
+    "string_heatmap",
+    "call_graph",
+    "security_radar",
+    "hbc_diff",
+    "patch_history",
+    "bookmarks",
+    "notes",
+    "workspace_export",
+    "workspace_import",
+    "deobf_patch",
+    "deobf_emulate_decryptor",
+    "deobf_stack_strings",
+    "patch_preview",
+    "patch_ideas",
+    "patch_callers",
+    "validate_plugin",
+    "add_plugin",
+    "open_file",
+    "apk_manifest",
+    "apk_signature",
+    "apk_packers",
     "discover_functions",
     "list_plugins",
     "run_plugin",
@@ -1294,7 +1340,7 @@ pub const TOOL_NAMES: &[&str] = &[
 /// Tools that change a session or write files: memory edits, renames,
 /// discarding a cached file, and tools that write an output file. Everything
 /// else is read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 15] = [
+pub const WRITE_TOOLS: [&str; 24] = [
     "export_code",
     "open_workspace",
     "close_workspace",
@@ -1310,6 +1356,15 @@ pub const WRITE_TOOLS: [&str; 15] = [
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
+    "apk_rebuild",
+    "load_il2cpp_script",
+    "recover_functions",
+    "workspace_import",
+    "deobf_patch",
+    "patch_callers",
+    "add_plugin",
+    "bookmarks",
+    "notes",
 ];
 
 fn tool_definitions() -> Value {
@@ -1434,6 +1489,232 @@ fn tool_definitions() -> Value {
                 "min_length": int_prop("Minimum string length (default 4)"),
                 "limit": int_prop("Maximum strings to return (default 200, max 5000)"),
                 "offset": int_prop("Skip this many matches before returning rows")
+            }), &["path"])
+        },
+        {
+            "name": "deobf_scan",
+            "description": "Automatic deobfuscation scan of an ELF: decodes suspicious strings (base64/hex/single-byte XOR), reconstructs stack-built strings, finds anti-debug/OLLVM patterns (calls, syscalls, traps, indirect branches, marker strings), lists detected decryptor candidate functions under 'decryptors', and optionally emulates them on suspicious inputs. Feed any decryptor to deobf_emulate_decryptor with your own input.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "emulate": bool_prop("Try detected decryptor functions under Unicorn (default true)")
+            }), &["path"])
+        },
+        {
+            "name": "decode_string",
+            "description": "Decode an obfuscated string: single/2-byte XOR brute force, repeating XOR with a key, RC4, Base64 or Hex. Returns ranked decoded candidates.",
+            "inputSchema": object_schema(json!({
+                "input": string_prop("Ciphertext as text, hex or base64"),
+                "mode": string_prop("auto, xor, rc4, base64 or hex (default auto)"),
+                "key": string_prop("XOR/RC4 key (text or hex:...); empty XOR key brute-forces single-byte keys"),
+                "hex": bool_prop("Treat input as hex bytes"),
+                "brute_two": bool_prop("Brute force 2-byte repeating XOR keys (slow)")
+            }), &["input"])
+        },
+        {
+            "name": "apk_rebuild",
+            "description": "Replace one member (native library or bundle) in an APK and write a rebuilt copy into the MCP home folder. The output is unsigned; sign and install through the app's Rebuild App screen.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the APK"),
+                "entry": string_prop("Entry name inside the APK to replace, e.g. lib/arm64-v8a/libx.so"),
+                "source": string_prop("Path to the replacement file (inside the home folder)"),
+                "out": string_prop("Optional output APK name/path inside the home folder")
+            }), &["path", "entry", "source"])
+        },
+        {
+            "name": "load_il2cpp_script",
+            "description": "Load an Il2CppDumper script.json and name the C# methods in the open ELF by address.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "script": string_prop("Path to script.json (plain or .gz, inside the home folder)")
+            }), &["path", "script"])
+        },
+        {
+            "name": "recover_functions",
+            "description": "Recover unnamed functions (BL targets, .eh_frame FDEs, PLT imports, vtables, string references) and add them to the session symbol table.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "max_scanned_bytes": int_prop("Cap on executable bytes decoded (default 32 MiB)")
+            }), &["path"])
+        },
+        {
+            "name": "find_clones",
+            "description": "Group functions whose normalized code is identical apart from operands and addresses.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
+            "name": "string_heatmap",
+            "description": "Per-function string counts: which functions reference the most strings, with a sample.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
+            "name": "call_graph",
+            "description": "Whole-image caller to callee graph with node/edge counts and edges.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "max_edges": int_prop("Maximum edges to return (default 20000)")
+            }), &["path"])
+        },
+        {
+            "name": "security_radar",
+            "description": "Anti-analysis radar: aggregate score and findings grouped by category.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
+            "name": "hbc_diff",
+            "description": "Compare the open Hermes bundle with another .hbc bundle on disk.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the open Hermes bundle"),
+                "other": string_prop("Path to the other Hermes bundle"),
+                "limit": int_prop("Maximum rows per section (default 100)"),
+                "detail_limit": int_prop("Maximum detail rows per function (default 20)")
+            }), &["path", "other"])
+        },
+        {
+            "name": "patch_history",
+            "description": "List the session's patch history (undo journal): every applied patch with before/after bytes.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
+            "name": "bookmarks",
+            "description": "MCP workspace bookmarks: list, add or remove bookmarks for a file.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("File path the bookmark belongs to (defaults to the open file)"),
+                "action": string_prop("list (default), add or remove"),
+                "address": address_prop("Address for add/remove"),
+                "name": string_prop("Optional label for add"),
+                "note": string_prop("Optional note for add")
+            }), &[])
+        },
+        {
+            "name": "notes",
+            "description": "MCP workspace notes: list, set or remove an address note for a file.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("File path the note belongs to (defaults to the open file)"),
+                "action": string_prop("list (default), set or remove"),
+                "address": address_prop("Address for set/remove"),
+                "note": string_prop("Note text for set")
+            }), &[])
+        },
+        {
+            "name": "workspace_export",
+            "description": "Export MCP workspace bookmarks/notes plus the open file's patch history and renames as JSON.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Optional ELF path; defaults to the open file")
+            }), &[])
+        },
+        {
+            "name": "workspace_import",
+            "description": "Import workspace JSON: merge bookmarks/notes and apply patches (and renames) to the open ELF.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "data": string_prop("Workspace JSON object as a string"),
+                "file": string_prop("Or path to a workspace JSON file inside the home folder")
+            }), &["path"])
+        },
+        {
+            "name": "deobf_patch",
+            "description": "NOP-patch patchable findings from the deobfuscation scan (anti-debug calls, syscalls, traps, dead branches).",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "addresses": json!({"type": "array", "items": {"type": "string"}, "description": "Optional explicit addresses to NOP"}),
+                "all": bool_prop("Patch all patchable findings when addresses is omitted (default true)")
+            }), &["path"])
+        },
+        {
+            "name": "deobf_emulate_decryptor",
+            "description": "Run one detected/custom string decryptor under Unicorn and read back its output: buffer mode passes the input as the first argument buffer and reads it back in place (decrypt(buf, len)); stack mode places the input as a C string on the stack and returns the string the function returns in x0. Use deobf_scan (field 'decryptors') or list_functions to find candidates.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("Function address"),
+                "mode": string_prop("'buffer' (default, in-place buffer with args [len]) or 'stack' (input C string at x0, reads return_string)"),
+                "input": string_prop("Input text"),
+                "input_hex": string_prop("Input bytes as hex in buffer mode (takes precedence over input)"),
+                "max_instructions": int_prop("Instruction budget (default 200000)"),
+                "timeout_ms": int_prop("Timeout in milliseconds (default 3000)")
+            }), &["path", "address"])
+        },
+        {
+            "name": "deobf_stack_strings",
+            "description": "Reconstruct stack-built strings from mov/movk + str/mov-store instruction sequences.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
+            "name": "patch_preview",
+            "description": "Preview an assembly/hex patch at an address without applying it.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("Address to patch"),
+                "instruction": string_prop("Assembly or hex bytes to assemble")
+            }), &["path", "address", "instruction"])
+        },
+        {
+            "name": "patch_ideas",
+            "description": "Suggest suitable one-tap patches for an instruction (NOP, return true/false, always/never branch, skip call).",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("Instruction address")
+            }), &["path", "address"])
+        },
+        {
+            "name": "patch_callers",
+            "description": "NOP every call site that calls the target address (only true call references are patched).",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("Target function/address"),
+                "dry_run": bool_prop("Only list call sites without patching (default false)")
+            }), &["path", "address"])
+        },
+        {
+            "name": "validate_plugin",
+            "description": "Validate a plugin manifest (JSON string or path to a JSON file) and optionally test-run it against a file.",
+            "inputSchema": object_schema(json!({
+                "plugin": string_prop("Plugin JSON text or path to a .json file"),
+                "path": string_prop("Optional ELF path to test-run the plugin against")
+            }), &["plugin"])
+        },
+        {
+            "name": "add_plugin",
+            "description": "Validate and install a plugin manifest into the MCP home folder's plugins directory.",
+            "inputSchema": object_schema(json!({
+                "plugin": string_prop("Plugin JSON text or path to a .json file")
+            }), &["plugin"])
+        },
+        {
+            "name": "open_file",
+            "description": "Load a file from the home folder for MCP analysis and return a short summary.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file inside the home folder")
+            }), &["path"])
+        },
+        {
+            "name": "apk_manifest",
+            "description": "Decoded AndroidManifest.xml of an APK as structured JSON (package, permissions, components, sdk).",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the APK")
+            }), &["path"])
+        },
+        {
+            "name": "apk_signature",
+            "description": "APK signature verification result: schemes, signer SHA-256, key lineage and verdict.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the APK")
+            }), &["path"])
+        },
+        {
+            "name": "apk_packers",
+            "description": "Recognised packers, protections, frameworks and hooking libraries from the APK's shipped files.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the APK")
             }), &["path"])
         },
         {
@@ -1662,7 +1943,13 @@ fn tool_definitions() -> Value {
                 "setup": {
                     "type": ["object", "integer", "string"],
                     "description": "Run this call first in the same image and keep what it leaves behind (carved code, heap, registered natives): {\"address\": \"0x84ed0\", \"args\": []}. Use it to run a packer's loader before a function it registers"
-                }
+                },
+                "stub_returns": {
+                    "type": "object",
+                    "description": "Override imported-function stubs before built-in servicing: {\"name-or-pattern\": integer-or-string}. A number is returned directly (e.g. {\"fgets\": 0, \"strlen\": 16}); a string is allocated as a C string on the emulator heap and its pointer is returned (e.g. {\"getenv\": \"1\"}); patterns support '*' at the start or end (\"*printf\", \"rand*\") and \"*\" matches every import. Overrides run before terminating imports too, so an overridden abort returns normally.",
+                    "additionalProperties": {"type": ["integer", "string"]}
+                },
+                "stub_log": bool_prop("Record every intercepted import call with its first four arguments, return value and how it was handled ('override', 'serviced', 'unserviced', 'aborted') as 'stub_log' (default false; capped at 128 calls)")
             }), &["path"])
         },
         {
@@ -2315,6 +2602,33 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "security_scan" => tool_security_scan(host, args),
         "entropy" => tool_entropy(host, args),
         "strings" => tool_strings(host, args),
+        "deobf_scan" => tool_deobf_scan(host, args),
+        "decode_string" => tool_decode_string(args),
+        "apk_rebuild" => tool_apk_rebuild(args),
+        "load_il2cpp_script" => tool_load_il2cpp_script(host, args),
+        "recover_functions" => tool_recover_functions(host, args),
+        "find_clones" => tool_find_clones(host, args),
+        "string_heatmap" => tool_string_heatmap(host, args),
+        "call_graph" => tool_call_graph(host, args),
+        "security_radar" => tool_security_radar(host, args),
+        "hbc_diff" => tool_hbc_diff(host, args),
+        "patch_history" => tool_patch_history(host, args),
+        "bookmarks" => tool_bookmarks(args),
+        "notes" => tool_notes(args),
+        "workspace_export" => tool_workspace_export(host, args),
+        "workspace_import" => tool_workspace_import(host, args),
+        "deobf_patch" => tool_deobf_patch(host, args),
+        "deobf_emulate_decryptor" => tool_deobf_emulate_decryptor(host, args),
+        "deobf_stack_strings" => tool_deobf_stack_strings(host, args),
+        "patch_preview" => tool_patch_preview(host, args),
+        "patch_ideas" => tool_patch_ideas(host, args),
+        "patch_callers" => tool_patch_callers(host, args),
+        "validate_plugin" => tool_validate_plugin(host, args),
+        "add_plugin" => tool_add_plugin(args),
+        "open_file" => tool_open_file(host, args),
+        "apk_manifest" => tool_apk_manifest(args),
+        "apk_signature" => tool_apk_signature(args),
+        "apk_packers" => tool_apk_packers(args),
         "discover_functions" => tool_discover_functions(host, args),
         "list_plugins" => tool_list_plugins(args),
         "run_plugin" => tool_run_plugin(host, args),
@@ -2329,6 +2643,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "server_status" => Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "build": build_info(),
+            "read_only": read_only(),
             "running": crate::request::running_in(host.session())
                 .into_iter()
                 .map(|call| call.to_json())
@@ -3373,6 +3688,42 @@ pub(crate) fn emulation_options(args: &Value) -> Result<EmulationOptions, String
             )
         }
     };
+    let stub_returns = match args.get("stub_returns") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Object(map)) => {
+            let mut list = Vec::with_capacity(map.len());
+            for (name, value) in map {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err("stub_returns names cannot be empty".to_string());
+                }
+                let spec = match value {
+                    Value::Number(number) => number
+                        .as_u64()
+                        .map(emulator::StubReturn::Value)
+                        .ok_or_else(|| {
+                            format!(
+                                "stub_returns.{name} must be a non-negative integer or a string"
+                            )
+                        })?,
+                    Value::String(text) => emulator::StubReturn::String(text.clone()),
+                    _ => {
+                        return Err(format!(
+                            "stub_returns.{name} must be an integer (return value) or a string (C string pointer)"
+                        ))
+                    }
+                };
+                list.push((name.to_string(), spec));
+            }
+            list
+        }
+        Some(_) => {
+            return Err(
+                "stub_returns is an object like {\"fgets\": 0, \"getenv\": \"value\"}"
+                    .to_string(),
+            )
+        }
+    };
     Ok(EmulationOptions {
         args: register_args,
         string_args,
@@ -3423,6 +3774,8 @@ pub(crate) fn emulation_options(args: &Value) -> Result<EmulationOptions, String
                 args: Vec::new(),
             }),
         },
+        stub_returns,
+        stub_log: optional_bool(args, "stub_log", false),
     })
 }
 
@@ -3568,6 +3921,17 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
             .imports_called
             .iter()
             .map(|(name, calls)| json!({"name": name, "calls": calls}))
+            .collect::<Vec<_>>(),
+        "stub_log": run
+            .stub_log
+            .iter()
+            .map(|call| json!({
+                "name": call.name,
+                "args": call.args.iter().map(|arg| hex(*arg)).collect::<Vec<_>>(),
+                "return_value": hex(call.return_value),
+                "handled": call.handled,
+                "return_string": call.return_string,
+            }))
             .collect::<Vec<_>>(),
         "syscalls": run
             .syscalls
@@ -4195,6 +4559,802 @@ fn tool_strings(host: &Host, args: &Value) -> Result<String, String> {
         "offset": offset,
         "returned": strings.len(),
         "strings": strings,
+    })
+    .to_string())
+}
+
+fn tool_deobf_scan(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let emulate = args.get("emulate").and_then(Value::as_bool).unwrap_or(true);
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    crate::request::check()?;
+    let report = crate::deobf::auto_scan(ctx, emulate)?;
+    crate::request::check()?;
+    serde_json::to_string(&report).map_err(|e| format!("could not serialize deobf report: {e}"))
+}
+
+fn tool_decode_string(args: &Value) -> Result<String, String> {
+    let report = crate::deobf::decode_tool(args)?;
+    crate::request::check()?;
+    serde_json::to_string(&report).map_err(|e| format!("could not serialize decode result: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// Extended tools: rebuild, Il2Cpp, discovery, clones, heatmap, graph, radar,
+// Hermes diff, workspace, deobf automation, patch helpers, plugins, APK info
+// ---------------------------------------------------------------------------
+
+fn write_zip_entries(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    for (name, data) in entries {
+        let name_bytes = name.as_bytes();
+        let offset = out.len() as u32;
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        let crc = crc.sum();
+        let size = data.len() as u32;
+        let name_len = name_bytes.len() as u16;
+        // Local file header
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0x0800u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // stored
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+        // Central directory header
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0x0800u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = entries.len().min(u16::MAX as usize) as u16;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+fn tool_apk_rebuild(args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let entry_name = string_arg(args, "entry")?;
+    let source = string_arg(args, "source")?;
+    let source_path = resolve_path(&source, "source")?;
+    let new_bytes = std::fs::read(&source_path)
+        .map_err(|e| format!("cannot read '{source_path}': {e}"))?;
+    let (package, bytes) = read_package(&path)?;
+    if !package.parts.is_empty() {
+        return Err(
+            "split bundles are not supported by apk_rebuild; use the app's Rebuild App screen"
+                .to_string(),
+        );
+    }
+    if !package.entries.iter().any(|e| e.name == entry_name) {
+        return Err(format!("no entry named '{entry_name}' in {path}"));
+    }
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut replaced = false;
+    for entry in &package.entries {
+        if entry.name.ends_with('/') {
+            continue;
+        }
+        let data = if entry.name == entry_name {
+            replaced = true;
+            new_bytes.clone()
+        } else {
+            crate::apk::extract(&bytes, entry)?
+        };
+        entries.push((entry.name.clone(), data));
+    }
+    if !replaced {
+        return Err(format!("entry '{entry_name}' was not replaced"));
+    }
+    let rebuilt = write_zip_entries(&entries);
+    let stem = std::path::Path::new(&path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "app".to_string());
+    let default_name = format!("{stem}_rebuilt.apk");
+    let out = optional_string(args, "out").unwrap_or_default();
+    let written = write_output(Some(&path), &out, &default_name, &rebuilt)?;
+    Ok(json!({
+        "output": written,
+        "entry": entry_name,
+        "bytes": rebuilt.len(),
+        "signed": false,
+        "note": "APK written unsigned; sign and install through the app's Rebuild App screen",
+    })
+    .to_string())
+}
+
+fn tool_load_il2cpp_script(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let script = string_arg(args, "script")?;
+    let script_path = resolve_path(&script, "script")?;
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let count = crate::il2cpp::load_script_json(ctx, &script_path)?;
+    let syms = ctx.get_info().map(|i| i.syms.len()).unwrap_or(0);
+    Ok(json!({
+        "path": path,
+        "script": script_path,
+        "renamed": count,
+        "symbols": syms,
+    })
+    .to_string())
+}
+
+fn tool_recover_functions(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let budget = match optional_usize(args, "max_scanned_bytes", 0)? {
+        0 => crate::discovery::MAX_SCANNED_BYTES,
+        n => n as u64,
+    };
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let report = ctx.discover_functions(budget);
+    Ok(report.to_summary_json())
+}
+
+fn tool_find_clones(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let value: Value = serde_json::from_str(&crate::clones::detect_json(ctx))
+        .map_err(|e| format!("could not encode clones: {e}"))?;
+    let count = value.as_array().map(|a| a.len()).unwrap_or(0);
+    Ok(json!({"path": path, "count": count, "clones": value}).to_string())
+}
+
+fn tool_string_heatmap(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    Ok(crate::string_heatmap::build_json(ctx))
+}
+
+fn tool_call_graph(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let max_edges = optional_usize(args, "max_edges", 20_000)?.clamp(1, 200_000);
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    Ok(crate::xref::call_graph_json(ctx, max_edges))
+}
+
+fn tool_security_radar(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let report = crate::scanner::scan_security(ctx);
+    crate::request::check()?;
+    serde_json::to_string(&report).map_err(|e| format!("could not serialize radar report: {e}"))
+}
+
+fn tool_hbc_diff(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let other = resolve_path(&string_arg(args, "other")?, "other")?;
+    let limit = optional_usize(args, "limit", 100)?.clamp(1, 5000);
+    let detail_limit = optional_usize(args, "detail_limit", 20)?.clamp(1, 5000);
+    let bundle_guard = host.bundle(&path)?;
+    let old = crate::hermes::HermesBundle::open_path(&other, "")?;
+    let options = crate::diff::DiffOptions {
+        limit,
+        detail_limit,
+        ..Default::default()
+    };
+    let name = bundle_guard.summary().file;
+    let report = crate::diff::diff_bundles(&old, &bundle_guard, (&other, &name), &options)?;
+    serde_json::to_string(&report).map_err(|e| format!("could not serialize diff: {e}"))
+}
+
+fn tool_patch_history(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let patches = patch_rows(ctx);
+    let total = patches.len();
+    Ok(json!({
+        "path": path,
+        "count": total,
+        "undo_depth": ctx.undo_len(),
+        "patches": patches,
+    })
+    .to_string())
+}
+
+fn workspace_file_path() -> std::path::PathBuf {
+    match home_dir() {
+        Some(dir) => std::path::Path::new(dir.trim_end_matches('/')).join(".elftrace_workspace.json"),
+        None => std::path::PathBuf::from(".elftrace_workspace.json"),
+    }
+}
+
+fn read_workspace_json() -> Value {
+    let path = workspace_file_path();
+    let mut value: Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| json!({"bookmarks": {}, "notes": {}}));
+    if !value.get("bookmarks").is_some_and(Value::is_object) {
+        value["bookmarks"] = json!({});
+    }
+    if !value.get("notes").is_some_and(Value::is_object) {
+        value["notes"] = json!({});
+    }
+    value
+}
+
+fn write_workspace_json(value: &Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| format!("cannot encode workspace: {e}"))?;
+    write_file(&workspace_file_path(), &bytes)
+}
+
+fn workspace_key(args: &Value) -> String {
+    optional_string(args, "path")
+        .filter(|p| !p.trim().is_empty())
+        .or_else(current_file)
+        .unwrap_or_else(|| "default".to_string())
+}
+
+fn tool_bookmarks(args: &Value) -> Result<String, String> {
+    let key = workspace_key(args);
+    let action = optional_string(args, "action")
+        .unwrap_or_else(|| "list".to_string())
+        .to_lowercase();
+    let mut ws = read_workspace_json();
+    match action.as_str() {
+        "list" => {}
+        "add" => {
+            let address = address_arg(args, "address")?;
+            let name = optional_string(args, "name")
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| format!("0x{:X}", address));
+            let note = optional_string(args, "note").unwrap_or_default();
+            let rows = ws["bookmarks"][&key].as_array().cloned().unwrap_or_default();
+            let mut rows: Vec<Value> = rows
+                .into_iter()
+                .filter(|r| r["address"].as_str() != Some(&hex(address)))
+                .collect();
+            rows.push(json!({"address": hex(address), "name": name, "note": note}));
+            if let Some(obj) = ws["bookmarks"].as_object_mut() {
+                obj.insert(key.clone(), Value::Array(rows));
+            }
+            write_workspace_json(&ws)?;
+        }
+        "remove" => {
+            let address = address_arg(args, "address")?;
+            let rows = ws["bookmarks"][&key].as_array().cloned().unwrap_or_default();
+            let rows: Vec<Value> = rows
+                .into_iter()
+                .filter(|r| r["address"].as_str() != Some(&hex(address)))
+                .collect();
+            if let Some(obj) = ws["bookmarks"].as_object_mut() {
+                obj.insert(key.clone(), Value::Array(rows));
+            }
+            write_workspace_json(&ws)?;
+        }
+        other => return Err(format!("unknown bookmarks action: {other}")),
+    }
+    Ok(json!({
+        "key": key,
+        "bookmarks": ws["bookmarks"][&key].as_array().cloned().unwrap_or_default(),
+        "all": ws["bookmarks"],
+    })
+    .to_string())
+}
+
+fn tool_notes(args: &Value) -> Result<String, String> {
+    let key = workspace_key(args);
+    let action = optional_string(args, "action")
+        .unwrap_or_else(|| "list".to_string())
+        .to_lowercase();
+    let mut ws = read_workspace_json();
+    match action.as_str() {
+        "list" => {}
+        "set" => {
+            let address = address_arg(args, "address")?;
+            let note = optional_string(args, "note").unwrap_or_default();
+            let mut map = ws["notes"][&key]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            if note.trim().is_empty() {
+                map.remove(&hex(address));
+            } else {
+                map.insert(hex(address), json!(note));
+            }
+            if let Some(obj) = ws["notes"].as_object_mut() {
+                obj.insert(key.clone(), Value::Object(map));
+            }
+            write_workspace_json(&ws)?;
+        }
+        "remove" => {
+            let address = address_arg(args, "address")?;
+            let mut map = ws["notes"][&key]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            map.remove(&hex(address));
+            if let Some(obj) = ws["notes"].as_object_mut() {
+                obj.insert(key.clone(), Value::Object(map));
+            }
+            write_workspace_json(&ws)?;
+        }
+        other => return Err(format!("unknown notes action: {other}")),
+    }
+    Ok(json!({
+        "key": key,
+        "notes": ws["notes"][&key].clone(),
+        "all": ws["notes"],
+    })
+    .to_string())
+}
+
+fn tool_workspace_export(host: &Host, args: &Value) -> Result<String, String> {
+    let ws = read_workspace_json();
+    let path = optional_string(args, "path")
+        .filter(|p| !p.trim().is_empty())
+        .or_else(current_file);
+    let mut patches = json!([]);
+    let mut symbols = json!([]);
+    if let Some(path) = path.as_deref() {
+        if let Ok(ctx_guard) = host.context(path) {
+            let ctx = &*ctx_guard;
+            patches = json!(patch_rows(ctx));
+            if let Ok(info) = ctx.get_info() {
+                symbols = json!(info
+                    .syms
+                    .iter()
+                    .filter(|s| s.value != 0)
+                    .take(5000)
+                    .map(|s| json!({"address": hex(s.value), "name": s.sym, "demangled": s.demangled}))
+                    .collect::<Vec<_>>());
+            }
+        }
+    }
+    Ok(json!({
+        "bookmarks": ws["bookmarks"],
+        "notes": ws["notes"],
+        "path": path,
+        "patches": patches,
+        "symbols": symbols,
+    })
+    .to_string())
+}
+
+fn tool_workspace_import(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let data_text = if let Some(data) = optional_string(args, "data").filter(|d| !d.trim().is_empty()) {
+        data
+    } else if let Some(file) = optional_string(args, "file").filter(|f| !f.trim().is_empty()) {
+        let file_path = resolve_path(&file, "file")?;
+        std::fs::read_to_string(&file_path)
+            .map_err(|e| format!("cannot read '{file_path}': {e}"))?
+    } else {
+        return Err("give 'data' (JSON string) or 'file' (path)".to_string());
+    };
+    let data: Value = serde_json::from_str(&data_text)
+        .map_err(|e| format!("invalid workspace JSON: {e}"))?;
+    let mut ws = read_workspace_json();
+    if let Some(bookmarks) = data.get("bookmarks").filter(|b| b.is_object()) {
+        ws["bookmarks"] = bookmarks.clone();
+    }
+    if let Some(notes) = data.get("notes").filter(|n| n.is_object()) {
+        ws["notes"] = notes.clone();
+    }
+    write_workspace_json(&ws)?;
+
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let mut patched = 0usize;
+    let mut skipped = 0usize;
+    if let Some(patches) = data.get("patches").and_then(Value::as_array) {
+        for row in patches {
+            let address = match row.get("address") {
+                Some(value) => u64_value(value, "patches.address")?,
+                None => {
+                    skipped += 1;
+                    continue;
+                }
+            };
+            let bytes_text = row
+                .get("patched")
+                .or_else(|| row.get("bytes"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let Some(bytes) = crate::deobf::parse_hex_bytes(bytes_text) else {
+                skipped += 1;
+                continue;
+            };
+            match ctx.patch_bytes(address, &bytes) {
+                Ok(()) => patched += 1,
+                Err(_) => skipped += 1,
+            }
+        }
+    }
+    let mut renamed = 0usize;
+    if let Some(renames) = data.get("renames").and_then(Value::as_array) {
+        for row in renames {
+            let address = match row.get("address") {
+                Some(value) => u64_value(value, "renames.address")?,
+                None => continue,
+            };
+            let name = row.get("name").and_then(Value::as_str).unwrap_or("");
+            if !name.is_empty() {
+                ctx.rename_function(address, name);
+                renamed += 1;
+            }
+        }
+    }
+    Ok(json!({
+        "path": path,
+        "patched": patched,
+        "skipped": skipped,
+        "renamed": renamed,
+        "undo_entries": ctx.undo_len(),
+    })
+    .to_string())
+}
+
+fn tool_deobf_patch(host: &Host, args: &Value) -> Result<String, String> {
+    use crate::patcher::QuickPatchType;
+    let path = file_arg(args)?;
+    let explicit: Option<Vec<u64>> = match args.get("addresses") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(rows)) => {
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(match row {
+                    Value::String(s) => parse_hex_u64(s)?,
+                    other => u64_value(other, "addresses[]")?,
+                });
+            }
+            Some(out)
+        }
+        Some(_) => return Err("'addresses' must be an array".to_string()),
+    };
+    let all = optional_bool(args, "all", true);
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let addresses: Vec<u64> = if let Some(list) = explicit {
+        list
+    } else {
+        let scan = crate::deobf::auto_scan(&*ctx, false)?;
+        let mut out = Vec::new();
+        if let Some(patterns) = scan.get("patterns").and_then(Value::as_array) {
+            for row in patterns {
+                if row.get("patchable").and_then(Value::as_bool) == Some(true) {
+                    if let Some(addr) = row.get("address").and_then(Value::as_str) {
+                        if let Ok(a) = parse_hex_u64(addr) {
+                            out.push(a);
+                        }
+                    }
+                }
+            }
+        }
+        if !all {
+            out.truncate(1);
+        }
+        out
+    };
+    let mut patched = Vec::new();
+    let mut skipped = Vec::new();
+    for addr in addresses {
+        let is_thumb = crate::patcher::is_thumb_at(ctx, addr);
+        let res = crate::patcher::apply_quick_patch(ctx, addr, QuickPatchType::Nop, is_thumb);
+        if res.success {
+            patched.push(hex(addr));
+        } else {
+            skipped.push(hex(addr));
+        }
+    }
+    Ok(json!({
+        "path": path,
+        "patched": patched,
+        "skipped": skipped,
+        "undo_entries": ctx.undo_len(),
+    })
+    .to_string())
+}
+
+fn parse_hex_u64(text: &str) -> Result<u64, String> {
+    let trimmed = text.trim();
+    if let Some(hex_text) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+        u64::from_str_radix(hex_text, 16).map_err(|_| format!("invalid address: {trimmed}"))
+    } else {
+        trimmed
+            .parse::<u64>()
+            .or_else(|_| u64::from_str_radix(trimmed, 16))
+            .map_err(|_| format!("invalid address: {trimmed}"))
+    }
+}
+
+fn tool_deobf_emulate_decryptor(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let mode = optional_string(args, "mode")
+        .map(|m| m.trim().to_lowercase())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "buffer".to_string());
+    if mode != "buffer" && mode != "stack" {
+        return Err("mode is 'buffer' (in-place buffer) or 'stack' (char* on the stack)".to_string());
+    }
+    let hex_text = optional_string(args, "input_hex").filter(|s| !s.trim().is_empty());
+    let input_text = optional_string(args, "input").unwrap_or_default();
+    if mode == "stack" && hex_text.is_some() {
+        return Err("stack mode takes text 'input' only; use buffer mode for input_hex".to_string());
+    }
+    let input_bytes = if let Some(hex_text) = hex_text {
+        crate::deobf::parse_hex_bytes(&hex_text).ok_or_else(|| "invalid input_hex".to_string())?
+    } else {
+        input_text.clone().into_bytes()
+    };
+    let max_instructions = optional_usize(args, "max_instructions", 200_000)?.clamp(1, 10_000_000) as u64;
+    let timeout_ms = optional_usize(args, "timeout_ms", 3000)?.clamp(1, 60_000) as u64;
+    let options = if mode == "stack" {
+        crate::emulator::EmulationOptions {
+            stack_string: Some(input_text),
+            max_instructions,
+            timeout_ms,
+            capture_writes: false,
+            ..Default::default()
+        }
+    } else {
+        crate::emulator::EmulationOptions {
+            args: vec![input_bytes.len() as u64],
+            input_buffer: Some(input_bytes.clone()),
+            output_len: Some(input_bytes.len()),
+            max_instructions,
+            timeout_ms,
+            capture_writes: false,
+            ..Default::default()
+        }
+    };
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let run = crate::emulator::emulate_function(&ctx.raw[..], address, &options)?;
+    let output = run.output.clone().unwrap_or_default();
+    let output_text = run
+        .return_string
+        .clone()
+        .unwrap_or_else(|| crate::deobf::render_text(&output));
+    Ok(json!({
+        "function": hex(address),
+        "mode": mode,
+        "returned": run.returned,
+        "stop_reason": run.stop_reason,
+        "return_value": hex(run.return_value),
+        "return_string": run.return_string,
+        "output": output.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "),
+        "output_text": output_text,
+        "input_len": input_bytes.len(),
+    })
+    .to_string())
+}
+
+fn tool_deobf_stack_strings(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    Ok(crate::deobf::stack_strings(ctx).to_string())
+}
+
+fn tool_patch_preview(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let instruction = string_arg(args, "instruction")?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let plan = crate::patcher::plan_patch(ctx, address, &instruction)?;
+    Ok(json!({"plan": plan}).to_string())
+}
+
+fn tool_patch_ideas(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let ideas = crate::patcher::patch_ideas(ctx, address);
+    Ok(json!({"address": hex(address), "ideas": ideas}).to_string())
+}
+
+fn tool_patch_callers(host: &Host, args: &Value) -> Result<String, String> {
+    use crate::patcher::QuickPatchType;
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let dry_run = optional_bool(args, "dry_run", false);
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let refs = crate::xref::find_callers_to(&*ctx, address)?;
+    let callers: Vec<u64> = refs
+        .iter()
+        .filter(|r| r.kind.eq_ignore_ascii_case("call"))
+        .map(|r| r.from_address)
+        .collect();
+    let mut patched = Vec::new();
+    let mut skipped = Vec::new();
+    if dry_run {
+        for addr in &callers {
+            patched.push(hex(*addr));
+        }
+    } else {
+        for addr in &callers {
+            let is_thumb = crate::patcher::is_thumb_at(ctx, *addr);
+            let res = crate::patcher::apply_quick_patch(ctx, *addr, QuickPatchType::Nop, is_thumb);
+            if res.success {
+                patched.push(hex(*addr));
+            } else {
+                skipped.push(hex(*addr));
+            }
+        }
+    }
+    Ok(json!({
+        "path": path,
+        "target": hex(address),
+        "dry_run": dry_run,
+        "callers": callers.iter().map(|a| hex(*a)).collect::<Vec<_>>(),
+        "patched": patched,
+        "skipped": skipped,
+        "undo_entries": ctx.undo_len(),
+    })
+    .to_string())
+}
+
+fn read_plugin_text(args: &Value) -> Result<String, String> {
+    let plugin = string_arg(args, "plugin")?;
+    if plugin.trim_start().starts_with('{') {
+        Ok(plugin)
+    } else {
+        let path = resolve_path(&plugin, "plugin")?;
+        std::fs::read_to_string(&path).map_err(|e| format!("cannot read plugin '{path}': {e}"))
+    }
+}
+
+fn tool_validate_plugin(host: &Host, args: &Value) -> Result<String, String> {
+    let text = read_plugin_text(args)?;
+    let manifest: crate::plugins::PluginManifest = match serde_json::from_str(&text) {
+        Ok(m) => m,
+        Err(e) => return Ok(json!({"valid": false, "error": format!("invalid plugin JSON: {e}")}).to_string()),
+    };
+    let mut errors: Vec<String> = Vec::new();
+    if manifest.id.trim().is_empty() {
+        errors.push("id is empty".to_string());
+    }
+    if manifest.name.trim().is_empty() {
+        errors.push("name is empty".to_string());
+    }
+    if manifest.rules.is_empty() && manifest.script.is_none() {
+        errors.push("plugin has neither rules nor a script".to_string());
+    }
+    let mut test = Value::Null;
+    if errors.is_empty() {
+        if let Some(path) = optional_string(args, "path").filter(|p| !p.trim().is_empty()) {
+            let ctx_guard = host.context(&path)?;
+            let ctx = &*ctx_guard;
+            let report = crate::plugins::run_plugin(ctx, &text);
+            test = json!({
+                "plugin_id": report.plugin_id,
+                "findings": report.total_findings,
+                "error": report.error,
+                "truncated": report.truncated,
+            });
+        }
+    }
+    Ok(json!({
+        "valid": errors.is_empty(),
+        "errors": errors,
+        "id": manifest.id,
+        "name": manifest.name,
+        "version": manifest.version,
+        "rules": manifest.rules.len(),
+        "has_script": manifest.script.is_some(),
+        "test": test,
+    })
+    .to_string())
+}
+
+fn tool_add_plugin(args: &Value) -> Result<String, String> {
+    let text = read_plugin_text(args)?;
+    let manifest: crate::plugins::PluginManifest = serde_json::from_str(&text)
+        .map_err(|e| format!("invalid plugin JSON: {e}"))?;
+    if manifest.id.trim().is_empty() || manifest.name.trim().is_empty() {
+        return Err("plugin needs a non-empty id and name".to_string());
+    }
+    if manifest.rules.is_empty() && manifest.script.is_none() {
+        return Err("plugin has neither rules nor a script".to_string());
+    }
+    let home = home_dir().ok_or_else(|| "MCP home folder is not set".to_string())?;
+    let safe_id: String = manifest
+        .id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
+        .collect();
+    let dir = std::path::Path::new(home.trim_end_matches('/')).join("plugins");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create plugins folder: {e}"))?;
+    let target = dir.join(format!("{safe_id}.json"));
+    write_file(&target, text.as_bytes())?;
+    Ok(json!({
+        "path": target.to_string_lossy(),
+        "id": manifest.id,
+        "name": manifest.name,
+        "rules": manifest.rules.len(),
+        "has_script": manifest.script.is_some(),
+    })
+    .to_string())
+}
+
+fn tool_open_file(host: &Host, args: &Value) -> Result<String, String> {
+    let path = resolve_path(&string_arg(args, "path")?, "file")?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let info = ctx.get_info()?;
+    Ok(json!({
+        "loaded": true,
+        "path": path,
+        "e_machine": info.e_machine,
+        "arch": arch_name(info.e_machine),
+        "is_64": info.is_64,
+        "entry": hex(info.entry),
+        "symbols": info.syms.len(),
+        "note": "loaded for MCP tools; use the app UI to change the file on screen",
+    })
+    .to_string())
+}
+
+fn tool_apk_manifest(args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, bytes) = read_package(&path)?;
+    let manifest = crate::apk::manifest(&package, &bytes)?;
+    serde_json::to_string(&manifest).map_err(|e| format!("could not serialize manifest: {e}"))
+}
+
+fn tool_apk_signature(args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (package, bytes) = read_package(&path)?;
+    let signing = crate::signing::signing(&bytes, &package);
+    serde_json::to_string(&signing).map_err(|e| format!("could not serialize signature: {e}"))
+}
+
+fn tool_apk_packers(args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let (_, bytes) = read_package(&path)?;
+    let summary = crate::apk::summarize(&path, &bytes)?;
+    Ok(json!({
+        "path": path,
+        "packers": summary.fingerprints,
+        "anomalies": summary.anomalies,
+        "abis": summary.abis,
+        "splits": summary.splits,
     })
     .to_string())
 }

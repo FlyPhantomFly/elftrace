@@ -20,11 +20,15 @@ data class EmulationForm(
     val java: List<JavaArgument> = emptyList(),
     /** An address and its arguments, called first in the same memory. */
     val setup: String = "",
-    val app: JavaApp = JavaApp()
+    val app: JavaApp = JavaApp(),
+    /** Import stub overrides as `name=value` pairs: number or C string. */
+    val stubReturns: String = "",
+    /** Record every import call with arguments and return value. */
+    val stubLog: Boolean = false
 ) {
     /** How many of the less common inputs are filled in. */
     val extras: Int
-        get() = listOf(buffer.isNotEmpty(), setup.isNotBlank(), app != JavaApp()).count { it } +
+        get() = listOf(buffer.isNotEmpty(), setup.isNotBlank(), app != JavaApp(), stubReturns.isNotBlank(), stubLog).count { it } +
             java.count { it != JavaArgument() }
 
     /** What is missing for a run, or null. */
@@ -35,6 +39,8 @@ data class EmulationForm(
             "Give each Java object a class, like android/content/Context"
         app.packageName.isBlank() != app.codePath.isBlank() ->
             "The app needs both its package name and its path"
+        stubReturns.isNotBlank() && stubReturnsJson(stubReturns) == null ->
+            "Stub returns: use name=value pairs like fgets=0, getenv=hello"
         else -> null
     }
 
@@ -71,6 +77,8 @@ data class EmulationForm(
                 }
             )
         }
+        stubReturnsJson(stubReturns)?.let { if (it.size() > 0) add("stub_returns", it) }
+        if (stubLog) addProperty("stub_log", true)
     }.toString()
 
     private fun bufferSize(): Int =
@@ -95,4 +103,30 @@ data class EmulationForm(
         /** A result card shows bytes; it is not a hex editor. */
         const val MAX_OUTPUT = 4096
     }
+}
+
+/**
+ * `fgets=0, getenv=hello, *printf=1` → {"fgets": 0, "getenv": "hello", "*printf": 1}.
+ * A value that parses as a decimal or 0x integer becomes a number (the return
+ * register); anything else is a string the emulator places on its heap and
+ * returns a pointer to. Null when an entry is not `name=value`.
+ */
+internal fun stubReturnsJson(text: String): JsonObject? {
+    val out = JsonObject()
+    for (raw in text.split(',', '\n')) {
+        val entry = raw.trim()
+        if (entry.isEmpty()) continue
+        val sep = entry.indexOf('=')
+        if (sep <= 0) return null
+        val name = entry.substring(0, sep).trim()
+        val value = entry.substring(sep + 1).trim()
+        if (name.isEmpty() || value.isEmpty()) return null
+        val number = when {
+            value.startsWith("0x", ignoreCase = true) ->
+                value.substring(2).toLongOrNull(16) ?: return null
+            else -> value.toLongOrNull()
+        }
+        if (number != null) out.addProperty(name, number) else out.addProperty(name, value)
+    }
+    return out
 }

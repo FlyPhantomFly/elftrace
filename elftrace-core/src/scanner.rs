@@ -16,6 +16,28 @@ pub struct SecurityFinding {
 pub struct ScanReport {
     pub total_findings: usize,
     pub findings: Vec<SecurityFinding>,
+    /// 0-100 aggregate of the anti-analysis findings (root/emulator/anti-debug/
+    /// hook/packer/obfuscation/entropy/crypto).
+    pub radar_score: u32,
+}
+
+/// Weight per category for the radar score, capped at 100 overall.
+fn category_weight(category: &str, severity: &str) -> u32 {
+    let base = match category {
+        "Packer Detection" => 35,
+        "Anti-Debug" => 25,
+        "Hook Detection" => 20,
+        "Root Detection" => 15,
+        "Obfuscation" => 25,
+        "Cryptography" => 5,
+        "Entropy" => 10,
+        _ => 5,
+    };
+    match severity {
+        "High" => base,
+        "Medium" => base * 2 / 3,
+        _ => base / 3,
+    }
 }
 
 // Signatures are stored XOR-masked with 0x5A so the scanner does NOT match its own .rodata table
@@ -376,9 +398,15 @@ pub fn scan_security(ctx: &ElfContext) -> ScanReport {
         }
     }
 
+    let radar_score = findings
+        .iter()
+        .map(|f| category_weight(&f.category, &f.severity))
+        .sum::<u32>()
+        .min(100);
     ScanReport {
         total_findings: findings.len(),
         findings,
+        radar_score,
     }
 }
 

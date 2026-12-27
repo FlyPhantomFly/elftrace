@@ -1,5 +1,7 @@
 package io.elftrace.app.ui.screens
 
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
@@ -7,33 +9,54 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,11 +65,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import io.elftrace.app.core.Clipboard
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
+import io.elftrace.app.viewmodel.Screen
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -355,12 +382,35 @@ internal fun parseCfgText(text: String): CfgGraph {
     )
 }
 
+/// How the graph is drawn: layers top-to-bottom or left-to-right, read forwards
+/// or reversed. Only the layout changes; edges still connect the same blocks.
+internal enum class CfgOrientation(val vertical: Boolean, val reversed: Boolean) {
+    TopDown(true, false),
+    BottomUp(true, true),
+    LeftRight(false, false),
+    RightLeft(false, true);
+
+    val label: String
+        get() = when (this) {
+            TopDown -> "Top → Bottom"
+            BottomUp -> "Bottom → Top"
+            LeftRight -> "Left → Right"
+            RightLeft -> "Right → Left"
+        }
+}
+
 // / Places every block. Each block is as wide as its own longest instruction line
 // / ([widthPx]), so short blocks stay narrow and long ones fit their operands; a
 // / row is centred on the graph origin using those individual widths.
+// /
+// / [orientation] turns the same layered layout: vertical modes stack layers on
+// / y and spread a layer on x (the historical shape), horizontal modes swap the
+// / two axes, and reversed modes mirror the flow so the entry can sit at the
+// / bottom or on the right.
 internal fun layoutCfgGraph(
     graph: CfgGraph,
     metrics: CfgMetrics,
+    orientation: CfgOrientation = CfgOrientation.TopDown,
     widthPx: (CfgBlock) -> Float = { metrics.nodeWidthPx }
 ): Map<Int, NodeLayout> {
     if (graph.blocks.isEmpty()) return emptyMap()
@@ -400,7 +450,14 @@ internal fun layoutCfgGraph(
         }
     }
 
-    val byLevel = graph.blocks.groupBy { level[it.id] ?: 0 }.toSortedMap()
+    var byLevel = graph.blocks.groupBy { level[it.id] ?: 0 }.toSortedMap()
+    if (orientation.reversed) {
+        // Mirror the flow: the deepest layer is drawn first, so the entry block
+        // ends up at the bottom (or the right) of the canvas.
+        byLevel = byLevel.entries
+            .sortedByDescending { it.key }
+            .associateTo(java.util.TreeMap()) { it.key to it.value }
+    }
 
     // Every block reserves a footer. An exit badge, branch chips or callee chips
     // fill it, and reserving it unconditionally means the card can never draw
@@ -422,7 +479,15 @@ internal fun layoutCfgGraph(
         for ((index, b) in sortedRow.withIndex()) {
             val w = widths[index]
             val h = blockHeight(b)
-            result[b.id] = NodeLayout(b, curX, curY, w, h)
+            // Along the layer axis: the row's own extent. Across it: the
+            // layer's running position. Vertical keeps the old (x = across,
+            // y = along) shape; horizontal swaps the axes while keeping each
+            // card's own width and height.
+            result[b.id] = if (orientation.vertical) {
+                NodeLayout(b, curX, curY, w, h)
+            } else {
+                NodeLayout(b, curY, curX, w, h)
+            }
             curX += w + hGapPx
             if (h > rowMaxH) rowMaxH = h
         }
@@ -477,10 +542,12 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     // null until the parse for the text shown has finished, so a stale or partial
     // result can never be mistaken for a ready graph (which used to flash the raw
     // block dump first).
+    var orientation by remember(currentAddr) { mutableStateOf(CfgOrientation.TopDown) }
     val parsed by produceState<CfgView?>(
         null,
         flowchartText,
-        metrics
+        metrics,
+        orientation
     ) {
         value = withContext(Dispatchers.Default) {
             val g = parseCfgText(flowchartText)
@@ -491,6 +558,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 layouts = layoutCfgGraph(
                     graph = g,
                     metrics = metrics,
+                    orientation = orientation,
                     widthPx = { b -> widths[b.id] ?: metrics.nodeWidthPx }
                 )
             )
@@ -499,6 +567,28 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val ready = parsed?.takeIf { it.forText == flowchartText }
     val graph = ready?.graph ?: CfgGraph("", emptyList(), emptyList())
     val layouts = ready?.layouts ?: emptyMap()
+    // Block filter: a block stays visible when its range, an instruction or its
+    // callee names the query, so "find 0x2EBC" or a symbol narrows the canvas.
+    var blockQuery by remember(currentAddr) { mutableStateOf("") }
+    // Whole-graph text filter: a block matches when any instruction line, its
+    // label or its footer chips contain the query.
+    var searchQuery by remember(currentAddr) { mutableStateOf("") }
+    var showSearch by remember(currentAddr) { mutableStateOf(false) }
+    val matchingBlockIds: Set<Int>? = remember(layouts, searchQuery) {
+        if (searchQuery.isBlank()) {
+            null
+        } else {
+            val needle = searchQuery.trim()
+            layouts.values.filter { node ->
+                node.block.rangeLabel.contains(needle, ignoreCase = true) ||
+                    node.block.instructions.any {
+                        it.addr.contains(needle, ignoreCase = true) ||
+                            it.mnemonic.contains(needle, ignoreCase = true) ||
+                            it.operands.contains(needle, ignoreCase = true)
+                    }
+            }.map { it.block.id }.toSet()
+        }
+    }
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     // Keyed on the function, not on its text: a patch rebuilds the text, and the
@@ -517,6 +607,30 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
         if (layouts.containsKey(0)) 0 else layouts.keys.minOrNull()
     }
     val entryLayout = remember(layouts, entryId) { entryId?.let { layouts[it] } }
+
+    // Instruction sheet: the same grid-tile action set Disasm offers, opened by
+    // tapping a row in a block or long-pressing the block card.
+    var sheetInsn by remember(currentAddr) { mutableStateOf<CfgInsn?>(null) }
+    var showAssemble by remember(currentAddr) { mutableStateOf(false) }
+    var assembleAddr by remember(currentAddr) { mutableStateOf(0L) }
+    var assembleText by remember(currentAddr) { mutableStateOf("") }
+    var showRename by remember(currentAddr) { mutableStateOf(false) }
+    var renameText by remember(currentAddr) { mutableStateOf("") }
+    var showPropagate by remember(currentAddr) { mutableStateOf(false) }
+    var propagateAddr by remember(currentAddr) { mutableStateOf(0L) }
+    var showFrida by remember(currentAddr) { mutableStateOf(false) }
+    var fridaText by remember(currentAddr) { mutableStateOf("") }
+    val undoDepth by viewModel.undoDepth.collectAsState()
+
+    fun toast(message: String) {
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    fun patchBlock(insn: CfgInsn, type: Int, label: String) {
+        viewModel.applyQuickPatch(insn.address, type) { result ->
+            toast(if (result.success) "Patched $label" else (result.error ?: "Patch failed"))
+        }
+    }
 
     fun centerOnBlock(blockId: Int, smooth: Boolean = false) {
         val node = layouts[blockId] ?: return
@@ -624,6 +738,48 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = {
+                        showSearch = !showSearch
+                        if (!showSearch) searchQuery = ""
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        if (showSearch) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = if (showSearch) "Close search" else "Search blocks",
+                        tint = colors.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                // Direction: the same layered graph drawn top-down, bottom-up,
+                // left-right or right-left. The choice is per function, like the
+                // zoom and pan.
+                IconButton(
+                    onClick = {
+                        orientation = CfgOrientation.entries[
+                            (CfgOrientation.entries.indexOf(orientation) + 1) %
+                                CfgOrientation.entries.size
+                        ]
+                        // A new orientation invalidates the pan; re-centre on the
+                        // entry block once the new layout is in.
+                        scale = 0.85f
+                        pan = null
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        when (orientation) {
+                            CfgOrientation.TopDown -> Icons.Default.ArrowDownward
+                            CfgOrientation.BottomUp -> Icons.Default.ArrowUpward
+                            CfgOrientation.LeftRight -> Icons.AutoMirrored.Rounded.ArrowForward
+                            CfgOrientation.RightLeft -> Icons.AutoMirrored.Filled.ArrowBack
+                        },
+                        contentDescription = "Direction: ${orientation.label}",
+                        tint = colors.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
                         scale = 0.85f
                         val firstId = if (layouts.containsKey(0)) 0 else layouts.keys.minOrNull() ?: 0
                         centerOnBlock(firstId)
@@ -653,6 +809,79 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        AnimatedVisibility(visible = showSearch) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .background(colors.surface, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 2.dp)
+            ) {
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = colors.textPrimary,
+                        fontFamily = LocalCodeFontFamily.current,
+                        fontSize = 12.sp
+                    ),
+                    cursorBrush = SolidColor(colors.primary),
+                    modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                    decorationBox = { inner ->
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                "Filter blocks, addresses or mnemonics",
+                                color = colors.textSecondary,
+                                fontFamily = LocalCodeFontFamily.current,
+                                fontSize = 11.sp
+                            )
+                        }
+                        inner()
+                    }
+                )
+                matchingBlockIds?.let {
+                    Text(
+                        "${it.size} block(s)",
+                        color = colors.primary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        // One-line filter over the graph; empty means every block.
+        BasicTextField(
+            value = blockQuery,
+            onValueChange = { blockQuery = it },
+            singleLine = true,
+            textStyle = TextStyle(
+                color = colors.textPrimary,
+                fontFamily = LocalCodeFontFamily.current,
+                fontSize = 11.sp
+            ),
+            cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .background(colors.card, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            decorationBox = { inner ->
+                if (blockQuery.isEmpty()) {
+                    Text(
+                        "Filter blocks by address, instruction or symbol",
+                        color = colors.textSecondary,
+                        fontFamily = LocalCodeFontFamily.current,
+                        fontSize = 11.sp
+                    )
+                }
+                inner()
+            }
+        )
         Spacer(Modifier.height(4.dp))
 
         if (graph.blocks.isEmpty()) {
@@ -811,6 +1040,16 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     }
 
                     for ((id, node) in layouts) {
+                        if (blockQuery.isNotBlank()) {
+                            val q = blockQuery.trim().lowercase()
+                            val hit = node.block.rangeLabel.lowercase().contains(q) ||
+                                node.block.instructions.any {
+                                    it.addr.lowercase().contains(q) ||
+                                        it.mnemonic.lowercase().contains(q) ||
+                                        it.operands.lowercase().contains(q)
+                                }
+                            if (!hit) continue
+                        }
                         val isSelected = selectedBlockId == id
                         val outEdges = graph.edges.filter { it.fromId == id }
                         // Mnemonic column: the widest mnemonic this block holds
@@ -834,10 +1073,19 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 // Each card is as wide as the layout measured
                                 // that block's own longest line, not the graph's.
                                 .width(with(density) { node.width.toDp() })
+                                .alpha(
+                                    if (matchingBlockIds == null || id in matchingBlockIds) 1f
+                                    else 0.22f
+                                )
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable(
+                                .combinedClickable(
                                     onClickLabel = "Select block",
-                                    onClick = { selectedBlockId = id }
+                                    onLongClickLabel = "Patch block",
+                                    onClick = { selectedBlockId = id },
+                                    onLongClick = {
+                                        selectedBlockId = id
+                                        sheetInsn = node.block.instructions.firstOrNull()
+                                    }
                                 )
                         ) {
                             Column {
@@ -881,7 +1129,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(cardDims.insnRow),
+                                                .height(cardDims.insnRow)
+                                                .clickable { sheetInsn = insn },
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
@@ -1034,6 +1283,345 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Instruction sheet: the Disasm action set, as grid tiles on one block instruction.
+    sheetInsn?.let { insn ->
+        val patchLabel = "${insn.mnemonic} ${insn.operands}".trim()
+        Dialog(
+            onDismissRequest = { sheetInsn = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .heightIn(max = dialogMaxHeight(0.74f, 460.dp))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState(), flingBehavior = rememberMomentumFlingBehavior())
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 6.dp, top = 8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(Modifier.weight(1f).padding(top = 2.dp)) {
+                            Text(
+                                text = insn.addr,
+                                fontFamily = LocalCodeFontFamily.current,
+                                fontSize = 11.sp,
+                                color = colors.address,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                text = patchLabel,
+                                fontFamily = LocalCodeFontFamily.current,
+                                fontSize = 13.5.sp,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                Clipboard.copy(context, "${insn.addr}  $patchLabel")
+                                toast("Instruction copied")
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.ContentCopy,
+                                contentDescription = "Copy instruction",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "PATCH",
+                        color = colors.textSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    FlowchartPatchBar(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        onPatch = { type, label ->
+                            patchBlock(insn, type, label)
+                            sheetInsn = null
+                        }
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FlowchartActionGrid(
+                            actions = listOf(
+                                FlowchartAction("Go to Disasm", Icons.Default.Code) {
+                                    viewModel.selectFunction(insn.address, symbolName)
+                                    viewModel.codeSubTab.value = 0
+                                    viewModel.navigateTo(Screen.Code)
+                                    sheetInsn = null
+                                },
+                                FlowchartAction("Find XREFs", Icons.Default.AccountTree) {
+                                    viewModel.loadXrefsFor(insn.address) { list ->
+                                        toast("${list.size} cross-reference(s)")
+                                    }
+                                    sheetInsn = null
+                                },
+                                FlowchartAction("Assemble", Icons.Default.Build) {
+                                    assembleAddr = insn.address
+                                    assembleText = patchLabel
+                                    showAssemble = true
+                                    sheetInsn = null
+                                },
+                                FlowchartAction("Rename", Icons.Default.Edit) {
+                                    renameText = displayTitle
+                                    showRename = true
+                                    sheetInsn = null
+                                },
+                                FlowchartAction("Propagate", Icons.Default.CallSplit) {
+                                    propagateAddr = insn.address
+                                    showPropagate = true
+                                    sheetInsn = null
+                                },
+                                FlowchartAction("Frida", Icons.Default.Bolt) {
+                                    fridaText = "// hook ${symbolName.ifEmpty { "sub_%08X".format(insn.address) } } at ${insn.addr}\n" +
+                                        "var base = Module.findBaseAddress(\"${viewModel.currentFileName.value.ifEmpty { "libtarget.so" }}\");\n" +
+                                        "if (base) Interceptor.attach(base.add(0x${"%X".format(insn.address)}), {\n" +
+                                        "  onEnter: function (args) { console.log(\"called\", this.returnAddress); }\n" +
+                                        "});"
+                                    showFrida = true
+                                    sheetInsn = null
+                                }
+                            ),
+                            columns = 3
+                        )
+                        FlowchartActionGrid(
+                            actions = listOf(
+                                FlowchartAction(
+                                    if (undoDepth > 0) "Undo ($undoDepth)" else "Undo",
+                                    Icons.AutoMirrored.Filled.Undo
+                                ) {
+                                    viewModel.undoLastPatch { addr ->
+                                        toast(if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo")
+                                    }
+                                    sheetInsn = null
+                                },
+                                FlowchartAction("Export", Icons.Default.SaveAlt) {
+                                    viewModel.savePatchedBinary(context) { outcome ->
+                                        toast(
+                                            when (outcome) {
+                                                is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
+                                                ELFTraceViewModel.SaveOutcome.Failed -> "Failed to export binary"
+                                            }
+                                        )
+                                    }
+                                    sheetInsn = null
+                                }
+                            ),
+                            columns = 2
+                        )
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+        }
+    }
+
+    if (showAssemble) {
+        FlowchartTextDialog(
+            title = "Assemble / Edit Instruction",
+            subtitle = "Assembly or 4-byte hex, e.g. b #0x37d58, nop, or C4 26 00 14",
+            value = assembleText,
+            onValueChange = { assembleText = it },
+            confirmLabel = "Patch",
+            onConfirm = {
+                viewModel.assemblePatch(assembleAddr, assembleText) { res ->
+                    toast(if (res.success) "Patched: ${res.patch_type}" else "Error: ${res.error}")
+                }
+                showAssemble = false
+            },
+            onDismiss = { showAssemble = false }
+        )
+    }
+
+    if (showRename) {
+        FlowchartTextDialog(
+            title = "Rename function",
+            subtitle = "The name is saved with this binary's workspace.",
+            value = renameText,
+            onValueChange = { renameText = it },
+            confirmLabel = "Rename",
+            onConfirm = {
+                viewModel.renameFunction(currentAddr, renameText) { ok ->
+                    toast(if (ok) "Renamed" else "Rename failed")
+                }
+                showRename = false
+            },
+            onDismiss = { showRename = false }
+        )
+    }
+
+    if (showPropagate) {
+        AlertDialog(
+            onDismissRequest = { showPropagate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.propagatePatch(propagateAddr, 1, "quick", "nop", dryRun = true) { report ->
+                        toast("${report.total_candidates} candidate(s)")
+                    }
+                    showPropagate = false
+                }) { Text("Scan") }
+            },
+            dismissButton = { TextButton(onClick = { showPropagate = false }) { Text("Cancel") } },
+            title = { Text("Propagate patch") },
+            text = { Text("Scan for identical clones of this instruction?") }
+        )
+    }
+
+    if (showFrida) {
+        FlowchartTextDialog(
+            title = "Frida hook",
+            subtitle = "Copied as-is; adjust the module name if needed.",
+            value = fridaText,
+            onValueChange = { fridaText = it },
+            confirmLabel = "Copy",
+            onConfirm = {
+                Clipboard.copy(context, fridaText)
+                toast("Copied Frida script")
+                showFrida = false
+            },
+            onDismiss = { showFrida = false }
+        )
+    }
+}
+
+/** One tile in the block instruction sheet's action grid. */
+private class FlowchartAction(
+    val label: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit
+)
+
+/** Four equal quick-patch cells, matching Disasm's patch bar. */
+@Composable
+private fun FlowchartPatchBar(modifier: Modifier = Modifier, onPatch: (Int, String) -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((type, label) in listOf(1 to "NOP", 3 to "False", 2 to "True", 4 to "Void")) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(colors.card)
+                    .border(1.dp, colors.border, RoundedCornerShape(9.dp))
+                    .clickable { onPatch(type, label) }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(label, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+/** Equal-width action tiles with an icon over a label. */
+@Composable
+private fun FlowchartActionGrid(
+    actions: List<FlowchartAction>,
+    columns: Int,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalELFTraceColors.current
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        actions.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { action ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.card)
+                            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                            .clickable(onClick = action.onClick)
+                    ) {
+                        Icon(action.icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.height(4.dp))
+                        Text(action.label, color = colors.textPrimary, fontSize = 10.5.sp, maxLines = 1)
+                    }
+                }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** A small input dialog shared by Assemble, Rename and Frida. */
+@Composable
+private fun FlowchartTextDialog(
+    title: String,
+    subtitle: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    AlertDialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
+        ) {
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+                Text(title, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(subtitle, color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = false,
+                    textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
+                        fontFamily = LocalCodeFontFamily.current, fontSize = 12.sp
+                    ),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp, max = 180.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        cursorColor = colors.primary
+                    )
+                )
+                DialogFooter {
+                    DialogSecondaryButton(label = "Cancel", onClick = onDismiss)
+                    Spacer(Modifier.width(8.dp))
+                    DialogPrimaryButton(label = confirmLabel, onClick = onConfirm)
                 }
             }
         }

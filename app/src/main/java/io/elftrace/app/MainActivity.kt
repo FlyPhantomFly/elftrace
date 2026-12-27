@@ -14,7 +14,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.NativeBackend
@@ -48,15 +50,33 @@ class MainActivity : ComponentActivity() {
         installDecompilerBackend()
         setContent {
             val isDark by viewModel.isDarkMode.collectAsState()
+            val appearance = viewModel.appearance
 
             val view = LocalView.current
             if (!view.isInEditMode) {
                 SideEffect { syncSystemBarIcons(isDark) }
             }
 
+            // Text scale is applied at the root so every screen, dialog and
+            // measured text follows one setting; the code lists cap it further.
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(
+                    density.density,
+                    density.fontScale * appearance.textScale
+                )
+            ) {
             // Rotation keeps the portrait shell, so the system bars stay put in
             // either orientation.
-            ELFTraceTheme(darkTheme = isDark) {
+            ELFTraceTheme(
+                mode = appearance.mode,
+                accent = appearance.accent,
+                codeFont = appearance.codeFont,
+                systemDark = viewModel.isSystemDark(),
+                customAccent = viewModel.customAppearance.accentColor,
+                wallpaper = viewModel.customAppearance.wallpaperColor,
+                customCodeFont = viewModel.customCodeFontFamily()
+            ) {
                 val colors = LocalELFTraceColors.current
                 val currentScreen by viewModel.currentScreen.collectAsState()
                 val codeTab by viewModel.codeSubTab.collectAsState()
@@ -96,6 +116,7 @@ class MainActivity : ComponentActivity() {
                     },
                     code = { CodePane(viewModel, hermesActive) }
                 )
+            }
             }
         }
     }

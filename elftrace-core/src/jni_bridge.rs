@@ -63,6 +63,13 @@ fn guard_value<T>(fallback: T, f: impl FnOnce() -> T) -> T {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(fallback)
 }
 
+fn jstring_of(env: &mut JNIEnv, value: String) -> jstring {
+    match env.new_string(value) {
+        Ok(s) => s.as_raw() as jstring,
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 // Native handlers.
 
 /// A zero-length byte array, or `null` when the VM refuses (out of memory).
@@ -324,6 +331,126 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_info0(
         "{\"error\":\"panic while parsing ELF info\"}",
         |env| handle_info(env, handle),
     )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_fullListing0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    max_instructions: jlong,
+) -> jstring {
+    guard_jstring(&mut env, "{}", |env| {
+        if handle == 0 {
+            return jstring_of(env, "{}".to_string());
+        }
+        let ctx = &*(handle as *const crate::elf_parser::ElfContext);
+        let cap = max_instructions.clamp(1, 500_000) as u64;
+        jstring_of(env, serde_json::to_string(&ctx.full_listing(cap)).unwrap_or_else(|_| "{}".to_string()))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_callGraph0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    max_edges: jlong,
+) -> jstring {
+    guard_jstring(&mut env, "{}", |env| {
+        if handle == 0 {
+            return jstring_of(env, "{}".to_string());
+        }
+        let ctx = &*(handle as *const crate::elf_parser::ElfContext);
+        jstring_of(env, crate::xref::call_graph_json(ctx, max_edges.clamp(1, 50_000) as usize))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_securityRadar0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guard_jstring(&mut env, "{}", |env| {
+        if handle == 0 {
+            return jstring_of(env, "{}".to_string());
+        }
+        let ctx = &*(handle as *const crate::elf_parser::ElfContext);
+        jstring_of(env, serde_json::to_string(&crate::scanner::scan_security(ctx)).unwrap_or_else(|_| "{}".to_string()))
+    })
+}
+
+/// Groups of functions whose normalized code is identical (JSON array).
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_findClones0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guard_jstring(&mut env, "[]", |env| {
+        if handle == 0 {
+            return jstring_of(env, "[]".to_string());
+        }
+        let ctx = &*(handle as *const crate::elf_parser::ElfContext);
+        jstring_of(env, crate::clones::detect_json(ctx))
+    })
+}
+
+/// Per-function string counts for the heatmap (JSON).
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_stringHeatmap0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guard_jstring(&mut env, "{}", |env| {
+        if handle == 0 {
+            return jstring_of(env, "{}".to_string());
+        }
+        let ctx = &*(handle as *const crate::elf_parser::ElfContext);
+        jstring_of(env, crate::string_heatmap::build_json(ctx))
+    })
+}
+
+/// Build a signature file from this (named) binary, or identify with one
+/// passed as JSON: `mode` is "build" or "identify".
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_signatureTool0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    mode: JString,
+    payload: JString,
+) -> jstring {
+    guard_jstring(&mut env, "{}", |env| {
+        if handle == 0 {
+            return jstring_of(env, "{}".to_string());
+        }
+        let mode = env.get_string(&mode)
+            .map(|m| m.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let payload = env.get_string(&payload)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let ctx = &mut *(handle as *mut crate::elf_parser::ElfContext);
+        let result = match mode.as_str() {
+            "build" => crate::signatures::build(ctx, crate::signatures::MAX_SIGNATURES)
+                .and_then(|file| crate::signatures::to_json(&file)),
+            "identify" => crate::signatures::from_json(&payload).map(|file| {
+                let report = crate::signatures::identify(ctx, &file, true);
+                serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string())
+            }),
+            other => Err(format!("unknown signature mode: {other}")),
+        };
+        jstring_of(
+            env,
+            match result {
+                Ok(json) => json,
+                Err(error) => serde_json::json!({"error": error}).to_string(),
+            },
+        )
+    })
 }
 
 /// `RegisterNatives` mappings found in `JNI_OnLoad`:
@@ -907,6 +1034,17 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                             .imports_called
                             .iter()
                             .map(|(name, calls)| serde_json::json!({"name": name, "calls": calls}))
+                            .collect::<Vec<_>>(),
+                        "stub_log": run
+                            .stub_log
+                            .iter()
+                            .map(|call| serde_json::json!({
+                                "name": call.name,
+                                "args": call.args,
+                                "return_value": call.return_value,
+                                "handled": call.handled,
+                                "return_string": call.return_string,
+                            }))
                             .collect::<Vec<_>>(),
                         "writes": run
                             .writes
@@ -1514,6 +1652,18 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_startMcp0(
         Err(_) => serde_json::json!({ "error": "the server panicked while starting" }).to_string(),
     };
     jstring_or_null(&mut env, payload)
+}
+
+/// Set the MCP access mode: true blocks every write tool (read-only mode).
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setMcpReadOnly0(
+    _env: JNIEnv,
+    _class: JClass,
+    read_only: jboolean,
+) {
+    guard_value((), || {
+        crate::mcp::set_read_only(read_only == JNI_TRUE);
+    })
 }
 
 /// Stop the in-app MCP server. Returns whether one was running.
