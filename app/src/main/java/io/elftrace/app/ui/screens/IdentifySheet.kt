@@ -61,7 +61,7 @@ internal fun IdentifySheet(
 ) {
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-        Text("Library functions", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Library functions"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         state.picked?.let { Detail("From the signature file ${it.name}") }
         Spacer(Modifier.height(8.dp))
         when (val phase = state.phase) {
@@ -75,7 +75,7 @@ internal fun IdentifySheet(
                 Detail("The names are kept for the next time you open this file. A name can be changed in Disasm.")
             }
             IdentifyPhase.Ready -> if (state.matches.isEmpty()) {
-                Status("No known functions found")
+                Status(tr("No known functions found"))
                 Detail(
                     if (state.considered == 0) {
                         "Every function of this file has a name already."
@@ -100,7 +100,7 @@ internal fun IdentifySheet(
                     DialogCloseButton(onClick = onHide)
                     Spacer(Modifier.width(8.dp))
                     DialogPrimaryButton(
-                        label = if (state.chosen.isEmpty()) "Name" else "Name %,d".format(state.chosen.size),
+                        label = if (state.chosen.isEmpty()) "Name|action" else tr("Name %s", "%,d".format(state.chosen.size)),
                         onClick = onApply,
                         enabled = state.chosen.isNotEmpty()
                     )

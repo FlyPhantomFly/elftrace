@@ -247,7 +247,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                     )
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = { viewModel.cancelHermesDecompile() }) {
-                        Text("Cancel", color = colors.primary, fontSize = 12.sp)
+                        Text(tr("Cancel"), color = colors.primary, fontSize = 12.sp)
                     }
                 }
             }
@@ -755,7 +755,7 @@ internal fun HermesInstructionEditor(
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
             ) {
-                Text("Edit Instruction", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Edit Instruction"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "$address · ${function.name.ifBlank { "fn_${function.id}" }}",
@@ -936,7 +936,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                         .padding(top = 14.dp, bottom = 12.dp)
                 ) {
                     Text(
-                        text = "String Table",
+                        text = tr("String Table"),
                         fontFamily = LocalCodeFontFamily.current,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1193,7 +1193,7 @@ internal fun HermesFunctionCallsDialog(
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
             ) {
-                Text("Calls", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Calls"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     target.name.ifBlank { "fn_${target.id}" },
@@ -1250,8 +1250,8 @@ internal fun HermesFunctionCallsDialog(
                     }
                     SegmentedTabs(
                         labels = listOf(
-                            "Callers (${target.callers.size})",
-                            "Closures (${target.closures.size})"
+                            tr("Callers (%s)", target.callers.size),
+                            tr("Closures (%s)", target.closures.size)
                         ),
                         selected = selectedTab,
                         onSelect = { selectedTab = it }
@@ -1701,7 +1701,7 @@ private fun HermesAction(
             Spacer(Modifier.width(4.dp))
         }
         Text(
-            text = label,
+            text = tr(label),
             color = if (enabled) content else colors.textSecondary.copy(alpha = 0.4f),
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,

@@ -104,7 +104,7 @@ internal fun CodePane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
     Column(modifier = Modifier.fillMaxSize()) {
         ELFTraceTopTabBar(
             selectedTabIndex = selectedTab,
-            tabs = codeTabs.map { tr(it) },
+            tabs = codeTabs,
             onTabSelected = { index ->
                 viewModel.codeSubTab.value = if (hermesActive && index == 2) 3 else index
             }
@@ -136,7 +136,7 @@ internal fun AnalysisPane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
     Column(modifier = Modifier.fillMaxSize()) {
         ELFTraceTopTabBar(
             selectedTabIndex = pane,
-            tabs = analysisTabs.map { tr(it) },
+            tabs = analysisTabs,
             onTabSelected = { viewModel.analysisSubTab.value = it }
         )
         states.SaveableStateProvider("analysis$pane") {
@@ -310,39 +310,42 @@ fun ELFTraceTopTabBar(
     scrollable: Boolean = false
 ) {
     val colors = LocalELFTraceColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.bg)
-            .then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-    ) {
-        tabs.forEachIndexed { index, title ->
-            val selected = selectedTabIndex == index
-            // Hand-rolled instead of Material's `Tab`, which always draws a
-            // rectangular ripple and its own indicator. A tab is a view switch,
-            // so the label colour is the whole feedback.
-            Box(
-                modifier = (if (scrollable) Modifier.keepInView(selected) else Modifier.weight(1f))
-                    .height(TopTabHeight)
-                    .selectable(
-                        selected = selected,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Tab,
-                        onClick = { onTabSelected(index) }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = title,
-                    modifier = if (scrollable) Modifier.padding(horizontal = 14.dp) else Modifier,
-                    color = topTabLabelColor(selected, colors),
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 11.5.sp,
-                    letterSpacing = 0.3.sp,
-                    maxLines = 1,
-                    softWrap = false
-                )
+    BoxWithConstraints(Modifier.fillMaxWidth().background(colors.bg)) {
+        // Side by side, each tab has an equal share. A name too long for it
+        // (large text, a translation) widens its tab and the strip scrolls.
+        val least = if (scrollable) 0.dp else maxWidth / tabs.size.coerceAtLeast(1)
+        val side = if (scrollable) 14.dp else 4.dp
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            tabs.forEachIndexed { index, title ->
+                val selected = selectedTabIndex == index
+                // Hand-rolled instead of Material's `Tab`, which always draws a
+                // rectangular ripple and its own indicator. A tab is a view switch,
+                // so the label colour is the whole feedback.
+                Box(
+                    modifier = Modifier
+                        .keepInView(selected)
+                        .widthIn(min = least)
+                        .height(TopTabHeight)
+                        .selectable(
+                            selected = selected,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab,
+                            onClick = { onTabSelected(index) }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tr(title),
+                        modifier = Modifier.padding(horizontal = side),
+                        color = topTabLabelColor(selected, colors),
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.3.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }

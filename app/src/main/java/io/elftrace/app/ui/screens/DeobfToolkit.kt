@@ -75,7 +75,7 @@ internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Un
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Deobfuscation toolkit",
+                            tr("Deobfuscation toolkit"),
                             color = colors.primary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
@@ -159,7 +159,7 @@ private fun ColumnScope.AutoScanTab(viewModel: ELFTraceViewModel, onDismiss: () 
                 contentColor = colors.primary
             )
         ) {
-            Text(if (scanning) "Cancel" else "Run Auto Scan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(tr(if (scanning) "Cancel" else "Run Auto Scan"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
     Row(
@@ -327,7 +327,7 @@ private fun FindingCard(viewModel: ELFTraceViewModel, finding: DeobfFinding, pat
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
-            if (patched) Text("PATCHED", color = colors.address, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            if (patched) Text(tr("PATCHED"), color = colors.address, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         }
         Text(finding.title, color = colors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
         Text(
@@ -377,7 +377,7 @@ private fun ColumnScope.PatternList(viewModel: ELFTraceViewModel, report: DeobfR
             fontSize = 10.5.sp,
             modifier = Modifier.weight(1f)
         )
-        if (safe.isNotEmpty()) SmallAction("NOP safe (${safe.size})", colors.primary) { confirm = safe }
+        if (safe.isNotEmpty()) SmallAction(tr("NOP safe (%s)", safe.size), colors.primary) { confirm = safe }
         if (open.size > safe.size) SmallAction("NOP all", colors.fault) { confirm = open }
     }
     Spacer(Modifier.height(4.dp))
@@ -395,7 +395,7 @@ private fun ColumnScope.PatternList(viewModel: ELFTraceViewModel, report: DeobfR
         val risky = chosen.count { !it.safe }
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("Replace ${chosen.size} instruction(s) with NOP?") },
+            title = { Text(tr("Replace %s instruction(s) with NOP?", chosen.size)) },
             text = {
                 Text(
                     if (risky == 0) {
@@ -412,9 +412,9 @@ private fun ColumnScope.PatternList(viewModel: ELFTraceViewModel, report: DeobfR
                     viewModel.insights.patchFindings(chosen.map { it.address }) { done ->
                         Toast.makeText(context, "$done of ${chosen.size} patched", Toast.LENGTH_SHORT).show()
                     }
-                }) { Text("Patch") }
+                }) { Text(tr("Patch")) }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(tr("Cancel")) } }
         )
     }
 }
@@ -486,8 +486,8 @@ private fun DecryptorLab(viewModel: ELFTraceViewModel, candidates: List<DeobfCan
         OutlinedTextField(
             value = input,
             onValueChange = { input = it },
-            label = { Text(if (hexInput) "Ciphertext (hex)" else "Ciphertext") },
-            placeholder = { Text(if (hexInput) "41 42 00" else "encrypted text") },
+            label = { Text(tr(if (hexInput) "Ciphertext (hex)" else "Ciphertext")) },
+            placeholder = { Text(if (hexInput) "41 42 00" else tr("encrypted text")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             colors = OutlinedTextFieldDefaults.colors(
@@ -503,7 +503,7 @@ private fun DecryptorLab(viewModel: ELFTraceViewModel, candidates: List<DeobfCan
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Samples", color = colors.textSecondary, fontSize = 9.5.sp)
+                Text(tr("Samples"), color = colors.textSecondary, fontSize = 9.5.sp)
                 inputs.forEach { sample ->
                     SmallAction(sample.take(16), colors.primary) {
                         input = sample
@@ -524,7 +524,7 @@ private fun DecryptorLab(viewModel: ELFTraceViewModel, candidates: List<DeobfCan
                     contentColor = colors.primary
                 )
             ) {
-                Text(if (running) "Running…" else "Run decryptor", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr(if (running) "Running…" else "Run decryptor"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.width(8.dp))
             Text(
@@ -560,7 +560,7 @@ private fun DecryptorResultCard(res: DecryptorRun, context: Context) {
             )
             SmallAction("Copy output", colors.primary) { copy(context, outText, "Decryptor output") }
         } else if (!res.failed) {
-            Text("No printable output", color = colors.textSecondary, fontSize = 11.sp)
+            Text(tr("No printable output"), color = colors.textSecondary, fontSize = 11.sp)
         }
         res.outputHex?.let { hex ->
             Text(
@@ -662,7 +662,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
         )
     }
 
-    Text("Input (text, hex or base64)", color = colors.textSecondary, fontSize = 10.5.sp)
+    Text(tr("Input (text, hex or base64)"), color = colors.textSecondary, fontSize = 10.5.sp)
     Spacer(Modifier.height(4.dp))
     Box(
         Modifier
@@ -704,7 +704,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
             value = keyInput,
             onValueChange = { keyInput = it },
             singleLine = true,
-            label = { Text(if (mode == "RC4") "RC4 key (text or hex:..)" else "XOR key (empty = brute force)", fontSize = 11.sp) },
+            label = { Text(tr(if (mode == "RC4") "RC4 key (text or hex:..)" else "XOR key (empty = brute force)"), fontSize = 11.sp) },
             textStyle = TextStyle(color = colors.textPrimary, fontFamily = LocalCodeFontFamily.current, fontSize = 12.sp),
             modifier = Modifier.weight(1f),
             colors = OutlinedTextFieldDefaults.colors(
@@ -725,7 +725,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
                 contentColor = colors.primary
             )
         ) {
-            Text("Decode", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(tr("Decode"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
     if (mode == "XOR" && keyInput.isBlank()) {
@@ -782,7 +782,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
 @Composable
 private fun SmallAction(label: String, tint: Color, onClick: () -> Unit) {
     Text(
-        label,
+        tr(label),
         color = tint,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,

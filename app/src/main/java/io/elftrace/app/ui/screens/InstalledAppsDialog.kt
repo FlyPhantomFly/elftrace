@@ -47,6 +47,7 @@ import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SelectableChip
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.tr
 
 /** The apps to open one of; [apps] is null while they are looked up. */
 @Composable
@@ -66,12 +67,12 @@ internal fun InstalledAppsCard(apps: List<InstalledApp>?, onOpen: (InstalledApp)
         modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight(max = 640.dp))
     ) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-            Text("Installed Apps", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Installed Apps"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             FilterField(field, "Filter by name or package", Modifier.padding(top = 8.dp))
             if (apps != null) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SelectableChip("Installed ${found.count { !it.system }}", !system, { system = false })
-                    SelectableChip("System ${found.count { it.system }}", system, { system = true })
+                    SelectableChip(tr("Installed %s", found.count { !it.system }), !system, { system = false })
+                    SelectableChip(tr("System %s", found.count { it.system }), system, { system = true })
                 }
             }
             if (shown.isEmpty()) {

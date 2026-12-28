@@ -279,7 +279,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
         if (from > 0 || pageHistory.isNotEmpty() || fullListing?.next != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (from > 0) "From 0x%08X".format(from) else "From the start",
+                    if (from > 0) "From 0x%08X".format(from) else tr("From the start"),
                     color = colors.textSecondary, fontSize = 10.sp,
                     modifier = Modifier.weight(1f)
                 )
@@ -321,7 +321,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                 decorationBox = { inner ->
                     if (jumpInput.isEmpty()) {
                         Text(
-                            "Jump to address",
+                            tr("Jump to address"),
                             color = colors.textSecondary,
                             fontFamily = LocalCodeFontFamily.current,
                             fontSize = 11.sp
@@ -745,7 +745,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
 
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "PATCH",
+                            tr("PATCH"),
                             color = colors.textSecondary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -834,14 +834,15 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                     fridaText = generateFridaHook(
                                         viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
                                         headers[ins.address]?.name.orEmpty(),
-                                        ins.address
+                                        ins.address,
+                                        isThumbCode(viewModel.elfInfo.value, ins.address)
                                     )
                                     showFrida = true
                                 }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SheetTile(
-                                    if (undoDepth > 0) "Undo ($undoDepth)" else "Undo",
+                                    if (undoDepth > 0) tr("Undo (%s)", undoDepth) else "Undo",
                                     Icons.AutoMirrored.Filled.Undo,
                                     Modifier.weight(1f),
                                     46.dp
@@ -966,10 +967,10 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                             ).show()
                         }
                         showPropagate = false
-                    }) { Text("Scan") }
+                    }) { Text(tr("Scan")) }
                 },
-                dismissButton = { TextButton(onClick = { showPropagate = false }) { Text("Cancel") } },
-                title = { Text("Propagate patch") },
+                dismissButton = { TextButton(onClick = { showPropagate = false }) { Text(tr("Cancel")) } },
+                title = { Text(tr("Propagate patch")) },
                 text = { Text("Scan for identical clones of this instruction?") }
             )
         }
@@ -1182,7 +1183,7 @@ private fun plainLine(row: IdaRow): String = when (row) {
 @Composable
 private fun IdaAction(label: String, onClick: () -> Unit) {
     Text(
-        label,
+        tr(label),
         color = LocalELFTraceColors.current.primary,
         fontSize = 9.sp,
         fontWeight = FontWeight.Bold,
@@ -1221,7 +1222,7 @@ private fun SheetTile(
         Icon(icon, contentDescription = null, tint = tint ?: colors.primary, modifier = Modifier.size(16.dp))
         Spacer(Modifier.height(3.dp))
         Text(
-            label,
+            tr(label),
             color = tint ?: colors.textPrimary,
             fontSize = 10.sp,
             maxLines = 1
@@ -1249,7 +1250,7 @@ private fun IdaTextDialog(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
         ) {
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                Text(title, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr(title), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(subtitle, color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
                 Spacer(Modifier.height(8.dp))

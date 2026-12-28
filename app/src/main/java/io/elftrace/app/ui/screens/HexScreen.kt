@@ -320,11 +320,11 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 containerColor = Color.Transparent,
                                 contentColor = colors.textPrimary
                             ),
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.height(scaledHeight(36.dp))
                         ) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Edit", fontSize = 11.sp)
+                            Text(tr("Edit"), fontSize = 11.sp)
                         }
                         Button(
                             onClick = {
@@ -337,9 +337,9 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 containerColor = colors.primary,
                                 contentColor = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
                             ),
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.height(scaledHeight(36.dp))
                         ) {
-                            Text("Disasm", fontSize = 11.sp)
+                            Text(tr("Disasm"), fontSize = 11.sp)
                         }
                     }
                 }
@@ -360,7 +360,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Edit Bytes @ 0x${"%08X".format(row.address)}",
+                            text = tr("Edit Bytes @ %s", "0x" + "%08X".format(row.address)),
                             color = colors.primary,
                             fontFamily = CodeFont.Mono.family,
                             fontSize = 14.sp,

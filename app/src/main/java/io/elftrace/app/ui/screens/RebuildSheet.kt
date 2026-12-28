@@ -42,6 +42,7 @@ import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.ApkRebuilder
 import io.elftrace.app.viewmodel.RebuildState
 
@@ -84,7 +85,7 @@ internal fun RebuildCard(
         modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
     ) {
         Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp)) {
-            Text("Rebuild the App", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Rebuild the App"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -165,7 +166,7 @@ private fun ManifestSwitches(
     val colors = LocalELFTraceColors.current
     val edits = state.manifestEdits
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Manifest switches", color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        Text(tr("Manifest switches"), color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
         SwitchRow(
             title = "Debuggable",
             detail = "android:debuggable: On lets adb run-as and debuggers attach.",
@@ -200,7 +201,7 @@ private fun ManifestSwitches(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Difference before rebuild", color = colors.address, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(tr("Difference before rebuild"), color = colors.address, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                     if (state.manifestDiff.loading) {
                         LinearProgressIndicator(
                             Modifier.fillMaxWidth(),
@@ -250,7 +251,7 @@ private fun SwitchRow(
 ) {
     val colors = LocalELFTraceColors.current
     Column {
-        Text(title, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(tr(title), color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Text(detail, color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
             ChoiceChip("Keep", value == null, { if (idle) onChange(null) })

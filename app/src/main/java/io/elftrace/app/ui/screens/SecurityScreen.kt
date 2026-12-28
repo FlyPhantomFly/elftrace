@@ -35,6 +35,7 @@ import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.MetaChip
 import io.elftrace.app.ui.theme.MetaTone
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Loadable
 import java.util.Locale
@@ -115,7 +116,7 @@ private fun Verdict(entropy: EntropyReport) {
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Text(
-            if (entropy.is_likely_packed) "Looks packed or encrypted" else "Does not look packed",
+            tr(if (entropy.is_likely_packed) "Looks packed or encrypted" else "Does not look packed"),
             color = if (entropy.is_likely_packed) colors.annotation else colors.address,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold

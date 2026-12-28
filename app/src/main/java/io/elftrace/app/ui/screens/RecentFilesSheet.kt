@@ -179,7 +179,7 @@ private fun ColumnScope.FileList(state: RecentFilesState, actions: RecentFilesAc
     DialogFooter {
         if (state.usage.freeable > 0) {
             DialogSecondaryButton(
-                label = "Free ${formatSize(state.usage.freeable)}",
+                label = tr("Free %s", formatSize(state.usage.freeable)),
                 onClick = { actions.ask(RecentQuestion.FreeSpace) }
             )
             Spacer(Modifier.width(8.dp))
@@ -219,7 +219,7 @@ private fun FileRow(file: RecentFile, actions: RecentFilesActions, now: Long) {
             if (session.label.isNotEmpty()) Line(session.displayName)
             Line(
                 listOfNotNull(
-                    if (file.open) "Open now" else openedAt(session.lastOpened, now),
+                    tr(if (file.open) "Open now" else openedAt(session.lastOpened, now)),
                     session.size.takeIf { it > 0 }?.let(::formatSize)
                 ).joinToString("  ·  ")
             )
@@ -281,7 +281,7 @@ private fun Line(text: String, color: androidx.compose.ui.graphics.Color = Local
 
 @Composable
 private fun Title(text: String) {
-    Text(text, color = LocalELFTraceColors.current.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    Text(tr(text), color = LocalELFTraceColors.current.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(6.dp))
 }
 
@@ -299,7 +299,7 @@ private fun RenameForm(file: RecentFile, actions: RecentFilesActions) {
         value = name,
         onValueChange = { name = it },
         singleLine = true,
-        label = { Text("Name") },
+        label = { Text(tr("Name")) },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { actions.rename(file, name) }),
         colors = OutlinedTextFieldDefaults.colors(
@@ -335,6 +335,7 @@ private fun ColumnScope.Confirmation(question: RecentQuestion, state: RecentFile
     }
 }
 
+@Composable
 private fun wording(question: RecentQuestion, state: RecentFilesState): Triple<String, String, String> =
     when (question) {
         is RecentQuestion.Clear -> {
@@ -367,14 +368,14 @@ private fun wording(question: RecentQuestion, state: RecentFilesState): Triple<S
             }
         }
         is RecentQuestion.Remove -> Triple(
-            "Remove ${question.file.session.title}?",
+            tr("Remove %s?", question.file.session.title),
             (notesLine(question.file, " and ")?.let { "This also deletes its $it, for good. " } ?: "") +
                 "The file you opened it from is not touched.",
             "Remove"
         )
         is RecentQuestion.Import -> importWording(question.plan)
         else -> Triple(
-            "Free ${formatSize(state.usage.freeable)}?",
+            tr("Free %s?", formatSize(state.usage.freeable)),
             "The copies of files that are neither pinned nor open are deleted. The list and your names, " +
                 "bookmarks and patches stay: open a file again from where it is to go on.",
             "Free space"

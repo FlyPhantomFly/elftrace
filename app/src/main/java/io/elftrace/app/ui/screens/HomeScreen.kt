@@ -493,12 +493,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    // With large text or long names the buttons go under the title.
+                    FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
@@ -516,7 +517,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Bytecode & ELF",
+                                text = tr("Bytecode & ELF"),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.sp,
                                 lineHeight = 11.sp,
@@ -527,7 +528,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Asks for one line's width, so that it moves below the title before
+                        // it wraps itself.
+                        FlowRow(
+                            modifier = Modifier.width(IntrinsicSize.Max),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
                             IconButton(onClick = {
                                 mcpRunning = McpServer.isRunning()
                                 settingsTab = 0
@@ -548,10 +555,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(36.dp)
+                                modifier = Modifier.height(scaledHeight(36.dp))
                             ) {
                                 Text(
-                                    text = "Apps",
+                                    text = tr("Apps"),
                                     color = colors.textPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
@@ -568,12 +575,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 ),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                modifier = Modifier.height(36.dp)
+                                modifier = Modifier.height(scaledHeight(36.dp))
                             ) {
                                 Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Open",
+                                    text = tr("Open"),
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -645,7 +652,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "Bookmarks",
+                                    tr("Bookmarks"),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary,
@@ -768,7 +775,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = currentFileName.ifEmpty { "ELF Header Metadata" },
+                            text = currentFileName.ifEmpty { tr("ELF Header Metadata") },
                             fontFamily = LocalCodeFontFamily.current,
                             color = colors.textPrimary,
                             fontSize = 13.sp,
@@ -1237,7 +1244,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("Select Library or Bundle from APK", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Select Library or Bundle from APK"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         LazyColumn(
                             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -1398,7 +1405,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 )
                             ) {
                                 Text(
-                                    text = "Binary Layout",
+                                    text = tr("Binary Layout"),
                                     color = colors.primary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
@@ -1691,13 +1698,13 @@ private fun BinaryTabRow(
                         role = Role.Tab,
                         onClick = { onSelect(index) }
                     )
-                    .height(30.dp)
+                    .heightIn(min = 30.dp)
                     .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = label,
+                    text = tr(label),
                     fontSize = 11.5.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (isSelected) colors.textPrimary else colors.textSecondary,
@@ -1829,7 +1836,7 @@ internal fun MetadataRow(
         verticalAlignment = Alignment.Top
     ) {
         Text(
-            text = label,
+            text = tr(label),
             color = colors.textSecondary,
             fontSize = 9.5.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1981,7 +1988,7 @@ internal fun NativeLinksSheet(
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
         ) {
             Text(
-                text = "Native Links",
+                text = tr("Native Links"),
                 color = colors.primary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
@@ -2164,7 +2171,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                 }
             } else {
                 Text(
-                    text = "no implementation in this package",
+                    text = tr("no implementation in this package"),
                     color = colors.textSecondary,
                     fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp,
@@ -2213,7 +2220,7 @@ private fun PatchHistoryDialog(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "Patch history",
+                        tr("Patch history"),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.textPrimary,
@@ -2258,7 +2265,7 @@ private fun PatchHistoryDialog(
                                         )
                                     }
                                     Text(
-                                        "before " + row.original.joinToString(" ") { "%02x".format(it) },
+                                        tr("before") + " " + row.original.joinToString(" ") { "%02x".format(it) },
                                         fontSize = 10.sp,
                                         fontFamily = LocalCodeFontFamily.current,
                                         color = colors.textSecondary,
@@ -2266,7 +2273,7 @@ private fun PatchHistoryDialog(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        "after  " + row.patched.joinToString(" ") { "%02x".format(it) },
+                                        tr("after") + "  " + row.patched.joinToString(" ") { "%02x".format(it) },
                                         fontSize = 10.sp,
                                         fontFamily = LocalCodeFontFamily.current,
                                         color = colors.textPrimary,
@@ -2311,7 +2318,7 @@ private fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
             modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("Clone functions", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Clone functions"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "Functions whose code is identical apart from operands and addresses.",
                     color = colors.textSecondary, fontSize = 10.5.sp
@@ -2380,7 +2387,7 @@ private fun StringHeatSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit)
             modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("String heatmap", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("String heatmap"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 LoadContent(state, "Finding the strings each function uses…", { viewModel.insights.heatmap.run() }) { heat ->
                     Text(
                         counted(heat.cells, "string reference") + " across " + counted(heat.rows.size, "function") +

@@ -100,7 +100,7 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
                 }
                 ui.customAccent?.let { Swatch("Custom", it, selected = true) { picking = Picking.Accent } }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { picking = Picking.Accent }) { Text(tr("Custom colour"), fontSize = 12.sp) }
                 TextButton(onClick = actions.onAccentFromImage) { Text(tr("Pick from image"), fontSize = 12.sp) }
             }
@@ -149,7 +149,7 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
                     TextButton(onClick = actions.onRemoveFont) { Text(tr("Remove"), fontSize = 12.sp) }
                 }
             }
-            TextButton(onClick = actions.onImportFont) { Text("Import a font file…", fontSize = 12.sp) }
+            TextButton(onClick = actions.onImportFont) { Text(tr("Import a font file…"), fontSize = 12.sp) }
             Text(
                 "Used for code and listings. The Hex view stays monospace, so its columns line up.",
                 color = colors.textSecondary, fontSize = 11.sp
@@ -163,7 +163,7 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
                 }
             }
             Text(
-                "Hindi covers navigation, tabs and these settings. Other text stays in English.",
+                "Buttons, tabs, menus and headings are translated. Explanations and messages stay in English.",
                 color = colors.textSecondary, fontSize = 11.sp
             )
         }
@@ -248,7 +248,7 @@ private fun Choice(
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
     ) {
         Text(
-            label, color = colors.textPrimary, fontSize = 13.sp,
+            tr(label), color = colors.textPrimary, fontSize = 13.sp,
             fontFamily = family, modifier = Modifier.weight(1f)
         )
         RadioButton(selected = selected, onClick = null)
@@ -310,10 +310,10 @@ internal fun ColourDialog(title: String, initial: Color, onPick: (Color) -> Unit
     val choice = remember { ColourChoice(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        title = { Text(tr(title), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
         text = { ColourEditor(choice) },
-        confirmButton = { TextButton(onClick = { onPick(choice.color) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        confirmButton = { TextButton(onClick = { onPick(choice.color) }) { Text(tr("Save")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } }
     )
 }
 
@@ -329,7 +329,7 @@ internal fun ColourEditor(choice: ColourChoice) {
         OutlinedTextField(
             value = choice.hex,
             onValueChange = choice::type,
-            label = { Text("Hex colour") },
+            label = { Text(tr("Hex colour")) },
             isError = parseHexColour(choice.hex) == null,
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -339,7 +339,7 @@ internal fun ColourEditor(choice: ColourChoice) {
 
 @Composable
 private fun Channel(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-    Text(label, color = LocalELFTraceColors.current.textPrimary, fontSize = 12.sp)
+    Text(tr(label), color = LocalELFTraceColors.current.textPrimary, fontSize = 12.sp)
     Slider(
         value = value,
         onValueChange = onChange,

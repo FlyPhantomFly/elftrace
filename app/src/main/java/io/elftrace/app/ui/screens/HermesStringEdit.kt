@@ -49,7 +49,7 @@ internal fun HermesStringEditView(
             }
             Spacer(Modifier.width(4.dp))
             Text(
-                text = "String #${string.id}",
+                text = tr("String #%s", string.id),
                 fontFamily = LocalCodeFontFamily.current,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,

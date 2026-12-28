@@ -34,6 +34,8 @@ import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
+import io.elftrace.app.ui.theme.scaledHeight
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
 /**
@@ -107,22 +109,24 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
 
                 Spacer(Modifier.height(8.dp))
 
-                Row(
+                // The buttons move to a second row when the three do not fit in one.
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
-                    Eyebrow("${functions.size} FUNCTIONS")
-                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.weight(1f)) {
+                        Eyebrow(tr("%s FUNCTIONS", functions.size))
+                    }
                     OutlinedButton(
                         onClick = viewModel.crashReader::show,
                         enabled = info != null,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(30.dp)
+                        modifier = Modifier.height(scaledHeight(30.dp))
                     ) {
-                        Text("Crash Report", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Crash Report"), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Spacer(Modifier.width(6.dp))
                     OutlinedButton(
                         onClick = {
                             recovering = true
@@ -141,9 +145,9 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         enabled = info != null && !recovering,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(30.dp)
+                        modifier = Modifier.height(scaledHeight(30.dp))
                     ) {
-                        Text("Recover Functions", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Recover Functions"), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 

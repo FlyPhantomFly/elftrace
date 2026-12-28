@@ -35,6 +35,8 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.ELFTraceColors
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.scaledHeight
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EmulationForm
 import io.elftrace.app.viewmodel.JavaApp
 import io.elftrace.app.viewmodel.SavedRun
@@ -125,7 +127,7 @@ fun EmulationPanel(
                 RunComparison(shown.first, shown.second, onBack = { comparing = null })
             }
         } else if (current == null) {
-            Text("Emulate Function", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Emulate Function"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "Runs ${name ?: "the function"} at 0x${"%08X".format(address)} on a sandboxed emulator. Nothing is written to the file.",
@@ -169,7 +171,7 @@ fun EmulationPanel(
                     PanelLabel("INPUTS", colors)
                     Spacer(Modifier.weight(1f))
                     Text(
-                        text = "Optional",
+                        text = tr("Optional"),
                         color = colors.textSecondary,
                         fontSize = 10.sp,
                         modifier = Modifier
@@ -181,7 +183,7 @@ fun EmulationPanel(
                 OutlinedTextField(
                     value = argsInput,
                     onValueChange = { argsInput = it },
-                    label = { Text("Arguments") },
+                    label = { Text(tr("Arguments")) },
                     placeholder = { Text("0x1, 100") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -202,7 +204,7 @@ fun EmulationPanel(
                 OutlinedTextField(
                     value = stringInput,
                     onValueChange = { stringInput = it },
-                    label = { Text("Stack string") },
+                    label = { Text(tr("Stack string")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -260,7 +262,7 @@ fun EmulationPanel(
                                 targetInput = it
                                 pathReport = null
                             },
-                            label = { Text("Offset") },
+                            label = { Text(tr("Offset")) },
                             placeholder = { Text("0x6bc98") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
@@ -282,13 +284,13 @@ fun EmulationPanel(
                                 }
                             },
                             enabled = !pathLoading && parseOffset(targetInput) != null,
-                            modifier = Modifier.height(44.dp),
+                            modifier = Modifier.height(scaledHeight(44.dp)),
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = BorderStroke(1.dp, colors.border)
                         ) {
                             Text(
-                                text = if (pathLoading) "…" else "Path",
+                                text = if (pathLoading) "…" else tr("Path"),
                                 color = colors.primary,
                                 fontSize = 12.sp
                             )
@@ -311,7 +313,7 @@ fun EmulationPanel(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "PATH  " +
+                                    text = tr("PATH  ") +
                                         (found.function_name.ifBlank { "function" }) +
                                         " + 0x" + found.function_offset.toString(16),
                                     color = colors.textSecondary,
@@ -373,12 +375,12 @@ fun EmulationPanel(
                 OutlinedButton(
                     onClick = { start(true) },
                     enabled = !running,
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().height(scaledHeight(44.dp)),
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                     border = BorderStroke(1.dp, colors.border)
                 ) {
-                    Text("Run with object", color = colors.primary, fontSize = 12.sp)
+                    Text(tr("Run with object"), color = colors.primary, fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(8.dp))
             }
@@ -406,25 +408,25 @@ fun EmulationPanel(
                     OutlinedButton(
                         onClick = onCancel,
                         enabled = true,
-                        modifier = Modifier.height(36.dp),
+                        modifier = Modifier.height(scaledHeight(36.dp)),
                         shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                         border = BorderStroke(1.dp, colors.border)
                     ) {
-                        Text("Cancel", color = colors.primary, fontSize = 13.sp)
+                        Text(tr("Cancel"), color = colors.primary, fontSize = 13.sp)
                     }
                     Spacer(Modifier.width(8.dp))
                 } else if (onClose != null) {
                     OutlinedButton(
                         onClick = onClose,
                         enabled = !running,
-                        modifier = Modifier.height(36.dp),
+                        modifier = Modifier.height(scaledHeight(36.dp)),
                         shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                         border = BorderStroke(1.dp, colors.border)
                     ) {
                         Text(
-                            text = if (onCancel != null) "Close" else "Cancel",
+                            text = tr(if (onCancel != null) "Close" else "Cancel"),
                             color = colors.textSecondary,
                             fontSize = 13.sp
                         )
@@ -487,7 +489,7 @@ private fun EmuResultHeader(
     showContext: Boolean,
     colors: ELFTraceColors
 ) {
-    Text("Emulation Result", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    Text(tr("Emulation Result"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     if (showContext) {
         Spacer(Modifier.height(2.dp))
         Text(
@@ -625,7 +627,7 @@ private fun EmuResultBody(
             }
             if (current.trace.size > TRACE_PREVIEW_ROWS) {
                 Text(
-                    text = if (traceExpanded) "Show Less" else "Show All ${current.trace.size}",
+                    text = if (traceExpanded) tr("Show Less") else tr("Show All %s", current.trace.size),
                     color = colors.primary,
                     fontSize = 11.sp,
                     modifier = Modifier
@@ -657,7 +659,7 @@ private fun EmuResultBody(
             shownNotes.forEach { note -> EmuNoteRow(note, colors) }
             if (notes.size > NOTES_PREVIEW_ROWS) {
                 Text(
-                    text = if (notesExpanded) "Show Less" else "Show All ${notes.size}",
+                    text = if (notesExpanded) tr("Show Less") else tr("Show All %s", notes.size),
                     color = colors.primary,
                     fontSize = 11.sp,
                     modifier = Modifier
@@ -738,7 +740,7 @@ private fun EmuMemorySection(
     }
     if (changes.size > MEMORY_PREVIEW_ROWS) {
         Text(
-            text = if (expanded) "Show Less" else "Show All ${changes.size}",
+            text = if (expanded) tr("Show Less") else tr("Show All %s", changes.size),
             color = colors.primary,
             fontSize = 11.sp,
             modifier = Modifier
@@ -806,12 +808,12 @@ private fun EmuResultFooter(
         if (onClose != null) {
             OutlinedButton(
                 onClick = onClose,
-                modifier = Modifier.height(36.dp),
+                modifier = Modifier.height(scaledHeight(36.dp)),
                 shape = RoundedCornerShape(9.dp),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                 border = BorderStroke(1.dp, colors.border)
             ) {
-                Text("Close", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text(tr("Close"), color = colors.textSecondary, fontSize = 12.5.sp)
             }
             Spacer(Modifier.width(8.dp))
         }
@@ -845,7 +847,7 @@ private fun EmuActionButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(36.dp),
+        modifier = modifier.height(scaledHeight(36.dp)),
         shape = RoundedCornerShape(9.dp),
         contentPadding = PaddingValues(horizontal = 18.dp),
         colors = ButtonDefaults.buttonColors(
@@ -884,7 +886,7 @@ private fun EmuStopLine(reason: String, faultAddress: Long?, colors: ELFTraceCol
 @Composable
 private fun PanelLabel(text: String, colors: ELFTraceColors) {
     Text(
-        text = text,
+        text = tr(text),
         color = colors.textSecondary,
         fontSize = 10.sp,
         fontWeight = FontWeight.Bold,
@@ -958,7 +960,7 @@ private fun EmuResultRow(
             // A multi-line group (JNI VM, Imports, Writes) prints its label once
             // and leaves the gutter empty on the rest, so the block reads as one
             // list rather than a repeated column of shouting.
-            if (showLabel) label.uppercase() else "",
+            if (showLabel) tr(label).uppercase() else "",
             color = colors.textSecondary.copy(alpha = 0.6f),
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,

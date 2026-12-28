@@ -42,6 +42,7 @@ import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.CrashReaderState
 
 internal class CrashActions(
@@ -79,7 +80,7 @@ internal fun CrashReportDialog(state: CrashReaderState, actions: CrashActions) {
 internal fun CrashReportSheet(state: CrashReaderState, actions: CrashActions) {
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-        Text("Crash report", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Crash report"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         val report = state.report
         val pathFrame = state.pathFrame

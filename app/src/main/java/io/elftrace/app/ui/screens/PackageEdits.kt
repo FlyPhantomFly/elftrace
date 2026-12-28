@@ -43,6 +43,7 @@ import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EditDraft
 
 /** What a method's bytecode offers to change. */
@@ -101,7 +102,7 @@ internal fun ChangeMethodSheet(code: DexCode, onPreview: (DexEdit) -> Unit, onDi
             modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                Text("Change ${code.name}", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Change %s", code.name), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     EditKind.entries.forEach { k ->
@@ -139,7 +140,7 @@ internal fun ChangeMethodSheet(code: DexCode, onPreview: (DexEdit) -> Unit, onDi
                             OutlinedTextField(
                                 value = value,
                                 onValueChange = { value = it.take(40) },
-                                label = { Text("Value") },
+                                label = { Text(tr("Value")) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -159,7 +160,7 @@ internal fun ChangeMethodSheet(code: DexCode, onPreview: (DexEdit) -> Unit, onDi
                             OutlinedTextField(
                                 value = value,
                                 onValueChange = { value = it.take(4000) },
-                                label = { Text("New value") },
+                                label = { Text(tr("New value")) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),

@@ -463,9 +463,9 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         onClick = { viewModel.cancelDecompile() },
                         enabled = true,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp)
+                        modifier = Modifier.height(scaledHeight(28.dp))
                     ) {
-                        Text("Cancel", color = colors.primary, fontSize = 11.sp)
+                        Text(tr("Cancel"), color = colors.primary, fontSize = 11.sp)
                     }
                     Spacer(Modifier.width(4.dp))
                 }

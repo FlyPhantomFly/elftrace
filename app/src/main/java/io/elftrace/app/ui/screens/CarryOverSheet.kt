@@ -36,6 +36,7 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.CarryMatch
 import io.elftrace.app.viewmodel.CarryOver
 import io.elftrace.app.viewmodel.CarryOverState
@@ -79,7 +80,7 @@ internal fun CarryOverDialog(state: CarryOverState, carry: CarryOver) {
 internal fun CarryOverSheet(state: CarryOverState, actions: CarryOverActions) {
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-        Text("Carry over your work", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Carry over your work"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         when (state) {
             CarryOverState.Hidden -> Unit
@@ -148,7 +149,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.Ready(state: CarryOve
         DialogSecondaryButton(label = "Cancel", onClick = actions::dismiss)
         Spacer(Modifier.width(8.dp))
         DialogPrimaryButton(
-            label = "Carry over ${state.chosen.size}",
+            label = tr("Carry over %s", state.chosen.size),
             onClick = actions::apply,
             enabled = state.chosen.isNotEmpty()
         )
@@ -195,7 +196,7 @@ private fun MatchRow(match: CarryMatch, chosen: Boolean, onToggle: () -> Unit) {
             }
         }
         Text(
-            match.confidence.label + if (match.confidence == Confidence.HIGH) "" else " ${(match.similarity * 100).toInt()}%",
+            tr(match.confidence.label) + if (match.confidence == Confidence.HIGH) "" else " ${(match.similarity * 100).toInt()}%",
             color = when (match.confidence) {
                 Confidence.HIGH -> colors.address
                 Confidence.MEDIUM -> colors.primary

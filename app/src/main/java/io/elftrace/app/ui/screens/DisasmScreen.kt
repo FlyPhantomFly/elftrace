@@ -47,7 +47,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.google.gson.GsonBuilder
 import io.elftrace.app.core.models.CallHierarchy
+import io.elftrace.app.core.models.ElfInfo
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.Instruction
 import io.elftrace.app.core.models.PatchPropagationReport
@@ -323,24 +325,21 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
         Spacer(Modifier.height(4.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            ActionPill("Run", Icons.Default.PlayArrow, Modifier.weight(1f)) { showEmulateDialog = true }
-            ActionPill("Go To", Icons.Default.ArrowForward, Modifier.weight(1f)) {
+        FitRow(modifier = Modifier.fillMaxWidth(), spacing = 6.dp) {
+            ActionPill("Run", Icons.Default.PlayArrow, Modifier) { showEmulateDialog = true }
+            ActionPill("Go To", Icons.Default.ArrowForward, Modifier) {
                 gotoAddressInput = ""
                 showGotoDialog = true
             }
             // Four pills have to share a 360 dp row: "Calls" keeps its label
             // whole where "Hierarchy" would ellipsise.
-            ActionPill("Calls", Icons.Default.AccountTree, Modifier.weight(1f)) {
+            ActionPill("Calls", Icons.Default.AccountTree, Modifier) {
                 viewModel.loadHierarchy(currentAddr) { hierarchy ->
                     callHierarchy = hierarchy
                     showHierarchyDialog = true
                 }
             }
-            ActionPill("Trace", Icons.Default.Timeline, Modifier.weight(1f)) {
+            ActionPill("Trace", Icons.Default.Timeline, Modifier) {
                 val seed = firstRegisterOperand(selectedInsn) ?: traceDefaultRegister
                 showTraceDialog = true
                 runTrace(seed)
@@ -568,7 +567,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 fridaCode = generateFridaHook(
                                     moduleName = viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
                                     funcName = symbolName,
-                                    address = ins.address
+                                    address = ins.address,
+                                    thumb = isThumbCode(viewModel.elfInfo.value, ins.address)
                                 )
                                 showFridaDialog = true
                                 selectedInsn = null
@@ -639,14 +639,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("Go to Address", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Go to Address"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text("Enter virtual address to disassemble:", color = colors.textSecondary, fontSize = 11.sp)
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             value = gotoAddressInput,
                             onValueChange = { gotoAddressInput = it },
-                            label = { Text("Enter Hex Address") },
+                            label = { Text(tr("Enter Hex Address")) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -696,7 +696,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("$countText: $xrefDialogTitle", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("$countText: ${tr(xrefDialogTitle)}", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         // Only true call sites (bl/blx) are safe to NOP in bulk.
                         // Branch refs (b, b.cond, cbz, tbz) are excluded because
@@ -792,8 +792,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
 
                         SegmentedTabs(
                             labels = listOf(
-                                "Callers (${callHierarchy.callers.size})",
-                                "Callees (${callHierarchy.callees.size})"
+                                tr("Callers (%s)", callHierarchy.callers.size),
+                                tr("Callees (%s)", callHierarchy.callees.size)
                             ),
                             selected = selectedTab,
                             onSelect = { selectedTab = it }
@@ -963,7 +963,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Column(Modifier.fillMaxWidth()) {
                             Text(
-                                text = "Trace Value",
+                                text = tr("Trace Value"),
                                 color = colors.primary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1119,7 +1119,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("Frida Hook Script", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Frida Hook Script"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         Box(
                             modifier = Modifier
@@ -1165,14 +1165,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("Rename Function", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Rename Function"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
-                        Text("Enter new name for 0x${"%08X".format(functionAddr)}:", color = colors.textSecondary, fontSize = 11.sp)
+                        Text(tr("Enter new name for %s:", "0x" + "%08X".format(functionAddr)), color = colors.textSecondary, fontSize = 11.sp)
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             value = renameInput,
                             onValueChange = { renameInput = it },
-                            label = { Text("Function Name") },
+                            label = { Text(tr("Function Name")) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -1269,34 +1269,49 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
     }
 }
 
-internal fun generateFridaHook(moduleName: String, funcName: String, address: Long): String {
+/**
+ * A hook script for [address] in [moduleName], using calls Frida 17 has (the
+ * static `Module.findBaseAddress` family is gone). [thumb] sets the low bit
+ * Frida wants for ARM32 Thumb code; without it the hook breaks the target.
+ */
+internal fun generateFridaHook(moduleName: String, funcName: String, address: Long, thumb: Boolean = false): String {
     val cleanMod = if (moduleName.endsWith(".so")) moduleName else "$moduleName.so"
-    val cleanName = funcName.ifEmpty { "sub_${"%08X".format(address)}" }
+    val cleanName = funcName.ifEmpty { "sub_${"%08X".format(address)}" }.replace('\n', ' ').replace('\r', ' ')
+    val offset = "0x${"%X".format(address)}"
+    val target = if (thumb) "lib.base.add($offset).add(1); // odd address: Thumb code" else "lib.base.add($offset);"
     return """
-// ELFTrace Frida Hook: $cleanName
-var module = "$cleanMod";
-var base = Module.findBaseAddress(module);
+// ELFTrace Frida hook (Frida 17 or later): $cleanName
+var moduleName = ${jsString(cleanMod)};
+var name = ${jsString(cleanName)};
+var lib = Process.findModuleByName(moduleName);
 
-if (base) {
-    var target = base.add(0x${"%X".format(address)});
+if (lib) {
+    var target = $target
     Interceptor.attach(target, {
-        onEnter: function(args) {
-            console.log("\n[+] Called $cleanName at " + target);
+        onEnter: function (args) {
+            console.log("\n[+] Called " + name + " at " + target);
             console.log("    Caller: " + this.returnAddress);
             console.log("    Arg 0:  " + args[0]);
             console.log("    Arg 1:  " + args[1]);
         },
-        onLeave: function(retval) {
+        onLeave: function (retval) {
             console.log("    Return: " + retval);
             // retval.replace(1);
         }
     });
-    console.log("[*] Attached hook to $cleanName at " + target);
+    console.log("[*] Attached hook to " + name + " at " + target);
 } else {
-    console.log("[-] Module " + module + " is not loaded yet.");
+    console.log("[-] Module " + moduleName + " is not loaded yet.");
 }
     """.trimIndent()
 }
+
+/** [text] as a quoted JavaScript string: symbol names may hold quotes and backslashes. */
+private fun jsString(text: String): String = GsonBuilder().disableHtmlEscaping().create().toJson(text)
+
+/** Whether [address] is ARM32 Thumb code, going by the symbol it falls under. */
+internal fun isThumbCode(info: ElfInfo?, address: Long): Boolean =
+    info?.e_machine == 40 && info.syms.filter { it.value in 1..address }.maxByOrNull { it.value }?.thumb == true
 
 internal fun isReturnInstruction(mnemonic: String, operands: String): Boolean {
     val m = mnemonic.trim().lowercase()
@@ -1381,7 +1396,7 @@ internal fun InstructionPatchBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(38.dp)
+                    .heightIn(min = 38.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(colors.card, RoundedCornerShape(9.dp))
                     .clickable(role = Role.Button) { onPatch(type, label) }
@@ -1470,7 +1485,7 @@ private fun PropagationReviewDialog(
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                 Text(
-                    "Propagate Patch",
+                    tr("Propagate Patch"),
                     color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 15.sp
                 )
                 Spacer(Modifier.height(8.dp))
@@ -1482,7 +1497,7 @@ private fun PropagationReviewDialog(
 
                 // Scope is fixed to Exact Clones (see rationale above).
                 Text(
-                    "Scope: Exact Clones",
+                    tr("Scope: Exact Clones"),
                     color = colors.textSecondary, fontSize = 10.sp
                 )
                 Spacer(Modifier.height(6.dp))
@@ -1504,8 +1519,8 @@ private fun PropagationReviewDialog(
                 val r = report
                 when {
                     loading -> Text("Scanning for matches\u2026", color = colors.textSecondary, fontSize = 12.sp)
-                    r == null -> Text("No report", color = colors.textSecondary, fontSize = 12.sp)
-                    r.error != null -> Text("Error: " + r.error, color = Color(0xFFFF6B6B), fontSize = 12.sp)
+                    r == null -> Text(tr("No report"), color = colors.textSecondary, fontSize = 12.sp)
+                    r.error != null -> Text(tr("Error: ") + r.error, color = Color(0xFFFF6B6B), fontSize = 12.sp)
                     r.total_candidates == 0 -> Text(
                         "No other matches found. This function may not be inlined elsewhere.",
                         color = colors.textSecondary, fontSize = 12.sp
@@ -1596,7 +1611,7 @@ private fun ActionPill(
         Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(6.dp))
         Text(
-            label,
+            tr(label),
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.2.sp,

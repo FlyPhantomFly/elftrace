@@ -77,7 +77,7 @@ internal fun AssembleSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column {
-                Text("Assemble", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Assemble"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "0x%08X".format(state.address),
                     color = colors.address,
@@ -89,7 +89,7 @@ internal fun AssembleSheet(
             OutlinedTextField(
                 value = state.text,
                 onValueChange = onEdit,
-                label = { Text("Instructions or hex bytes") },
+                label = { Text(tr("Instructions or hex bytes")) },
                 isError = failed,
                 trailingIcon = {
                     if (state.text.isNotEmpty()) {
@@ -236,7 +236,7 @@ internal fun PatchIdeasBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        label,
+                        tr(label),
                         color = colors.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 11.sp,

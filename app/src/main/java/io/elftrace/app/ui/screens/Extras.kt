@@ -44,7 +44,7 @@ internal fun <T> ColumnScope.LoadContent(
                 fontSize = 12.sp,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
-            TextButton(onClick = onRetry) { Text("Try again") }
+            TextButton(onClick = onRetry) { Text(tr("Try again")) }
         }
         else -> Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primary)
@@ -71,7 +71,7 @@ fun RadarSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
             modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("Anti-analysis radar", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Anti-analysis radar"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 LoadContent(state, "Scanning the library…", { viewModel.insights.radar.run() }) { report ->
                     val score = report.radar_score
@@ -125,7 +125,7 @@ fun RadarSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
                                         )
                                         Spacer(Modifier.weight(1f))
                                         Text(
-                                            finding.severity,
+                                            tr(finding.severity),
                                             color = when (finding.severity) {
                                                 "High" -> colors.changedReg
                                                 "Medium" -> colors.annotation
@@ -191,7 +191,7 @@ fun CallGraphSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Call graph", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(tr("Call graph"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
                     if (graph != null) {
                         Text(
@@ -218,7 +218,7 @@ fun CallGraphSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
                     decorationBox = { inner ->
                         if (query.isEmpty()) {
                             Text(
-                                "Filter by function or address",
+                                tr("Filter by function or address"),
                                 color = colors.textSecondary,
                                 fontFamily = LocalCodeFontFamily.current,
                                 fontSize = 11.sp

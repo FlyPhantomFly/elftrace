@@ -89,6 +89,7 @@ import io.elftrace.app.ui.theme.OverflowMenu
 import io.elftrace.app.ui.theme.SegmentedTabs
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.ui.theme.rememberReportingFieldState
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.Loadable
 import io.elftrace.app.viewmodel.NATIVE_LOOKUP
 import io.elftrace.app.viewmodel.PackagePlace
@@ -122,7 +123,7 @@ internal class PackageActions(
 )
 
 private val TABS = listOf(
-    PackageTab.Overview to "About",
+    PackageTab.Overview to "About|package",
     PackageTab.Classes to "Classes",
     PackageTab.Strings to "Strings",
     PackageTab.Uses to "Uses",
@@ -205,7 +206,7 @@ internal fun PackageBar(state: PackageUiState, onOpen: () -> Unit, actions: List
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = state.overview.value?.let { "Package   ${verdictTitle(it.signing)}" }
+                text = state.overview.value?.let { "${tr("Package")}   ${tr(verdictTitle(it.signing))}" }
                     ?: "Package   classes, strings and signature",
                 color = colors.textSecondary,
                 fontFamily = LocalCodeFontFamily.current,
@@ -225,7 +226,7 @@ private fun PackageHeader(state: PackageUiState, actions: PackageActions) {
         is PackagePlace.ClassPage ->
             DexNames.simpleName(place.descriptor) to DexNames.packageName(place.descriptor)
         is PackagePlace.MethodPage -> place.name to DexNames.className(place.descriptor)
-        else -> state.label to (state.overview.value?.packageName ?: "Package")
+        else -> state.label to (state.overview.value?.packageName ?: tr("Package"))
     }
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 4.dp),
@@ -405,7 +406,7 @@ private fun SignatureCard(signing: PackageSigning) {
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = verdictTitle(signing),
+                    text = tr(verdictTitle(signing)),
                     color = tint,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -751,12 +752,14 @@ internal fun TargetDialog(target: DexTarget, actions: PackageActions, onDismiss:
         ) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                 Text(
-                    text = when (target.kind) {
-                        DexTarget.Kind.Method -> "Method"
-                        DexTarget.Kind.Field -> "Field"
-                        DexTarget.Kind.Type -> "Class"
-                        DexTarget.Kind.Text -> "String"
-                    },
+                    text = tr(
+                        when (target.kind) {
+                            DexTarget.Kind.Method -> "Method"
+                            DexTarget.Kind.Field -> "Field"
+                            DexTarget.Kind.Type -> "Class"
+                            DexTarget.Kind.Text -> "String"
+                        }
+                    ),
                     color = colors.primary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
@@ -1016,7 +1019,7 @@ private fun LoadMoreAtEnd(list: LazyListState, more: Boolean, load: () -> Unit) 
 
 private fun LazyListScope.section(title: String, count: Int = 0) = item {
     Eyebrow(
-        text = if (count > 0) "${title.uppercase()}   $count" else title.uppercase(),
+        text = if (count > 0) "${tr(title).uppercase()}   $count" else tr(title).uppercase(),
         modifier = Modifier.padding(start = 9.dp, top = 18.dp, bottom = 4.dp).semantics { heading() }
     )
 }
@@ -1078,7 +1081,7 @@ private fun FactRow(label: String, onClick: (() -> Unit)?, value: @Composable ()
         )
         .padding(vertical = 3.dp)
     val title = @Composable { modifier: Modifier ->
-        Text(label, modifier, color = colors.textSecondary, fontSize = 11.5.sp, lineHeight = 16.sp)
+        Text(tr(label), modifier, color = colors.textSecondary, fontSize = 11.5.sp, lineHeight = 16.sp)
     }
     // Beside large text no column is left that a name fits in.
     if (LocalDensity.current.fontScale >= 1.5f) {

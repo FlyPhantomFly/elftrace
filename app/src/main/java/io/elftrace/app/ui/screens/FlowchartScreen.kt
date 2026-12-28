@@ -1099,7 +1099,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Block ${node.block.id}",
+                                        text = tr("Block %s", node.block.id),
                                         color = colors.primary,
                                         fontFamily = LocalCodeFontFamily.current,
                                         fontWeight = FontWeight.Bold,
@@ -1193,7 +1193,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     ) {
                                         if (node.block.isExit) {
                                             Text(
-                                                text = "RETURN",
+                                                text = tr("RETURN"),
                                                 color = RedAccent,
                                                 fontFamily = LocalCodeFontFamily.current,
                                                 fontWeight = FontWeight.Bold,
@@ -1352,7 +1352,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
 
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "PATCH",
+                        tr("PATCH"),
                         color = colors.textSecondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1407,7 +1407,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     fridaText = generateFridaHook(
                                         viewModel.currentFileName.value.ifEmpty { "libtarget.so" },
                                         symbolName,
-                                        insn.address
+                                        insn.address,
+                                        isThumbCode(viewModel.elfInfo.value, insn.address)
                                     )
                                     showFrida = true
                                     sheetInsn = null
@@ -1418,7 +1419,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         FlowchartActionGrid(
                             actions = listOf(
                                 FlowchartAction(
-                                    if (undoDepth > 0) "Undo ($undoDepth)" else "Undo",
+                                    if (undoDepth > 0) tr("Undo (%s)", undoDepth) else "Undo",
                                     Icons.AutoMirrored.Filled.Undo
                                 ) {
                                     viewModel.undoLastPatch { addr ->
@@ -1504,10 +1505,10 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         toast("${report.total_candidates} candidate(s)")
                     }
                     showPropagate = false
-                }) { Text("Scan") }
+                }) { Text(tr("Scan")) }
             },
-            dismissButton = { TextButton(onClick = { showPropagate = false }) { Text("Cancel") } },
-            title = { Text("Propagate patch") },
+            dismissButton = { TextButton(onClick = { showPropagate = false }) { Text(tr("Cancel")) } },
+            title = { Text(tr("Propagate patch")) },
             text = { Text("Scan for identical clones of this instruction?") }
         )
     }
@@ -1583,7 +1584,7 @@ private fun FlowchartActionGrid(
                     ) {
                         Icon(action.icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.height(4.dp))
-                        Text(action.label, color = colors.textPrimary, fontSize = 10.5.sp, maxLines = 1)
+                        Text(tr(action.label), color = colors.textPrimary, fontSize = 10.5.sp, maxLines = 1)
                     }
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -1612,7 +1613,7 @@ private fun FlowchartTextDialog(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
         ) {
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                Text(title, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr(title), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(subtitle, color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
                 Spacer(Modifier.height(8.dp))

@@ -8,104 +8,53 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
+import java.util.Locale
 
-/** Language choices. English is the source language; Hindi is the second UI. */
+/** Language choices. English is the source language. */
 enum class AppLanguage(val tag: String, val label: String, val nativeLabel: String) {
     English("en", "English", "English"),
-    Hindi("hi", "Hindi", "हिन्दी");
+    Hindi("hi", "Hindi", "हिन्दी"),
+    Russian("ru", "Russian", "Русский");
 
     companion object {
         fun of(tag: String?): AppLanguage = entries.firstOrNull { it.tag == tag } ?: English
     }
 }
 
-/** The language of the navigation and settings labels. */
+/** The language of the labels. */
 val LocalUiLanguage = compositionLocalOf { AppLanguage.English }
 
 /** [key], the English text, in the chosen language. */
 @Composable
 fun tr(key: String): String = UiStrings.t(key, LocalUiLanguage.current)
 
+/** [tr] for a label with values in it: [key] marks each with `%s`. */
+@Composable
+fun tr(key: String, vararg values: Any): String = tr(key).format(*values)
+
 /**
- * Short UI strings in each language. Keys are the English source text, so a
- * missing Hindi entry falls back to English instead of showing a key.
- * Long explanatory paragraphs stay English for now; these are the labels a
- * person navigates by.
+ * Short UI strings in each language ([TRANSLATIONS]). Keys are the English
+ * source text, so a missing entry falls back to English instead of showing a
+ * key. Explanations and messages stay English; these are the labels a person
+ * navigates by.
  */
 object UiStrings {
-    private val hindi: Map<String, String> = mapOf(
-        "Settings" to "सेटिंग्स",
-        "Appearance" to "दिखावट",
-        "General" to "सामान्य",
-        "Updates" to "अपडेट",
-        "Dark theme" to "गहरी थीम",
-        "Theme default" to "थीम का रंग",
-        "Choose" to "चुनें",
-        "Remove" to "हटाएँ",
-        "Code" to "कोड",
-        "MCP Server" to "MCP सर्वर",
-        "AI" to "AI",
-        "About" to "परिचय",
-        "Help" to "सहायता",
-        "Preferences" to "प्राथमिकताएँ",
-        "Connection" to "कनेक्शन",
-        "Information" to "जानकारी",
-        "Theme" to "थीम",
-        "Dark" to "गहरा",
-        "Light" to "हल्का",
-        "AMOLED" to "AMOLED",
-        "Auto" to "स्वचालित",
-        "Accent colour" to "एक्सेंट रंग",
-        "Custom colour" to "कस्टम रंग",
-        "Pick from image" to "चित्र से चुनें",
-        "Text size" to "पाठ का आकार",
-        "Code font" to "कोड फ़ॉन्ट",
-        "Custom font" to "कस्टम फ़ॉन्ट",
-        "Language" to "भाषा",
-        "Wallpaper colour" to "वॉलपेपर रंग",
-        "Wallpaper" to "वॉलपेपर",
-        "Syntax colours" to "सिंटैक्स रंग",
-        "Editor behaviour" to "एडिटर व्यवहार",
-        "Client presets" to "क्लाइंट प्रीसेट",
-        "Protocol" to "प्रोटोकॉल",
-        "Built with" to "इनके साथ बना",
-        "Files" to "फ़ाइलें",
-        "Analysis" to "विश्लेषण",
-        "Plugins" to "प्लगइन",
-        "Open" to "खोलें",
-        "Apps" to "ऐप्स",
-        "Search" to "खोजें",
-        "Copy" to "कॉपी",
-        "Cancel" to "रद्द करें",
-        "Save" to "सहेजें",
-        "Close" to "बंद करें",
-        "Back" to "वापस",
-        "Delete" to "हटाएँ",
-        "All" to "सभी",
-        "Functions" to "फ़ंक्शन",
-        "JNI" to "JNI",
-        "Strings" to "स्ट्रिंग्स",
-        "Disasm" to "डिसअसेंबली",
-        "Decompile" to "डीकंपाइल",
-        "Flowchart" to "फ़्लोचार्ट",
-        "Hex" to "हेक्स",
-        "Run" to "चलाएँ",
-        "Go To" to "यहाँ जाएँ",
-        "Calls" to "कॉल्स",
-        "Trace" to "ट्रेस",
-        "Patch" to "पैच",
-        "Undo" to "पूर्ववत करें",
-        "Export" to "निर्यात",
-        "Import" to "आयात",
-        "Share" to "साझा करें",
-        "Radar" to "रडार",
-        "Emulate" to "अनुकरण",
-        "Reset" to "रीसेट"
-    )
+    private val rows = TRANSLATIONS.associateBy { it.english }
 
-    fun t(key: String, language: AppLanguage): String = when (language) {
-        AppLanguage.English -> key
-        AppLanguage.Hindi -> hindi[key] ?: key
+    // A heading or button written in capitals uses the same row.
+    private val capitals = TRANSLATIONS.associateBy { it.english.uppercase(Locale.ROOT) }
+
+    fun t(key: String, language: AppLanguage): String {
+        // "Name|action": what follows the bar only tells two uses of a word apart.
+        rows[key]?.let { return if (language == AppLanguage.English) key.substringBefore('|') else it.into(language) }
+        if (language == AppLanguage.English || key != key.uppercase(Locale.ROOT)) return key
+        return capitals[key]?.into(language)?.uppercase(Locale.ROOT) ?: key
+    }
+
+    private fun Row.into(language: AppLanguage): String = when (language) {
+        AppLanguage.English -> english
+        AppLanguage.Hindi -> hindi
+        AppLanguage.Russian -> russian
     }
 }
 

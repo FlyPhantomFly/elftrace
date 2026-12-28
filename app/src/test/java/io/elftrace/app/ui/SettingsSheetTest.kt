@@ -209,11 +209,13 @@ class SettingsSheetTest {
         compose.onNodeWithText("Release 4.0.0 on GitHub").performScrollTo().performClick()
         compose.onNodeWithText("Changelog").performScrollTo().performClick()
         compose.onNodeWithText("Releases on GitHub").performScrollTo().performClick()
+        compose.onNodeWithText("Reverse Engineering Discussion").performScrollTo().performClick()
         assertEquals(
             listOf(
                 release.htmlUrl,
                 AppLinks.changelog("3.6.4"),
-                AppLinks.RELEASES
+                AppLinks.RELEASES,
+                "https://t.me/+WeB9czfzI54zNWY5"
             ),
             links
         )

@@ -36,6 +36,7 @@ import io.elftrace.app.ui.theme.MetaChip
 import io.elftrace.app.ui.theme.MetaTone
 import io.elftrace.app.ui.theme.SelectableChip
 import io.elftrace.app.ui.theme.rememberReportingFieldState
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.PackageUiState
 
 // What a package declares: its components and its resources.
@@ -72,8 +73,8 @@ internal fun ComponentsPane(all: List<PackageComponent>, actions: PackageActions
                 .filterValues { it > 0 }
         }
         Chips {
-            SelectableChip("All ${all.size}", kind == null, { kind = null })
-            SelectableChip("$REACHABLE ${all.count { it.exported }}", kind == REACHABLE, { kind = REACHABLE })
+            SelectableChip(tr("All %s", all.size), kind == null, { kind = null })
+            SelectableChip("${tr(REACHABLE)} ${all.count { it.exported }}", kind == REACHABLE, { kind = REACHABLE })
             kinds.forEach { (name, count) ->
                 SelectableChip("${name.replaceFirstChar(Char::uppercase)} $count", kind == name, { kind = name })
             }

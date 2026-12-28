@@ -39,6 +39,7 @@ import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.WideDialogMax
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.CodeVariable
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
@@ -104,7 +105,7 @@ internal fun VariableCard(
                 .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp)
         ) {
-            Text("Variable", color = colors.address, fontSize = 11.sp)
+            Text(tr("Variable"), color = colors.address, fontSize = 11.sp)
             Text(
                 if (variable.name == variable.original) variable.original else "${variable.name}  (${variable.original})",
                 color = colors.textPrimary,
@@ -116,7 +117,7 @@ internal fun VariableCard(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it.take(128) },
-                label = { Text("Name") },
+                label = { Text(tr("Name")) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth(),
@@ -126,7 +127,7 @@ internal fun VariableCard(
             OutlinedTextField(
                 value = type,
                 onValueChange = { type = it.take(128) },
-                label = { Text("Type") },
+                label = { Text(tr("Type")) },
                 placeholder = { Text("e.g. char * or struct session *") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),

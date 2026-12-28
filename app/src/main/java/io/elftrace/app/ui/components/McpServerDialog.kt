@@ -23,10 +23,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -309,7 +311,7 @@ fun McpServerDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    if (showSettings) "MCP Settings" else "MCP Server",
+                    tr(if (showSettings) "MCP Settings" else "MCP Server"),
                     color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(4.dp))
@@ -390,13 +392,13 @@ private fun ServerBody(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
-                if (running) "Server running" else "Server off",
+                tr(if (running) "Server running" else "Server off"),
                 color = if (running) GreenAccent else colors.textSecondary,
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold
             )
             Text(
                 when {
-                    !running -> "Turn on to accept connections"
+                    !running -> tr("Turn on to accept connections")
                     lanOpen -> "Listening on all interfaces, token required"
                     token != null -> "Listening on this phone only (USB: adb forward), token required"
                     else -> "Listening on this phone only (USB: adb forward). No token: every app on this phone can use it"
@@ -473,7 +475,7 @@ private fun ActivitySection() {
     FieldLabel("Activity")
     Spacer(Modifier.height(4.dp))
     if (activity.running.isEmpty()) {
-        Text("Idle", color = colors.textSecondary, fontSize = 11.sp)
+        Text(tr("Idle"), color = colors.textSecondary, fontSize = 11.sp)
     } else {
         activity.running.forEach { call ->
             Text(
@@ -534,7 +536,7 @@ private fun SettingsBody(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp),
+            .height(fieldHeight()),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = colors.primary,
             unfocusedBorderColor = colors.border,
@@ -555,7 +557,7 @@ private fun SettingsBody(
     Spacer(Modifier.height(12.dp))
     FieldLabel("Access mode")
     Spacer(Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         ChoiceChip(
             label = "Read only",
             selected = readOnly,
@@ -580,7 +582,7 @@ private fun SettingsBody(
     Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "Require token",
+            tr("Require token"),
             color = colors.textPrimary, fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f)
@@ -625,7 +627,7 @@ private fun SettingsBody(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                "NEW TOKEN", color = colors.primary, fontSize = 10.sp,
+                tr("NEW TOKEN"), color = colors.primary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
                 modifier = Modifier
                     .clickable(onClick = onRotateToken)
@@ -635,7 +637,7 @@ private fun SettingsBody(
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Allow other devices",
+                tr("Allow other devices"),
                 color = colors.textPrimary, fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
@@ -681,7 +683,7 @@ private fun SettingsBody(
     ) {
         Spacer(Modifier.weight(1f))
         Text(
-            "COPY URL-ONLY FORM", color = colors.primary, fontSize = 9.sp,
+            tr("COPY URL-ONLY FORM"), color = colors.primary, fontSize = 9.sp,
             fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
             modifier = Modifier
                 .clickable {
@@ -713,7 +715,7 @@ private fun SettingsBody(
     } else {
         {
             Text(
-                "GRANT", color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                tr("GRANT"), color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = 0.5.sp,
                 modifier = Modifier
                     .clickable(onClick = onRequestAllFiles)
@@ -732,7 +734,7 @@ private fun SettingsBody(
         trailingIcon = grantAction,
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp),
+            .height(fieldHeight()),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = colors.primary,
             unfocusedBorderColor = colors.border,
@@ -770,7 +772,7 @@ private fun SettingsBody(
             if (batteryExempt) {
                 "Battery optimisation is already off for ELFTrace"
             } else {
-                "BATTERY EXEMPTION"
+                tr("BATTERY EXEMPTION")
             },
             color = if (batteryExempt) colors.textSecondary else colors.primary,
             fontSize = if (batteryExempt) 10.sp else 9.sp,
@@ -809,7 +811,7 @@ private fun CopyRow(value: String, monospace: Boolean, maxLines: Int = 1, onCopi
             modifier = Modifier.weight(1f)
         )
         Text(
-            "COPY", color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            tr("COPY"), color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp,
             modifier = Modifier
                 .clickable(onClick = onCopied)
@@ -822,7 +824,7 @@ private fun CopyRow(value: String, monospace: Boolean, maxLines: Int = 1, onCopi
 private fun FieldLabel(text: String) {
     val colors = LocalELFTraceColors.current
     Text(
-        text.uppercase(),
+        tr(text).uppercase(),
         color = colors.textSecondary,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
@@ -834,7 +836,7 @@ private fun FieldLabel(text: String) {
 private fun EndpointRow(label: String, value: String, onCopied: () -> Unit) {
     val colors = LocalELFTraceColors.current
     Text(
-        label, color = colors.textSecondary, fontSize = 10.sp,
+        tr(label), color = colors.textSecondary, fontSize = 10.sp,
         modifier = Modifier.padding(top = 8.dp)
     )
     CopyRow(value = value, monospace = true, onCopied = onCopied)
@@ -843,3 +845,7 @@ private fun EndpointRow(label: String, value: String, onCopied: () -> Unit) {
 private fun copyToClipboard(context: Context, text: String) {
     io.elftrace.app.core.Clipboard.copy(context, text, "ELFTrace MCP")
 }
+
+/** A text field tall enough for its text at large font sizes. */
+@Composable
+private fun fieldHeight(): Dp = with(LocalDensity.current) { maxOf(46.dp, 13.sp.toDp() * 2.8f) }

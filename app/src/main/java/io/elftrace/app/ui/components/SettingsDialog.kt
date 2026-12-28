@@ -403,7 +403,7 @@ private fun UpdatesTab(
                     }
                     Spacer(Modifier.height(4.dp))
                     LinkRow(
-                        label = "Release ${state.release.version} on GitHub",
+                        label = tr("Release %s on GitHub", state.release.version),
                         note = "Download and release notes",
                         onClick = { onOpenLink(state.release.htmlUrl) }
                     )
@@ -429,6 +429,11 @@ private fun UpdatesTab(
             label = "Releases on GitHub",
             note = "Every release and its notes",
             onClick = { onOpenLink(AppLinks.RELEASES) }
+        )
+        LinkRow(
+            label = "Reverse Engineering Discussion",
+            note = "Telegram group",
+            onClick = { onOpenLink(AppLinks.TELEGRAM) }
         )
     }
 }
@@ -456,7 +461,7 @@ private fun InstallUpdate(
                 )
                 Spacer(Modifier.height(8.dp))
                 DialogPrimaryButton(
-                    label = "Download and install (${megabytes(size)})",
+                    label = tr("Download and install (%s)", megabytes(size)),
                     onClick = { actions.onInstall(release) }
                 )
             }
@@ -570,7 +575,7 @@ private fun UpdateNotifications(notify: UpdateNotifyUi, actions: UpdateActions) 
             onToggle = { actions.onSetNotify(!notify.enabled) }
         )
         if (notify.enabled) {
-            Text("How often", color = colors.textSecondary, fontSize = 11.sp)
+            Text(tr("How often"), color = colors.textSecondary, fontSize = 11.sp)
             Spacer(Modifier.height(4.dp))
             val intervals = UpdateInterval.entries
             SegmentedTabs(
@@ -639,7 +644,7 @@ private fun AboutTab(
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            "Bytecode & ELF",
+            tr("Bytecode & ELF"),
             color = colors.textSecondary,
             fontFamily = FontFamily.Monospace,
             fontSize = 9.sp,
@@ -657,7 +662,7 @@ private fun AboutTab(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "Version $versionName ($versionCode)",
+            tr("Version %s (%s)", versionName, versionCode),
             color = colors.textSecondary,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp
@@ -734,14 +739,14 @@ private fun SettingRow(
         }
         Column(Modifier.weight(1f)) {
             Text(
-                title,
+                tr(title),
                 color = colors.textPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                subtitle,
+                tr(subtitle),
                 color = colors.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp
@@ -768,14 +773,14 @@ private fun LinkRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                label,
+                tr(label),
                 color = colors.textPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                note,
+                tr(note),
                 color = colors.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp

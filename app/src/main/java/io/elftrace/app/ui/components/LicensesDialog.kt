@@ -47,7 +47,7 @@ fun LicensesDialog(onDismiss: () -> Unit) {
         ) {
             Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp)) {
                 Text(
-                    "Licenses",
+                    tr("Licenses"),
                     color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(8.dp))

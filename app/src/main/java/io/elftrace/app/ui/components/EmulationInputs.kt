@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SelectableChip
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EmulationForm
 import io.elftrace.app.viewmodel.JavaArgument
 
@@ -41,7 +42,7 @@ internal fun MoreInputs(form: EmulationForm, open: Boolean, onOpen: (Boolean) ->
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            if (form.extras > 0) "More Inputs   ${form.extras} set" else "More Inputs",
+            if (form.extras > 0) tr("More Inputs   %s set", form.extras) else tr("More Inputs"),
             color = colors.primary,
             fontSize = 12.5.sp,
             modifier = Modifier.weight(1f)
@@ -121,7 +122,7 @@ private fun Field(
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text(label, maxLines = 1) },
+        label = { Text(tr(label), maxLines = 1) },
         placeholder = { Text(placeholder, maxLines = 1) },
         singleLine = true,
         modifier = modifier.fillMaxWidth(),

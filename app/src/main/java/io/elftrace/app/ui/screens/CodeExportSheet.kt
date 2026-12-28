@@ -67,7 +67,7 @@ internal fun CodeExportSheet(
 ) {
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-        Text("Export code", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Export code"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text(
             text = state.options.title,
             color = colors.textSecondary,
@@ -219,9 +219,10 @@ private fun ScopeRow(
         selected = chosen
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = colors.textPrimary, fontSize = 13.sp)
+            Text(tr(title), color = colors.textPrimary, fontSize = 13.sp)
             Text(
-                detail,
+                // A single function's detail is its name.
+                if (scope == ExportScope.Function) detail else tr(detail),
                 color = colors.textSecondary,
                 fontSize = 11.sp,
                 fontFamily = if (scope == ExportScope.Function) LocalCodeFontFamily.current else null,
@@ -292,7 +293,7 @@ private fun FinishedExport(phase: ExportPhase.Done) {
     val colors = LocalELFTraceColors.current
     val summary = phase.summary
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-        Text("Saved", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(tr("Saved"), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text(phase.path, color = colors.address, fontSize = 12.sp, fontFamily = LocalCodeFontFamily.current)
         Spacer(Modifier.height(8.dp))
         Text(exportResultLine(summary.decompiled, summary.bytes), color = colors.textPrimary, fontSize = 12.sp)
@@ -300,7 +301,7 @@ private fun FinishedExport(phase: ExportPhase.Done) {
     if (summary.stopped != null) Note("The file reached its size limit, so later functions are missing.")
     if (summary.failed > 0) {
         Spacer(Modifier.height(10.dp))
-        Eyebrow("NOT DECOMPILED (${"%,d".format(summary.failed)})")
+        Eyebrow(tr("NOT DECOMPILED (%s)", "%,d".format(summary.failed)))
         for (error in summary.errors) {
             Column(Modifier.padding(vertical = 4.dp)) {
                 Text(

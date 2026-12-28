@@ -81,6 +81,12 @@ class AppearanceTest {
         assertEquals("Files", UiStrings.t("Files", AppLanguage.English))
         assertEquals("फ़ाइलें", UiStrings.t("Files", AppLanguage.Hindi))
         assertEquals("not listed", UiStrings.t("not listed", AppLanguage.Hindi))
+        assertEquals("Файлы", UiStrings.t("Files", AppLanguage.Russian))
+        // A heading or button in capitals uses the same row.
+        assertEquals("ЗАКРЫТЬ", UiStrings.t("CLOSE", AppLanguage.Russian))
+        assertEquals("nOt ReAl", UiStrings.t("nOt ReAl", AppLanguage.Russian))
+        assertEquals(AppLanguage.Russian, AppLanguage.of("ru"))
+        assertEquals(AppLanguage.English, AppLanguage.of("fr"))
     }
 
     @Test
@@ -142,11 +148,12 @@ class AppearanceTest {
         compose.onNodeWithContentDescription("No tint").performClick()
         click("Import a font file…")
         click("Hindi · हिन्दी")
+        click("Russian · Русский")
         compose.shot("appearance_bottom")
         assertEquals(
             listOf(
                 "mode Amoled", "accent ${AccentPreset.Purple}", "image",
-                "wallpaper true", "wallpaper false", "font", "language Hindi"
+                "wallpaper true", "wallpaper false", "font", "language Hindi", "language Russian"
             ),
             chosen
         )
