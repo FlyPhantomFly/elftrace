@@ -70,7 +70,7 @@ These tools look for both. What they report are leads to verify.
 | `deobf_scan` | Looks for scrambled text, text assembled at run time, anti-debugging tricks and functions that unscramble. | `emulate`, `path` |
 | `decode_string` | Tries the common ways of unscrambling one piece of text: XOR, RC4, Base64 and hex. | **`input`**, `brute_two`, `hex`, `key`, `mode` |
 | `deobf_stack_strings` | Rebuilds text that the code writes into memory piece by piece. | `path` |
-| `deobf_emulate_decryptor` | Runs one unscrambling function on your input and reads back the result. | **`address`**, `input`, `input_hex`, `max_instructions`, `mode`, `path`, `timeout_ms` |
+| `deobf_emulate_decryptor` | Runs one unscrambling function on your input and reads back the result. | **`address`**, `input`, `input_hex`, `max_instructions`, `mode`, `path` |
 | `deobf_patch` ✎ | Replaces anti-debugging instructions that the scan found with do-nothing ones. | `addresses`, `all`, `path` |
 
 ## Checks and recognition
@@ -97,7 +97,7 @@ In the emulator, not on the device.
 
 | Tool | What it does | Arguments |
 |---|---|---|
-| `emulate_function` ✎ | Runs one function and reports what it returned, called and changed. | `address`, `args`, `capture_writes`, `construct_this`, `input_bytes`, `input_bytes_text`, `instruction_trace`, `java_env`, `jni`, `max_instructions`, `memory_diff`, `object_args`, `output_from`, `output_len`, `output_out`, `path`, `setup`, `stack_string`, `stop_at`, `string_args`, `symbol`, `synthetic_this` |
+| `emulate_function` ✎ | Runs one function and reports what it returned, called and changed. | `address`, `args`, `capture_writes`, `construct_this`, `input_bytes`, `input_bytes_text`, `instruction_trace`, `java_env`, `jni`, `max_instructions`, `memory_diff`, `object_args`, `output_from`, `output_len`, `output_out`, `path`, `setup`, `stack_string`, `stop_at`, `string_args`, `stub_log`, `stub_returns`, `symbol`, `synthetic_this` |
 | `triage_constant` | Runs a function with several inputs to see whether the answer ever changes. | `address`, `path`, `samples`, `symbol` |
 
 ## Changing a library

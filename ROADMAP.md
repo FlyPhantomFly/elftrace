@@ -103,7 +103,7 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
-### Unreleased
+### 4.3.0
 
 72. **IDA view.** The whole image as one listing, read in pages: every function
     decoded from its own start, with strings and pointer slots between

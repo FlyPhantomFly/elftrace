@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.3.0
 
 - **IDA View.** A third list beside **Functions** and **JNI** shows the whole
   library in address order: instructions with names in place of addresses, and
@@ -68,15 +68,14 @@
   screen's buttons, the Disasm buttons and the Settings tabs move to a second
   row, and the Code and Analysis tabs scroll, instead of cutting names off.
 
-The IDA view, the deobfuscation toolkit, the string heatmap, the symbolic
-operands, the token encryption and read-only mode, the appearance options and
-plugin sharing are ideas by sdude.
+Thanks to SDUDE for the ideas and suggestions he contributed to ELFTrace.
 
 Checked with 809 Rust tests and 542 Kotlin tests. On a phone, with a copy
 installed beside the app: smoke 16/16, screens 7/7, 22/22 targeted checks with
-the same replies as the desktop server, read-only mode 12/12, Frida hooks 6/6
-with Frida 17, and an update from 4.2.0 that kept the MCP token and the theme.
-On an emulator: smoke 16/16, screens 7/7, and the update from 4.2.0.
+the same replies as the desktop server, path confinement 5/5, read-only mode
+12/12, Frida hooks 6/6 with Frida 17, and an update from 4.2.0 that kept the MCP
+token and the theme. On an emulator: smoke 16/16, screens 7/7, and the update
+from the released 4.2.0 (10/10).
 
 ## 4.2.0
 
