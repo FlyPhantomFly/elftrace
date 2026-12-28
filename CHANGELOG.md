@@ -59,6 +59,11 @@ The IDA view, the deobfuscation toolkit, the string heatmap, the symbolic
 operands, the token encryption and read-only mode, the appearance options and
 plugin sharing are ideas by sdude.
 
+Checked with 809 Rust tests, 530 Kotlin tests, and on a phone with a copy
+installed beside the app: smoke 16/16, screens 7/7, 22/22 targeted checks with
+the same replies as the desktop server, read-only mode 12/12, and an update
+from 4.2.0 that kept the MCP token and the theme.
+
 ## 4.2.0
 
 - **Edit the manifest before a rebuild.** **Rebuild App** now has switches for
