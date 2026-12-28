@@ -35,6 +35,9 @@ jobs:
             python3 tools/check_version.py
           fi
 
+      - name: Check the MCP tools are counted and listed right
+        run: python3 tools/check_tool_count.py
+
       # The one binary in the repository that CI does not build.
       - name: Check the committed decompiler library
         run: sha256sum -c tools/ghidra-decompiler/libnative_rt.sha256
