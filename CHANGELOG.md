@@ -27,13 +27,24 @@
 - **Appearance.** Settings has an **Appearance** row: dark, light, AMOLED or
   following the system, an accent colour (a preset, your own, or taken from a
   picture), a tint for the page, text size, the code font (or a font file of
-  your own) and Hindi for navigation, tabs and settings. The code font is used
-  by every code view and listing; the Hex view stays monospace.
+  your own). The code font is used by every code view and listing; the Hex
+  view stays monospace.
+- **Hindi and Russian.** Buttons, tabs, menus, headings and field names follow
+  the language chosen under **Appearance**. Explanations, messages and
+  technical names (IDA View, XREFs, JNI, NOP) stay in English.
+- **Frida hooks for Frida 17.** The hook script no longer calls
+  `Module.findBaseAddress`, which Frida 17 removed, so it failed on its first
+  line. Hooks on 32-bit ARM Thumb functions now target the odd address Frida
+  expects, and names containing quotes or backslashes no longer break the
+  script.
 - **Emulation.** **Stub returns** says what an imported function answers, and
   **Log import calls** records each call with its arguments and result
   (`stub_returns` and `stub_log` in `emulate_function`).
 - **Plugins and apps.** **Share** copies your plugins to the clipboard and
   **Import** reads them back; the installed-app picker shows icons.
+- **Deleting a plugin asks first**, naming the plugin.
+- **Telegram group.** **Settings > Updates > Links** opens the Reverse
+  Engineering Discussion group.
 - **15 more MCP tools**, 79 in all: `deobf_scan`, `decode_string`,
   `deobf_stack_strings`, `deobf_emulate_decryptor`, `deobf_patch`,
   `security_radar`, `call_graph`, `string_heatmap`, `find_clones`,
@@ -53,16 +64,19 @@
   ColorOS) draw their own proportional font when an app only asks for
   `monospace`, so listings there did not line up.
 - **Large text.** In the flowchart and Disasm, addresses are no longer cut off
-  or wrapped and a mnemonic no longer runs into its operands.
+  or wrapped and a mnemonic no longer runs into its operands. The Files
+  screen's buttons, the Disasm buttons and the Settings tabs move to a second
+  row, and the Code and Analysis tabs scroll, instead of cutting names off.
 
 The IDA view, the deobfuscation toolkit, the string heatmap, the symbolic
 operands, the token encryption and read-only mode, the appearance options and
 plugin sharing are ideas by sdude.
 
-Checked with 809 Rust tests, 530 Kotlin tests, and on a phone with a copy
+Checked with 809 Rust tests and 542 Kotlin tests. On a phone, with a copy
 installed beside the app: smoke 16/16, screens 7/7, 22/22 targeted checks with
-the same replies as the desktop server, read-only mode 12/12, and an update
-from 4.2.0 that kept the MCP token and the theme.
+the same replies as the desktop server, read-only mode 12/12, Frida hooks 6/6
+with Frida 17, and an update from 4.2.0 that kept the MCP token and the theme.
+On an emulator: smoke 16/16, screens 7/7, and the update from 4.2.0.
 
 ## 4.2.0
 

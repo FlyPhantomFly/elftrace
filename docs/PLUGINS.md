@@ -20,6 +20,12 @@ read it. Rules and scripts made on that screen are kept inside the app, and neve
 appear in this folder. **Share** copies them to the clipboard as text, and
 **Import** reads that text back, on the same phone or another.
 
+The bin icon on a plugin of your own asks "Are you sure you want to delete" and
+its name before it does anything. A rule or script made or imported on the
+screen is then gone for good. A plugin that is a file in this folder only leaves
+the list: the file stays, so the plugin is back after the app restarts. Delete
+the file to remove it for good.
+
 A home plugin whose `id` matches a bundled one replaces it. `list_plugins`
 shows the bundled entry with `"overridden": true` and the home one with
 `"source": "home"`. Pass `dir` to `list_plugins` to list one folder only.
@@ -79,9 +85,6 @@ return an empty array, an empty string or `-1`; they never throw.
 | `emulate(addr, [args])` | runs the function under the emulator: `#{returned, stop_reason, return_value, return_string, strings}` |
 | `report(rule, addr, severity, description)` | adds a finding |
 | `report_patch(rule, addr, severity, description, mode, value)` | adds a finding with a suggested patch (`mode` `quick`, `value` `nop`, `ret_true`, `ret_false`, `ret_void`; or `asm`/`hex` with the instruction text). A seventh argument sets the patch offset from `addr` (default 0) |
-
-The 3.1 additions are `read_u8`, `read_bytes`, `function_at`, `callers` and
-`emulate`.
 
 Limits: a script runs at most 200,000 operations. `emulate` runs each call
 for at most 200,000 instructions or 2 seconds, and a script may call it 16

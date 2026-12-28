@@ -71,8 +71,8 @@ one.
 Tap an instruction for more actions. **Jump** follows a branch or call, **Find
 XREFs** lists the code that refers to the address, **Rename** gives the function
 a name of your choosing, and **Frida** writes a hook script for
-[Frida](https://frida.re/), a tool for watching a program while it runs. The
-patching actions are covered in
+[Frida](https://frida.re/) 17 or later, a tool for watching a program while it
+runs. The patching actions are covered in
 [Running and patching code](PATCHING_AND_EMULATION.md).
 
 ### Decompile
@@ -277,10 +277,11 @@ the export and keep working, but leave ELFTrace open or Android may stop it.
 
 The **Plugins** screen runs ready-made searches: root and debugger detection,
 certificate pinning, packers, cryptographic constants, hard-coded secrets and
-more. Tap a plugin to run it, or **Run All**. Tap a finding to jump to it.
+more. Tap a plugin to run it, or **Scan All**. Tap a finding to jump to it.
 
 A finding is a lead. Check the code before drawing conclusions.
 
 The **Rule** and **Script** buttons let you make your own search, which the app
-keeps for next time. You can also write plugins as files, as described in
+keeps for next time. The bin icon on one of your own deletes it; ELFTrace asks
+first. You can also write plugins as files, as described in
 [Writing plugins](PLUGINS.md).

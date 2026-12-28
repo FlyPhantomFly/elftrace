@@ -56,8 +56,9 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 - **Clone functions.** At most 40000 functions are compared.
 - **APK rebuild over MCP.** `apk_rebuild` takes one APK, not a split bundle, and
   leaves it unsigned; the app's Rebuild App signs what was changed in the app.
-- **Languages.** Hindi covers navigation, tabs and settings; the rest is in
-  English.
+- **Languages.** Hindi and Russian cover short labels (`ui/theme/Translations.kt`);
+  explanations and messages are in English, and no native speaker has checked
+  the wording.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
   and compressed request bodies are refused (`415`) rather than decoded.
 
@@ -117,9 +118,10 @@ Considered and left out, so they are not proposed again without a new reason:
     `viewmodel/Insights.kt`, `ui/screens/Extras.kt`), with analysis reports and
     signature files (`viewmodel/AnalysisReport.kt`, `SignatureFiles.kt`).
 
-75. **Appearance.** Theme, accent, page tint, text size, code font and a partial
-    Hindi translation (`ui/theme/Appearance.kt`,
-    `ui/components/AppearanceDialog.kt`, `ui/theme/Localization.kt`).
+75. **Appearance.** Theme, accent, page tint, text size, code font, and labels
+    in Hindi and Russian (`ui/theme/Appearance.kt`,
+    `ui/components/AppearanceDialog.kt`, `ui/theme/Localization.kt`,
+    `ui/theme/Translations.kt`).
 
 76. **A stricter MCP server.** The token encrypted with an Android Keystore key,
     a read-only mode enforced by the engine, and a client configuration to copy

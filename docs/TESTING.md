@@ -70,6 +70,9 @@ cd elftrace-core && cargo fmt --check
 | `src/il2cpp.rs` | the method names of a `script.json`, plain and gzipped, and its size limit |
 | `src/request.rs` | the cancellation tokens the app passes to JNI and how `with_token` runs a call under them |
 | `tests/plugin_limit_tests.rs` | how much a plugin may scan, that its mistakes are reported, and that a cancel stops it |
+| `tests/analysis_tests.rs` | the whole-library analyses against `fixtures_src/analysis.c` (`build-analysis.sh`): listing pages, call graph, clones, string heatmap, radar, Thumb string references, stub overrides and signature export |
+| `tests/deobf_tests.rs` | the deobfuscation scan against `fixtures_src/deobf.c` (`build-deobf.sh`) on AArch64, Thumb and x86-64: planted patterns, stack strings, the key a string is decoded with, a decryptor run in the emulator, and patching only what is safe to skip |
+| `tests/feature_tools_tests.rs` | what `apk_rebuild`, `patch_callers`, the decryptor, Il2Cpp names and `validate_plugin` do, beyond the shape of their replies |
 
 `./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
 `app/src/test/`; `core/IncomingFileTest.kt` pins the Open with / Share intent

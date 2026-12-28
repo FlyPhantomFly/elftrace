@@ -70,12 +70,13 @@ newer).
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.
 - **Appearance** — dark, light, AMOLED or the system's theme, accent and page
-  colours, text size, the code font (or your own file), and Hindi for the
-  navigation, tabs and settings.
+  colours, text size, the code font (or your own file), and Hindi or Russian
+  for buttons, tabs, menus and headings.
 - **Settings** — a tabbed dialog with the theme, appearance and MCP server;
   an Updates tab that checks GitHub Releases on request or, if turned on, in
   the background with a notification, and installs a newer release after
-  checking its SHA-256 and signer; and an About tab with
+  checking its SHA-256 and signer, with a link to the Telegram group; and an
+  About tab with
   the version, licence list, documentation and changelog for the installed
   release, plus links to the source code and issue tracker.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
