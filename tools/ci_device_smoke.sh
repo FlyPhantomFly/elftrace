@@ -47,7 +47,9 @@ cleanup() {
   if [ -n "$SETTINGS" ]; then
     adb shell am force-stop io.elftrace.app >/dev/null 2>&1 || true
     if [ "$SETTINGS" = "saved" ]; then
-      as_root "cat $BACKUP > $PREFS && rm -f $BACKUP" </dev/null ||
+      # Test first: a redirect from a missing backup would leave an empty file
+      # owned by root, which the app cannot use.
+      as_root "test -f $BACKUP && cat $BACKUP > $PREFS && rm -f $BACKUP" </dev/null ||
         echo "ERROR: the MCP settings were not put back; they are in $BACKUP" >&2
     else
       as_root "rm -f $PREFS" </dev/null || true
@@ -116,7 +118,9 @@ if [ "$ready" != "1" ]; then
 fi
 BASE=$(adb shell pm path io.elftrace.app | head -1 | sed 's/^package://' | tr -d '\r')
 APPLIBS="$(dirname "$BASE")/lib/arm64"
-adb shell appops set io.elftrace.app MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1 || true
+# As root: some makers refuse this from the plain shell, and a new install
+# then cannot read the files copied for it.
+as_root "appops set --uid io.elftrace.app MANAGE_EXTERNAL_STORAGE allow" </dev/null >/dev/null 2>&1 || true
 adb shell "mkdir -p $WORK && cp $APPLIBS/libelftrace.so $APPLIBS/libnative_rt.so $WORK/"
 for fixture in sample.apk sample.dex sample.hbc; do
   adb push "$FIXTURES/$fixture" "$WORK/$fixture" >/dev/null
