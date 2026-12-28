@@ -26,7 +26,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +39,7 @@ import io.elftrace.app.ui.theme.ChoiceChip
 import io.elftrace.app.ui.theme.DialogFooter
 import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogSecondaryButton
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.viewmodel.ApkRebuilder
@@ -94,7 +94,7 @@ internal fun RebuildCard(
                     Text(
                         state.origin.changes,
                         color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.5.sp
                     )
                 }
@@ -221,7 +221,7 @@ private fun ManifestSwitches(
                                         Text(
                                             line,
                                             color = colors.textPrimary,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = LocalCodeFontFamily.current,
                                             fontSize = 10.5.sp,
                                             lineHeight = 14.sp
                                         )

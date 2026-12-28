@@ -19,7 +19,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,6 +31,7 @@ import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -182,7 +182,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                                     Text(
                                         text = fn.displayName,
                                         color = if (isSelected) colors.primary else colors.textPrimary,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = LocalCodeFontFamily.current,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
@@ -193,7 +193,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                                         Text(
                                             text = "0x${"%08X".format(fn.value)}",
                                             color = colors.address,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = LocalCodeFontFamily.current,
                                             fontSize = 10.sp
                                         )
                                         if (fn.size > 0) {
@@ -201,7 +201,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                                             Text(
                                                 text = plural(fn.size, "byte"),
                                                 color = colors.textSecondary,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalCodeFontFamily.current,
                                                 fontSize = 10.sp
                                             )
                                         }
@@ -234,7 +234,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         Text(
                             text = target.displayName,
                             color = colors.textPrimary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -243,7 +243,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         Text(
                             text = "0x${"%08X".format(target.value)}",
                             color = colors.textSecondary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 10.sp,
                             maxLines = 1
                         )

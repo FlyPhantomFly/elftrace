@@ -27,7 +27,8 @@
 - **Appearance.** Settings has an **Appearance** row: dark, light, AMOLED or
   following the system, an accent colour (a preset, your own, or taken from a
   picture), a tint for the page, text size, the code font (or a font file of
-  your own) and Hindi for navigation, tabs and settings.
+  your own) and Hindi for navigation, tabs and settings. The code font is used
+  by every code view and listing; the Hex view stays monospace.
 - **Emulation.** **Stub returns** says what an imported function answers, and
   **Log import calls** records each call with its arguments and result
   (`stub_returns` and `stub_log` in `emulate_function`).
@@ -47,6 +48,10 @@
 - **Disassembly.** Branches and `adr` name their targets, and strings that
   32-bit Thumb code addresses with `ldr; add rX, pc` are found, with their
   references. `security_scan` also reports `radar_score`.
+- **Monospace everywhere.** Code views, the Hex view and the Hermes patch
+  editor load the platform's monospace font file. Some makers' builds (seen on
+  ColorOS) draw their own proportional font when an app only asks for
+  `monospace`, so listings there did not line up.
 
 The IDA view, the deobfuscation toolkit, the string heatmap, the symbolic
 operands, the token encryption and read-only mode, the appearance options and

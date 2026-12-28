@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -20,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.models.HermesStringPreview
 import io.elftrace.app.core.models.HermesStringUse
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.HermesStringEditState
 
 /**
@@ -50,7 +50,7 @@ internal fun HermesStringEditView(
             Spacer(Modifier.width(4.dp))
             Text(
                 text = "String #${string.id}",
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary,
@@ -62,7 +62,7 @@ internal fun HermesStringEditView(
         Text(
             text = "\"${string.value}\"",
             color = colors.textSecondary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.5.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
@@ -129,7 +129,7 @@ private fun UseRow(place: HermesStringUse, changed: Boolean) {
             Text(
                 text = place.name,
                 color = colors.primary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -140,7 +140,7 @@ private fun UseRow(place: HermesStringUse, changed: Boolean) {
             Text(
                 text = "#${place.functionId}+0x${"%x".format(place.offset)}",
                 color = colors.address,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.sp
             )
         }
@@ -154,7 +154,7 @@ private fun CodeLine(text: String, color: androidx.compose.ui.graphics.Color, le
     Text(
         text = lead + text,
         color = color,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 10.5.sp,
         lineHeight = 14.sp,
         maxLines = 2,

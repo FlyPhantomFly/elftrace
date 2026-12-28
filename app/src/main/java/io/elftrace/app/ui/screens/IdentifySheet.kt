@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -20,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.elftrace.app.core.models.IdentifyMatch
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.FunctionIdentifier
 import io.elftrace.app.viewmodel.IdentifyPhase
 import io.elftrace.app.viewmodel.IdentifyState
@@ -162,13 +162,13 @@ private fun MatchRow(match: IdentifyMatch) {
     Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Text(
             match.shown.ifEmpty { match.to },
-            color = colors.textPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+            color = colors.textPrimary, fontSize = 12.sp, fontFamily = LocalCodeFontFamily.current,
             maxLines = 2, overflow = TextOverflow.Ellipsis
         )
         Row {
             Text(
                 "0x%X".format(match.address),
-                color = colors.address, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+                color = colors.address, fontSize = 11.sp, fontFamily = LocalCodeFontFamily.current
             )
             Spacer(Modifier.width(10.dp))
             Text(reason(match.by), color = colors.textSecondary, fontSize = 11.sp)

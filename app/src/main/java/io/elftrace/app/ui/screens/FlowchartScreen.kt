@@ -57,7 +57,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -72,6 +71,7 @@ import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
 import io.elftrace.app.viewmodel.Screen
@@ -774,7 +774,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 Text(
                     text = displayTitle,
                     color = colors.primary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -926,7 +926,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     Text(
                         text = flowchartText,
                         color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 12.sp
                     )
                 }
@@ -1097,14 +1097,14 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     Text(
                                         text = "Block ${node.block.id}",
                                         color = colors.primary,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = LocalCodeFontFamily.current,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
                                     )
                                     Text(
                                         text = node.block.rangeLabel,
                                         color = colors.textSecondary,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = LocalCodeFontFamily.current,
                                         fontSize = 9.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1132,7 +1132,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                             Text(
                                                 text = insn.addr,
                                                 color = colors.textSecondary,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalCodeFontFamily.current,
                                                 fontSize = 10.sp,
                                                 maxLines = 1,
                                                 softWrap = false,
@@ -1141,7 +1141,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                             Text(
                                                 text = insn.mnemonic,
                                                 color = colors.mnemonic,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalCodeFontFamily.current,
                                                 fontWeight = FontWeight.Normal,
                                                 fontSize = 10.sp,
                                                 modifier = Modifier.width(mnemonicCol),
@@ -1150,7 +1150,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                             Text(
                                                 text = insn.operands,
                                                 color = colors.operands,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalCodeFontFamily.current,
                                                 fontSize = 10.sp,
                                                 maxLines = 1,
                                                 softWrap = false,
@@ -1161,7 +1161,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 Text(
                                                     text = RETURN_HINT_PREFIX + hint,
                                                     color = colors.annotation,
-                                                    fontFamily = FontFamily.Monospace,
+                                                    fontFamily = LocalCodeFontFamily.current,
                                                     fontSize = 10.sp,
                                                     maxLines = 1,
                                                     softWrap = false
@@ -1191,7 +1191,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                             Text(
                                                 text = "RETURN",
                                                 color = RedAccent,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalCodeFontFamily.current,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 9.5.sp
                                             )
@@ -1230,7 +1230,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                     Text(
                                                         text = label,
                                                         color = chipColor,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalCodeFontFamily.current,
                                                         fontWeight = FontWeight.Bold,
                                                         fontSize = 9.5.sp,
                                                         maxLines = 1
@@ -1266,7 +1266,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                     Text(
                                                         text = label,
                                                         color = colors.primary,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalCodeFontFamily.current,
                                                         fontWeight = FontWeight.Bold,
                                                         fontSize = 9.5.sp,
                                                         maxLines = 1

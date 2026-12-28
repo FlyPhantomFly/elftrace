@@ -26,7 +26,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,6 +40,7 @@ import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.viewmodel.EditDraft
@@ -208,7 +208,7 @@ private fun InstructionChoice(instruction: DexInstruction, selected: Boolean, on
         Text(
             "%04x  %s  %s".format(instruction.offset, instruction.mnemonic, instruction.operands),
             color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.5.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
@@ -229,7 +229,7 @@ internal fun EditPreviewDialog(draft: EditDraft, onKeep: () -> Unit, onCancel: (
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Text(draft.edit.label, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(draft.edit.where, color = colors.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp)
+                Text(draft.edit.where, color = colors.textSecondary, fontFamily = LocalCodeFontFamily.current, fontSize = 10.5.sp)
                 Spacer(Modifier.height(10.dp))
                 val preview = draft.preview
                 when {
@@ -257,7 +257,7 @@ internal fun EditPreviewDialog(draft: EditDraft, onKeep: () -> Unit, onCancel: (
 private fun Lines(title: String, lines: List<String>, color: androidx.compose.ui.graphics.Color) {
     val colors = LocalELFTraceColors.current
     Text(title, color = colors.address, fontSize = 11.sp)
-    lines.forEach { Text(it, color = color, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, lineHeight = 16.sp) }
+    lines.forEach { Text(it, color = color, fontFamily = LocalCodeFontFamily.current, fontSize = 11.5.sp, lineHeight = 16.sp) }
 }
 
 /** The changes kept so far, above the package's pages, and the way to a rebuilt app. */
@@ -286,11 +286,11 @@ internal fun EditsBar(edits: List<DexEdit>, onRemove: (DexEdit) -> Unit, onRebui
                 edits.forEach { edit ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(edit.label, color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
+                            Text(edit.label, color = colors.textPrimary, fontFamily = LocalCodeFontFamily.current, fontSize = 11.5.sp)
                             Text(
                                 edit.where,
                                 color = colors.textSecondary,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = LocalCodeFontFamily.current,
                                 fontSize = 10.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.StartEllipsis

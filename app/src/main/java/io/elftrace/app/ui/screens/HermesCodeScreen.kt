@@ -54,7 +54,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +80,8 @@ import io.elftrace.app.ui.components.CODE_FONT_SCALE_CAP
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
+import io.elftrace.app.ui.theme.platformTypeface
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome
 import io.elftrace.app.viewmodel.HermesEditCount
@@ -164,7 +165,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = fn?.name?.ifBlank { "fn_${fn.id}" } ?: "No function selected",
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textPrimary,
@@ -176,7 +177,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                         text = fn?.let {
                             "fn #${it.id}  ${plural(it.paramCount, "param")}  ${plural(it.registers, "reg")}  ${it.size} B"
                         } ?: summary?.file.orEmpty(),
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 11.sp,
                         color = colors.textSecondary,
                         maxLines = 1,
@@ -314,14 +315,14 @@ private fun HermesInstructionRow(base: Long, row: HermesRow, onClick: () -> Unit
         Text(
             text = "0x${"%08X".format(base + row.offset)}",
             color = colors.address,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 12.sp,
             modifier = Modifier.width(92.dp)
         )
         Text(
             text = row.mnemonic,
             color = colors.mnemonic,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -334,7 +335,7 @@ private fun HermesInstructionRow(base: Long, row: HermesRow, onClick: () -> Unit
         Text(
             text = row.operands,
             color = colors.operands,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 12.sp,
             modifier = Modifier.weight(1f)
         )
@@ -379,7 +380,7 @@ internal fun hasmEditorView(
     onTextChanged: (String) -> Unit
 ): EditText = EditText(context).apply {
     background = null
-    typeface = Typeface.MONOSPACE
+    typeface = platformTypeface("DroidSansMono.ttf") ?: Typeface.MONOSPACE
     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
     setTextColor(textColor)
     tintCaretAndHandles(context, accentColor)
@@ -590,7 +591,7 @@ internal fun HermesPatchEditor(
                         Text(
                             text = function.name.ifBlank { "fn_${function.id}" },
                             textAlign = TextAlign.Start,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.textPrimary,
@@ -759,7 +760,7 @@ internal fun HermesInstructionEditor(
                 Text(
                     "$address · ${function.name.ifBlank { "fn_${function.id}" }}",
                     color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -814,7 +815,7 @@ internal fun HermesInstructionField(
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
         textStyle = TextStyle(
             color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 12.sp
         ),
         cursorBrush = SolidColor(colors.primary),
@@ -936,7 +937,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                 ) {
                     Text(
                         text = "String Table",
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textPrimary
@@ -1060,7 +1061,7 @@ internal fun HermesStringXrefDialog(
                 Text(
                     "\"${target.value}\"",
                     color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -1068,7 +1069,7 @@ internal fun HermesStringXrefDialog(
                 Text(
                     "string #${target.id}",
                     color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp
                 )
                 Spacer(Modifier.height(8.dp))
@@ -1134,7 +1135,7 @@ internal fun HermesXrefRow(ref: HermesStringXref, onClick: () -> Unit) {
                 Text(
                     ref.name,
                     color = colors.primary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -1145,14 +1146,14 @@ internal fun HermesXrefRow(ref: HermesStringXref, onClick: () -> Unit) {
                 Text(
                     "0x${"%08X".format(ref.offset)}",
                     color = colors.address,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp
                 )
             }
             Text(
                 ref.opcode,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1197,7 +1198,7 @@ internal fun HermesFunctionCallsDialog(
                 Text(
                     target.name.ifBlank { "fn_${target.id}" },
                     color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -1205,7 +1206,7 @@ internal fun HermesFunctionCallsDialog(
                 Text(
                     "fn #${target.id} · ${callsSummary(target)}",
                     color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp
                 )
                 Spacer(Modifier.height(8.dp))
@@ -1308,7 +1309,7 @@ internal fun HermesCallRow(ref: HermesFunctionRef, onClick: () -> Unit) {
                 Text(
                     ref.name,
                     color = colors.primary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -1319,14 +1320,14 @@ internal fun HermesCallRow(ref: HermesFunctionRef, onClick: () -> Unit) {
                 Text(
                     "0x${"%08X".format(ref.offset)}",
                     color = colors.address,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp
                 )
             }
             Text(
                 "${ref.opcode}  fn #${ref.functionId}",
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1363,7 +1364,7 @@ internal fun HermesCompactValueField(
         state = state,
         lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = TextStyle(
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 12.5.sp,
             color = colors.textPrimary
         ),
@@ -1418,14 +1419,14 @@ private fun HermesStringRow(string: HermesString, onClick: () -> Unit) {
         Text(
             text = "#${string.id}",
             color = colors.address,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp,
             modifier = Modifier.width(56.dp)
         )
         Text(
             text = string.value,
             color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1471,14 +1472,14 @@ fun HermesHexScreen(viewModel: ELFTraceViewModel) {
         ) {
             Text(
                 text = "0x${"%08X".format(fn.offset)}",
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.sp,
                 color = colors.address
             )
             Spacer(Modifier.width(16.dp))
             Text(
                 text = "${page?.length ?: 0} of ${plural(page?.total ?: 0, "byte")}",
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.sp,
                 color = colors.textSecondary
             )
@@ -1561,7 +1562,7 @@ internal fun HermesHexRowView(
             Text(
                 text = "%08X".format(row.address),
                 color = colors.address,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = HEX_TABLE_FONT_SIZE,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
@@ -1575,7 +1576,7 @@ internal fun HermesHexRowView(
             Text(
                 text = row.ascii.padEnd(HEX_BYTES_PER_ROW),
                 color = colors.operands,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = HEX_TABLE_FONT_SIZE,
                 maxLines = 1,
                 softWrap = false

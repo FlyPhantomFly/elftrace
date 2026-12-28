@@ -77,7 +77,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -198,7 +197,7 @@ fun AnnotationText(
     Text(
         text = text,
         color = colors.annotation,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 11.sp,
         fontWeight = FontWeight.Normal,
         maxLines = maxLines,
@@ -775,7 +774,7 @@ fun FilterField(
         textStyle = TextStyle(
             color = colors.textPrimary,
             fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace
+            fontFamily = LocalCodeFontFamily.current
         ),
         cursorBrush = SolidColor(colors.primary),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
@@ -814,7 +813,7 @@ fun FilterField(
                         Text(
                             text = placeholder,
                             color = colors.textSecondary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

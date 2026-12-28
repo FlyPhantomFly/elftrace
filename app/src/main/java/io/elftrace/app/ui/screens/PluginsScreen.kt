@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -46,6 +45,7 @@ import io.elftrace.app.core.models.PluginManifest
 import io.elftrace.app.core.models.PluginPatch
 import io.elftrace.app.core.models.PluginRule
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
 @Composable
@@ -236,7 +236,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                             text = err,
                             color = colors.textSecondary,
                             fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             modifier = Modifier.padding(vertical = 1.dp)
                         )
                     }
@@ -752,7 +752,7 @@ private fun PluginFindingRow(
                         withStyle(SpanStyle(color = colors.textSecondary)) { append(" • ${finding.matched_value}") }
                     }
                 },
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.sp,
                 maxLines = 2
             )
@@ -934,7 +934,7 @@ private fun RhaiEditorDialog(
                         cursorBrush = SolidColor(colors.primary),
                         scrollState = rememberScrollState(),
                         textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = colors.textPrimary

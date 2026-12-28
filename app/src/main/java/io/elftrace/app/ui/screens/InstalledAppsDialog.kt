@@ -34,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +43,7 @@ import io.elftrace.app.ui.theme.DialogFooter
 import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SelectableChip
 import io.elftrace.app.ui.theme.dialogMaxHeight
@@ -122,7 +122,7 @@ internal fun InstalledAppsCard(apps: List<InstalledApp>?, onOpen: (InstalledApp)
                             Text(
                                 app.pkg,
                                 color = colors.textSecondary,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = LocalCodeFontFamily.current,
                                 fontSize = 10.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

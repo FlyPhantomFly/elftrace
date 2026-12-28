@@ -22,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,6 +30,7 @@ import io.elftrace.app.core.models.PackageResource
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.MetaChip
 import io.elftrace.app.ui.theme.MetaTone
@@ -99,7 +99,7 @@ private fun ComponentRow(component: PackageComponent, open: Boolean, actions: Pa
             Text(
                 component.name.substringAfterLast('.'),
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.5.sp
             )
             Note(component.name.substringBeforeLast('.', ""))
@@ -170,14 +170,14 @@ internal fun ResourcesPane(state: PackageUiState, actions: PackageActions) {
                 Text(
                     if (row.name == null) "(no name)" else "${row.type}/${row.name}",
                     color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 12.sp
                 )
                 SelectionContainer {
                     Text(
                         row.text ?: "(no value)",
                         color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
                         maxLines = 8,
@@ -186,7 +186,7 @@ internal fun ResourcesPane(state: PackageUiState, actions: PackageActions) {
                 }
             }
             Spacer(Modifier.width(8.dp))
-            Text(row.id, color = colors.address, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp)
+            Text(row.id, color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 10.5.sp)
         }
     }
 }

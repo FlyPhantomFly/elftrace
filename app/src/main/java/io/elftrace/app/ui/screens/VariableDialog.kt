@@ -25,7 +25,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -36,6 +35,7 @@ import io.elftrace.app.ui.theme.DialogFooter
 import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.DialogTextButton
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.WideDialogMax
 import io.elftrace.app.ui.theme.dialogMaxHeight
@@ -108,7 +108,7 @@ internal fun VariableCard(
             Text(
                 if (variable.name == variable.original) variable.original else "${variable.name}  (${variable.original})",
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold
             )

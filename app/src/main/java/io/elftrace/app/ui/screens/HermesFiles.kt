@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +34,7 @@ import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.FocusSearch
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -109,7 +109,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                     formatCount(total)
                 },
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.sp,
                 maxLines = 1
             )
@@ -168,7 +168,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                         Text(
                             text = fn.name.ifBlank { "fn_${fn.id}" },
                             color = colors.textPrimary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -178,7 +178,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                         Text(
                             text = "fn #${fn.id}   ${plural(fn.paramCount, "param")}   ${fn.size} B",
                             color = colors.textSecondary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 10.sp,
                             maxLines = 1
                         )

@@ -13,7 +13,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -22,6 +21,7 @@ import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.viewmodel.SavedRun
 import io.elftrace.app.viewmodel.compareRuns
@@ -67,7 +67,7 @@ internal fun EarlierRuns(runs: List<SavedRun>, picked: List<Long>, actions: RunA
                 Text(
                     run.inputs,
                     color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -128,7 +128,7 @@ internal fun RunComparison(older: SavedRun, newer: SavedRun, onBack: () -> Unit)
                     Text(
                         value.ifEmpty { "—" },
                         color = if (line.same) colors.textSecondary else colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.5.sp,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,

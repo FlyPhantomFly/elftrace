@@ -496,11 +496,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     fun customCodeFontFamily(): androidx.compose.ui.text.font.FontFamily? {
         val path = customAppearance.fontPath ?: return null
         codeFontCache?.takeIf { it.first == path }?.let { return it.second }
-        val family = runCatching {
-            androidx.compose.ui.text.font.FontFamily(
-                android.graphics.Typeface.createFromFile(java.io.File(path))
-            )
-        }.getOrNull()
+        val family = io.elftrace.app.ui.theme.fileFontFamily(java.io.File(path))
         codeFontCache = path to family
         return family
     }

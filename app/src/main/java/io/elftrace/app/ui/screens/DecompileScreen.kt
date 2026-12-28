@@ -37,7 +37,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.CodeNames
 import io.elftrace.app.viewmodel.CodeVariable
@@ -428,7 +428,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
             Text(
                 text = displayTitle,
                 color = colors.primary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 lineHeight = 17.sp,
@@ -456,7 +456,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         text = "$decompileElapsed s",
                         color = colors.textSecondary,
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = LocalCodeFontFamily.current
                     )
                     Spacer(Modifier.width(4.dp))
                     TextButton(
@@ -596,7 +596,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                                     ) { asked = it }
                                 },
                                 color = colors.operands,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = LocalCodeFontFamily.current,
                                 fontSize = 12.sp,
                                 lineHeight = 18.sp,
                                 modifier = Modifier.fillMaxWidth(),

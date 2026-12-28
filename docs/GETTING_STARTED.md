@@ -75,7 +75,7 @@ and changelog for that version, and lists the licences.
 **Appearance** sets the theme (dark, light, AMOLED black, or the same as the
 phone), an accent colour (a preset, your own, or one taken from a picture), a
 tint for the page, the text size, the font of the code (you can import a font
-file) and the language. Hindi covers the navigation, tabs and settings; the rest
+file; the Hex view stays monospace so its columns line up) and the language. Hindi covers the navigation, tabs and settings; the rest
 stays in English.
 
 ### Keeping ELFTrace up to date

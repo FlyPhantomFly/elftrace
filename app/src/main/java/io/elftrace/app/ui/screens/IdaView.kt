@@ -58,6 +58,7 @@ import io.elftrace.app.core.models.ListingHeader
 import io.elftrace.app.core.models.TraceValueReport
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Load
 import io.elftrace.app.viewmodel.Screen

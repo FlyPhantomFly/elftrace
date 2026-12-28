@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,6 +40,7 @@ import io.elftrace.app.core.models.DeobfFinding
 import io.elftrace.app.core.models.DeobfReport
 import io.elftrace.app.core.models.DeobfStackString
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.DecryptorRun
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Load
@@ -278,12 +278,12 @@ private fun StackStringRow(viewModel: ELFTraceViewModel, item: DeobfStackString,
         Column(Modifier.weight(1f)) {
             Text(
                 "0x%08X".format(item.address),
-                color = colors.address, fontFamily = FontFamily.Monospace, fontSize = 10.sp
+                color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 10.sp
             )
             Text(
                 item.text,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.5.sp,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
@@ -330,7 +330,7 @@ private fun FindingCard(viewModel: ELFTraceViewModel, finding: DeobfFinding, pat
         Text(
             finding.detail,
             color = colors.textSecondary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
@@ -477,7 +477,7 @@ private fun DecryptorLab(viewModel: ELFTraceViewModel, candidates: List<DeobfCan
             })
             Text(
                 "0x%08X".format(selected.address),
-                color = colors.address, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp
+                color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 9.5.sp
             )
         }
         OutlinedTextField(
@@ -552,7 +552,7 @@ private fun DecryptorResultCard(res: DecryptorRun, context: Context) {
             )
             Text(
                 outText,
-                color = colors.textPrimary, fontFamily = FontFamily.Monospace,
+                color = colors.textPrimary, fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp, lineHeight = 16.sp
             )
             SmallAction("Copy output", colors.primary) { copy(context, outText, "Decryptor output") }
@@ -562,7 +562,7 @@ private fun DecryptorResultCard(res: DecryptorRun, context: Context) {
         res.outputHex?.let { hex ->
             Text(
                 "HEX ${if (hex.length > 160) hex.take(160) + "…" else hex}",
-                color = colors.textSecondary, fontFamily = FontFamily.Monospace,
+                color = colors.textSecondary, fontFamily = LocalCodeFontFamily.current,
                 fontSize = 9.5.sp, lineHeight = 13.sp
             )
         }
@@ -608,14 +608,14 @@ private fun DecodedRow(item: DeobfDecoded, context: Context) {
             Text(
                 "0x%08X · %s".format(item.address, item.label),
                 color = colors.primary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 "enc: ${item.original.take(80)}",
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -624,7 +624,7 @@ private fun DecodedRow(item: DeobfDecoded, context: Context) {
             Text(
                 item.text,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.5.sp,
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis
@@ -673,7 +673,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
         BasicTextField(
             value = input,
             onValueChange = { input = it },
-            textStyle = TextStyle(color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+            textStyle = TextStyle(color = colors.textPrimary, fontFamily = LocalCodeFontFamily.current, fontSize = 12.sp),
             cursorBrush = SolidColor(colors.primary),
             modifier = Modifier.fillMaxWidth(),
             decorationBox = { inner ->
@@ -702,7 +702,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
             onValueChange = { keyInput = it },
             singleLine = true,
             label = { Text(if (mode == "RC4") "RC4 key (text or hex:..)" else "XOR key (empty = brute force)", fontSize = 11.sp) },
-            textStyle = TextStyle(color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+            textStyle = TextStyle(color = colors.textPrimary, fontFamily = LocalCodeFontFamily.current, fontSize = 12.sp),
             modifier = Modifier.weight(1f),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = colors.primary,
@@ -757,14 +757,14 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
                             color = colors.primary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = LocalCodeFontFamily.current
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
                             result.text,
                             color = colors.textPrimary,
                             fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             maxLines = 6,
                             overflow = TextOverflow.Ellipsis
                         )

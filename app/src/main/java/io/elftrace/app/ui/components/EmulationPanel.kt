@@ -18,7 +18,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +33,7 @@ import io.elftrace.app.core.models.PathToOffsetReport
 import io.elftrace.app.ui.screens.plural
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.ELFTraceColors
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.viewmodel.EmulationForm
 import io.elftrace.app.viewmodel.JavaApp
@@ -315,7 +315,7 @@ fun EmulationPanel(
                                         (found.function_name.ifBlank { "function" }) +
                                         " + 0x" + found.function_offset.toString(16),
                                     color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = LocalCodeFontFamily.current,
                                     fontSize = 10.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -332,7 +332,7 @@ fun EmulationPanel(
                                 Text(
                                     text = "0x" + "%08X".format(found.target_address),
                                     color = colors.textSecondary,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = LocalCodeFontFamily.current,
                                     fontSize = 10.sp,
                                     maxLines = 1
                                 )
@@ -398,7 +398,7 @@ fun EmulationPanel(
                         text = "Running · ${runningSeconds}s",
                         color = colors.textSecondary,
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = LocalCodeFontFamily.current
                     )
                     Spacer(Modifier.width(8.dp))
                 }
@@ -493,7 +493,7 @@ private fun EmuResultHeader(
         Text(
             text = (name ?: "function") + "  ·  0x" + "%08X".format(current.function),
             color = colors.textSecondary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.sp,
             maxLines = 1
         )
@@ -706,7 +706,7 @@ private fun EmuMemorySection(
                 Text(
                     text = "0x" + "%08X".format(change.address),
                     color = if (open != null) colors.address else colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp
                 )
                 Text(
@@ -720,7 +720,7 @@ private fun EmuMemorySection(
             Text(
                 text = EmuMemoryChange.preview(change.after),
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
                 maxLines = 2,
@@ -729,7 +729,7 @@ private fun EmuMemorySection(
             Text(
                 text = "was ${EmuMemoryChange.preview(change.before)}",
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -913,14 +913,14 @@ private fun EmuTraceRow(
         Text(
             text = "0x" + "%08X".format(step.address),
             color = colors.address,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp
         )
         Spacer(Modifier.width(10.dp))
         Text(
             text = step.symbol ?: (if (step.kind == "call") "call" else ""),
             color = if (step.kind == "call") colors.primary else colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -938,7 +938,7 @@ private fun EmuTraceRow(
             Text(
                 text = "×${step.count}",
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.5.sp,
                 modifier = Modifier.padding(start = 8.dp)
             )
@@ -968,7 +968,7 @@ private fun EmuResultRow(
         Text(
             value,
             color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp
         )
     }
@@ -1007,21 +1007,21 @@ private fun EmuPathRow(
         Text(
             text = point.edge,
             color = colors.primary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.sp,
             modifier = Modifier.width(52.dp)
         )
         Text(
             text = "0x" + "%08X".format(point.address),
             color = colors.address,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.5.sp,
             modifier = Modifier.width(88.dp)
         )
         Text(
             text = point.instruction,
             color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.5.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

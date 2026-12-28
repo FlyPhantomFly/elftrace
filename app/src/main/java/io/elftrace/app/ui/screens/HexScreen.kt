@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
@@ -46,6 +45,7 @@ import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.CodeFont
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
 
@@ -119,7 +119,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                 Text(
                     text = "0x${"%08X".format(startAddress)}",
                     color = colors.address,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = CodeFont.Mono.family,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Normal
                 )
@@ -238,7 +238,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 Text(
                                     text = "%08X".format(row.address),
                                     color = colors.address,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = CodeFont.Mono.family,
                                     fontSize = HEX_TABLE_FONT_SIZE,
                                     fontWeight = FontWeight.Normal,
                                     maxLines = 1,
@@ -252,7 +252,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 Text(
                                     text = ascii,
                                     color = colors.operands,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = CodeFont.Mono.family,
                                     fontSize = HEX_TABLE_FONT_SIZE,
                                     maxLines = 1,
                                     softWrap = false
@@ -292,7 +292,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         Text(
                             text = "0x${"%08X".format(sel.address)}",
                             color = colors.primary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = CodeFont.Mono.family,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp
                         )
@@ -300,7 +300,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             Text(
                                 text = "u32: 0x${"%08X".format(u32)}",
                                 color = colors.textSecondary,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = CodeFont.Mono.family,
                                 fontSize = 10.sp,
                                 maxLines = 1
                             )
@@ -362,7 +362,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         Text(
                             text = "Edit Bytes @ 0x${"%08X".format(row.address)}",
                             color = colors.primary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = CodeFont.Mono.family,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -371,7 +371,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             onValueChange = { editHexInput = it },
                             label = { Text("Hex (${row.bytes.size} ${if (row.bytes.size == 1) "byte" else "bytes"})", fontSize = 12.sp) },
                             singleLine = true,
-                            textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                            textStyle = LocalTextStyle.current.copy(fontFamily = CodeFont.Mono.family, fontSize = 12.sp),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(
@@ -521,26 +521,26 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                     Text(
                                         "Hex:  0x${calcValue.toString(16).uppercase()}",
                                         color = colors.primary,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = CodeFont.Mono.family,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         "Dec:  $calcValue",
                                         color = colors.textPrimary,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = CodeFont.Mono.family,
                                         fontSize = 11.5.sp
                                     )
                                     Text(
                                         "VMA -> File Off:  ${fileOff?.let { "0x${it.toString(16).uppercase()}" } ?: "N/A"}",
                                         color = colors.address,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = CodeFont.Mono.family,
                                         fontSize = 11.sp
                                     )
                                     Text(
                                         "File Off -> VMA:  ${vmaFromOff?.let { "0x${it.toString(16).uppercase()}" } ?: "N/A"}",
                                         color = colors.hexBytes,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = CodeFont.Mono.family,
                                         fontSize = 11.sp
                                     )
                                 }
@@ -637,7 +637,7 @@ internal fun rememberHexTableMetrics(fontSize: TextUnit): HexTableMetrics {
             measurer.measure(
                 AnnotatedString(text),
                 TextStyle(
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = CodeFont.Mono.family,
                     fontSize = fontSize,
                     fontWeight = weight
                 )
@@ -733,7 +733,7 @@ internal fun HexByteCells(
                 Text(
                     text = cells.getOrElse(i) { "" },
                     color = color,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = CodeFont.Mono.family,
                     fontSize = fontSize,
                     fontWeight = fontWeight,
                     maxLines = 1,
@@ -868,7 +868,7 @@ internal fun HexColumnHeader(
     val colors = LocalELFTraceColors.current
     val style = TextStyle(
         color = colors.textSecondary,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = CodeFont.Mono.family,
         fontSize = fontSize,
         fontWeight = FontWeight.Bold
     )

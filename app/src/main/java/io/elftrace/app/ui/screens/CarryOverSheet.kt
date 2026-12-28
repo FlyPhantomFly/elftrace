@@ -24,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,6 +33,7 @@ import io.elftrace.app.ui.theme.DialogFooter
 import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.DialogTextButton
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.viewmodel.CarryMatch
@@ -177,7 +177,7 @@ private fun MatchRow(match: CarryMatch, chosen: Boolean, onToggle: () -> Unit) {
                 (if (match.kind == CarryMatch.Kind.NAME) "" else "Bookmark  ") + match.name,
                 color = colors.textPrimary,
                 fontSize = 13.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )

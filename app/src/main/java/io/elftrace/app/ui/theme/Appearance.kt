@@ -2,12 +2,16 @@ package io.elftrace.app.ui.theme
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Typeface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.edit
+import java.io.File
 
 /** Theme choice; Auto follows the system's day/night setting. */
 enum class ThemeMode { Dark, Light, Amoled, Auto }
@@ -29,14 +33,37 @@ enum class AccentPreset(val label: String, val color: Color) {
 }
 
 /**
+ * A font file the platform ships, or null where it has none. Some makers' builds
+ * draw their own system font when an app names `monospace`, `serif` or
+ * `cursive`; a typeface made from the file is drawn as it is.
+ */
+internal fun platformTypeface(file: String): Typeface? = File("/system/fonts", file)
+    .takeIf { it.canRead() }
+    ?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() }
+
+/**
+ * A family made from font files, or null when [regular] cannot be read. Compose
+ * draws bold for a file that has none, which it does not do for a ready-made
+ * typeface.
+ */
+internal fun fileFontFamily(regular: File, bold: File? = null): FontFamily? {
+    if (!regular.canRead()) return null
+    val heavy = bold?.takeIf { it.canRead() }?.let { Font(it, FontWeight.Bold) }
+    return FontFamily(listOfNotNull(Font(regular), heavy))
+}
+
+private fun platformFont(regular: String, fallback: FontFamily, bold: String? = null): FontFamily =
+    fileFontFamily(File("/system/fonts", regular), bold?.let { File("/system/fonts", it) }) ?: fallback
+
+/**
  * The code fonts offered in Appearance. Only families the platform ships are
  * listed: a bundled font would add megabytes to the APK for a cosmetic choice.
  */
 enum class CodeFont(val label: String, val family: FontFamily) {
-    Mono("Monospace", FontFamily.Monospace),
+    Mono("Monospace", platformFont("DroidSansMono.ttf", FontFamily.Monospace)),
     Sans("Sans", FontFamily.SansSerif),
-    Serif("Serif", FontFamily.Serif),
-    Cursive("Cursive", FontFamily.Cursive)
+    Serif("Serif", platformFont("NotoSerif-Regular.ttf", FontFamily.Serif, "NotoSerif-Bold.ttf")),
+    Cursive("Cursive", platformFont("DancingScript-Regular.ttf", FontFamily.Cursive))
 }
 
 /**

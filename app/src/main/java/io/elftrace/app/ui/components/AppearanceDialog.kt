@@ -150,6 +150,10 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
                 }
             }
             TextButton(onClick = actions.onImportFont) { Text("Import a font file…", fontSize = 12.sp) }
+            Text(
+                "Used for code and listings. The Hex view stays monospace, so its columns line up.",
+                color = colors.textSecondary, fontSize = 11.sp
+            )
 
             Section(tr("Language"))
             AppLanguage.entries.forEach { language ->

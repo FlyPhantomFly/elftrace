@@ -81,6 +81,7 @@ import io.elftrace.app.ui.components.UpdateNotifyUi
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -687,7 +688,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     Text(
                                                         text = "0x%08X".format(bookmark.address),
                                                         fontSize = 10.sp,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalCodeFontFamily.current,
                                                         color = colors.address
                                                     )
                                                     if (bookmark.note.isNotEmpty()) {
@@ -768,7 +769,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = currentFileName.ifEmpty { "ELF Header Metadata" },
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             color = colors.textPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -777,7 +778,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         )
                         Text(
                             text = "$archName   $depCount   $symCount",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             color = colors.textSecondary,
                             fontSize = 10.5.sp,
                             maxLines = 1,
@@ -888,7 +889,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = summary.file.ifEmpty { currentFileName },
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             color = colors.textPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -904,7 +905,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                         else -> "unpatched"
                                     }
                                     ),
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             color = colors.textSecondary,
                             fontSize = 10.5.sp,
                             maxLines = 1,
@@ -1082,7 +1083,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                         Text(
                                             text = sym.displayName,
                                             color = if (sym.isJni) colors.primary else colors.textPrimary,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = LocalCodeFontFamily.current,
                                             fontSize = 12.sp,
                                             fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
                                             maxLines = 1,
@@ -1095,7 +1096,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             Text(
                                                 text = "0x${"%08X".format(sym.value)}",
                                                 color = colors.address,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalCodeFontFamily.current,
                                                 fontSize = 10.sp,
                                                 maxLines = 1
                                             )
@@ -1103,7 +1104,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             Text(
                                                 text = "${sym.size} B",
                                                 color = colors.textSecondary,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalCodeFontFamily.current,
                                                 fontSize = 10.sp,
                                                 maxLines = 1
                                             )
@@ -1267,7 +1268,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             Text(simpleName, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                             Text(entry.entryName, color = colors.textSecondary, fontSize = 10.sp, maxLines = 1)
                                         }
-                                        Text(sizeMb, color = colors.address, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(sizeMb, color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -1454,7 +1455,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     ) {
                                                         Text(
                                                             text = lib,
-                                                            fontFamily = FontFamily.Monospace,
+                                                            fontFamily = LocalCodeFontFamily.current,
                                                             fontSize = 12.sp,
                                                             color = colors.textPrimary,
                                                             maxLines = 2,
@@ -1706,7 +1707,7 @@ private fun BinaryTabRow(
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = count.toString(),
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.sp,
                         color = if (isSelected) colors.primary else colors.textSecondary,
                         maxLines = 1
@@ -1754,7 +1755,7 @@ internal fun LayoutRow(
         Column(Modifier.weight(1f)) {
             Text(
                 text = name,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary,
@@ -1765,7 +1766,7 @@ internal fun LayoutRow(
             Row(Modifier.fillMaxWidth()) {
                 Text(
                     text = offset,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp,
                     color = colors.textSecondary,
                     maxLines = 1,
@@ -1774,7 +1775,7 @@ internal fun LayoutRow(
                 Spacer(Modifier.weight(1f))
                 Text(
                     text = size,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp,
                     color = colors.textSecondary,
                     textAlign = TextAlign.End,
@@ -1785,7 +1786,7 @@ internal fun LayoutRow(
         Spacer(Modifier.width(10.dp))
         Text(
             text = flags.ifEmpty { "—" },
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = if (isExec) colors.annotation else colors.address,
@@ -1838,7 +1839,7 @@ internal fun MetadataRow(
         Text(
             text = value,
             color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
             maxLines = maxLines,
@@ -2113,7 +2114,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
             Text(
                 text = row.methodName,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -2122,7 +2123,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
             Text(
                 text = compactClassName(row.className),
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.sp,
                 maxLines = 1,
                 softWrap = false,
@@ -2133,7 +2134,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                     Text(
                         text = row.library,
                         color = colors.annotation,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -2144,7 +2145,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                     Text(
                         text = compactAbi(row.abi),
                         color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -2154,7 +2155,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                     Text(
                         text = if (row.kind == "register_natives") "RegisterNatives" else row.kind,
                         color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -2165,7 +2166,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                 Text(
                     text = "no implementation in this package",
                     color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -2180,7 +2181,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                 else -> "missing"
             },
             color = if (row.implemented && !busy) colors.address else colors.textSecondary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
         )

@@ -21,7 +21,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,6 +31,7 @@ import io.elftrace.app.core.models.SecurityReport
 import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.MetaChip
 import io.elftrace.app.ui.theme.MetaTone
@@ -141,7 +141,7 @@ private fun Finding(finding: SecurityFinding, onOpen: (Long) -> Unit) {
             Text(
                 if (finding.address != 0L) "0x%08X".format(finding.address) else "file offset 0x%X".format(finding.offset),
                 color = colors.address,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.5.sp
             )
         }
@@ -161,14 +161,14 @@ private fun Section(section: SectionEntropy, onOpen: (Long) -> Unit) {
                 Text(
                     section.name,
                     color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
                     "${formatSize(section.size)}   ${bits(section.entropy)}",
                     color = if (section.is_high_entropy) tint else colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp
                 )
             }

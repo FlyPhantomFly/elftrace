@@ -39,7 +39,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -62,6 +61,7 @@ import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.components.EmulationPanel
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
@@ -94,7 +94,7 @@ internal fun InstructionRow(
             Text(
                 text = "0x${"%08X".format(ins.address)}",
                 color = colors.address,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp,
                 modifier = Modifier.width(86.dp)
             )
@@ -102,7 +102,7 @@ internal fun InstructionRow(
             Text(
                 text = ins.bytesHex,
                 color = colors.hexBytes,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.sp,
                 modifier = Modifier.width(92.dp)
             )
@@ -110,7 +110,7 @@ internal fun InstructionRow(
             Text(
                 text = ins.mnemonic,
                 color = colors.mnemonic,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.width(52.dp)
@@ -119,7 +119,7 @@ internal fun InstructionRow(
             Text(
                 text = ins.op_str,
                 color = colors.operands,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp
             )
         }
@@ -282,7 +282,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 text = shortTitle,
                 color = colors.textPrimary,
                 fontSize = 13.5.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -298,7 +298,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 text = "0x${"%08X".format(currentAddr)}",
                 color = colors.address,
                 fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 maxLines = 1
             )
             IconButton(
@@ -448,7 +448,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             Column(Modifier.weight(1f).padding(top = 2.dp)) {
                                 Text(
                                     text = "0x${"%08X".format(ins.address)}",
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = LocalCodeFontFamily.current,
                                     fontSize = 11.sp,
                                     color = colors.address,
                                     fontWeight = FontWeight.Medium
@@ -456,7 +456,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 Spacer(Modifier.height(1.dp))
                                 Text(
                                     text = "${ins.mnemonic} ${ins.op_str}".trim(),
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = LocalCodeFontFamily.current,
                                     fontSize = 13.5.sp,
                                     color = colors.textPrimary,
                                     fontWeight = FontWeight.SemiBold,
@@ -745,8 +745,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                             }
                                     ) {
                                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                            Text("[${ref.kind}] in ${ref.caller_func ?: "sub_" + "%06X".format(ref.from_address)}", color = colors.annotation, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Normal)
-                                            Text("0x${"%08X".format(ref.from_address)}: ${ref.instruction}", color = colors.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                                            Text("[${ref.kind}] in ${ref.caller_func ?: "sub_" + "%06X".format(ref.from_address)}", color = colors.annotation, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp, fontWeight = FontWeight.Normal)
+                                            Text("0x${"%08X".format(ref.from_address)}: ${ref.instruction}", color = colors.textSecondary, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp)
                                         }
                                     }
                                 }
@@ -824,7 +824,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                     Text(
                                                         name,
                                                         color = colors.textPrimary,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalCodeFontFamily.current,
                                                         fontSize = 11.5.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
@@ -835,14 +835,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                     Text(
                                                         "0x${"%08X".format(ref.from_address)}",
                                                         color = colors.address,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalCodeFontFamily.current,
                                                         fontSize = 10.sp
                                                     )
                                                 }
                                                 Text(
                                                     ref.instruction,
                                                     color = colors.textSecondary,
-                                                    fontFamily = FontFamily.Monospace,
+                                                    fontFamily = LocalCodeFontFamily.current,
                                                     fontSize = 10.sp,
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
@@ -883,7 +883,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                     Text(
                                                         callee.target_name,
                                                         color = if (jni) colors.annotation else colors.textPrimary,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalCodeFontFamily.current,
                                                         fontSize = 11.5.sp,
                                                         fontWeight = if (jni) FontWeight.Normal else FontWeight.Bold,
                                                         maxLines = 1,
@@ -908,7 +908,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                         Text(
                                                             "0x${"%08X".format(callee.target_address)}",
                                                             color = colors.address,
-                                                            fontFamily = FontFamily.Monospace,
+                                                            fontFamily = LocalCodeFontFamily.current,
                                                             fontSize = 10.sp,
                                                             maxLines = 1,
                                                             softWrap = false
@@ -917,7 +917,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                         Text(
                                                             callee.instruction,
                                                             color = colors.textSecondary,
-                                                            fontFamily = FontFamily.Monospace,
+                                                            fontFamily = LocalCodeFontFamily.current,
                                                             fontSize = 10.sp,
                                                             maxLines = 2,
                                                             overflow = TextOverflow.Ellipsis
@@ -927,7 +927,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                     Text(
                                                         callee.instruction,
                                                         color = colors.textSecondary,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalCodeFontFamily.current,
                                                         fontSize = 10.sp,
                                                         maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis
@@ -970,7 +970,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     "0x${"%08X".format(traceReport.function_address)}"
                                 },
                                 color = colors.textSecondary,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = LocalCodeFontFamily.current,
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1023,7 +1023,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 Text(
                                     text = traceReport.origin,
                                     color = colors.textPrimary,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = LocalCodeFontFamily.current,
                                     fontSize = 11.5.sp,
                                     lineHeight = 16.sp
                                 )
@@ -1069,7 +1069,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                     Text(
                                                         text = "0x${"%08X".format(step.address)}",
                                                         color = colors.address,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalCodeFontFamily.current,
                                                         fontSize = 10.sp,
                                                         maxLines = 1
                                                     )
@@ -1078,7 +1078,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                 Text(
                                                     text = step.instruction,
                                                     color = colors.textPrimary,
-                                                    fontFamily = FontFamily.Monospace,
+                                                    fontFamily = LocalCodeFontFamily.current,
                                                     fontSize = 11.5.sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -1086,7 +1086,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                 Text(
                                                     text = step.note,
                                                     color = colors.textSecondary,
-                                                    fontFamily = FontFamily.Monospace,
+                                                    fontFamily = LocalCodeFontFamily.current,
                                                     fontSize = 10.sp,
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
@@ -1129,7 +1129,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 Text(
                                     text = fridaCode,
                                     color = colors.operands,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = LocalCodeFontFamily.current,
                                     fontSize = 11.sp,
                                     lineHeight = 16.sp
                                 )
@@ -1472,7 +1472,7 @@ private fun PropagationReviewDialog(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Seed 0x" + "%08X".format(seedAddr) + "  (" + seedLabel + ")",
-                    color = colors.address, fontFamily = FontFamily.Monospace, fontSize = 11.sp
+                    color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp
                 )
                 Spacer(Modifier.height(6.dp))
 
@@ -1528,7 +1528,7 @@ private fun PropagationReviewDialog(
                                         Text(
                                             "0x" + "%08X".format(e.address),
                                             color = if (isCandidate) colors.primary else colors.textSecondary,
-                                            fontFamily = FontFamily.Monospace, fontSize = 11.sp
+                                            fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp
                                         )
                                         if (!isCandidate && e.reason != null) {
                                             Text(e.reason, color = colors.textSecondary, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

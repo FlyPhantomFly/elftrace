@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.font.FontListFontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.test.core.app.ApplicationProvider
 import io.elftrace.app.core.ImageColor
 import io.elftrace.app.ui.components.AppearanceActions
@@ -24,7 +26,9 @@ import io.elftrace.app.ui.theme.AppLanguage
 import io.elftrace.app.ui.theme.AppearanceState
 import io.elftrace.app.ui.theme.ThemeMode
 import io.elftrace.app.ui.theme.UiStrings
+import io.elftrace.app.ui.theme.fileFontFamily
 import java.io.ByteArrayOutputStream
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -113,6 +117,17 @@ class AppearanceTest {
 
     private fun click(text: String) {
         compose.onNodeWithText(text).performScrollTo().performClick()
+    }
+
+    @Test
+    fun `a code font is made from its files and needs the regular one`() {
+        val dir = ApplicationProvider.getApplicationContext<Context>().cacheDir
+        assertNull(fileFontFamily(File(dir, "missing.ttf")))
+        val font = File(dir, "present.ttf").apply { writeBytes(byteArrayOf(0)) }
+        val regularOnly = fileFontFamily(font, File(dir, "missing-bold.ttf")) as FontListFontFamily
+        assertEquals(listOf(FontWeight.Normal), regularOnly.fonts.map { it.weight })
+        val both = fileFontFamily(font, font) as FontListFontFamily
+        assertEquals(listOf(FontWeight.Normal, FontWeight.Bold), both.fonts.map { it.weight })
     }
 
     @Test

@@ -56,7 +56,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -81,6 +80,7 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.MetaChip
 import io.elftrace.app.ui.theme.MetaTone
@@ -198,7 +198,7 @@ internal fun PackageBar(state: PackageUiState, onOpen: () -> Unit, actions: List
             Text(
                 text = state.label,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -208,7 +208,7 @@ internal fun PackageBar(state: PackageUiState, onOpen: () -> Unit, actions: List
                 text = state.overview.value?.let { "Package   ${verdictTitle(it.signing)}" }
                     ?: "Package   classes, strings and signature",
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -243,7 +243,7 @@ private fun PackageHeader(state: PackageUiState, actions: PackageActions) {
             Text(
                 text = title,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -254,7 +254,7 @@ private fun PackageHeader(state: PackageUiState, actions: PackageActions) {
                 Text(
                     text = subtitle,
                     color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.5.sp,
                     maxLines = 1,
                     // The end of a package name says more than its start.
@@ -465,7 +465,7 @@ private fun Fingerprint(label: String, sha256: String) {
         Text(
             text = sha256,
             color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp,
             lineHeight = 16.sp
         )
@@ -711,7 +711,7 @@ private fun InstructionLine(
         Text(
             text = "%04x".format(offset),
             color = colors.address,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.5.sp,
             maxLines = 1,
             softWrap = false,
@@ -728,7 +728,7 @@ private fun InstructionLine(
                     withStyle(SpanStyle(color = colors.annotation)) { append("  ${oneLine(target)}") }
                 }
             },
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
             maxLines = 4,
@@ -768,7 +768,7 @@ internal fun TargetDialog(target: DexTarget, actions: PackageActions, onDismiss:
                     Text(
                         text = target.text,
                         color = colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
                     )
@@ -828,7 +828,7 @@ private fun StringsPane(state: PackageUiState, actions: PackageActions) {
             Text(
                 text = oneLine(row.value).ifEmpty { "(empty)" },
                 color = LocalELFTraceColors.current.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 maxLines = 3,
@@ -1056,7 +1056,7 @@ private fun Fact(label: String, value: String, problem: Boolean = false, onClick
                 onClick != null -> colors.primary
                 else -> colors.textPrimary
             },
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.5.sp,
             lineHeight = 16.sp
         )
@@ -1107,7 +1107,7 @@ private fun RowTitle(
     Text(
         text = text,
         color = color ?: LocalELFTraceColors.current.textPrimary,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 12.5.sp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
@@ -1128,7 +1128,7 @@ private fun RowNote(
     Text(
         text = text,
         color = color ?: LocalELFTraceColors.current.textSecondary,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 10.sp,
         lineHeight = 14.sp,
         maxLines = lines,
@@ -1143,7 +1143,7 @@ private fun RowValue(text: String) {
     Text(
         text = text,
         color = LocalELFTraceColors.current.address,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 10.5.sp,
         maxLines = 1,
         softWrap = false
