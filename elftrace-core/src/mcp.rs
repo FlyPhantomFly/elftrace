@@ -1385,7 +1385,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "elf_info",
-            "description": "ELF header, architecture, soname, DT_NEEDED libraries, program segments and sections. Symbol count only; use list_symbols for names.",
+            "description": "ELF header, architecture, soname, DT_NEEDED libraries, program segments and sections. relocations.formats names the forms the loader's pointer list has (RELA, REL, RELR, APS2), and relocations.problem says when part of it could not be read, so pointers may be missing. Symbol count only; use list_symbols for names.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file (.so, .dylib or executable) on this machine")
             }), &["path"])
@@ -1777,7 +1777,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "patch",
-            "description": "Change code in the loaded image and record an undo entry. Give exactly one of 'instruction' (assembled as by assemble, with nop padding), 'kind' or 'bytes' (written as they are). Kinds for any instruction: nop, true, false, void (the last three return from the function). Kinds for a conditional branch: always, never, invert. Kinds for a call: skip, skip_true, skip_false (leave it out and pretend it returned 1 or 0). Nothing is written to disk until save. Rejects misaligned targets and, except for 'bytes', non-executable ones.",
+            "description": "Change code in the loaded image and record an undo entry. Give exactly one of 'instruction' (assembled as by assemble, with nop padding), 'kind' or 'bytes' (written as they are). Kinds for any instruction: nop, true, false, void (the last three return from the function). Kinds for a conditional branch: always, never, invert. Kinds for a call: skip, skip_true, skip_false (leave it out and pretend it returned 1 or 0). Nothing is written to disk until save. 'warning' says when the loader will write over the patched bytes. Rejects misaligned targets and, except for 'bytes', non-executable ones.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address to patch"),
@@ -3174,6 +3174,11 @@ fn patch_reply(ctx: &ElfContext, result: crate::patcher::PatchResult) -> Result<
         "original": original.join(" "),
         "patched": patched.join(" "),
         "undo_entries": ctx.undo_len(),
+        "warning": crate::relocs::effect_on_patch(
+            &ctx.raw,
+            result.address,
+            result.patched_bytes.len(),
+        ),
     })
     .to_string())
 }
@@ -4001,6 +4006,18 @@ fn tool_read_crash(host: &Host, args: &Value) -> Result<String, String> {
     serde_json::to_string(&report).map_err(|e| format!("cannot encode the report: {e}"))
 }
 
+/// The forms a library lists its relocations in, and what could not be read.
+fn relocations_of(raw: &[u8]) -> Value {
+    let read = object::File::parse(raw)
+        .map(|obj| crate::relocs::read(&obj))
+        .unwrap_or_default();
+    json!({
+        "formats": read.formats,
+        "count": read.entries.len(),
+        "problem": read.problem,
+    })
+}
+
 fn tool_elf_info(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let ctx_guard = host.context(&path)?;
@@ -4043,6 +4060,7 @@ fn tool_elf_info(host: &Host, args: &Value) -> Result<String, String> {
         "soname": info.soname,
         "interpreter": info.interpreter,
         "libraries": info.libraries,
+        "relocations": relocations_of(&ctx.raw),
         "symbol_count": info.syms.len(),
         "segment_count": segments.len(),
         "segments": segments,

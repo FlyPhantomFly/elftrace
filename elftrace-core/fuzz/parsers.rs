@@ -20,6 +20,7 @@ pub fn elf(bytes: &[u8]) -> bool {
         let _ = elftrace::get_hierarchy(&ctx, function.address);
         let _ = elftrace::find_callers_to(&ctx, function.address);
     }
+    let _ = elftrace::relocs::effect_on_patch(bytes, 0, usize::MAX);
     for address in [0, 0x1000, u64::MAX] {
         let _ = ctx.get_section_name_for_vaddr(address);
         let _ = ctx.is_executable_address(address);

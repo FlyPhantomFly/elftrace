@@ -60,7 +60,9 @@ const SHAPES: &[(&str, &str)] = &[
     (
         "elf_info",
         "{path: str, arch: str, e_machine: int, entry: str, is_64: bool, soname: str, \
-          interpreter: str?, libraries: [str], symbol_count: int, segment_count: int, \
+          interpreter: str?, libraries: [str], \
+          relocations: {formats: [str], count: int, problem: str?}, \
+          symbol_count: int, segment_count: int, \
           segments: [{type: str, flags: str, vaddr: str, offset: str, filesz: int, memsz: int}], \
           sections: [{name: str, type: str, flags: str, vaddr: str, offset: str, size: int}]}",
     ),
@@ -267,7 +269,7 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     (
         "patch",
-        "{address: str, kind: str, original: str, patched: str, undo_entries: int}",
+        "{address: str, kind: str, original: str, patched: str, undo_entries: int, warning: str?}",
     ),
     ("undo", "{restored: [str], remaining: int}"),
     ("save", "{output: str, bytes: int}"),

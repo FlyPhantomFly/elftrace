@@ -1008,104 +1008,74 @@ fn plt_stub_slot(bytes: &[u8], i: usize, base: u64, got: Option<u64>) -> Option<
     }
 }
 
-/// Pointer values from `.rela.dyn` / `.rela.plt`, keyed by the address they are
+/// The pointer values the relocations give, keyed by the address they are
 /// stored at. Only the forms an image can express are applied: relative
-/// relocations (rebased internal pointers), absolute 64-bit symbol pointers,
-/// and `GLOB_DAT`/`JUMP_SLOT` for imports, which point at the import's stub so
-/// a call through the GOT reads as a call to the import. AArch64 and x86-64
-/// both use 24-byte RELA entries; 32-bit ELF uses REL (addend in the image) and
-/// stays on the in-house engine.
+/// relocations (rebased internal pointers), absolute symbol pointers, and
+/// `GLOB_DAT`/`JUMP_SLOT` for imports, which point at the import's stub so a
+/// call through the GOT reads as a call to the import. A relative one whose
+/// addend is in the slot (`REL`, `RELR`) needs nothing.
 fn relocation_patches(
     obj: &object::File,
     stub_by_name: &std::collections::HashMap<String, u64>,
 ) -> std::collections::BTreeMap<u64, u64> {
     use object::Architecture::*;
-    use object::{Object, ObjectSection, ObjectSymbol, ObjectSymbolTable};
+    use object::{Object, ObjectSymbol, ObjectSymbolTable};
     let mut out = std::collections::BTreeMap::new();
     let arch = obj.architecture();
-    // Import slots (GLOB_DAT/JUMP_SLOT) are in `.rela.plt`/`.rel.plt`; the rest
-    // in `.rela.dyn`/`.rel.dyn`. 64-bit sections are RELA (24 bytes, addend
-    // explicit); i386 uses REL (8 bytes, addend lives in the image).
-    let sections: Vec<(Vec<u8>, bool)> = if matches!(arch, I386 | Arm) {
-        [".rel.dyn", ".rel.plt"]
-            .iter()
-            .filter_map(|name| obj.section_by_name(name))
-            .filter_map(|section| section.data().ok().map(|data| (data.to_vec(), true)))
-            .collect()
-    } else {
-        [".rela.dyn", ".rela.plt"]
-            .iter()
-            .filter_map(|name| obj.section_by_name(name))
-            .filter_map(|section| section.data().ok().map(|data| (data.to_vec(), false)))
-            .collect()
-    };
-    for (data, is_rel) in sections {
-        let stride = if is_rel { 8 } else { 24 };
-        for entry in data.chunks_exact(stride) {
-            let (offset, info, addend) = if is_rel {
-                (
-                    u32::from_le_bytes(entry[0..4].try_into().unwrap()) as u64,
-                    u32::from_le_bytes(entry[4..8].try_into().unwrap()) as u64,
-                    0i64,
-                )
-            } else {
-                let word = |at: usize| u64::from_le_bytes(entry[at..at + 8].try_into().unwrap());
-                (word(0), word(8), word(16) as i64)
-            };
-            let sym_index = (info >> if is_rel { 8 } else { 32 }) as usize;
-            // ELF32 packs the type into the low byte, below the symbol index.
-            let rtype = (info & if is_rel { 0xff } else { 0xffff_ffff }) as u32;
-            // By table index: the symbol iterator leaves out the null entry.
-            let symbol = || {
-                let table = obj.dynamic_symbol_table()?;
-                table.symbol_by_index(object::SymbolIndex(sym_index)).ok()
-            };
-            let stub = || {
-                symbol()
-                    .and_then(|sym| sym.name().ok())
-                    .and_then(|name| stub_by_name.get(name).copied())
-            };
-            let value = match arch {
-                Aarch64 => match rtype {
-                    1027 => Some(addend as u64), // R_AARCH64_RELATIVE
-                    257 => symbol().map(|s| s.address().wrapping_add(addend as u64)), // ABS64
-                    1025 | 1026 => stub(),       // GLOB_DAT | JUMP_SLOT
-                    _ => None,
-                },
-                X86_64 => match rtype {
-                    8 => Some(addend as u64), // R_X86_64_RELATIVE
-                    1 => symbol().map(|s| s.address().wrapping_add(addend as u64)), // R_X86_64_64
-                    6 | 7 => stub().or_else(|| symbol().map(|s| s.address())), // GLOB_DAT | JUMP_SLOT
-                    _ => None,
-                },
-                I386 => match rtype {
-                    // R_386_32: addend is already the stored word.
-                    1 => symbol().map(|s| {
-                        s.address()
-                            .wrapping_add(image_u32(obj, offset).unwrap_or(0) as u64)
-                    }),
-                    // GLOB_DAT | JUMP_SLOT
-                    6 | 7 => stub().or_else(|| symbol().map(|s| s.address())),
-                    // R_386_RELATIVE already holds its link-time value.
-                    _ => None,
-                },
-                Arm => match rtype {
-                    // R_ARM_ABS32: addend is already the stored word. A Thumb
-                    // entry keeps bit 0, which is what marks it Thumb.
-                    2 => symbol().map(|s| {
-                        s.address()
-                            .wrapping_add(image_u32(obj, offset).unwrap_or(0) as u64)
-                    }),
-                    // R_ARM_GLOB_DAT | R_ARM_JUMP_SLOT
-                    21 | 22 => stub().or_else(|| symbol().map(|s| s.address() & !1)),
-                    // R_ARM_RELATIVE already holds its link-time value.
-                    _ => None,
-                },
+    for entry in crate::relocs::read(obj).entries {
+        let (offset, rtype) = (entry.at, entry.r_type);
+        let sym_index = entry.symbol as usize;
+        let addend = entry.addend.unwrap_or(0);
+        // By table index: the symbol iterator leaves out the null entry.
+        let symbol = || {
+            let table = obj.dynamic_symbol_table()?;
+            table.symbol_by_index(object::SymbolIndex(sym_index)).ok()
+        };
+        let stub = || {
+            symbol()
+                .and_then(|sym| sym.name().ok())
+                .and_then(|name| stub_by_name.get(name).copied())
+        };
+        let value = match arch {
+            Aarch64 => match rtype {
+                1027 => entry.addend.map(|addend| addend as u64), // R_AARCH64_RELATIVE
+                257 => symbol().map(|s| s.address().wrapping_add(addend as u64)), // ABS64
+                1025 | 1026 => stub(),                            // GLOB_DAT | JUMP_SLOT
                 _ => None,
-            };
-            if let Some(value) = value {
-                out.insert(offset, value);
-            }
+            },
+            X86_64 => match rtype {
+                8 => entry.addend.map(|addend| addend as u64), // R_X86_64_RELATIVE
+                1 => symbol().map(|s| s.address().wrapping_add(addend as u64)), // R_X86_64_64
+                6 | 7 => stub().or_else(|| symbol().map(|s| s.address())), // GLOB_DAT | JUMP_SLOT
+                _ => None,
+            },
+            I386 => match rtype {
+                // R_386_32: addend is already the stored word.
+                1 => symbol().map(|s| {
+                    s.address()
+                        .wrapping_add(image_u32(obj, offset).unwrap_or(0) as u64)
+                }),
+                // GLOB_DAT | JUMP_SLOT
+                6 | 7 => stub().or_else(|| symbol().map(|s| s.address())),
+                // R_386_RELATIVE already holds its link-time value.
+                _ => None,
+            },
+            Arm => match rtype {
+                // R_ARM_ABS32: addend is already the stored word. A Thumb
+                // entry keeps bit 0, which is what marks it Thumb.
+                2 => symbol().map(|s| {
+                    s.address()
+                        .wrapping_add(image_u32(obj, offset).unwrap_or(0) as u64)
+                }),
+                // R_ARM_GLOB_DAT | R_ARM_JUMP_SLOT
+                21 | 22 => stub().or_else(|| symbol().map(|s| s.address() & !1)),
+                // R_ARM_RELATIVE already holds its link-time value.
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(value) = value {
+            out.insert(offset, value);
         }
     }
     out
@@ -2414,7 +2384,33 @@ mod tests {
             assert_eq!(patches.get(&slot), Some(&value), "{file}");
         }
     }
-    use object::Object;
+    /// An `APS2` table is still in a section called `.rela.dyn`: read as plain
+    /// entries it gave addresses that were not there.
+    #[test]
+    fn packed_relocations_give_the_pointers_the_plain_ones_do() {
+        for arch in ["aarch64", "x86_64"] {
+            let patches = |form: &str| {
+                let path = format!(
+                    "{}/tests/fixtures/packed_{arch}_{form}.so",
+                    env!("CARGO_MANIFEST_DIR")
+                );
+                let raw = std::fs::read(path).unwrap();
+                let obj = object::File::parse(&raw[..]).unwrap();
+                let patches = relocation_patches(&obj, &std::collections::HashMap::new());
+                for slot in patches.keys() {
+                    assert!(
+                        obj.segments()
+                            .any(|s| (s.address()..s.address() + s.size()).contains(slot)),
+                        "{arch} {form}: {slot:#x}"
+                    );
+                }
+                patches.len()
+            };
+            assert!(patches("plain") >= 12);
+            assert_eq!(patches("aps2"), patches("plain"), "{arch}");
+        }
+    }
+    use object::{Object, ObjectSegment};
 
     // Both assertions live in one test: the paths are process-global, so two
     // tests would race each other's `set_paths`.

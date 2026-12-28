@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Packed relocations.** Current build tools store the list of pointers a
+  library needs filled in in a compact form (RELR, or Android's APS2). ELFTrace
+  now reads both. Before, C++ classes and `RegisterNatives` methods of an APS2
+  library were missing, the emulator stopped at the first virtual call of either
+  form, and Ghidra was given wrong pointer values for APS2. `elf_info` names the
+  forms a library uses, and `patch` warns when the loader will write over the
+  patched bytes.
+- **Resource table fuzzing crash.** Adding an XML resource to a hostile table
+  whose header claims `u32::MAX` packages overflowed the new package count.
+  It now returns an error; the minimized input is replayed by
+  `hostile_input_tests`.
+
 ## 4.3.0
 
 - **IDA View.** A third list beside **Functions** and **JNI** shows the whole

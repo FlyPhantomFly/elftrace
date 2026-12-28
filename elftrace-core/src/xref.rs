@@ -594,10 +594,10 @@ fn collect_data_refs(
             }
         }
     }
-    if let Some(relocs) = obj_file.dynamic_relocations() {
-        for (offset, reloc) in relocs {
-            if reloc.addend() as u64 == target && target != 0 {
-                push_reloc(offset, "Pointer");
+    if target != 0 {
+        for reloc in crate::relocs::read(obj_file).entries {
+            if reloc.addend == Some(target as i64) {
+                push_reloc(reloc.at, "Pointer");
             }
         }
     }
