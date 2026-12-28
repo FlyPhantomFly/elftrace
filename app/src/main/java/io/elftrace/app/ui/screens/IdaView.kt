@@ -8,6 +8,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -58,7 +59,6 @@ import io.elftrace.app.core.models.ListingHeader
 import io.elftrace.app.core.models.TraceValueReport
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.theme.*
-import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Load
 import io.elftrace.app.viewmodel.Screen
@@ -414,7 +414,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                 fontFamily = LocalCodeFontFamily.current,
                                 fontSize = fontSize.sp,
                                 maxLines = 1,
-                                modifier = Modifier.width(86.dp)
+                                modifier = Modifier.padding(end = 4.dp).widthIn(min = 82.dp)
                             )
                             Text(
                                 when {
@@ -486,8 +486,24 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                             }
                         }
                         if (!closed) {
-                            Row(
-                                verticalAlignment = Alignment.Top,
+                            // A caller reference (IDA's `; CODE XREF:`) stands above
+                            // its line; tapping it goes to the caller.
+                            callers[ins.address]?.let { xref ->
+                                Text(
+                                    "; CODE XREF: ${xref.from_name}",
+                                    color = colors.textSecondary.copy(alpha = 0.8f),
+                                    fontFamily = LocalCodeFontFamily.current,
+                                    fontSize = 8.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .padding(start = 42.dp)
+                                        .clickable { jumpTo(xref.from) }
+                                        .padding(vertical = 1.dp)
+                                )
+                            }
+                            // The whole instruction is one target, both of its lines.
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(
@@ -506,107 +522,99 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                     )
                                     .padding(horizontal = 4.dp, vertical = if (compact) 1.dp else 3.dp)
                             ) {
-                                Text(
-                                    "${index + 1}",
-                                    color = colors.textSecondary.copy(alpha = 0.6f),
-                                    fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 9.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Visible,
-                                    modifier = Modifier.width(38.dp).padding(top = 1.dp)
-                                )
-                                Text(
-                                    (if (ins.address in bookmarkedAddrs) "★ " else "") +
-                                        "0x%08X".format(ins.address),
-                                    color = if (ins.address in bookmarkedAddrs) colors.annotation else colors.address,
-                                    fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = fontSize.sp,
-                                    maxLines = 1,
-                                    modifier = Modifier.width(86.dp)
-                                )
-                                ins.section?.let { section ->
+                                Row(verticalAlignment = Alignment.Top) {
                                     Text(
-                                        "${section.trimStart('.')}:",
-                                        color = colors.textSecondary.copy(alpha = 0.7f),
-                                        fontFamily = LocalCodeFontFamily.current,
-                                        fontSize = (fontSize - 1f).coerceAtLeast(7f).sp,
-                                        maxLines = 1,
-                                        modifier = Modifier.width(52.dp)
-                                    )
-                                }
-                                Text(
-                                    ins.bytesHex,
-                                    color = colors.hexBytes,
-                                    fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 9.5.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.width(84.dp)
-                                )
-                                Text(
-                                    ins.mnemonic,
-                                    color = colors.mnemonic,
-                                    fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.width(56.dp)
-                                )
-                            }
-                            // Operands (and the IDA annotations) get a full-width
-                            // line of their own: the fixed columns leave no room
-                            // for them, which truncated every long operand to "...".
-                            Column(Modifier.padding(start = 4.dp)) {
-                                // A caller reference (IDA's `; CODE XREF:`) for this
-                                // line; tapping it goes to the caller.
-                                callers[ins.address]?.let { xref ->
-                                    Text(
-                                        "; CODE XREF: ${xref.from_name}",
-                                        color = colors.textSecondary.copy(alpha = 0.8f),
-                                        fontFamily = LocalCodeFontFamily.current,
-                                        fontSize = 8.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .clickable { jumpTo(xref.from) }
-                                            .padding(vertical = 1.dp)
-                                    )
-                                }
-                                Text(
-                                    operandText(
-                                        ins.display_op_str ?: ins.op_str,
-                                        colors,
-                                        symbolic = ins.display_op_str != null
-                                    ),
-                                    color = colors.textPrimary,
-                                    fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 10.sp,
-                                    maxLines = 2
-                                )
-                                // IDA prints the resolved target beside a branch;
-                                // tapping it goes there.
-                                ins.target?.let { target: Long ->
-                                    Text(
-                                        "-> " + (headers[target]?.name ?: "loc_%08X".format(target)),
-                                        color = colors.primary.copy(alpha = 0.85f),
+                                        "${index + 1}",
+                                        color = colors.textSecondary.copy(alpha = 0.6f),
                                         fontFamily = LocalCodeFontFamily.current,
                                         fontSize = 9.sp,
                                         maxLines = 1,
-                                        modifier = Modifier
-                                            .clickable { jumpTo(target) }
-                                            .padding(vertical = 1.dp)
+                                        softWrap = false,
+                                        overflow = TextOverflow.Visible,
+                                        modifier = Modifier.width(38.dp).padding(top = 1.dp)
+                                    )
+                                    Text(
+                                        (if (ins.address in bookmarkedAddrs) "★ " else "") +
+                                            "0x%08X".format(ins.address),
+                                        color = if (ins.address in bookmarkedAddrs) colors.annotation else colors.address,
+                                        fontFamily = LocalCodeFontFamily.current,
+                                        fontSize = fontSize.sp,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(end = 4.dp).widthIn(min = 82.dp)
+                                    )
+                                    ins.section?.let { section ->
+                                        Text(
+                                            "${section.trimStart('.')}:",
+                                            color = colors.textSecondary.copy(alpha = 0.7f),
+                                            fontFamily = LocalCodeFontFamily.current,
+                                            fontSize = (fontSize - 1f).coerceAtLeast(7f).sp,
+                                            maxLines = 1,
+                                            modifier = Modifier.width(52.dp)
+                                        )
+                                    }
+                                    Text(
+                                        ins.bytesHex,
+                                        color = colors.hexBytes,
+                                        fontFamily = LocalCodeFontFamily.current,
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(end = 4.dp).widthIn(min = 80.dp)
                                     )
                                 }
-                                if (!ins.comment.isNullOrBlank()) {
-                                    Text(
-                                        "; ${ins.comment}",
-                                        color = colors.annotation,
-                                        fontFamily = LocalCodeFontFamily.current,
-                                        fontSize = 9.sp,
-                                        maxLines = 2
-                                    )
+                                // Mnemonic, operands and the IDA annotations get the
+                                // width below: the fixed columns leave no room for
+                                // them, which truncated every long operand to "...".
+                                Column(Modifier.padding(start = 38.dp)) {
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Text(
+                                            ins.mnemonic,
+                                            color = colors.mnemonic,
+                                            fontFamily = LocalCodeFontFamily.current,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(end = 4.dp).widthIn(min = 52.dp)
+                                        )
+                                        Text(
+                                            operandText(
+                                                ins.display_op_str ?: ins.op_str,
+                                                colors,
+                                                symbolic = ins.display_op_str != null
+                                            ),
+                                            color = colors.textPrimary,
+                                            fontFamily = LocalCodeFontFamily.current,
+                                            fontSize = 10.sp,
+                                            maxLines = 3,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    // IDA prints the resolved target beside a branch;
+                                    // tapping it goes there.
+                                    val targetName = ins.target?.let { headers[it]?.name ?: "loc_%08X".format(it) }
+                                    ins.target?.let { target: Long ->
+                                        Text(
+                                            "-> $targetName",
+                                            color = colors.primary.copy(alpha = 0.85f),
+                                            fontFamily = LocalCodeFontFamily.current,
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .clickable { jumpTo(target) }
+                                                .padding(vertical = 1.dp)
+                                        )
+                                    }
+                                    val comment = idaComment(ins.comment, targetName)
+                                    if (comment != null) {
+                                        Text(
+                                            "; $comment",
+                                            color = colors.annotation,
+                                            fontFamily = LocalCodeFontFamily.current,
+                                            fontSize = 9.sp,
+                                            maxLines = 2
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1135,6 +1143,10 @@ internal fun XrefListDialog(title: String, refs: List<XRefItem>, onPick: (XRefIt
         }
     }
 }
+
+/** A call's comment is often just the name its "->" link already shows; null then. */
+internal fun idaComment(comment: String?, targetName: String?): String? =
+    comment?.removePrefix(";")?.trim()?.takeIf { it.isNotEmpty() && it != targetName }
 
 /** Whether the page starting at [from] is the one that shows [address]. */
 internal fun onPage(page: FullListing, from: Long, address: Long): Boolean =

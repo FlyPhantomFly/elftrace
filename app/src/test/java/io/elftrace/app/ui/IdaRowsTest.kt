@@ -6,9 +6,11 @@ import io.elftrace.app.core.models.ListingData
 import io.elftrace.app.core.models.ListingHeader
 import io.elftrace.app.ui.screens.IdaRow
 import io.elftrace.app.ui.screens.collapseRows
+import io.elftrace.app.ui.screens.idaComment
 import io.elftrace.app.ui.screens.onPage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,5 +44,14 @@ class IdaRowsTest {
         assertFalse(onPage(page, 0x10, 0x100))
         assertFalse(onPage(page, 0x10, 0x0f))
         assertTrue("the last page has no end", onPage(FullListing(), 0x10, Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `a comment that only repeats the branch target is not shown twice`() {
+        assertNull(idaComment("; leaf", "leaf"))
+        assertNull(idaComment(null, "leaf"))
+        assertNull(idaComment("; ", null))
+        assertEquals("puts", idaComment("; puts", "loc_000007A0"))
+        assertEquals("loop", idaComment("; loop", null))
     }
 }
