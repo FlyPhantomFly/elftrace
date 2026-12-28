@@ -64,8 +64,11 @@ cleanup() {
 }
 trap cleanup EXIT
 adb install -r "$APK"
-if adb root 2>/dev/null | grep -qv "cannot"; then sleep 3; fi
-if adb shell dumpsys activity services io.elftrace.app | grep -q McpServerService; then
+# Read whole: under pipefail a "grep -q" that stops early fails the pipe.
+rooted=$(adb root 2>/dev/null || true)
+if [ -n "$rooted" ] && [[ "$rooted" != *cannot* ]]; then sleep 3; fi
+services=$(adb shell dumpsys activity services io.elftrace.app)
+if [[ "$services" == *McpServerService* ]]; then
   WAS_RUNNING=1
 fi
 adb shell am force-stop io.elftrace.app
