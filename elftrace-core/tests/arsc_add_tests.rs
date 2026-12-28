@@ -281,6 +281,23 @@ fn pads_non_default_type_configurations_with_no_entry_slots() {
 }
 
 #[test]
+fn package_count_at_u32_max_is_refused_not_an_overflow() {
+    let mut arsc = vec![0u8; 12];
+    arsc[0..2].copy_from_slice(&0x0002u16.to_le_bytes());
+    arsc[2..4].copy_from_slice(&12u16.to_le_bytes());
+    arsc[4..8].copy_from_slice(&12u32.to_le_bytes());
+    arsc[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+    let error = resources::add_xml_resource(
+        &arsc,
+        "elftrace_nsc",
+        "res/xml/elftrace_nsc.xml",
+        "fuzz.pkg",
+    )
+    .unwrap_err();
+    assert!(error.contains("package count"), "{error}");
+}
+
+#[test]
 fn mutated_resource_tables_never_panic_when_adding() {
     let base = arsc_of("manifest_nsc_withxml.apk");
     let mut state: u64 = 0x9e37_79b9_7f4a_7c15;

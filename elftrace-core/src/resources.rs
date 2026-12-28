@@ -874,7 +874,9 @@ pub fn add_xml_resource(
     out_header[4..8].copy_from_slice(&(new_table_size as u32).to_le_bytes());
     let pkg_count = u32_at(arsc, 8).unwrap_or(0);
     let new_pkg_count = if replacing_pkg.is_none() {
-        pkg_count + 1
+        pkg_count
+            .checked_add(1)
+            .ok_or("the resource table package count is at its maximum")?
     } else {
         pkg_count
     };
