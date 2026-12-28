@@ -51,6 +51,9 @@ import io.elftrace.app.viewmodel.Screen
  * stack strings, anti-debug and obfuscation patterns, decryptor functions) and
  * a decoder for text the user pastes.
  */
+/** "1 finding", "2 findings". */
+internal fun counted(n: Int, noun: String): String = "$n $noun" + if (n == 1) "" else "s"
+
 @Composable
 internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
     val colors = LocalELFTraceColors.current
@@ -190,7 +193,7 @@ private fun ColumnScope.AutoReport(viewModel: ELFTraceViewModel, report: DeobfRe
     Text(
         "${report.decoded.size} decrypted · ${report.emulated.size} emulated · ${report.stack_strings.size} stack · " +
             "${report.patterns.size} patterns" +
-            (if (report.decryptors.isNotEmpty()) " · ${report.decryptors.size} decryptors" else "") +
+            (if (report.decryptors.isNotEmpty()) " · ${counted(report.decryptors.size, "decryptor")}" else "") +
             (if (report.truncated) " · only the start of the code was scanned" else ""),
         color = colors.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
     )
@@ -369,7 +372,7 @@ private fun ColumnScope.PatternList(viewModel: ELFTraceViewModel, report: DeobfR
     val safe = open.filter { it.safe }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            "${report.patterns.size} finding(s) · ${open.size} patchable",
+            "${counted(report.patterns.size, "finding")} · ${open.size} patchable",
             color = colors.textSecondary,
             fontSize = 10.5.sp,
             modifier = Modifier.weight(1f)

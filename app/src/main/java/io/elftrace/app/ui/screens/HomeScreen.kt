@@ -2383,7 +2383,7 @@ private fun StringHeatSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit)
                 Text("String heatmap", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 LoadContent(state, "Finding the strings each function uses…", { viewModel.insights.heatmap.run() }) { heat ->
                     Text(
-                        "${heat.cells} string references across ${heat.rows.size} functions" +
+                        counted(heat.cells, "string reference") + " across " + counted(heat.rows.size, "function") +
                             (if (heat.truncated) ", the busiest listed." else "."),
                         color = colors.textSecondary, fontSize = 10.5.sp
                     )

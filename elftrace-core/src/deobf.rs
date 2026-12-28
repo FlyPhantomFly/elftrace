@@ -370,7 +370,7 @@ pub fn decode_tool(args: &Value) -> Result<Value, String> {
     // the XOR guesses: give the plain decoding first.
     if !read_as.is_empty() && matches!(mode.as_str(), "auto" | "xor") && key_text.is_empty() {
         result(
-            format!("No key{read_as} ({} bytes)", bytes.len()),
+            format!("No key, {} bytes{read_as}", bytes.len()),
             render_text(&bytes),
         );
     }
