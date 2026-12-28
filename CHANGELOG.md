@@ -52,6 +52,8 @@
   editor load the platform's monospace font file. Some makers' builds (seen on
   ColorOS) draw their own proportional font when an app only asks for
   `monospace`, so listings there did not line up.
+- **Large text.** In the flowchart and Disasm, addresses are no longer cut off
+  or wrapped and a mnemonic no longer runs into its operands.
 
 The IDA view, the deobfuscation toolkit, the string heatmap, the symbolic
 operands, the token encryption and read-only mode, the appearance options and

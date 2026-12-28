@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -96,7 +97,8 @@ internal fun InstructionRow(
                 color = colors.address,
                 fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp,
-                modifier = Modifier.width(86.dp)
+                softWrap = false,
+                modifier = Modifier.padding(end = 4.dp).widthIn(min = 82.dp)
             )
 
             Text(
@@ -104,7 +106,8 @@ internal fun InstructionRow(
                 color = colors.hexBytes,
                 fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.sp,
-                modifier = Modifier.width(92.dp)
+                softWrap = false,
+                modifier = Modifier.padding(end = 4.dp).widthIn(min = 88.dp)
             )
 
             Text(
@@ -113,7 +116,8 @@ internal fun InstructionRow(
                 fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.width(52.dp)
+                softWrap = false,
+                modifier = Modifier.padding(end = 4.dp).widthIn(min = 48.dp)
             )
 
             Text(

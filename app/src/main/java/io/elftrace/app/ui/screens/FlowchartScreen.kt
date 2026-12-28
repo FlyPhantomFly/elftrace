@@ -135,16 +135,17 @@ private data class CfgView(
 // / a fixed 72dp and the mnemonic column is the block's widest mnemonic plus an
 // / 8dp gap, so the operands sit right after the mnemonic instead of behind a
 // / fixed void. The 24dp margin absorbs the card's horizontal padding and border.
-private fun nodeWidthFor(block: CfgBlock): Float {
+private fun nodeWidthFor(block: CfgBlock, textScale: Float): Float {
     val maxOperandChars = block.instructions.maxOfOrNull { it.operands.length } ?: 0
     val maxMnemonicChars = block.instructions.maxOfOrNull { it.mnemonic.length } ?: 0
     // The return hint sits on the block's `ret` line, whose operand column is
     // usually empty, so the hint — not the operands — sets the width there.
     val maxHintChars = block.returnHint
         ?.let { it.length + RETURN_HINT_PREFIX.length } ?: 0
-    val mnemonicColDp = maxMnemonicChars * 6.3f + MNEMONIC_GAP_DP
-    val contentDp = 72f + mnemonicColDp + 16f + (maxOf(maxOperandChars, maxHintChars) * 6.3f) + 24f
-    return contentDp.coerceIn(MIN_NODE_WIDTH_DP, MAX_NODE_WIDTH_DP)
+    // Text grows with the font scale; the gap and the card's padding do not.
+    val textDp = (72f + (maxMnemonicChars + maxOf(maxOperandChars, maxHintChars)) * 6.3f) * textScale
+    val contentDp = textDp + MNEMONIC_GAP_DP + 16f + 24f
+    return contentDp.coerceIn(MIN_NODE_WIDTH_DP, MAX_NODE_WIDTH_DP * textScale)
 }
 
 private const val MIN_NODE_WIDTH_DP = 200f
@@ -575,6 +576,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
 
     val density = LocalDensity.current
     val cardDims = cardDimsFor(density.fontScale)
+    val textScale = density.fontScale.coerceAtLeast(1f)
     val metrics = with(density) {
         CfgMetrics(
             nodeWidthPx = 0f,
@@ -605,7 +607,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     ) {
         value = withContext(Dispatchers.Default) {
             val g = parseCfgText(flowchartText)
-            val widths = g.blocks.associate { it.id to with(density) { nodeWidthFor(it).dp.toPx() } }
+            val widths = g.blocks.associate { it.id to with(density) { nodeWidthFor(it, textScale).dp.toPx() } }
             CfgView(
                 forText = flowchartText,
                 orientation = orientation,
@@ -1050,7 +1052,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         // instead of starting behind a fixed, mostly empty box.
                         val mnemonicCol = with(density) {
                             val chars = node.block.instructions.maxOfOrNull { it.mnemonic.length } ?: 0
-                            (chars * 6.1f).sp.toDp() + MNEMONIC_GAP_DP.dp
+                            // Convert the text's own 10sp and multiply: Android scales a
+                            // large sp value less than the small text it would hold.
+                            10.sp.toDp() * (chars * 0.61f) + MNEMONIC_GAP_DP.dp
                         }
 
                         Surface(
@@ -1136,7 +1140,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 fontSize = 10.sp,
                                                 maxLines = 1,
                                                 softWrap = false,
-                                                modifier = Modifier.width(72.dp)
+                                                modifier = Modifier.width(72.dp * textScale)
                                             )
                                             Text(
                                                 text = insn.mnemonic,
