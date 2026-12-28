@@ -18,7 +18,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,6 +32,7 @@ import io.elftrace.app.ui.SelectionAction
 import io.elftrace.app.ui.SelectionBar
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
 import kotlinx.coroutines.delay
@@ -145,14 +145,14 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                     Text(
                         text = "0x${"%08X".format(item.vaddr)}",
                         color = colors.address,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 11.sp,
                         modifier = Modifier.width(90.dp)
                     )
                     Text(
                         text = item.string,
                         color = colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 12.sp,
                         modifier = Modifier.weight(1f)
                     )
@@ -192,7 +192,7 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                 Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                     Text(titleText, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
-                    Text("\"${str.string}\"", color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 2)
+                    Text("\"${str.string}\"", color = colors.textPrimary, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp, maxLines = 2)
                     Spacer(Modifier.height(8.dp))
                     if (xrefsList.isEmpty()) {
                         Text("No direct instruction references found.", color = colors.textSecondary, fontSize = 12.sp)
@@ -227,14 +227,14 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                                             Text(
                                                 "0x${"%08X".format(ref.from_address)}",
                                                 color = colors.address,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalCodeFontFamily.current,
                                                 fontSize = 10.sp
                                             )
                                         }
                                         Text(
                                             ref.instruction,
                                             color = colors.textPrimary,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = LocalCodeFontFamily.current,
                                             fontSize = 10.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -347,14 +347,14 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
                             Text(
                                 text = "#${item.id}",
                                 color = colors.address,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = LocalCodeFontFamily.current,
                                 fontSize = 11.sp,
                                 modifier = Modifier.width(64.dp)
                             )
                             Text(
                                 text = item.value,
                                 color = colors.textPrimary,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = LocalCodeFontFamily.current,
                                 fontSize = 12.sp,
                                 modifier = Modifier.weight(1f)
                             )

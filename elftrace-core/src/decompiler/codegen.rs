@@ -385,7 +385,8 @@ impl<'a> CodeGenerator<'a> {
             }
         }
 
-        let all_regs: Vec<String> = assigned_regs.keys().cloned().collect();
+        let mut all_regs: Vec<String> = assigned_regs.keys().cloned().collect();
+        all_regs.sort();
         let mut has_stack_mem = false;
         let mut stack_ptrs = Vec::new();
         for reg in assigned_regs.keys() {

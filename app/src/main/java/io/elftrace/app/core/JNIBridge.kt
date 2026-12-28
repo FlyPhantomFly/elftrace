@@ -43,6 +43,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun mcpStatus0(): String
 
+        @JvmStatic private external fun setMcpReadOnly0(readOnly: Boolean)
+
         @JvmStatic private external fun setCurrentFile0(path: String?, name: String?)
 
         @JvmStatic private external fun setMcpHomeDir0(path: String?)
@@ -69,6 +71,9 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             return stopped
         }
         fun mcpStatus(): String = mcpStatus0()
+
+        /** Read-only mode refuses every MCP tool that patches, renames or writes. */
+        fun setMcpReadOnly(readOnly: Boolean) = setMcpReadOnly0(readOnly)
 
         /**
          * Tells the MCP server which file is open, so tools can omit `path`.
@@ -185,6 +190,12 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun info0(handle: Long, flag: Boolean): String
 
+        /** A whole-image analysis; [handle] is 0 for `decode`, which needs no file. */
+        @JvmStatic private external fun analyze0(handle: Long, kind: String, args: String, token: Long): String
+
+        /** The `decode` analysis, with no library open. */
+        fun decodeText(args: String, token: Long): String = analyze0(0, "decode", args, token)
+
         @JvmStatic private external fun disasm0(handle: Long, address: Long, size: Long, thumb: Boolean): String
 
         @JvmStatic private external fun dec0(mode: Int, handle: Long, address: Long, token: Long = 0L): String
@@ -235,8 +246,9 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
 
         @JvmStatic private external fun setVariable0(handle: Long, address: Long, variable: String, name: String, type: String): String?
 
-        // The bundled and the user's signature libraries against the open file.
-        @JvmStatic private external fun identifyFunctions0(handle: Long, token: Long): String
+        // The bundled and the user's signature libraries against the open file,
+        // or only the file whose text is `library`.
+        @JvmStatic private external fun identifyFunctions0(handle: Long, token: Long, library: String, name: String): String
 
         // Bytes or text anywhere the open file maps, edits included.
         @JvmStatic private external fun findBytes0(
@@ -389,6 +401,13 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
             ElfInfo()
         }
     }
+
+    /**
+     * The `listing`, `call_graph`, `radar`, `clones`, `heatmap`, `signatures`,
+     * `deobf` or `decode` analysis, as the engine's JSON; `{"error": ".."}`
+     * when it failed.
+     */
+    fun analyze(kind: String, args: String, token: Long): String = analyze0(handle, kind, args, token)
 
     fun disassemble(address: Long, size: Long = 128, thumb: Boolean = false): List<Instruction> {
         val json = disasm0(handle, address, size, thumb)
@@ -591,8 +610,8 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         SecurityReport(error = e.message ?: "The library could not be checked")
     }
 
-    fun identifyFunctions(token: Long): IdentifyReport = try {
-        gson.fromJson(identifyFunctions0(handle, token), IdentifyReport::class.java)
+    fun identifyFunctions(token: Long, library: String = "", name: String = ""): IdentifyReport = try {
+        gson.fromJson(identifyFunctions0(handle, token, library, name), IdentifyReport::class.java)
             ?: IdentifyReport(error = "Empty reply")
     } catch (e: Exception) {
         IdentifyReport(error = e.message ?: "The reply could not be read")

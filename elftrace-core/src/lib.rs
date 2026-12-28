@@ -1,23 +1,27 @@
 #![allow(clippy::missing_safety_doc)]
 // The tools/list schema is one json! literal, which needs more macro recursion
 // than the default 128 once every tool is declared.
-#![recursion_limit = "256"]
+#![recursion_limit = "1024"]
 
 /// `"1 block"` / `"8 blocks"`: a count always agrees with the noun it labels.
 pub fn plural(count: u64, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
+pub mod analysis;
 pub mod apk;
 pub mod assembler;
 pub mod axml;
 pub mod batch;
+pub mod call_graph;
+pub mod clones;
 pub mod code_export;
 pub mod crash;
 pub mod cross;
 pub mod dataflow;
 pub mod decompile_queue;
 pub mod decompiler;
+pub mod deobf;
 pub mod dex;
 pub mod dex_patch;
 pub mod dex_query;
@@ -50,6 +54,7 @@ pub mod resources;
 pub mod scanner;
 pub mod signatures;
 pub mod signing;
+pub mod string_heatmap;
 pub mod triage;
 pub mod xref;
 pub mod xref_index;

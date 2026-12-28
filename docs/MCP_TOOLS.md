@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The 64 tools ELFTrace 4.2.0 offers an AI assistant. You do not need to learn
+The 79 tools ELFTrace offers an AI assistant. You do not need to learn
 them: the assistant reads their descriptions and picks. This page is for seeing
 what is possible. To set up a connection, see [AI clients](AI_CLIENTS.md).
 
@@ -56,6 +56,22 @@ How the pieces connect.
 | `resolve_import` | Names the outside function behind an address. | **`address`**, `path` |
 | `resolve_jni` | Names the Java interface function behind a table offset. | **`offset`**, `path` |
 | `read_crash` | Reads a tombstone or logcat stack trace and names each frame that is in the library. | **`text`**, `name`, `path` |
+| `call_graph` | Which function calls which across the whole library, with how often. | `max_edges`, `path` |
+| `string_heatmap` | The functions that use the most text, with a few examples from each. | `path` |
+| `find_clones` | Groups functions whose code is the same, such as copies of one template. | `path` |
+
+## Hidden text and anti-debugging
+
+Some libraries store text scrambled or check whether they are being watched.
+These tools look for both. What they report are leads to verify.
+
+| Tool | What it does | Arguments |
+|---|---|---|
+| `deobf_scan` | Looks for scrambled text, text assembled at run time, anti-debugging tricks and functions that unscramble. | `emulate`, `path` |
+| `decode_string` | Tries the common ways of unscrambling one piece of text: XOR, RC4, Base64 and hex. | **`input`**, `brute_two`, `hex`, `key`, `mode` |
+| `deobf_stack_strings` | Rebuilds text that the code writes into memory piece by piece. | `path` |
+| `deobf_emulate_decryptor` | Runs one unscrambling function on your input and reads back the result. | **`address`**, `input`, `input_hex`, `max_instructions`, `mode`, `path` |
+| `deobf_patch` ✎ | Replaces anti-debugging instructions that the scan found with do-nothing ones. | `addresses`, `all`, `path` |
 
 ## Checks and recognition
 
@@ -64,9 +80,13 @@ Findings from these are leads to verify.
 | Tool | What it does | Arguments |
 |---|---|---|
 | `security_scan` | Looks for packers, root and debugger checks, integrity checks and similar. | `path` |
+| `security_radar` | The same findings grouped by kind, with an overall score. | `path` |
 | `entropy` | Spots regions that look compressed or encrypted. | `path` |
 | `list_plugins` | Lists the available plugins. | `dir` |
 | `run_plugin` | Runs one plugin. | **`plugin`**, `path` |
+| `validate_plugin` | Checks a plugin for mistakes, and can try it on a file. | **`plugin`**, `path` |
+| `add_plugin` ✎ | Installs a plugin into the home folder. It needs the phone's home folder. | **`plugin`**, `replace` |
+| `load_il2cpp_script` ✎ | Names the C# methods of a Unity game from Il2CppDumper's `script.json`. | **`script`**, `path` |
 | `list_signatures` | Lists the libraries of known functions. | none |
 | `identify_functions` ✎ | Recognises known library functions and can name them. | `apply`, `limit`, `path`, `signatures` |
 | `build_signatures` ✎ | Learns a new library of known functions from a file that still has names. | **`reference`**, `append`, `limit`, `out` |
@@ -77,7 +97,7 @@ In the emulator, not on the device.
 
 | Tool | What it does | Arguments |
 |---|---|---|
-| `emulate_function` ✎ | Runs one function and reports what it returned, called and changed. | `address`, `args`, `capture_writes`, `construct_this`, `input_bytes`, `input_bytes_text`, `instruction_trace`, `java_env`, `jni`, `max_instructions`, `memory_diff`, `object_args`, `output_from`, `output_len`, `output_out`, `path`, `setup`, `stack_string`, `stop_at`, `string_args`, `symbol`, `synthetic_this` |
+| `emulate_function` ✎ | Runs one function and reports what it returned, called and changed. | `address`, `args`, `capture_writes`, `construct_this`, `input_bytes`, `input_bytes_text`, `instruction_trace`, `java_env`, `jni`, `max_instructions`, `memory_diff`, `object_args`, `output_from`, `output_len`, `output_out`, `path`, `setup`, `stack_string`, `stop_at`, `string_args`, `stub_log`, `stub_returns`, `symbol`, `synthetic_this` |
 | `triage_constant` | Runs a function with several inputs to see whether the answer ever changes. | `address`, `path`, `samples`, `symbol` |
 
 ## Changing a library
@@ -87,7 +107,9 @@ Changes stay in memory until `save`.
 | Tool | What it does | Arguments |
 |---|---|---|
 | `assemble` | Shows the bytes for new instructions without applying them. | **`address`**, **`instruction`**, `path` |
+| `patch_ideas` | Suggests the patches that fit one instruction. | **`address`**, `path` |
 | `patch` ✎ | Replaces instructions or bytes. | **`address`**, `bytes`, `instruction`, `kind`, `path` |
+| `patch_callers` ✎ | Removes every call to one function. It can list them first. | **`address`**, `dry_run`, `path` |
 | `list_patches` | Lists the changes not yet saved. | `path` |
 | `undo` ✎ | Takes back the latest patches. | `count`, `path` |
 | `rename_function` ✎ | Gives a function a readable name for this session. | **`address`**, **`name`**, `path` |
@@ -111,6 +133,7 @@ These work on APKs and split bundles.
 | `apk_info` | Name, version, permissions, libraries, code files and signature. | `libraries`, `path` |
 | `apk_list` | The libraries, code files and bundles inside. | `kind`, `limit`, `offset`, `path` |
 | `apk_extract` ✎ | Takes one library or code file out so that it can be analysed. | `abi`, `entry`, `out`, `path` |
+| `apk_rebuild` ✎ | Writes a copy of an APK with one file replaced. The copy still has to be signed. | **`entry`**, **`source`**, `out`, `path` |
 | `apk_components` | The app's activities, services, receivers and providers, and who can reach them. | `exported_only`, `filter`, `kind`, `limit`, `path` |
 | `apk_resources` | The app's resources, such as its text. | `filter`, `id`, `limit`, `path`, `type` |
 | `apk_icon` | The app's icon. | `path` |

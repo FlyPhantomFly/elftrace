@@ -278,7 +278,13 @@ data class Instruction(
     val bytes: List<Int> = emptyList(),
     val mnemonic: String = "",
     val op_str: String = "",
-    val comment: String? = null
+    val comment: String? = null,
+    /** Immediate branch/call target, when the instruction has one. */
+    val target: Long? = null,
+    /** IDA-style operand text with resolved symbol names; [op_str] stays numeric. */
+    val display_op_str: String? = null,
+    /** `.text` / `.plt` / `.rodata` of the address, when sections exist. */
+    val section: String? = null
 ) {
     val bytesHex: String
         get() = bytes.joinToString(" ") { "%02X".format(it and 0xFF) }
@@ -286,6 +292,32 @@ data class Instruction(
 
 data class SData(
     val data: List<StringItem> = emptyList()
+)
+
+/** One function banner in the whole-image listing. */
+data class ListingHeader(
+    val address: Long = 0,
+    val name: String = "",
+    val thumb: Boolean = false
+)
+
+/** One non-code data line of the IDA view. */
+data class ListingData(
+    val address: Long = 0,
+    val kind: String = "",
+    val value: String = ""
+)
+
+/** One page of the whole-image listing: code and data lines from an address on. */
+data class FullListing(
+    val instructions: List<Instruction> = emptyList(),
+    val truncated: Boolean = false,
+    /** Where the next page starts; null on the last one. */
+    val next: Long? = null,
+    /** Functions in the whole image, not only on this page. */
+    val functions: Int = 0,
+    val headers: List<ListingHeader> = emptyList(),
+    val data: List<ListingData> = emptyList()
 )
 
 data class StringItem(
@@ -409,6 +441,18 @@ data class EmuImportCall(
     val calls: Long = 0
 )
 
+/** One intercepted import call, present when the run asked to log stub calls. */
+data class EmuStubCall(
+    val name: String = "",
+    val args: List<Long> = emptyList(),
+    /** Null when the call ended the run. */
+    val return_value: Long? = null,
+    /** `override`, `serviced`, `unserviced` or `aborted`. */
+    val handled: String = "",
+    /** Text of the heap C string a string override returned, when one was used. */
+    val return_string: String? = null
+)
+
 data class EmuWrite(
     val address: Long = 0,
     val size: Long = 0
@@ -494,6 +538,8 @@ data class EmulationReport(
     val return_value: Long = 0,
     val arg_registers: List<Long> = emptyList(),
     val imports_called: List<EmuImportCall> = emptyList(),
+    /** Per-call import log when the `stub_log` option was on. */
+    val stub_log: List<EmuStubCall> = emptyList(),
     val writes: List<EmuWrite> = emptyList(),
     val write_bytes: Long = 0,
     val trace: List<EmuTraceStep> = emptyList(),
@@ -534,4 +580,61 @@ data class PathToOffsetReport(
     val function_offset: Long = 0,
     val decision_points: List<PathDecisionPoint> = emptyList(),
     val error: String? = null
+)
+
+data class RadarFinding(
+    val category: String = "",
+    val name: String = "",
+    val address: Long = 0,
+    val matched_value: String = "",
+    val severity: String = "",
+    val description: String = ""
+)
+
+/** The radar: all findings with one aggregate score (0-100). */
+data class RadarReport(
+    val total_findings: Int = 0,
+    val findings: List<RadarFinding> = emptyList(),
+    val radar_score: Int = 0
+)
+
+/** One caller -> callee edge of the function graph. */
+data class CallGraphRow(
+    val from: Long = 0,
+    val to: Long = 0,
+    val from_name: String = "",
+    val to_name: String = "",
+    val count: Int = 1
+) {
+    /** Stable key for LazyColumn, independent of list order. */
+    val key: String get() = "$from->$to"
+}
+
+data class CallGraph(
+    val nodes: Int = 0,
+    val edges: Int = 0,
+    val truncated: Boolean = false,
+    val rows: List<CallGraphRow> = emptyList()
+)
+
+/** A group of functions whose normalized code is identical. */
+data class CloneGroup(
+    val fingerprint: String = "",
+    val members: List<Long> = emptyList(),
+    val names: List<String> = emptyList(),
+    val size: Long = 0
+)
+
+/** One function's share of the string heatmap. */
+data class StringHeatRow(
+    val function: Long = 0,
+    val function_name: String = "",
+    val strings: Int = 0,
+    val sample: List<String> = emptyList()
+)
+
+data class StringHeat(
+    val rows: List<StringHeatRow> = emptyList(),
+    val cells: Int = 0,
+    val truncated: Boolean = false
 )

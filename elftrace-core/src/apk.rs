@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 pub use crate::signing::{signing, Signing};
 
+pub mod rewrite;
+
 /// Refuse a single entry bigger than this: an APK that inflates to gigabytes
 /// from a few kilobytes is a decompression bomb, not a library.
 pub const MAX_ENTRY: u64 = 512 * 1024 * 1024;

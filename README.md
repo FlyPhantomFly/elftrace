@@ -22,7 +22,15 @@ newer).
 - **Emulation** — run a function under Unicorn with argument and memory
   setup against a small simulated system (syscalls, memory mapping, threads,
   time, JNI), and see what it returned, called and changed in memory. The app
-  takes buffers, Java strings and objects, and a call to make first.
+  takes buffers, Java strings and objects, a call to make first, answers for
+  imported functions and a log of the calls to them.
+- **IDA view** — the whole library as one paged listing in address order, with
+  names in the operands, strings and pointer slots between the functions, and
+  the line's actions (references, assemble, rename, Frida hook) a hold away.
+- **Deobfuscation** — encoded and stack-built strings, decryptors run in the
+  emulator, and anti-debugging instructions that can be replaced with NOPs.
+- **Whole-library views** — a security radar, the call graph, a string heatmap,
+  clone functions, and an analysis report as Markdown or HTML.
 - **Hermes / HBC** — bundle info, functions, strings, HASM disassembly,
   JavaScript decompilation, string/function xrefs and calls, a diff of two
   bundles, export as JavaScript with a source map for stack traces, and
@@ -61,21 +69,26 @@ newer).
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.
-- **Settings** — a tabbed dialog with the day/night theme and MCP server;
+- **Appearance** — dark, light, AMOLED or the system's theme, accent and page
+  colours, text size, the code font (or your own file), and Hindi or Russian
+  for buttons, tabs, menus and headings.
+- **Settings** — a tabbed dialog with the theme, appearance and MCP server;
   an Updates tab that checks GitHub Releases on request or, if turned on, in
   the background with a notification, and installs a newer release after
-  checking its SHA-256 and signer; and an About tab with
+  checking its SHA-256 and signer, with a link to the Telegram group; and an
+  About tab with
   the version, licence list, documentation and changelog for the installed
   release, plus links to the source code and issue tracker.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
-  rules plus Rhai scripts. See [docs/PLUGINS.md](docs/PLUGINS.md).
-- **MCP server** — 64 tools over the Streamable HTTP endpoint `/mcp`
+  rules plus Rhai scripts, shared through the clipboard. See
+  [docs/PLUGINS.md](docs/PLUGINS.md).
+- **MCP server** — 79 tools over the Streamable HTTP endpoint `/mcp`
   (default `http://127.0.0.1:8765/mcp`), with per-client sessions
   (`Mcp-Session-Id`, or a `workspace` handle under the session-less protocol
   revision 2026-07-28), cancellation, progress notifications, paged replies and
   output schemas for every JSON reply; resources (open file, unsaved patches,
-  plugins) and prompts for common jobs such as triaging an app. The same
-  engine ships as a standalone `elftrace-mcp` binary for desktop clients
+  plugins) and prompts for common jobs such as triaging an app; a token stored
+  encrypted and a read-only mode. The same engine ships as a standalone `elftrace-mcp` binary for desktop clients
   (stdio or `--http`).
 
 ## Install

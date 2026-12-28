@@ -21,7 +21,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,9 +31,11 @@ import io.elftrace.app.core.models.SecurityReport
 import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.MetaChip
 import io.elftrace.app.ui.theme.MetaTone
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Loadable
 import java.util.Locale
@@ -115,7 +116,7 @@ private fun Verdict(entropy: EntropyReport) {
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Text(
-            if (entropy.is_likely_packed) "Looks packed or encrypted" else "Does not look packed",
+            tr(if (entropy.is_likely_packed) "Looks packed or encrypted" else "Does not look packed"),
             color = if (entropy.is_likely_packed) colors.annotation else colors.address,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold
@@ -141,7 +142,7 @@ private fun Finding(finding: SecurityFinding, onOpen: (Long) -> Unit) {
             Text(
                 if (finding.address != 0L) "0x%08X".format(finding.address) else "file offset 0x%X".format(finding.offset),
                 color = colors.address,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.5.sp
             )
         }
@@ -161,14 +162,14 @@ private fun Section(section: SectionEntropy, onOpen: (Long) -> Unit) {
                 Text(
                     section.name,
                     color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
                     "${formatSize(section.size)}   ${bits(section.entropy)}",
                     color = if (section.is_high_entropy) tint else colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp
                 )
             }

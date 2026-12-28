@@ -151,6 +151,67 @@ fn scan_pattern(raw: &[u8], pattern: &[Option<u8>]) -> (Vec<usize>, usize) {
     (found, at)
 }
 
+/// What is wrong with a manifest before it ever runs: everything that would
+/// stop a rule or the script from doing what its author meant.
+pub fn check_manifest(manifest: &PluginManifest) -> Vec<String> {
+    let mut problems = Vec::new();
+    if manifest.id.trim().is_empty() {
+        problems.push("id is empty".to_string());
+    }
+    if manifest.name.trim().is_empty() {
+        problems.push("name is empty".to_string());
+    }
+    let script = manifest.script.as_deref().filter(|s| !s.trim().is_empty());
+    if manifest.rules.is_empty() && script.is_none() {
+        problems.push("plugin has neither rules nor a script".to_string());
+    }
+    for arch in &manifest.arch {
+        if !["aarch64", "arm", "x86_64", "x86", "all"]
+            .iter()
+            .any(|known| arch.eq_ignore_ascii_case(known))
+        {
+            problems.push(format!(
+                "unknown arch '{arch}' (expected aarch64|arm|x86_64|x86|all)"
+            ));
+        }
+    }
+    for rule in &manifest.rules {
+        if rule.pattern.trim().is_empty() {
+            problems.push(format!("Rule '{}' has an empty pattern", rule.name));
+            continue;
+        }
+        match rule.rule_type.to_lowercase().as_str() {
+            "byte_pattern" | "bytes" => {
+                if let Err(error) = parse_ida_pattern(&rule.pattern) {
+                    problems.push(format!("Rule '{}': {error}", rule.name));
+                }
+            }
+            "symbol" | "sym" | "string" | "str" => {
+                let mode = rule.match_mode.to_lowercase();
+                if !matches!(mode.as_str(), "contains" | "exact" | "word_boundary") {
+                    problems.push(format!(
+                        "Rule '{}' has invalid match_mode '{}' (expected contains|exact|word_boundary)",
+                        rule.name, rule.match_mode
+                    ));
+                }
+            }
+            other => problems.push(format!(
+                "Rule '{}' has unknown type '{other}' (expected byte_pattern|symbol|string)",
+                rule.name
+            )),
+        }
+    }
+    if let Some(script) = script {
+        // Parsed with the limits it runs under; nothing is executed.
+        let mut engine = Engine::new();
+        engine.set_max_expr_depths(64, 32);
+        if let Err(error) = engine.compile(script) {
+            problems.push(format!("script does not parse: {error}"));
+        }
+    }
+    problems
+}
+
 #[inline(never)]
 pub fn run_plugin_json(ctx: &ElfContext, plugin_json: &str) -> String {
     let report = run_plugin(ctx, plugin_json);

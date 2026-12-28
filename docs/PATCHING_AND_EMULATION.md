@@ -27,6 +27,8 @@ All inputs are optional.
 | **Add Java String**, **Add Java Object** | A value for a parameter of a native method. Parameters count from 0, and a method's own first parameter is number 2. |
 | **Call first** | A function to run beforehand in the same memory, such as one that sets things up. |
 | **Package name**, **Path of its APK** | The answers a function gets if it asks which app it is in. |
+| **Stub returns** | What an outside function should answer, such as `fgets=0, getenv=hello`. A number is returned as it is; anything else is returned as text. `*` at the start or end of a name matches many, such as `str*`, and `*` alone matches all. |
+| **Log import calls** | Records each call to an outside function, with its first four arguments and what it got back. |
 
 ### Reading the result
 
@@ -35,6 +37,7 @@ All inputs are optional.
 | **Return** | The value the function gave back |
 | **Return string** | The text at that value, if it points to text |
 | **Imports** | Outside functions it called, and how often |
+| **Stub calls** | The calls one by one, when **Log import calls** is on: up to 128 |
 | **Writes** and **Memory Changes** | What it changed in memory |
 | **Trace** | The route it took |
 | **Notes** | Anything ELFTrace had to assume |

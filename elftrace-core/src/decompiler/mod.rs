@@ -721,7 +721,10 @@ mod return_hint_tests {
             bytes: Vec::new(),
             mnemonic: mnemonic.to_string(),
             op_str: op_str.to_string(),
+            display_op_str: None,
+            section: None,
             comment: None,
+            target: None,
             json: None,
         }
     }

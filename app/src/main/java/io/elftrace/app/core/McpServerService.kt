@@ -122,6 +122,7 @@ class McpServerService : Service() {
         val home = McpServer.homeFolder(app)
         File(home).mkdirs()
         JNIBridge.setMcpHomeDir(home)
+        JNIBridge.setMcpReadOnly(McpServer.readOnly(app))
         // Ghidra specs and plugins: without this a service-only start (boot,
         // `am start-foreground-service`, a sticky restart) got the fallback
         // decompiler and no plugins.

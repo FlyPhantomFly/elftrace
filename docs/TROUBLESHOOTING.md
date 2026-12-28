@@ -72,6 +72,10 @@ Its signature changed, and some apps and services check it. See
 Edits belong to one exact bundle, so an updated app starts clean. An edit that
 was too large to be kept is announced on the screen; export before closing.
 
+**A plugin I deleted came back.**
+It is a file in `ELFTrace/plugins`, which the app reads again each time it
+starts. Delete the file. See [Writing plugins](PLUGINS.md#where-plugins-come-from).
+
 **My plugin file does not show up.**
 Files in `ELFTrace/plugins` are read when the app starts, so restart it. The app
 also needs "All files access" to read them.
@@ -103,3 +107,7 @@ again.
 Open an issue on [GitHub](https://github.com/FlyPhantomFly/elftrace/issues).
 Say which version you use, what you did and what happened. Do not include your
 access token, or files you are not allowed to share.
+
+You can also ask in the [Reverse Engineering Discussion](https://t.me/+WeB9czfzI54zNWY5)
+group on Telegram. It is linked in the app too: Settings, **Updates**, under
+**Links**.

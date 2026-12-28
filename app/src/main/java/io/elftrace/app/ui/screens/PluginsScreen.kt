@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -45,6 +45,7 @@ import io.elftrace.app.core.models.PluginManifest
 import io.elftrace.app.core.models.PluginPatch
 import io.elftrace.app.core.models.PluginRule
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
 @Composable
@@ -65,6 +66,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
     // confirmation (generic symbol names could match benign functions).
     var confirmPatchAllFor by remember { mutableStateOf<LoadedPlugin?>(null) }
     var showEditor by remember { mutableStateOf(false) }
+    var showRadar by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -72,22 +74,18 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             .background(colors.bg)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Row(
+        // With large text the count goes under the title instead of being squeezed.
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically
         ) {
             Eyebrow("PLUGINS & RECIPES")
             val totalFindings = plugins.sumOf { it.lastReport?.total_findings ?: 0 }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                MetaChip(
-                    plural(totalFindings, "finding").uppercase(),
-                    tone = if (totalFindings > 0) MetaTone.Annotation else MetaTone.Muted
-                )
-            }
+            MetaChip(
+                tr(if (totalFindings == 1) "%s FINDING" else "%s FINDINGS", "%,d".format(totalFindings)),
+                tone = if (totalFindings > 0) MetaTone.Annotation else MetaTone.Muted
+            )
         }
         Spacer(Modifier.height(6.dp))
         Row(
@@ -95,30 +93,91 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Paste a shared plugin bundle (one object, an array or
+                // blank-line separated objects) into the plugin list.
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                            as android.content.ClipboardManager
+                        val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                        val imported = io.elftrace.app.core.PluginBundle.split(text.orEmpty())
+                            .count { viewModel.importPluginJson(it).isSuccess }
+                        Toast.makeText(
+                            context,
+                            if (imported > 0) "Imported $imported plugin(s)" else "Clipboard has no plugin JSON",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(scaledHeight(32.dp))
+                ) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr("Import"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
                 OutlinedButton(
                     onClick = { showEditor = true },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(32.dp)
+                    modifier = Modifier.height(scaledHeight(32.dp))
                 ) {
                     Icon(Icons.Default.Code, contentDescription = null, tint = colors.annotation, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Script", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("Script"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(
                     onClick = { showAddDialog = true },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(32.dp)
+                    modifier = Modifier.height(scaledHeight(32.dp))
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Rule", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr("Rule"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                // Share user plugins as JSON text: the same format the import
+                // accepts, so a script can travel between devices by clipboard.
+                OutlinedButton(
+                    onClick = {
+                        val shareable = plugins.filterNot { it.isBuiltIn }
+                        if (shareable.isEmpty()) {
+                            Toast.makeText(context, "No custom plugins to share", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val text = io.elftrace.app.core.PluginBundle.join(shareable.map { it.rawJson })
+                            io.elftrace.app.core.Clipboard.copy(context, text, "ELFTrace plugins")
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(scaledHeight(32.dp))
+                ) {
+                    Icon(Icons.Default.IosShare, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr("Share"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                // Anti-analysis radar: one aggregate score over the security
+                // findings, so a packed/root-checked library is obvious at a glance.
+                OutlinedButton(
+                    onClick = { showRadar = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(scaledHeight(32.dp))
+                ) {
+                    Icon(Icons.Default.Security, contentDescription = null, tint = colors.address, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr("Radar"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
+            Spacer(Modifier.width(8.dp))
             // One labelled button instead of a bare ▶ icon: the action names
             // itself, and its tint carries the only accent in the header.
+            // Pinned outside the scrolling action row so it is always visible.
             val runEnabled = bridge != null
             Button(
                 enabled = runEnabled,
@@ -135,7 +194,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     disabledContainerColor = colors.card,
                     disabledContentColor = colors.textSecondary
                 ),
-                modifier = Modifier.height(32.dp)
+                modifier = Modifier.height(scaledHeight(32.dp))
             ) {
                 if (isRunning) {
                     CircularProgressIndicator(
@@ -147,7 +206,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                 }
                 Spacer(Modifier.width(4.dp))
-                Text(if (isRunning) "Stop" else "Run All", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr(if (isRunning) "Stop" else "Scan All"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -173,7 +232,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                             text = err,
                             color = colors.textSecondary,
                             fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             modifier = Modifier.padding(vertical = 1.dp)
                         )
                     }
@@ -206,8 +265,16 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 onToggleExpand = {
                     val willExpand = expandedPluginId != plugin.manifest.id
                     viewModel.expandedPluginId.value = if (willExpand) plugin.manifest.id else null
-                    if (willExpand && bridge != null && plugin.lastReport == null) {
-                        viewModel.runPlugin(plugin.manifest.id)
+                    // Expanding scans this plugin, and also runs every other
+                    // script once when findings are shown for the first time,
+                    // so a finding list never hides another plugin's hits.
+                    if (willExpand && bridge != null) {
+                        if (plugin.lastReport == null) {
+                            viewModel.runPlugin(plugin.manifest.id)
+                        }
+                        if (plugins.none { it.lastReport != null }) {
+                            viewModel.runAllEnabledPlugins()
+                        }
                     }
                 },
                 onRemove = { viewModel.removePlugin(plugin.manifest.id) },
@@ -288,7 +355,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Patch All in ${target.manifest.name}?",
+                        text = tr("Patch All in %s?", target.manifest.name),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary
                     )
@@ -343,12 +410,12 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Quick Custom Rule",
+                        text = tr("Quick Custom Rule"),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary
                     )
 
-                    Text("Type", color = colors.textSecondary, fontSize = 11.5.sp)
+                    Text(tr("Type"), color = colors.textSecondary, fontSize = 11.5.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("symbol" to "Symbol", "string" to "String", "byte_pattern" to "Bytes").forEach { (key, label) ->
                             SelectableChip(
@@ -362,7 +429,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     OutlinedTextField(
                         value = rulePattern,
                         onValueChange = { rulePattern = it },
-                        label = { Text("Pattern", fontSize = 12.sp) },
+                        label = { Text(tr("Pattern"), fontSize = 12.sp) },
                         placeholder = {
                             val hint = when (ruleType) {
                                 "byte_pattern" -> "FD 7B BF A9 ?? ?? ?? 94"
@@ -375,7 +442,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Text("Optional Patch", color = colors.textSecondary, fontSize = 11.5.sp)
+                    Text(tr("Optional Patch"), color = colors.textSecondary, fontSize = 11.5.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("none" to "None", "ret_true" to "True", "ret_false" to "False", "nop" to "NOP").forEach { (key, label) ->
                             SelectableChip(
@@ -438,6 +505,40 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
             }
         }
     }
+
+    if (showRadar) {
+        RadarSheet(viewModel, onDismiss = { showRadar = false })
+    }
+}
+
+/** Deleting a plugin cannot be undone, so the card asks first. */
+@Composable
+private fun RemovePluginDialog(name: String, onCancel: () -> Unit, onDelete: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Dialog(onDismissRequest = onCancel) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = tr("Are you sure you want to delete %s?", name),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary
+                )
+                DialogFooter {
+                    DialogSecondaryButton(label = "Cancel", onClick = onCancel)
+                    Spacer(Modifier.width(8.dp))
+                    DialogPrimaryButton(label = "Delete", onClick = onDelete)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -453,6 +554,19 @@ internal fun PluginCard(
     val colors = LocalELFTraceColors.current
     val report = plugin.lastReport
     val patchable = report?.findings?.count { it.patch != null } ?: 0
+    val shownName = plugin.manifest.name.removePrefix("Custom: ")
+    var confirmRemove by rememberSaveable(plugin.manifest.id) { mutableStateOf(false) }
+
+    if (confirmRemove) {
+        RemovePluginDialog(
+            name = shownName,
+            onCancel = { confirmRemove = false },
+            onDelete = {
+                confirmRemove = false
+                onRemove()
+            }
+        )
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -469,7 +583,7 @@ internal fun PluginCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = plugin.manifest.name.removePrefix("Custom: "),
+                        text = shownName,
                         color = colors.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
@@ -503,7 +617,10 @@ internal fun PluginCard(
                                 MetaChip("CUSTOM", tone = MetaTone.Muted)
                             }
                             if (plugin.manifest.rules.isNotEmpty()) {
-                                MetaChip(plural(plugin.manifest.rules.size, "rule").uppercase(), tone = MetaTone.Muted)
+                                MetaChip(
+                                    tr(if (plugin.manifest.rules.size == 1) "%s RULE" else "%s RULES", "%,d".format(plugin.manifest.rules.size)),
+                                    tone = MetaTone.Muted
+                                )
                             }
                             if (report != null) {
                                 if (report.error != null) {
@@ -511,7 +628,7 @@ internal fun PluginCard(
                                 }
                                 if (report.error == null || report.total_findings > 0) {
                                     MetaChip(
-                                        plural(report.total_findings, "match", "matches").uppercase(),
+                                        tr(if (report.total_findings == 1) "%s MATCH" else "%s MATCHES", "%,d".format(report.total_findings)),
                                         tone = if (report.total_findings > 0) MetaTone.Annotation else MetaTone.Muted
                                     )
                                 }
@@ -530,7 +647,7 @@ internal fun PluginCard(
                                 color = colors.primary,
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
-                                    .height(26.dp)
+                                    .heightIn(min = 26.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { onPatchAll() }
                             ) {
@@ -539,7 +656,7 @@ internal fun PluginCard(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        "Patch All",
+                                        tr("Patch All"),
                                         color = patchAllContent,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp,
@@ -554,7 +671,7 @@ internal fun PluginCard(
 
                 if (!plugin.isBuiltIn) {
                     IconButton(
-                        onClick = onRemove,
+                        onClick = { confirmRemove = true },
                         modifier = Modifier
                             .padding(start = 2.dp)
                             .size(36.dp)
@@ -677,13 +794,13 @@ private fun PluginFindingRow(
                         withStyle(SpanStyle(color = colors.textSecondary)) { append(" • ${finding.matched_value}") }
                     }
                 },
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 11.sp,
                 maxLines = 2
             )
             if (!finding.symbol_name.isNullOrEmpty() && finding.symbol_name != finding.matched_value) {
                 Text(
-                    text = "Symbol: ${finding.symbol_name}",
+                    text = tr("Symbol: %s", finding.symbol_name),
                     color = colors.textSecondary,
                     fontSize = 11.sp,
                     maxLines = 1
@@ -724,9 +841,9 @@ private fun PluginFindingRow(
                             contentColor = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
                         ),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.height(scaledHeight(32.dp))
                     ) {
-                        Text("Patch", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Patch"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -808,7 +925,7 @@ private fun RhaiEditorDialog(
         ) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Text(
-                    text = "Rhai Editor",
+                    text = tr("Rhai Editor"),
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.textPrimary,
                     fontWeight = FontWeight.SemiBold
@@ -859,7 +976,7 @@ private fun RhaiEditorDialog(
                         cursorBrush = SolidColor(colors.primary),
                         scrollState = rememberScrollState(),
                         textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = colors.textPrimary

@@ -21,7 +21,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -32,6 +31,7 @@ import androidx.compose.ui.window.Dialog
 import io.elftrace.app.core.models.PatchIdea
 import io.elftrace.app.core.models.PatchPlan
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.InstructionEditorState
 
 @Composable
@@ -77,11 +77,11 @@ internal fun AssembleSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column {
-                Text("Assemble", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Assemble"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "0x%08X".format(state.address),
                     color = colors.address,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp
                 )
             }
@@ -89,7 +89,7 @@ internal fun AssembleSheet(
             OutlinedTextField(
                 value = state.text,
                 onValueChange = onEdit,
-                label = { Text("Instructions or hex bytes") },
+                label = { Text(tr("Instructions or hex bytes")) },
                 isError = failed,
                 trailingIcon = {
                     if (state.text.isNotEmpty()) {
@@ -99,7 +99,7 @@ internal fun AssembleSheet(
                     }
                 },
                 maxLines = 4,
-                textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp),
+                textStyle = TextStyle(fontFamily = LocalCodeFontFamily.current, fontSize = 14.sp),
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
@@ -159,7 +159,7 @@ private fun PlanView(plan: PatchPlan) {
         Text(
             plan.bytes.joinToString(" ") { "%02X".format(it and 0xff) },
             color = colors.hexBytes,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp,
             lineHeight = 15.sp
         )
@@ -173,7 +173,7 @@ private fun CodeBlock(title: String, lines: List<String>, color: Color) {
         Eyebrow(title)
         Spacer(Modifier.height(2.dp))
         lines.forEach {
-            Text(it, color = color, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 17.sp)
+            Text(it, color = color, fontFamily = LocalCodeFontFamily.current, fontSize = 12.5.sp, lineHeight = 17.sp)
         }
     }
 }
@@ -236,7 +236,7 @@ internal fun PatchIdeasBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        label,
+                        tr(label),
                         color = colors.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 11.sp,

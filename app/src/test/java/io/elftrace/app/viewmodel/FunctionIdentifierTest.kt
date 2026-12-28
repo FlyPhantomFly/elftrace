@@ -28,12 +28,14 @@ class FunctionIdentifierTest {
     @Volatile private var hold: CountDownLatch? = null
 
     @Volatile private var accept = true
+    private val asked = java.util.Collections.synchronizedList(mutableListOf<String?>())
     private val named = java.util.Collections.synchronizedList(mutableListOf<Long>())
     private val cancelled = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
 
     private val engine = object : IdentifyEngine {
         private var tokens = 0L
-        override fun search(token: Long): IdentifyReport {
+        override fun search(token: Long, picked: PickedSignatures?): IdentifyReport {
+            asked += picked?.name
             hold?.let { latch ->
                 while (!latch.await(5, TimeUnit.MILLISECONDS)) {
                     if (token in cancelled) return IdentifyReport(error = "cancelled by the client")
@@ -137,5 +139,20 @@ class FunctionIdentifierTest {
         Thread.sleep(50)
         assertTrue(named.isEmpty())
         assertEquals(IdentifyState(), state)
+    }
+
+    @Test
+    fun `a picked file is searched alone, and again on retry`() {
+        report = IdentifyReport(error = "not a signature file")
+        val picked = PickedSignatures("mine", "{}")
+        identifier.show(picked)
+        until("the answer") { state.phase is IdentifyPhase.Failed }
+        identifier.show(state.picked)
+        until("the second answer") { asked.size == 2 && state.phase is IdentifyPhase.Failed }
+        assertEquals(listOf("mine", "mine"), asked.toList())
+        identifier.hide()
+        identifier.show()
+        until("the third answer") { asked.size == 3 }
+        assertEquals(null, asked.last())
     }
 }

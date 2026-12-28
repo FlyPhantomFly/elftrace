@@ -12,9 +12,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.NativeBackend
@@ -53,54 +56,76 @@ class MainActivity : ComponentActivity() {
         installDecompilerBackend()
         setContent {
             val isDark by viewModel.isDarkMode.collectAsState()
+            val appearance = viewModel.appearance
+            val systemDark = isSystemInDarkTheme()
+            LaunchedEffect(systemDark, appearance.mode) { viewModel.syncDarkMode(systemDark) }
 
             val view = LocalView.current
             if (!view.isInEditMode) {
                 SideEffect { syncSystemBarIcons(isDark) }
             }
 
-            // Rotation keeps the portrait shell, so the system bars stay put in
-            // either orientation.
-            ELFTraceTheme(darkTheme = isDark) {
-                val colors = LocalELFTraceColors.current
-                val currentScreen by viewModel.currentScreen.collectAsState()
-                val codeTab by viewModel.codeSubTab.collectAsState()
-                val analysisTab by viewModel.analysisSubTab.collectAsState()
-                val canGoBack by viewModel.canGoBack.collectAsState()
-                val hermes by viewModel.hermesSummary.collectAsState()
-                val hermesActive = hermes != null
-                // A bundle has no plugin surface, so the Plugins tab is not
-                // offered while one is open; landing on it would show an empty
-                // ELF-only screen, so a bundle switches the user back to Files.
-                LaunchedEffect(hermesActive) {
-                    if (hermesActive && viewModel.currentScreen.value == Screen.Plugins) {
-                        viewModel.navigateTo(Screen.Files)
-                    }
-                }
-                // System back walks the in-session function history before it
-                // leaves the app, so stepping into a caller is always reversible.
-                BackHandler(enabled = canGoBack) { viewModel.goBack() }
-
-                val window = rememberWindowLayout()
-                val elfOpen = viewModel.bridge.collectAsState().value != null
-                val beside = window.isWide && (elfOpen || hermesActive)
-                SideEffect { viewModel.codeBeside = beside }
-
-                AppShell(
-                    window = window,
-                    screen = currentScreen,
-                    codeBeside = beside,
-                    onNavigate = viewModel::navigateTo,
-                    hidePlugins = hermesActive,
-                    list = { screen ->
-                        when (screen) {
-                            Screen.Files, Screen.Code -> HomeScreen(viewModel)
-                            Screen.Analysis -> AnalysisPane(viewModel, hermesActive)
-                            Screen.Plugins -> PluginsScreen(viewModel)
-                        }
-                    },
-                    code = { CodePane(viewModel, hermesActive) }
+            // Text scale is applied at the root so every screen, dialog and
+            // measured text follows one setting; the code lists cap it further.
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(
+                    density.density,
+                    density.fontScale * appearance.textScale
                 )
+            ) {
+                // Rotation keeps the portrait shell, so the system bars stay put in
+                // either orientation.
+                ELFTraceTheme(
+                    mode = appearance.mode,
+                    accent = appearance.accent,
+                    codeFont = appearance.codeFont,
+                    systemDark = systemDark,
+                    customAccent = viewModel.customAppearance.accentColor,
+                    wallpaper = viewModel.customAppearance.wallpaperColor,
+                    customCodeFont = viewModel.customCodeFontFamily(),
+                    language = viewModel.language
+                ) {
+                    val colors = LocalELFTraceColors.current
+                    val currentScreen by viewModel.currentScreen.collectAsState()
+                    val codeTab by viewModel.codeSubTab.collectAsState()
+                    val analysisTab by viewModel.analysisSubTab.collectAsState()
+                    val canGoBack by viewModel.canGoBack.collectAsState()
+                    val hermes by viewModel.hermesSummary.collectAsState()
+                    val hermesActive = hermes != null
+                    // A bundle has no plugin surface, so the Plugins tab is not
+                    // offered while one is open; landing on it would show an empty
+                    // ELF-only screen, so a bundle switches the user back to Files.
+                    LaunchedEffect(hermesActive) {
+                        if (hermesActive && viewModel.currentScreen.value == Screen.Plugins) {
+                            viewModel.navigateTo(Screen.Files)
+                        }
+                    }
+                    // System back walks the in-session function history before it
+                    // leaves the app, so stepping into a caller is always reversible.
+                    BackHandler(enabled = canGoBack) { viewModel.goBack() }
+
+                    val window = rememberWindowLayout()
+                    val elfOpen = viewModel.bridge.collectAsState().value != null
+                    val beside = window.isWide && (elfOpen || hermesActive)
+                    SideEffect { viewModel.codeBeside = beside }
+
+                    AppShell(
+                        window = window,
+                        screen = currentScreen,
+                        codeBeside = beside,
+                        onNavigate = viewModel::navigateTo,
+                        hidePlugins = hermesActive,
+                        list = { screen ->
+                            when (screen) {
+                                Screen.Files, Screen.Code -> HomeScreen(viewModel)
+                                Screen.Analysis -> AnalysisPane(viewModel, hermesActive)
+                                Screen.Plugins -> PluginsScreen(viewModel)
+                            }
+                        },
+                        code = { CodePane(viewModel, hermesActive) }
+                    )
+                }
             }
         }
     }

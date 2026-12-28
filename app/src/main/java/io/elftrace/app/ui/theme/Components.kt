@@ -71,15 +71,16 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -100,7 +101,7 @@ fun Eyebrow(
 ) {
     val colors = LocalELFTraceColors.current
     Text(
-        text = text,
+        text = tr(text),
         color = color ?: colors.textSecondary,
         fontSize = 9.5.sp,
         fontWeight = FontWeight.SemiBold,
@@ -116,7 +117,9 @@ fun ChoiceChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** False when [label] is data, such as a symbol name. */
+    translate: Boolean = true
 ) {
     val colors = LocalELFTraceColors.current
     Surface(
@@ -133,7 +136,7 @@ fun ChoiceChip(
             .clickable(onClick = onClick)
     ) {
         Text(
-            text = label,
+            text = if (translate) tr(label) else label,
             color = if (selected) colors.primary else colors.textSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
@@ -167,7 +170,7 @@ fun MetaChip(
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
-                text = text,
+                text = tr(text),
                 color = fg,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -198,7 +201,7 @@ fun AnnotationText(
     Text(
         text = text,
         color = colors.annotation,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 11.sp,
         fontWeight = FontWeight.Normal,
         maxLines = maxLines,
@@ -245,12 +248,12 @@ fun DialogTextButton(
     val colors = LocalELFTraceColors.current
     TextButton(
         onClick = onClick,
-        modifier = modifier.height(34.dp),
+        modifier = modifier.height(scaledHeight(34.dp)),
         enabled = enabled,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
     ) {
         Text(
-            label,
+            tr(label),
             color = tint ?: colors.textSecondary,
             fontSize = 12.sp,
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium
@@ -274,15 +277,18 @@ fun SelectableChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    fontSize: TextUnit = 11.sp
+    fontSize: TextUnit = 11.sp,
+    /** False when [label] is data, such as a library name. */
+    translate: Boolean = true
 ) {
     val colors = LocalELFTraceColors.current
+    val shown = if (translate) tr(label) else label
     FilterChip(
         selected = selected,
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
-        label = { Text(label, fontSize = fontSize, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal) },
+        label = { Text(shown, fontSize = fontSize, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal) },
         shape = RoundedCornerShape(8.dp),
         colors = FilterChipDefaults.filterChipColors(
             containerColor = colors.card,
@@ -356,7 +362,7 @@ fun DialogSecondaryButton(
             disabledContentColor = colors.textSecondary.copy(alpha = 0.45f)
         )
     ) {
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        Text(tr(label), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -393,7 +399,7 @@ fun DialogPrimaryButton(
                 color = onPrimary
             )
         } else {
-            Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(tr(label), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -511,7 +517,8 @@ fun SegmentedTabs(
     // White on the dark-theme teal sits at ~2.7:1; the page colour on it is ~7:1.
     // The light-theme sky blue is dark enough that white stays the readable choice.
     val onActive = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
-    Row(
+    // Names that do not fit side by side (large text) go onto a second row.
+    FitRow(
         modifier = modifier
             .fillMaxWidth()
             .background(colors.card, RoundedCornerShape(8.dp))
@@ -522,7 +529,6 @@ fun SegmentedTabs(
             val active = index == selected
             Box(
                 modifier = Modifier
-                    .weight(1f)
                     .heightIn(min = minTabHeight)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (active) colors.primary else Color.Transparent)
@@ -531,11 +537,12 @@ fun SegmentedTabs(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = label,
+                    text = tr(label),
                     color = if (active) onActive else colors.textSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -587,7 +594,7 @@ fun SheetActionTile(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    label,
+                    tr(label),
                     color = labelColor,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
@@ -610,7 +617,7 @@ fun SheetActionTile(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    label,
+                    tr(label),
                     color = labelColor,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
@@ -737,7 +744,7 @@ fun OverflowMenu(
                 DropdownMenuItem(
                     text = {
                         Text(
-                            action.label,
+                            tr(action.label),
                             color = if (action.enabled) colors.textPrimary else colors.textSecondary,
                             fontSize = 13.sp
                         )
@@ -769,13 +776,14 @@ fun FilterField(
     val colors = LocalELFTraceColors.current
     val keyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
+    val hint = tr(placeholder)
     BasicTextField(
         state = state,
         lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = TextStyle(
             color = colors.textPrimary,
             fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace
+            fontFamily = LocalCodeFontFamily.current
         ),
         cursorBrush = SolidColor(colors.primary),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
@@ -787,7 +795,7 @@ fun FilterField(
             .fillMaxWidth()
             .heightIn(min = 40.dp)
             .onFocusChanged { focused = it.isFocused }
-            .semantics { contentDescription = placeholder },
+            .semantics { contentDescription = hint },
         decorator = { inner ->
             Row(
                 modifier = Modifier
@@ -812,9 +820,9 @@ fun FilterField(
                 Box(Modifier.weight(1f)) {
                     if (state.text.isEmpty()) {
                         Text(
-                            text = placeholder,
+                            text = hint,
                             color = colors.textSecondary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -869,3 +877,10 @@ fun rememberReportingFieldState(initial: String, key: Any? = Unit, onChange: (St
     }
     return state
 }
+
+/**
+ * The height of a control with text: [base] at normal size, more when the font
+ * is large enough to be cut off by it.
+ */
+@Composable
+fun scaledHeight(base: Dp): Dp = with(LocalDensity.current) { maxOf(base, 12.sp.toDp() * 2.2f) }

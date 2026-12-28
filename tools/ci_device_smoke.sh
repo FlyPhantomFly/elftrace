@@ -12,6 +12,9 @@
 set -euo pipefail
 APK=${1:?usage: ci_device_smoke.sh app.apk}
 HERE=$(cd "$(dirname "$0")" && pwd)
+# The app stores its MCP token encrypted, so the run cannot read it. It puts
+# server settings of its own in place (a throwaway token, the default home
+# folder, loopback only, read and write) and the user's settings back afterwards.
 # The server only reads inside its home folder (default
 # /storage/emulated/0/ELFTrace), so the test files, the app's own libraries,
 # and three fixtures are copied into a scratch folder there, a plugin into
@@ -23,27 +26,81 @@ WORK=$HOME_DIR/ci-smoke
 PLUGIN=$HOME_DIR/plugins/ci-home-plugin.json
 FIXTURES=$HERE/../elftrace-core/tests/fixtures
 FORWARDED=0
+PREFS=/data/data/io.elftrace.app/shared_prefs/mcp_server.xml
+BACKUP=$PREFS.ci-smoke
+# "saved" when the user's settings are in BACKUP, "made" when there were none.
+SETTINGS=
+WAS_RUNNING=0
+START="am start-foreground-service -n io.elftrace.app/.core.McpServerService -a io.elftrace.app.mcp.START"
+# The service is not exported, so it is started from a root shell: adbd as
+# root on an emulator, su on a rooted phone. Standard input reaches the command.
+as_root() {
+  if [ "$(adb shell id -u </dev/null | tr -d '\r')" = "0" ]; then
+    adb shell "$1"
+  else
+    adb shell su -c "'$1'"
+  fi
+}
 # shellcheck disable=SC2317,SC2329  # run by the trap; the code depends on the version
 cleanup() {
   adb shell "rm -rf $WORK $PLUGIN" >/dev/null 2>&1 || true
+  if [ -n "$SETTINGS" ]; then
+    adb shell am force-stop io.elftrace.app >/dev/null 2>&1 || true
+    if [ "$SETTINGS" = "saved" ]; then
+      # Test first: a redirect from a missing backup would leave an empty file
+      # owned by root, which the app cannot use.
+      as_root "test -f $BACKUP && cat $BACKUP > $PREFS && rm -f $BACKUP" </dev/null ||
+        echo "ERROR: the MCP settings were not put back; they are in $BACKUP" >&2
+    else
+      as_root "rm -f $PREFS" </dev/null || true
+    fi
+    if [ "$WAS_RUNNING" = "1" ]; then
+      as_root "$START" </dev/null >/dev/null 2>&1 || true
+    fi
+  fi
   if [ "$FORWARDED" = "1" ]; then
     adb forward --remove tcp:8765 >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
 adb install -r "$APK"
-# The service is not exported, so it is started from a root shell: adbd as
-# root on an emulator, su on a rooted phone.
 if adb root 2>/dev/null | grep -qv "cannot"; then sleep 3; fi
-START="am start-foreground-service -n io.elftrace.app/.core.McpServerService -a io.elftrace.app.mcp.START --ei port 8765"
-as_root() {
-  if [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
-    adb shell "$1"
-  else
-    adb shell su -c "'$1'"
-  fi
-}
-as_root "$START"
+if adb shell dumpsys activity services io.elftrace.app | grep -q McpServerService; then
+  WAS_RUNNING=1
+fi
+adb shell am force-stop io.elftrace.app
+# A run that was killed before its clean-up left the user's settings here.
+if as_root "test -f $BACKUP" </dev/null; then
+  as_root "cat $BACKUP > $PREFS && rm -f $BACKUP" </dev/null
+fi
+if ! as_root "test -f $PREFS" </dev/null; then
+  # The app makes its own settings file, so it has the owner and label the
+  # app can read.
+  as_root "$START" </dev/null
+  for _ in $(seq 1 20); do
+    as_root "test -f $PREFS" </dev/null && break
+    sleep 1
+  done
+  adb shell am force-stop io.elftrace.app
+  as_root "test -f $PREFS" </dev/null
+  SETTINGS=made
+else
+  as_root "cp $PREFS $BACKUP" </dev/null
+  SETTINGS=saved
+fi
+# The token is in the environment and on a pipe, never in a command line, log
+# or result.
+ELFTRACE_MCP_TOKEN=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+export ELFTRACE_MCP_TOKEN
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  echo "::add-mask::$ELFTRACE_MCP_TOKEN"
+fi
+printf '%s\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" '<map>' \
+  "    <string name=\"token\">$ELFTRACE_MCP_TOKEN</string>" \
+  '    <boolean name="token_required" value="true" />' \
+  '    <boolean name="lan" value="false" />' \
+  '</map>' | as_root "cat > $PREFS && rm -f $PREFS.bak"
+as_root "$START --ei port 8765" </dev/null
 adb forward tcp:8765 tcp:8765
 FORWARDED=1
 ready=0
@@ -59,22 +116,11 @@ if [ "$ready" != "1" ]; then
   echo "ERROR: the MCP server did not answer on 127.0.0.1:8765" >&2
   exit 1
 fi
-# The server asks for its token by default. It is read from the app's settings
-# and passed in the environment, so it is in no command line, log or result.
-PREFS=/data/data/io.elftrace.app/shared_prefs/mcp_server.xml
-ELFTRACE_MCP_TOKEN=
-for _ in $(seq 1 10); do
-  ELFTRACE_MCP_TOKEN=$(as_root "cat $PREFS" 2>/dev/null | sed -n 's/.*name="token">\([0-9a-f]*\)<.*/\1/p')
-  [ -n "$ELFTRACE_MCP_TOKEN" ] && break
-  sleep 1
-done
-export ELFTRACE_MCP_TOKEN
-if [ -n "${GITHUB_ACTIONS:-}" ] && [ -n "$ELFTRACE_MCP_TOKEN" ]; then
-  echo "::add-mask::$ELFTRACE_MCP_TOKEN"
-fi
 BASE=$(adb shell pm path io.elftrace.app | head -1 | sed 's/^package://' | tr -d '\r')
 APPLIBS="$(dirname "$BASE")/lib/arm64"
-adb shell appops set io.elftrace.app MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1 || true
+# As root: some makers refuse this from the plain shell, and a new install
+# then cannot read the files copied for it.
+as_root "appops set --uid io.elftrace.app MANAGE_EXTERNAL_STORAGE allow" </dev/null >/dev/null 2>&1 || true
 adb shell "mkdir -p $WORK && cp $APPLIBS/libelftrace.so $APPLIBS/libnative_rt.so $WORK/"
 for fixture in sample.apk sample.dex sample.hbc; do
   adb push "$FIXTURES/$fixture" "$WORK/$fixture" >/dev/null

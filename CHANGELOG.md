@@ -1,5 +1,82 @@
 # Changelog
 
+## 4.3.0
+
+- **IDA View.** A third list beside **Functions** and **JNI** shows the whole
+  library in address order: instructions with names in place of addresses, and
+  the strings and pointer slots between the code. It reads a page at a time,
+  jumps to an address, goes back and forward and folds functions away. Tap a
+  line to open it in Disasm; hold it to list its references, assemble, rename,
+  carry a patch to identical copies, make a Frida hook, bookmark or trace.
+- **Deobfuscation.** A new entry in the file's menu. It looks for scrambled
+  strings (Base64, hex, XOR, with the key the code holds when there is one),
+  text built on the stack, anti-debugging calls, system calls and traps, and
+  functions that look like decryptors, which it can run in the emulator on your
+  input. There is a decoder for one string, which shows the plain Base64 or
+  hex decoding before its XOR guesses, and the findings that are safe to
+  skip can be replaced with NOPs, on request or each time a file opens.
+- **Views of the whole library.** **Security radar** (a score out of 100 and
+  the findings by category), **Call graph**, **String heatmap**, **Clone
+  functions** and **Patch history**, all in the file's menu.
+- **Signature files and reports.** **Apply a signature file** and **Export
+  signatures** in the menu; **Export report** writes what is known about the
+  file as Markdown or HTML.
+- **Flowchart.** It draws in four directions, a search dims the blocks that do
+  not match, holding a block offers patches, and a block's actions include the
+  list of references, rename and a Frida hook.
+- **Appearance.** Settings has an **Appearance** row: dark, light, AMOLED or
+  following the system, an accent colour (a preset, your own, or taken from a
+  picture), a tint for the page, text size, the code font (or a font file of
+  your own). The code font is used by every code view and listing; the Hex
+  view stays monospace.
+- **Hindi and Russian.** Buttons, tabs, menus, headings and field names follow
+  the language chosen under **Appearance**. Explanations, messages and
+  technical names (IDA View, XREFs, JNI, NOP) stay in English.
+- **Frida hooks for Frida 17.** The hook script no longer calls
+  `Module.findBaseAddress`, which Frida 17 removed, so it failed on its first
+  line. Hooks on 32-bit ARM Thumb functions now target the odd address Frida
+  expects, and names containing quotes or backslashes no longer break the
+  script.
+- **Emulation.** **Stub returns** says what an imported function answers, and
+  **Log import calls** records each call with its arguments and result
+  (`stub_returns` and `stub_log` in `emulate_function`).
+- **Plugins and apps.** **Share** copies your plugins to the clipboard and
+  **Import** reads them back; the installed-app picker shows icons.
+- **Deleting a plugin asks first**, naming the plugin.
+- **Telegram group.** **Settings > Updates > Links** opens the Reverse
+  Engineering Discussion group.
+- **15 more MCP tools**, 79 in all: `deobf_scan`, `decode_string`,
+  `deobf_stack_strings`, `deobf_emulate_decryptor`, `deobf_patch`,
+  `security_radar`, `call_graph`, `string_heatmap`, `find_clones`,
+  `patch_ideas`, `patch_callers`, `apk_rebuild` (an unsigned, aligned copy of
+  an APK with one file replaced), `load_il2cpp_script`, `validate_plugin` and
+  `add_plugin`.
+- **MCP server settings.** The token is stored encrypted with a key in the
+  Android Keystore. **Read only** mode refuses every call that changes a
+  session or writes a file. A client configuration can be copied ready to
+  paste, and the battery exemption that keeps the server answering with the
+  screen off is one button.
+- **Disassembly.** Branches and `adr` name their targets, and strings that
+  32-bit Thumb code addresses with `ldr; add rX, pc` are found, with their
+  references. `security_scan` also reports `radar_score`.
+- **Monospace everywhere.** Code views, the Hex view and the Hermes patch
+  editor load the platform's monospace font file. Some makers' builds (seen on
+  ColorOS) draw their own proportional font when an app only asks for
+  `monospace`, so listings there did not line up.
+- **Large text.** In the flowchart and Disasm, addresses are no longer cut off
+  or wrapped and a mnemonic no longer runs into its operands. The Files
+  screen's buttons, the Disasm buttons and the Settings tabs move to a second
+  row, and the Code and Analysis tabs scroll, instead of cutting names off.
+
+Thanks to SDUDE for the ideas and suggestions he contributed to ELFTrace.
+
+Checked with 809 Rust tests and 542 Kotlin tests. On a phone, with a copy
+installed beside the app: smoke 16/16, screens 7/7, 22/22 targeted checks with
+the same replies as the desktop server, path confinement 5/5, read-only mode
+12/12, Frida hooks 6/6 with Frida 17, and an update from 4.2.0 that kept the MCP
+token and the theme. On an emulator: smoke 16/16, screens 7/7, and the update
+from the released 4.2.0 (10/10).
+
 ## 4.2.0
 
 - **Edit the manifest before a rebuild.** **Rebuild App** now has switches for

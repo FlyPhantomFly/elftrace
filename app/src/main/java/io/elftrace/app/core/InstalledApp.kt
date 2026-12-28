@@ -2,6 +2,9 @@ package io.elftrace.app.core
 
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 
 /** An app on this device and the APK files it is made of. */
 data class InstalledApp(
@@ -9,7 +12,9 @@ data class InstalledApp(
     val pkg: String,
     val apkPaths: List<String>,
     /** It came with the device. */
-    val system: Boolean = false
+    val system: Boolean = false,
+    /** Launcher icon, decoded off the main thread so the list rows can show it. */
+    val icon: ImageBitmap? = null
 )
 
 /**
@@ -21,11 +26,17 @@ fun installedApps(packages: PackageManager, own: String): List<InstalledApp> =
     packages.getInstalledApplications(0)
         .filter { it.packageName != own }
         .map { app ->
+            val icon = runCatching {
+                packages.getApplicationIcon(app)
+                    .toBitmap(width = 96, height = 96)
+                    .asImageBitmap()
+            }.getOrNull()
             InstalledApp(
                 label = packages.getApplicationLabel(app).toString(),
                 pkg = app.packageName,
                 apkPaths = app.apkPaths(),
-                system = app.flags and ApplicationInfo.FLAG_SYSTEM != 0
+                system = app.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                icon = icon
             )
         }
         .filter { it.apkPaths.isNotEmpty() }

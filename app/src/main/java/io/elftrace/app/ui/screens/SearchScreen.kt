@@ -21,7 +21,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +34,7 @@ import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SelectableChip
 import io.elftrace.app.ui.theme.rememberReportingFieldState
@@ -178,7 +178,7 @@ private fun Results(state: CodeSearchState, actions: SearchActions) {
                         Text(
                             "%X".format(hit.address),
                             color = colors.address,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 11.sp,
                             modifier = Modifier.width(64.dp)
                         )
@@ -186,7 +186,7 @@ private fun Results(state: CodeSearchState, actions: SearchActions) {
                     Text(
                         hit.line,
                         color = colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Normal,
                         maxLines = 2,

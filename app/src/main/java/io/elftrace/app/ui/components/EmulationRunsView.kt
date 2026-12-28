@@ -13,7 +13,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -22,7 +21,9 @@ import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.SavedRun
 import io.elftrace.app.viewmodel.compareRuns
 import java.text.DateFormat
@@ -45,12 +46,12 @@ internal class RunActions(
 internal fun EarlierRuns(runs: List<SavedRun>, picked: List<Long>, actions: RunActions) {
     val colors = LocalELFTraceColors.current
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Eyebrow("EARLIER RUNS  ${runs.size}")
+        Eyebrow(tr("EARLIER RUNS  %s", runs.size))
         Spacer(Modifier.weight(1f))
         if (picked.size == 2) {
             DialogTextButton("Compare", onClick = actions.compare, bold = true, tint = colors.primary)
         } else if (runs.size >= 2) {
-            Text("Tap two to compare", color = colors.textSecondary, fontSize = 10.sp)
+            Text(tr("Tap two to compare"), color = colors.textSecondary, fontSize = 10.sp)
         }
     }
     runs.forEach { run ->
@@ -67,7 +68,7 @@ internal fun EarlierRuns(runs: List<SavedRun>, picked: List<Long>, actions: RunA
                 Text(
                     run.inputs,
                     color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -92,7 +93,7 @@ internal fun RunComparison(older: SavedRun, newer: SavedRun, onBack: () -> Unit)
     val lines = compareRuns(older, newer)
     val differ = lines.count { !it.same }
     Column(Modifier.fillMaxWidth()) {
-        Text("Compare Runs", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Compare Runs"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(
             when (differ) {
@@ -128,7 +129,7 @@ internal fun RunComparison(older: SavedRun, newer: SavedRun, onBack: () -> Unit)
                     Text(
                         value.ifEmpty { "—" },
                         color = if (line.same) colors.textSecondary else colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.5.sp,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,

@@ -966,6 +966,23 @@ pub fn to_json(file: &SignatureFile) -> Result<String, String> {
     serde_json::to_string(&stored).map_err(|e| format!("cannot encode signatures: {e}"))
 }
 
+/// A signature file the user picked, for a library of `arch`, its matches
+/// listed under `name`.
+pub fn picked(text: &str, name: &str, arch: &str) -> Result<SignatureFile, String> {
+    let mut file = from_json(text)?;
+    if file.arch != arch {
+        return Err(format!(
+            "these signatures are for {} libraries, and this one is {arch}",
+            file.arch
+        ));
+    }
+    let library: Arc<str> = name.into();
+    for signature in &mut file.functions {
+        signature.library = library.clone();
+    }
+    Ok(file)
+}
+
 pub fn from_json(text: &str) -> Result<SignatureFile, String> {
     let bad = |what: &str| format!("not a signature file: {what}");
     let stored: Stored = serde_json::from_str(text).map_err(|e| bad(&e.to_string()))?;

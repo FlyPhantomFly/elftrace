@@ -12,6 +12,9 @@ object AppLinks {
     const val RELEASES = "$REPOSITORY/releases"
     const val ISSUES = "$REPOSITORY/issues"
 
+    /** The "Reverse Engineering Discussion" group on Telegram. */
+    const val TELEGRAM = "https://t.me/+WeB9czfzI54zNWY5"
+
     /** Only ordinary https addresses may be handed to a browser. */
     fun isHttps(url: String): Boolean {
         val uri = try {

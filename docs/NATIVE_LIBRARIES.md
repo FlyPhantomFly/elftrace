@@ -28,6 +28,24 @@ The list under the card holds the file's symbols.
 Tap the magnifying glass to search by name or address. Long-press an entry to
 select several, then bookmark or copy them.
 
+## Read the whole library in one list
+
+Choose **IDA View**, beside **Functions** and **JNI**, to see every instruction
+in the library in address order, with the text and pointers that sit between
+the functions. Addresses that have a name are shown by name.
+
+The list comes a page at a time. **NEXT PAGE**, **PREV PAGE** and **START**
+move between pages, and the jump field takes an address on any page; **BACK**
+and **FWD** return to where you were. Tap the line that starts a function to
+fold it away, or tap it again to open it. The search field narrows the page you
+are on.
+
+Tap an instruction to open it in **Disasm**. Hold it for more: its
+cross-references, **Assemble**, **Rename**, **Propagate** (find identical code
+and patch it the same way), a Frida hook, a bookmark, a trace, or a copy of the
+line. **COPY** takes the whole page and **RANGE** the lines between where you
+are and where you last jumped.
+
 ## Read a function
 
 Tap a function to open it on the **Code** screen. The four tabs show it in
@@ -53,8 +71,8 @@ one.
 Tap an instruction for more actions. **Jump** follows a branch or call, **Find
 XREFs** lists the code that refers to the address, **Rename** gives the function
 a name of your choosing, and **Frida** writes a hook script for
-[Frida](https://frida.re/), a tool for watching a program while it runs. The
-patching actions are covered in
+[Frida](https://frida.re/) 17 or later, a tool for watching a program while it
+runs. The patching actions are covered in
 [Running and patching code](PATCHING_AND_EMULATION.md).
 
 ### Decompile
@@ -81,7 +99,12 @@ and a **Cancel** button.
 ### Flowchart
 
 The function drawn as blocks joined by arrows, one block for each straight run
-of instructions. It makes loops and decisions easy to see.
+of instructions. It makes loops and decisions easy to see. The arrow button
+turns the drawing: downwards, upwards, left to right or right to left. The
+magnifying glass dims the blocks that do not match what you type.
+
+Hold a block to work on its first instruction: go to it in **Disasm**, list its
+cross-references, assemble a patch, rename the function or write a Frida hook.
 
 ### Hex
 
@@ -135,6 +158,44 @@ encrypted data comes close to 8, which suggests that the real code is hidden.
 
 These are leads to check, not proof.
 
+## Hidden text and anti-debugging
+
+Some libraries keep their text scrambled, or check whether someone is watching
+them run. In the menu on the file card, choose **Deobfuscation**. It has four
+tabs.
+
+- **Auto** shows what a scan of the whole library found: text it could
+  unscramble, and functions that look like they do the unscrambling
+  (*decryptors*). You can run a decryptor in the emulator on an input of your
+  choosing and read the result.
+- **Decoder** unscrambles one piece of text you paste, trying XOR, RC4, Base64
+  and hex.
+- **Stack strings** lists text that the code writes into memory piece by piece,
+  so that it never appears whole in the file.
+- **Patterns** lists anti-debugging calls, system calls, traps and similar. You
+  can replace a finding with `NOP`, an instruction that does nothing.
+
+**Scan on open** runs the scan whenever a library is opened. **Auto NOP safe
+findings** also patches the findings that can be skipped without changing
+anything else the program does. Patches can be undone, and the file is not
+written until you save.
+
+The scan goes by patterns, so treat its results as leads to verify.
+
+## Views of the whole library
+
+The menu on the file card also has:
+
+- **Security radar**: the security findings grouped by kind, with a score out
+  of 100. A higher score means the library works harder at hiding itself.
+- **Call graph**: which function calls which, and how often. Type to filter,
+  and tap a row to open the function that is called.
+- **String heatmap**: the functions that use the most text, with examples. They
+  are often a good place to start.
+- **Clone functions**: groups of functions with the same code.
+- **Patch history**: the changes you have made to the library, with the bytes
+  before and after. It can be saved to a file.
+
 ## Search all the code
 
 Go to **Analysis**, then **Search**, to look through every function of the
@@ -175,6 +236,10 @@ file card.
   methods. ELFTrace keeps a compressed copy, so the names are there the next
   time you open the library.
 
+**Library Functions** knows the libraries that ship with ELFTrace. To use a
+signature file of your own, choose **Apply a signature file**; **Export
+signatures** makes one from a library that still has its names.
+
 Then rename functions yourself as you work out what they do. A good name makes
 every function that calls it easier to read.
 
@@ -188,6 +253,14 @@ To see what changed in an update:
 
 Functions are listed as changed, added, removed or unchanged. Tap one to see the
 two side by side.
+
+## Write a report
+
+**Export report** in the file card's menu writes a summary of the library to a
+Markdown file in your Download folder: its details, the security findings, any
+plugin findings and the patches you made. **Export report (HTML)** writes the
+same as a web page. Your names and notes are not in it; **Export notes** saves
+those.
 
 ## Export code
 
@@ -204,10 +277,11 @@ the export and keep working, but leave ELFTrace open or Android may stop it.
 
 The **Plugins** screen runs ready-made searches: root and debugger detection,
 certificate pinning, packers, cryptographic constants, hard-coded secrets and
-more. Tap a plugin to run it, or **Run All**. Tap a finding to jump to it.
+more. Tap a plugin to run it, or **Scan All**. Tap a finding to jump to it.
 
 A finding is a lead. Check the code before drawing conclusions.
 
 The **Rule** and **Script** buttons let you make your own search, which the app
-keeps for next time. You can also write plugins as files, as described in
+keeps for next time. The bin icon on one of your own deletes it; ELFTrace asks
+first. You can also write plugins as files, as described in
 [Writing plugins](PLUGINS.md).

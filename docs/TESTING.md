@@ -70,6 +70,9 @@ cd elftrace-core && cargo fmt --check
 | `src/il2cpp.rs` | the method names of a `script.json`, plain and gzipped, and its size limit |
 | `src/request.rs` | the cancellation tokens the app passes to JNI and how `with_token` runs a call under them |
 | `tests/plugin_limit_tests.rs` | how much a plugin may scan, that its mistakes are reported, and that a cancel stops it |
+| `tests/analysis_tests.rs` | the whole-library analyses against `fixtures_src/analysis.c` (`build-analysis.sh`): listing pages, call graph, clones, string heatmap, radar, Thumb string references, stub overrides and signature export |
+| `tests/deobf_tests.rs` | the deobfuscation scan against `fixtures_src/deobf.c` (`build-deobf.sh`) on AArch64, Thumb and x86-64: planted patterns, stack strings, the key a string is decoded with, a decryptor run in the emulator, and patching only what is safe to skip |
+| `tests/feature_tools_tests.rs` | what `apk_rebuild`, `patch_callers`, the decryptor, Il2Cpp names and `validate_plugin` do, beyond the shape of their replies |
 
 `./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
 `app/src/test/`; `core/IncomingFileTest.kt` pins the Open with / Share intent
@@ -218,6 +221,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 4.3.0 | 809/809 | 542/542 | phone smoke 16/16, screens 7/7 on a second display; targeted 22/22 with the same replies as the desktop server, path confinement 5/5, read-only mode 12/12; Frida 17 hooks 6/6 (ARM64 and Thumb); update from 4.2.0 on an Android 16 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.2.0 | 766/766 | 487/487 | phone smoke 16/16, screens 7/7; targeted 11/11 (manifest switches: debuggable `run-as`, cleartext HTTP 200, exported component launched from outside on a non-debuggable app, user-CA TLS trust, in-place network security config edit, stale build discarded); update from 4.1.0 on an Android 14 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.1.0 | 738/738 | 470/470 | phone smoke 16/16, screens 7/7 on a second display; targeted 7/7 (callers questions cost a round trip once indexed, `search_code` by import and instruction, `read_crash` by build ID and another build's); update from 4.0.0 on an Android 14 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.0.0 | 715/715 | 395/395 | phone smoke 16/16, screens 7/7 (Settings dialog with General, Updates and About); on a second display while the phone was in use. Version 3.7.0 skipped: another clone's release numbering conflicts with the next increment after 3.6.4 |

@@ -1,9 +1,8 @@
 package io.elftrace.app.ui.components
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -24,10 +23,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -71,10 +72,17 @@ fun McpServerDialog(
     var portText by remember { mutableStateOf(McpServer.port(context).toString()) }
     var tokenRequired by remember { mutableStateOf(McpServer.tokenRequired(context)) }
     var lanWanted by remember { mutableStateOf(McpServer.lanEnabled(context)) }
+    var readOnly by remember { mutableStateOf(McpServer.readOnly(context)) }
     var portError by remember { mutableStateOf(false) }
     var homeText by remember { mutableStateOf(McpServer.homeFolder(context)) }
     var homeError by remember { mutableStateOf(false) }
     var allFilesGranted by remember { mutableStateOf(McpServer.hasAllFilesAccess(context)) }
+    var batteryExempt by remember {
+        mutableStateOf(
+            (context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                .isIgnoringBatteryOptimizations(context.packageName)
+        )
+    }
 
     fun refresh() {
         url = McpServer.clientUrl(context)
@@ -83,8 +91,12 @@ fun McpServerDialog(
         portText = McpServer.port(context).toString()
         tokenRequired = McpServer.tokenRequired(context)
         lanWanted = McpServer.lanEnabled(context)
+        readOnly = McpServer.readOnly(context)
         homeText = McpServer.homeFolder(context)
         allFilesGranted = McpServer.hasAllFilesAccess(context)
+        batteryExempt =
+            (context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                .isIgnoringBatteryOptimizations(context.packageName)
     }
 
     /**
@@ -173,6 +185,7 @@ fun McpServerDialog(
         McpServer.setPort(context, port!!)
         McpServer.setTokenRequired(context, tokenRequired)
         McpServer.setLanEnabled(context, tokenRequired && lanWanted)
+        McpServer.setReadOnly(context, readOnly)
         McpServer.setHomeFolder(context, home)
         refresh()
         if (restart) {
@@ -207,6 +220,38 @@ fun McpServerDialog(
     val storagePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { allFilesGranted = McpServer.hasAllFilesAccess(context) }
+
+    // Battery optimisation exempts the dataSync foreground service from being
+    // frozen when the screen is off, so the MCP server keeps answering while
+    // the AI client works. The system dialog is the only way to ask.
+    val batteryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        batteryExempt =
+            (context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                .isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    // The server has to keep answering with the screen off, and ELFTrace is
+    // installed from GitHub releases, where the Play Store rule does not apply.
+    @SuppressLint("BatteryLife")
+    fun requestBatteryExemption() {
+        val power = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        if (power.isIgnoringBatteryOptimizations(context.packageName)) {
+            Toast.makeText(context, "Battery optimisation is already off for ELFTrace", Toast.LENGTH_SHORT).show()
+            batteryExempt = true
+            return
+        }
+        val direct = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            "package:${context.packageName}".toUri()
+        )
+        try {
+            batteryLauncher.launch(direct)
+        } catch (_: ActivityNotFoundException) {
+            batteryLauncher.launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
 
     /**
      * Shared storage needs the all-files grant before the AI can open the home
@@ -266,7 +311,7 @@ fun McpServerDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    if (showSettings) "MCP Settings" else "MCP Server",
+                    tr(if (showSettings) "MCP Settings" else "MCP Server"),
                     color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(4.dp))
@@ -287,21 +332,25 @@ fun McpServerDialog(
                         token = token,
                         tokenRequired = tokenRequired,
                         lanWanted = lanWanted,
+                        readOnly = readOnly,
                         homeText = homeText,
                         homeError = homeError,
                         allFilesGranted = allFilesGranted,
+                        batteryExempt = batteryExempt,
                         onPortChange = { input ->
                             portText = input.filter(Char::isDigit).take(5)
                             portError = false
                         },
                         onTokenRequiredChange = { tokenRequired = it },
                         onLanWantedChange = { lanWanted = it },
+                        onReadOnlyChange = { readOnly = it },
                         onRotateToken = { rotateToken() },
                         onHomeChange = { input ->
                             homeText = input
                             homeError = false
                         },
-                        onRequestAllFiles = { requestAllFilesAccess() }
+                        onRequestAllFiles = { requestAllFilesAccess() },
+                        onRequestBatteryExemption = { requestBatteryExemption() }
                     )
                 } else {
                     ServerBody(
@@ -343,13 +392,13 @@ private fun ServerBody(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
-                if (running) "Server running" else "Server off",
+                tr(if (running) "Server running" else "Server off"),
                 color = if (running) GreenAccent else colors.textSecondary,
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold
             )
             Text(
                 when {
-                    !running -> "Turn on to accept connections"
+                    !running -> tr("Turn on to accept connections")
                     lanOpen -> "Listening on all interfaces, token required"
                     token != null -> "Listening on this phone only (USB: adb forward), token required"
                     else -> "Listening on this phone only (USB: adb forward). No token: every app on this phone can use it"
@@ -390,6 +439,18 @@ private fun ServerBody(
                 }
             )
         }
+        Spacer(Modifier.height(10.dp))
+        val config = McpServer.clientConfigJson(url, token)
+        FieldLabel("Client config")
+        CopyRow(
+            value = config,
+            monospace = true,
+            maxLines = 16,
+            onCopied = {
+                copyToClipboard(context, config)
+                Toast.makeText(context, "Client config copied", Toast.LENGTH_SHORT).show()
+            }
+        )
         ActivitySection()
     }
 }
@@ -414,7 +475,7 @@ private fun ActivitySection() {
     FieldLabel("Activity")
     Spacer(Modifier.height(4.dp))
     if (activity.running.isEmpty()) {
-        Text("Idle", color = colors.textSecondary, fontSize = 11.sp)
+        Text(tr("Idle"), color = colors.textSecondary, fontSize = 11.sp)
     } else {
         activity.running.forEach { call ->
             Text(
@@ -445,15 +506,19 @@ private fun SettingsBody(
     token: String,
     tokenRequired: Boolean,
     lanWanted: Boolean,
+    readOnly: Boolean,
     homeText: String,
     homeError: Boolean,
     allFilesGranted: Boolean,
+    batteryExempt: Boolean,
     onPortChange: (String) -> Unit,
     onTokenRequiredChange: (Boolean) -> Unit,
     onLanWantedChange: (Boolean) -> Unit,
+    onReadOnlyChange: (Boolean) -> Unit,
     onRotateToken: () -> Unit,
     onHomeChange: (String) -> Unit,
-    onRequestAllFiles: () -> Unit
+    onRequestAllFiles: () -> Unit,
+    onRequestBatteryExemption: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
@@ -471,7 +536,7 @@ private fun SettingsBody(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp),
+            .height(fieldHeight()),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = colors.primary,
             unfocusedBorderColor = colors.border,
@@ -490,9 +555,34 @@ private fun SettingsBody(
         fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
     )
     Spacer(Modifier.height(12.dp))
+    FieldLabel("Access mode")
+    Spacer(Modifier.height(4.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ChoiceChip(
+            label = "Read only",
+            selected = readOnly,
+            onClick = { onReadOnlyChange(true) }
+        )
+        ChoiceChip(
+            label = "Read & write",
+            selected = !readOnly,
+            onClick = { onReadOnlyChange(false) }
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        if (readOnly) {
+            "Read only: analysis, decompile, strings, deobfuscation scan and emulation are allowed; patch, save, rename, rebuild, plugin install and other write tools are refused."
+        } else {
+            "Read & write: the AI client can patch, rename, save, rebuild APKs, install plugins and run write tools inside the home folder."
+        },
+        color = if (readOnly) colors.address else colors.textSecondary,
+        fontSize = 10.5.sp, lineHeight = 14.sp
+    )
+    Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "Require token",
+            tr("Require token"),
             color = colors.textPrimary, fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f)
@@ -519,6 +609,17 @@ private fun SettingsBody(
                 Toast.makeText(context, "Token copied", Toast.LENGTH_SHORT).show()
             }
         )
+        Spacer(Modifier.height(10.dp))
+        FieldLabel("Authorization header")
+        CopyRow(
+            value = "Authorization: Bearer $token",
+            monospace = true,
+            maxLines = 3,
+            onCopied = {
+                copyToClipboard(context, "Authorization: Bearer $token")
+                Toast.makeText(context, "Authorization header copied", Toast.LENGTH_SHORT).show()
+            }
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "Replace it if it was shared by mistake; clients then need the new one.",
@@ -526,7 +627,7 @@ private fun SettingsBody(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                "NEW TOKEN", color = colors.primary, fontSize = 10.sp,
+                tr("NEW TOKEN"), color = colors.primary, fontSize = 10.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
                 modifier = Modifier
                     .clickable(onClick = onRotateToken)
@@ -536,7 +637,7 @@ private fun SettingsBody(
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Allow other devices",
+                tr("Allow other devices"),
                 color = colors.textPrimary, fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
@@ -551,6 +652,59 @@ private fun SettingsBody(
         )
     }
     Spacer(Modifier.height(12.dp))
+    // A whole server block saves clients with a JSON settings file from
+    // stitching the URL and header together by hand. The port being typed is
+    // the one the user is about to save, so the snippet follows it live.
+    val configPort = portText.trim().toIntOrNull()?.takeIf(McpServer::isValidPort)
+        ?: McpServer.port(context)
+    val configUrl = McpServer.clientUrl(
+        context,
+        port = configPort,
+        requireToken = tokenRequired,
+        allowLan = tokenRequired && lanWanted
+    )
+    val configJson = McpServer.clientConfigJson(
+        url = configUrl,
+        token = if (tokenRequired) token else null
+    )
+    FieldLabel("Other AI clients")
+    CopyRow(
+        value = configJson,
+        monospace = true,
+        maxLines = 16,
+        onCopied = {
+            copyToClipboard(context, configJson)
+            Toast.makeText(context, "Client config copied", Toast.LENGTH_SHORT).show()
+        }
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+    ) {
+        Spacer(Modifier.weight(1f))
+        Text(
+            tr("COPY URL-ONLY FORM"), color = colors.primary, fontSize = 9.sp,
+            fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
+            modifier = Modifier
+                .clickable {
+                    val urlOnly = McpServer.clientUrlConfigJson(
+                        configUrl,
+                        if (tokenRequired) token else null
+                    )
+                    copyToClipboard(context, urlOnly)
+                    Toast.makeText(context, "URL config copied", Toast.LENGTH_SHORT).show()
+                }
+                .padding(horizontal = 2.dp, vertical = 6.dp)
+        )
+    }
+    Text(
+        "Streamable HTTP config for Cursor, Cline, Gemini CLI, Cherry Studio, " +
+            "VS Code Copilot and other MCP clients. Paste the URL and Bearer " +
+            "token, or the full JSON, into the client's MCP settings.",
+        color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+        modifier = Modifier.padding(top = 4.dp)
+    )
+    Spacer(Modifier.height(12.dp))
     FieldLabel("Home folder")
     Spacer(Modifier.height(4.dp))
     // The grant sits in the field's trailing slot, the way COPY sits inside the
@@ -561,7 +715,7 @@ private fun SettingsBody(
     } else {
         {
             Text(
-                "GRANT", color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                tr("GRANT"), color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                 letterSpacing = 0.5.sp,
                 modifier = Modifier
                     .clickable(onClick = onRequestAllFiles)
@@ -580,7 +734,7 @@ private fun SettingsBody(
         trailingIcon = grantAction,
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp),
+            .height(fieldHeight()),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = colors.primary,
             unfocusedBorderColor = colors.border,
@@ -603,6 +757,30 @@ private fun SettingsBody(
             "Shared storage needs All files access to open this folder.",
             color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
             modifier = Modifier.padding(top = 4.dp)
+        )
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            FieldLabel("Background")
+            Text(
+                "Keep the MCP server answering while the screen is off.",
+                color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp
+            )
+        }
+        Text(
+            if (batteryExempt) {
+                "Battery optimisation is already off for ELFTrace"
+            } else {
+                tr("BATTERY EXEMPTION")
+            },
+            color = if (batteryExempt) colors.textSecondary else colors.primary,
+            fontSize = if (batteryExempt) 10.sp else 9.sp,
+            fontWeight = if (batteryExempt) FontWeight.Normal else FontWeight.Bold,
+            letterSpacing = if (batteryExempt) 0.sp else 0.5.sp,
+            modifier = Modifier
+                .clickable(onClick = onRequestBatteryExemption)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
         )
     }
 }
@@ -633,7 +811,7 @@ private fun CopyRow(value: String, monospace: Boolean, maxLines: Int = 1, onCopi
             modifier = Modifier.weight(1f)
         )
         Text(
-            "COPY", color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            tr("COPY"), color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp,
             modifier = Modifier
                 .clickable(onClick = onCopied)
@@ -646,7 +824,7 @@ private fun CopyRow(value: String, monospace: Boolean, maxLines: Int = 1, onCopi
 private fun FieldLabel(text: String) {
     val colors = LocalELFTraceColors.current
     Text(
-        text.uppercase(),
+        tr(text).uppercase(),
         color = colors.textSecondary,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
@@ -658,13 +836,16 @@ private fun FieldLabel(text: String) {
 private fun EndpointRow(label: String, value: String, onCopied: () -> Unit) {
     val colors = LocalELFTraceColors.current
     Text(
-        label, color = colors.textSecondary, fontSize = 10.sp,
+        tr(label), color = colors.textSecondary, fontSize = 10.sp,
         modifier = Modifier.padding(top = 8.dp)
     )
     CopyRow(value = value, monospace = true, onCopied = onCopied)
 }
 
 private fun copyToClipboard(context: Context, text: String) {
-    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    manager.setPrimaryClip(ClipData.newPlainText("ELFTrace MCP", text))
+    io.elftrace.app.core.Clipboard.copy(context, text, "ELFTrace MCP")
 }
+
+/** A text field tall enough for its text at large font sizes. */
+@Composable
+private fun fieldHeight(): Dp = with(LocalDensity.current) { maxOf(46.dp, 13.sp.toDp() * 2.8f) }

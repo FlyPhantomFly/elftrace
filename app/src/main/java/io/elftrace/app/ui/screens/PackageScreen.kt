@@ -56,7 +56,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -81,6 +80,7 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.MetaChip
 import io.elftrace.app.ui.theme.MetaTone
@@ -89,6 +89,7 @@ import io.elftrace.app.ui.theme.OverflowMenu
 import io.elftrace.app.ui.theme.SegmentedTabs
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.ui.theme.rememberReportingFieldState
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.Loadable
 import io.elftrace.app.viewmodel.NATIVE_LOOKUP
 import io.elftrace.app.viewmodel.PackagePlace
@@ -122,7 +123,7 @@ internal class PackageActions(
 )
 
 private val TABS = listOf(
-    PackageTab.Overview to "About",
+    PackageTab.Overview to "About|package",
     PackageTab.Classes to "Classes",
     PackageTab.Strings to "Strings",
     PackageTab.Uses to "Uses",
@@ -198,17 +199,17 @@ internal fun PackageBar(state: PackageUiState, onOpen: () -> Unit, actions: List
             Text(
                 text = state.label,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = state.overview.value?.let { "Package   ${verdictTitle(it.signing)}" }
+                text = state.overview.value?.let { "${tr("Package")}   ${tr(verdictTitle(it.signing))}" }
                     ?: "Package   classes, strings and signature",
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -225,7 +226,7 @@ private fun PackageHeader(state: PackageUiState, actions: PackageActions) {
         is PackagePlace.ClassPage ->
             DexNames.simpleName(place.descriptor) to DexNames.packageName(place.descriptor)
         is PackagePlace.MethodPage -> place.name to DexNames.className(place.descriptor)
-        else -> state.label to (state.overview.value?.packageName ?: "Package")
+        else -> state.label to (state.overview.value?.packageName ?: tr("Package"))
     }
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 4.dp),
@@ -243,7 +244,7 @@ private fun PackageHeader(state: PackageUiState, actions: PackageActions) {
             Text(
                 text = title,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -254,7 +255,7 @@ private fun PackageHeader(state: PackageUiState, actions: PackageActions) {
                 Text(
                     text = subtitle,
                     color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.5.sp,
                     maxLines = 1,
                     // The end of a package name says more than its start.
@@ -405,7 +406,7 @@ private fun SignatureCard(signing: PackageSigning) {
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = verdictTitle(signing),
+                    text = tr(verdictTitle(signing)),
                     color = tint,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -465,7 +466,7 @@ private fun Fingerprint(label: String, sha256: String) {
         Text(
             text = sha256,
             color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp,
             lineHeight = 16.sp
         )
@@ -711,7 +712,7 @@ private fun InstructionLine(
         Text(
             text = "%04x".format(offset),
             color = colors.address,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.5.sp,
             maxLines = 1,
             softWrap = false,
@@ -728,7 +729,7 @@ private fun InstructionLine(
                     withStyle(SpanStyle(color = colors.annotation)) { append("  ${oneLine(target)}") }
                 }
             },
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
             maxLines = 4,
@@ -751,12 +752,14 @@ internal fun TargetDialog(target: DexTarget, actions: PackageActions, onDismiss:
         ) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                 Text(
-                    text = when (target.kind) {
-                        DexTarget.Kind.Method -> "Method"
-                        DexTarget.Kind.Field -> "Field"
-                        DexTarget.Kind.Type -> "Class"
-                        DexTarget.Kind.Text -> "String"
-                    },
+                    text = tr(
+                        when (target.kind) {
+                            DexTarget.Kind.Method -> "Method"
+                            DexTarget.Kind.Field -> "Field"
+                            DexTarget.Kind.Type -> "Class"
+                            DexTarget.Kind.Text -> "String"
+                        }
+                    ),
                     color = colors.primary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
@@ -768,7 +771,7 @@ internal fun TargetDialog(target: DexTarget, actions: PackageActions, onDismiss:
                     Text(
                         text = target.text,
                         color = colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
                     )
@@ -828,7 +831,7 @@ private fun StringsPane(state: PackageUiState, actions: PackageActions) {
             Text(
                 text = oneLine(row.value).ifEmpty { "(empty)" },
                 color = LocalELFTraceColors.current.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 maxLines = 3,
@@ -1016,7 +1019,7 @@ private fun LoadMoreAtEnd(list: LazyListState, more: Boolean, load: () -> Unit) 
 
 private fun LazyListScope.section(title: String, count: Int = 0) = item {
     Eyebrow(
-        text = if (count > 0) "${title.uppercase()}   $count" else title.uppercase(),
+        text = if (count > 0) "${tr(title).uppercase()}   $count" else tr(title).uppercase(),
         modifier = Modifier.padding(start = 9.dp, top = 18.dp, bottom = 4.dp).semantics { heading() }
     )
 }
@@ -1056,7 +1059,7 @@ private fun Fact(label: String, value: String, problem: Boolean = false, onClick
                 onClick != null -> colors.primary
                 else -> colors.textPrimary
             },
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.5.sp,
             lineHeight = 16.sp
         )
@@ -1078,7 +1081,7 @@ private fun FactRow(label: String, onClick: (() -> Unit)?, value: @Composable ()
         )
         .padding(vertical = 3.dp)
     val title = @Composable { modifier: Modifier ->
-        Text(label, modifier, color = colors.textSecondary, fontSize = 11.5.sp, lineHeight = 16.sp)
+        Text(tr(label), modifier, color = colors.textSecondary, fontSize = 11.5.sp, lineHeight = 16.sp)
     }
     // Beside large text no column is left that a name fits in.
     if (LocalDensity.current.fontScale >= 1.5f) {
@@ -1107,7 +1110,7 @@ private fun RowTitle(
     Text(
         text = text,
         color = color ?: LocalELFTraceColors.current.textPrimary,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 12.5.sp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
@@ -1128,7 +1131,7 @@ private fun RowNote(
     Text(
         text = text,
         color = color ?: LocalELFTraceColors.current.textSecondary,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 10.sp,
         lineHeight = 14.sp,
         maxLines = lines,
@@ -1143,7 +1146,7 @@ private fun RowValue(text: String) {
     Text(
         text = text,
         color = LocalELFTraceColors.current.address,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 10.5.sp,
         maxLines = 1,
         softWrap = false

@@ -243,32 +243,7 @@ fn refs_to(ctx: &ElfContext, target_vaddr: u64) -> Vec<XRefItem> {
         }
     };
 
-    // Collect executable code regions from PT_LOAD segments first (works even when
-    // protectors like LIAPP strip/corrupt section headers), falling back to .text/.plt sections.
-    let mut exec_regions: Vec<(u64, &[u8])> = Vec::new();
-    for segment in obj_file.segments() {
-        if let object::SegmentFlags::Elf { p_flags, .. } = segment.flags() {
-            if (p_flags.0 & 1) != 0 {
-                if let Ok(data) = segment.data() {
-                    if !data.is_empty() {
-                        exec_regions.push((segment.address(), data));
-                    }
-                }
-            }
-        }
-    }
-    if exec_regions.is_empty() {
-        for section in obj_file.sections() {
-            let name = section.name().unwrap_or("");
-            if name == ".text" || name == ".plt" {
-                if let Ok(data) = section.data() {
-                    if !data.is_empty() {
-                        exec_regions.push((section.address(), data));
-                    }
-                }
-            }
-        }
-    }
+    let exec_regions = code_regions(&obj_file);
 
     // Classify the target by section: a string lives in .rodata even when the
     // linker folded .rodata into a read+exec PT_LOAD, so segment flags alone
@@ -568,17 +543,9 @@ fn collect_data_refs(
     };
 
     for (base, data) in exec_regions {
-        let hits = match e_machine {
-            183 => scan_data_refs_aarch64(*base, data, target),
-            40 => {
-                let mut hits = scan_data_refs_arm32(*base, data, target, &read_word);
-                hits.extend(scan_pool_words_arm32(*base, data, target));
-                hits
-            }
-            62 => scan_data_refs_x86_64(*base, data, target),
-            _ => Vec::new(),
-        };
-        for (from, kind, instruction) in hits {
+        for (from, _, kind, instruction) in
+            code_data_refs(e_machine, *base, data, &|v| v == target, &read_word)
+        {
             push(from, kind, instruction);
         }
     }
@@ -636,10 +603,94 @@ fn collect_data_refs(
     }
 }
 
+/// The executable bytes of the image: the executable PT_LOAD segments (which
+/// survive stripped or forged section headers), else `.text` and `.plt`.
+pub(crate) fn code_regions<'a>(obj: &object::File<'a>) -> Vec<(u64, &'a [u8])> {
+    use object::{Object, ObjectSection, ObjectSegment};
+    let mut regions: Vec<(u64, &'a [u8])> = Vec::new();
+    for segment in obj.segments() {
+        if let object::SegmentFlags::Elf { p_flags, .. } = segment.flags() {
+            if (p_flags.0 & 1) != 0 {
+                if let Ok(data) = segment.data() {
+                    if !data.is_empty() {
+                        regions.push((segment.address(), data));
+                    }
+                }
+            }
+        }
+    }
+    if regions.is_empty() {
+        for section in obj.sections() {
+            let name = section.name().unwrap_or("");
+            if name == ".text" || name == ".plt" {
+                if let Ok(data) = section.data() {
+                    if !data.is_empty() {
+                        regions.push((section.address(), data));
+                    }
+                }
+            }
+        }
+    }
+    regions
+}
+
+/// One instruction (or pool word) that materialises a data address:
+/// `(site, address, kind, text)`.
+type DataRef = (u64, u64, &'static str, String);
+
+/// Every site in one executable region whose address satisfies `wanted`.
+fn code_data_refs(
+    e_machine: u32,
+    base: u64,
+    data: &[u8],
+    wanted: &dyn Fn(u64) -> bool,
+    read_word: &dyn Fn(u64) -> Option<u32>,
+) -> Vec<DataRef> {
+    match e_machine {
+        183 => scan_data_refs_aarch64(base, data, wanted),
+        40 => {
+            let mut hits = scan_data_refs_arm32(base, data, wanted, read_word);
+            hits.extend(scan_pool_words_arm32(base, data, wanted));
+            hits
+        }
+        62 => scan_data_refs_x86_64(base, data, wanted),
+        _ => Vec::new(),
+    }
+}
+
+/// The sites in the code that address any of the wanted data, as
+/// `(site, address)`, in one pass over the executable regions. Cancellable.
+pub(crate) fn data_refs_in_code(
+    ctx: &ElfContext,
+    wanted: &dyn Fn(u64) -> bool,
+) -> Result<Vec<(u64, u64)>, String> {
+    let e_machine = ctx.get_info()?.e_machine;
+    let obj = object::File::parse(&ctx.raw[..]).map_err(|e| format!("Failed to parse ELF: {e}"))?;
+    let regions = code_regions(&obj);
+    let read_word = |addr: u64| -> Option<u32> {
+        regions.iter().find_map(|(base, d)| {
+            let off = addr.checked_sub(*base)? as usize;
+            let word = d.get(off..off.checked_add(4)?)?;
+            Some(u32::from_le_bytes(word.try_into().ok()?))
+        })
+    };
+    let mut out = Vec::new();
+    for (base, data) in &regions {
+        crate::request::check()?;
+        out.extend(
+            code_data_refs(e_machine, *base, data, wanted, &read_word)
+                .into_iter()
+                .map(|(site, address, _, _)| (site, address)),
+        );
+    }
+    crate::request::check()?;
+    Ok(out)
+}
+
 /// AArch64 data addressing: `adrp` + `add`, `adrp` + `ldr`/`ldrb`/`ldrh`,
 /// and `adr`. Register values are tracked for a few instructions and dropped
 /// across calls, which is enough for the compiler idiom without guessing.
-fn scan_data_refs_aarch64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'static str, String)> {
+fn scan_data_refs_aarch64(base: u64, data: &[u8], wanted: &dyn Fn(u64) -> bool) -> Vec<DataRef> {
     const REG_TTL: u32 = 12;
     let mut out = Vec::new();
     let mut regs: HashMap<u32, (u64, u32)> = HashMap::new();
@@ -678,8 +729,13 @@ fn scan_data_refs_aarch64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'st
                 imm -= 1 << 21;
             }
             let value = (addr as i64).wrapping_add(imm) as u64;
-            if value == target {
-                out.push((addr, "Data", format!("adr     x{}, #0x{:x}", rd, target)));
+            if wanted(value) {
+                out.push((
+                    addr,
+                    value,
+                    "Data",
+                    format!("adr     x{}, #0x{:x}", rd, value),
+                ));
             }
             regs.insert(rd, (value, seq));
             i += 4;
@@ -692,8 +748,13 @@ fn scan_data_refs_aarch64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'st
             match regs.get(&rn) {
                 Some(&(v, _)) => {
                     let value = v.wrapping_add(imm);
-                    if value == target {
-                        out.push((addr, "Data", format!("adrp+add x{}, #0x{:x}", rd, target)));
+                    if wanted(value) {
+                        out.push((
+                            addr,
+                            value,
+                            "Data",
+                            format!("adrp+add x{}, #0x{:x}", rd, value),
+                        ));
                     }
                     regs.insert(rd, (value, seq));
                 }
@@ -710,13 +771,19 @@ fn scan_data_refs_aarch64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'st
             let size = word >> 30;
             let off = (((word >> 10) & 0xFFF) as u64) << size;
             if let Some(&(v, _)) = regs.get(&rn) {
-                if v.wrapping_add(off) == target {
+                let value = v.wrapping_add(off);
+                if wanted(value) {
                     let mnem = match size {
                         0 => "ldrb",
                         1 => "ldrh",
                         _ => "ldr",
                     };
-                    out.push((addr, "Data", format!("{:<7} [x{}, #{:#x}]", mnem, rn, off)));
+                    out.push((
+                        addr,
+                        value,
+                        "Data",
+                        format!("{:<7} [x{}, #{:#x}]", mnem, rn, off),
+                    ));
                 }
             }
             regs.remove(&rd);
@@ -750,14 +817,11 @@ type MovHalves = HashMap<u32, (HalfWrite, HalfWrite)>;
 fn scan_data_refs_arm32(
     base: u64,
     data: &[u8],
-    target: u64,
+    wanted: &dyn Fn(u64) -> bool,
     read_word: &dyn Fn(u64) -> Option<u32>,
-) -> Vec<(u64, &'static str, String)> {
-    if target > u32::MAX as u64 {
-        return Vec::new();
-    }
-    let mut out = scan_thumb_refs(base, data, target, read_word);
-    out.extend(scan_a32_refs(base, data, target, read_word));
+) -> Vec<DataRef> {
+    let mut out = scan_thumb_refs(base, data, wanted, read_word);
+    out.extend(scan_a32_refs(base, data, wanted, read_word));
     out
 }
 
@@ -766,9 +830,9 @@ fn scan_data_refs_arm32(
 fn scan_thumb_refs(
     base: u64,
     data: &[u8],
-    target: u64,
+    wanted: &dyn Fn(u64) -> bool,
     read_word: &dyn Fn(u64) -> Option<u32>,
-) -> Vec<(u64, &'static str, String)> {
+) -> Vec<DataRef> {
     const HALF_TTL: u32 = 16;
     let mut out = Vec::new();
     let mut halves: MovHalves = HashMap::new();
@@ -802,7 +866,9 @@ fn scan_thumb_refs(
                     movt,
                     addr,
                 };
-                record_mov_half(&mut out, &mut halves, half, target, seq);
+                if let Some(value) = record_mov_half(&mut out, &mut halves, half, wanted, seq) {
+                    pc_rel.insert(rd, (i64::from(value as i32), seq));
+                }
                 i += 4;
                 continue;
             }
@@ -819,15 +885,16 @@ fn scan_thumb_refs(
                 };
                 let rt = ((hw2 >> 12) & 0xF) as u32;
                 if let Some(v) = read_word(pool) {
-                    if v as u64 == target {
+                    if wanted(v as u64) {
                         out.push((
                             addr,
+                            v as u64,
                             "Data",
                             format!(
                                 "ldr.w   [pc, #{}{:x}] -> #0x{:x}",
                                 if back { "-" } else { "" },
                                 imm12,
-                                target
+                                v
                             ),
                         ));
                     }
@@ -840,11 +907,35 @@ fn scan_thumb_refs(
                 let imm12 = (((hw >> 10) & 1) << 11 | ((hw2 >> 12) & 0x7) << 8 | hw2 & 0xFF) as u64;
                 let rd = ((hw2 >> 8) & 0xF) as u32;
                 let value = ((addr + 4) & !3).wrapping_add(imm12);
-                if value == target {
-                    out.push((addr, "Data", format!("adr.w   r{}, #0x{:x}", rd, target)));
+                if wanted(value) {
+                    out.push((
+                        addr,
+                        value,
+                        "Data",
+                        format!("adr.w   r{}, #0x{:x}", rd, value),
+                    ));
                 }
             }
             i += 4;
+            continue;
+        }
+
+        // `add Rdn, pc`: how position-independent Thumb code makes an address,
+        // after a literal load or a movw/movt pair put the distance in Rdn.
+        if (hw & 0xFF78) == 0x4478 {
+            let rd = u32::from(((hw >> 4) & 0x8) | (hw & 0x7));
+            if let Some((delta, _)) = pc_rel.remove(&rd) {
+                let value = u64::from((addr as u32).wrapping_add(4).wrapping_add(delta as u32));
+                if wanted(value) {
+                    out.push((
+                        addr,
+                        value,
+                        "Data",
+                        format!("add     r{rd}, pc -> #0x{value:x}"),
+                    ));
+                }
+            }
+            i += 2;
             continue;
         }
 
@@ -854,11 +945,12 @@ fn scan_thumb_refs(
             let imm = ((hw & 0xFF) as u64) * 4;
             let pool = ((addr + 4) & !3).wrapping_add(imm);
             if let Some(v) = read_word(pool) {
-                if v as u64 == target {
+                if wanted(v as u64) {
                     out.push((
                         addr,
+                        v as u64,
                         "Data",
-                        format!("ldr     [pc, #0x{:x}] -> #0x{:x}", imm, target),
+                        format!("ldr     [pc, #0x{:x}] -> #0x{:x}", imm, v),
                     ));
                 }
                 pc_rel.insert(rt, (v as i32 as i64, seq));
@@ -873,8 +965,13 @@ fn scan_thumb_refs(
             let rd = ((hw >> 8) & 0x7) as u32;
             let imm = ((hw & 0xFF) as u64) * 4;
             let value = ((addr + 4) & !3).wrapping_add(imm);
-            if value == target {
-                out.push((addr, "Data", format!("adr     r{}, #0x{:x}", rd, target)));
+            if wanted(value) {
+                out.push((
+                    addr,
+                    value,
+                    "Data",
+                    format!("adr     r{}, #0x{:x}", rd, value),
+                ));
             }
             i += 2;
             continue;
@@ -890,9 +987,9 @@ fn scan_thumb_refs(
 fn scan_a32_refs(
     base: u64,
     data: &[u8],
-    target: u64,
+    wanted: &dyn Fn(u64) -> bool,
     read_word: &dyn Fn(u64) -> Option<u32>,
-) -> Vec<(u64, &'static str, String)> {
+) -> Vec<DataRef> {
     const HALF_TTL: u32 = 16;
     let mut out = Vec::new();
     let mut halves: MovHalves = HashMap::new();
@@ -915,7 +1012,9 @@ fn scan_a32_refs(
                 movt: class == 0x0340_0000,
                 addr,
             };
-            record_mov_half(&mut out, &mut halves, half, target, seq);
+            if let Some(value) = record_mov_half(&mut out, &mut halves, half, wanted, seq) {
+                pc_rel.insert(rd, (i64::from(value as i32), seq));
+            }
             i += 4;
             continue;
         }
@@ -930,8 +1029,13 @@ fn scan_a32_refs(
             } else {
                 pc.wrapping_sub(imm)
             };
-            if value == target {
-                out.push((addr, "Data", format!("adr     r{}, #0x{:x}", rd, target)));
+            if wanted(value) {
+                out.push((
+                    addr,
+                    value,
+                    "Data",
+                    format!("adr     r{}, #0x{:x}", rd, value),
+                ));
             }
             i += 4;
             continue;
@@ -943,11 +1047,12 @@ fn scan_a32_refs(
             let rm = word & 0xF;
             if let Some((delta, _)) = pc_rel.get(&rm) {
                 let value = (addr as i64 + 8).wrapping_add(*delta);
-                if value as u64 == target {
+                if wanted(value as u64) {
                     out.push((
                         addr,
+                        value as u64,
                         "Data",
-                        format!("ldr+add r{}, pc, r{} -> #0x{:x}", rd, rm, target),
+                        format!("ldr+add r{}, pc, r{} -> #0x{:x}", rd, rm, value),
                     ));
                 }
             }
@@ -971,11 +1076,12 @@ fn scan_a32_refs(
             };
             let rt = (word >> 12) & 0xF;
             if let Some(v) = read_word(pool) {
-                if v as u64 == target {
+                if wanted(v as u64) {
                     out.push((
                         addr,
+                        v as u64,
                         "Data",
-                        format!("ldr     [pc, #0x{:x}] -> #0x{:x}", imm12, target),
+                        format!("ldr     [pc, #0x{:x}] -> #0x{:x}", imm12, v),
                     ));
                 }
                 pc_rel.insert(rt, (v as i32 as i64, seq));
@@ -995,20 +1101,21 @@ fn scan_a32_refs(
 /// ARM32 compilers park 32-bit address literals in `.text` right after a basic
 /// block, so the pool word is a reference site on its own even when no single
 /// instruction decode reaches it.
-fn scan_pool_words_arm32(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'static str, String)> {
+fn scan_pool_words_arm32(base: u64, data: &[u8], wanted: &dyn Fn(u64) -> bool) -> Vec<DataRef> {
     let mut out = Vec::new();
-    if target > u32::MAX as u64 {
-        return out;
-    }
-    let want = target as u32;
     let mut i = ((4 - (base & 3)) & 3) as usize;
     while i + 4 <= data.len() {
         if stop_scan(i) {
             break;
         }
         let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
-        if word == want {
-            out.push((base + i as u64, "Pointer", format!(".word   #0x{word:08x}")));
+        if wanted(u64::from(word)) {
+            out.push((
+                base + i as u64,
+                u64::from(word),
+                "Pointer",
+                format!(".word   #0x{word:08x}"),
+            ));
         }
         i += 4;
     }
@@ -1025,12 +1132,12 @@ struct MovHalf {
 }
 
 fn record_mov_half(
-    out: &mut Vec<(u64, &'static str, String)>,
+    out: &mut Vec<DataRef>,
     halves: &mut MovHalves,
     half: MovHalf,
-    target: u64,
+    wanted: &dyn Fn(u64) -> bool,
     seq: u32,
-) {
+) -> Option<u32> {
     let MovHalf {
         reg,
         imm16,
@@ -1046,16 +1153,23 @@ fn record_mov_half(
     let (lo, hi) = *entry;
     if let (Some((lo, _)), Some((hi, _))) = (lo.0, hi.0) {
         let value = ((hi as u32) << 16) | lo as u32;
-        if value as u64 == target {
-            out.push((addr, "Data", format!("movw/movt #0x{:x}", target)));
+        if wanted(u64::from(value)) {
+            out.push((
+                addr,
+                u64::from(value),
+                "Data",
+                format!("movw/movt #0x{value:x}"),
+            ));
         }
         halves.remove(&reg);
+        return Some(value);
     }
+    None
 }
 
 /// x86-64 RIP-relative data addressing: `lea r64, [rip + disp]` and
 /// `mov r64, [rip + disp]`.
-fn scan_data_refs_x86_64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'static str, String)> {
+fn scan_data_refs_x86_64(base: u64, data: &[u8], wanted: &dyn Fn(u64) -> bool) -> Vec<DataRef> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i + 7 <= data.len() {
@@ -1070,11 +1184,12 @@ fn scan_data_refs_x86_64(base: u64, data: &[u8], target: u64) -> Vec<(u64, &'sta
             let disp =
                 i32::from_le_bytes([data[i + 3], data[i + 4], data[i + 5], data[i + 6]]) as i64;
             let ea = (addr as i64).wrapping_add(7).wrapping_add(disp) as u64;
-            if ea == target {
+            if wanted(ea) {
                 let reg = ((data[i + 2] >> 3) & 7) + 8;
                 let mnem = if data[i + 1] == 0x8D { "lea" } else { "mov" };
                 out.push((
                     addr,
+                    ea,
                     "Data",
                     format!("{:<7} r{}, [rip + {:#x}]", mnem, reg, disp),
                 ));
@@ -2019,21 +2134,21 @@ mod tests {
                 u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]])
             })
         };
-        let hits = scan_data_refs_arm32(0x1000, &data, 0x2054, &read_word);
+        let hits = scan_data_refs_arm32(0x1000, &data, &|v| v == 0x2054, &read_word);
         assert_eq!(
-            hits.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>(),
+            hits.iter().map(|h| (h.0, h.2)).collect::<Vec<_>>(),
             vec![(0x1018, "Data"), (0x1030, "Data")],
             "{hits:?}"
         );
-        let hits = scan_data_refs_arm32(0x1000, &data, 0x1028, &read_word);
+        let hits = scan_data_refs_arm32(0x1000, &data, &|v| v == 0x1028, &read_word);
         assert_eq!(
-            hits.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>(),
+            hits.iter().map(|h| (h.0, h.2)).collect::<Vec<_>>(),
             vec![(0x101c, "Data")],
             "{hits:?}"
         );
-        let hits = scan_data_refs_arm32(0x1000, &data, 0x10c54, &read_word);
+        let hits = scan_data_refs_arm32(0x1000, &data, &|v| v == 0x10c54, &read_word);
         assert_eq!(
-            hits.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>(),
+            hits.iter().map(|h| (h.0, h.2)).collect::<Vec<_>>(),
             vec![(0x1024, "Data"), (0x102c, "Data")],
             "{hits:?}"
         );

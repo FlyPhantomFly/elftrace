@@ -5,16 +5,21 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.elftrace.app.BuildConfig
 import io.elftrace.app.core.ApkBuilder
 import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.CodeExportException
 import io.elftrace.app.core.CodeHit
 import io.elftrace.app.core.CodeSearchException
+import io.elftrace.app.core.FontImport
 import io.elftrace.app.core.HermesBridge
+import io.elftrace.app.core.ImageColor
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.JNIBridge
@@ -258,11 +263,196 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _bridge = MutableStateFlow<JNIBridge?>(null)
     val bridge: StateFlow<JNIBridge?> = _bridge.asStateFlow()
 
+    /** Listing, call graph, radar, clones, heatmap, deobfuscation and decoding. */
+    val insights = Insights(
+        scope = viewModelScope,
+        engine = object : AnalysisEngine {
+            override fun analyze(kind: String, args: String, token: Long): String {
+                val bridge = _bridge.value
+                return when {
+                    bridge != null -> bridge.analyze(kind, args, token)
+                    kind == "decode" -> JNIBridge.decodeText(args, token)
+                    else -> """{"error":"No library is open"}"""
+                }
+            }
+
+            override suspend fun nop(addresses: List<Long>): List<Long> = nopFindings(addresses)
+            override fun newToken(kind: String) = JNIBridge.createToken(kind)
+            override fun cancel(token: Long) {
+                JNIBridge.cancelToken(token)
+            }
+        },
+        io = nativeDispatcher
+    )
+
+    /** One durable journal row, for the patch-history sheet. */
+    data class JournalRow(
+        val address: Long,
+        val kind: String,
+        val original: ByteArray,
+        val patched: ByteArray,
+        val created: Long
+    )
+
+    private val _journalRows = MutableStateFlow<List<JournalRow>>(emptyList())
+    val journalRows: StateFlow<List<JournalRow>> = _journalRows.asStateFlow()
+
+    // Deobfuscation toolkit: its two settings and the decryptor lab.
+    private val deobfPrefs = appContext.getSharedPreferences("deobf_toolkit", Context.MODE_PRIVATE)
+    private val _autoDeobfOnOpen = MutableStateFlow(deobfPrefs.getBoolean("auto_on_open", false))
+    val autoDeobfOnOpen: StateFlow<Boolean> = _autoDeobfOnOpen.asStateFlow()
+    private val _autoDeobfPatch = MutableStateFlow(deobfPrefs.getBoolean("auto_patch", false))
+    val autoDeobfPatch: StateFlow<Boolean> = _autoDeobfPatch.asStateFlow()
+    private val _decryptorRunning = MutableStateFlow(false)
+    val decryptorRunning: StateFlow<Boolean> = _decryptorRunning.asStateFlow()
+    private val _decryptorResult = MutableStateFlow<DecryptorRun?>(null)
+    val decryptorResult: StateFlow<DecryptorRun?> = _decryptorResult.asStateFlow()
+
+    fun setAutoDeobfOnOpen(enabled: Boolean) {
+        deobfPrefs.edit { putBoolean("auto_on_open", enabled) }
+        _autoDeobfOnOpen.value = enabled
+        if (enabled && _bridge.value != null) runAutoDeobf()
+    }
+
+    fun setAutoDeobfPatch(enabled: Boolean) {
+        deobfPrefs.edit { putBoolean("auto_patch", enabled) }
+        _autoDeobfPatch.value = enabled
+    }
+
+    /** Scans the open library, patching what is safe when the setting says so. */
+    fun runAutoDeobf() = insights.scanDeobf(_autoDeobfPatch.value)
+
+    fun clearDecryptorResult() {
+        _decryptorResult.value = null
+    }
+
+    /**
+     * One-tap decryptor lab: run a detected function on [input] under Unicorn.
+     * [mode] is `buffer` (input copied into a writable buffer passed as x0
+     * with its length in x1, read back in place) or `stack` (C string at x0,
+     * returns what the function yields in x0 or writes as a string). Never
+     * writes to the file; the result lands in [decryptorResult].
+     */
+    fun tryDecryptor(candidate: DeobfCandidate, input: String, mode: String, hexInput: Boolean = false) {
+        if (_decryptorRunning.value) return
+        viewModelScope.launch {
+            val b = _bridge.value ?: return@launch
+            _decryptorRunning.value = true
+            try {
+                val run = withContext(nativeDispatcher) {
+                    val bytes = (if (hexInput) parseHexBytes(input) else input.toByteArray(Charsets.UTF_8))
+                    if (bytes == null || bytes.isEmpty()) {
+                        return@withContext DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            note = if (hexInput) "Enter non-empty hex bytes (e.g. 41 42 00)" else "Enter an input string",
+                            failed = true
+                        )
+                    }
+                    if (mode == "stack" && hexInput) {
+                        return@withContext DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            note = "Stack mode takes text input; switch Hex off or use Buffer mode",
+                            failed = true
+                        )
+                    }
+                    val argsJson = if (mode == "stack") {
+                        "{\"stack_string\":${gson.toJson(input)},\"max_instructions\":400000,\"timeout_ms\":2500}"
+                    } else {
+                        val hex = bytes.joinToString("") { "%02x".format(it) }
+                        "{\"input_bytes\":\"$hex\",\"output_len\":${bytes.size},\"args\":[${bytes.size}]," +
+                            "\"max_instructions\":400000,\"timeout_ms\":2500}"
+                    }
+                    val rep = b.emulateFunction(candidate.address, argsJson)
+                    if (rep.error != null) {
+                        return@withContext DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            note = rep.error, failed = true
+                        )
+                    }
+                    val imports = rep.imports_called.map { "${it.name} ×${it.calls}" }
+                    val warn = rep.warnings.take(2).joinToString("; ")
+                    val baseNote = "return 0x%X · %s".format(rep.return_value, rep.stop_reason) +
+                        (if (warn.isNotBlank()) " · $warn" else "")
+                    if (mode == "stack") {
+                        val outBytes = rep.output?.let(::parseHexBytes)
+                        val text = rep.return_string?.takeIf { it.isNotBlank() }
+                            ?: rep.strings.firstOrNull { it.isNotBlank() }
+                            ?: outBytes?.let(::decodedBytesPreview)
+                        DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            outputText = text,
+                            outputHex = outBytes?.takeIf { it.isNotEmpty() }?.joinToString("") { "%02x".format(it) },
+                            note = baseNote + if (text == null) " · no string returned (try Buffer mode)" else "",
+                            imports = imports,
+                            failed = text == null
+                        )
+                    } else {
+                        val out = rep.output?.let(::parseHexBytes)
+                        val text = out?.let(::decodedBytesPreview)
+                        val hex = out?.takeIf { it.isNotEmpty() }?.joinToString("") { "%02x".format(it) }
+                        val same = out != null && out.contentEquals(bytes)
+                        DecryptorRun(
+                            candidate, input, mode, hexInput,
+                            outputText = text,
+                            outputHex = hex,
+                            note = baseNote + when {
+                                out == null -> " · no output read back"
+                                same -> " · output equals input (not decrypted)"
+                                else -> ""
+                            },
+                            imports = imports
+                        )
+                    }
+                }
+                // Not for a file opened while it ran.
+                if (_bridge.value === b) _decryptorResult.value = run
+            } finally {
+                _decryptorRunning.value = false
+            }
+        }
+    }
+
+    /** NOPs for the deobfuscation findings: one reload for all of them. */
+    private suspend fun nopFindings(addresses: List<Long>): List<Long> = withContext(nativeDispatcher) {
+        val b = _bridge.value ?: return@withContext emptyList()
+        val done = mutableListOf<Long>()
+        val touched = mutableListOf<LongRange>()
+        for (address in addresses) {
+            val res = b.quickPatch(address, NOP_PATCH, false)
+            if (!res.success) continue
+            recordJournal(address, "quick", res.original_bytes.asBytes(), res.patched_bytes.asBytes())
+            done += address
+            touched += address until address + res.patched_bytes.size
+        }
+        if (done.isNotEmpty()) {
+            _undoDepth.value = b.undoLen()
+            refreshAfterPatch(touched)
+        }
+        done
+    }
+
+    /** Reload the durable patch journal of the open binary. */
+    fun refreshJournal() {
+        val key = sessionKey
+        viewModelScope.launch(nativeDispatcher) {
+            _journalRows.value = if (key.isEmpty()) {
+                emptyList()
+            } else {
+                store.journal(key).map {
+                    JournalRow(it.address, it.kind, it.original, it.patched, it.created)
+                }
+            }
+        }
+    }
+
     private val _currentScreen = MutableStateFlow<Screen>(Screen.Files)
     val currentScreen: StateFlow<Screen> = _currentScreen.asStateFlow()
 
     /** Files list filter: "all", "funcs" or "jni". Kept until another library opens. */
     val symbolFilter = MutableStateFlow("all")
+
+    /** Address the IDA View should jump to when opened from another screen. */
+    val idaJumpTarget = MutableStateFlow<Long?>(null)
     val codeSubTab = MutableStateFlow(0) // 0: Disasm, 1: Decompile, 2: Flowchart, 3: Hex View
 
     val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate, 2: Security, 3: Search
@@ -275,7 +465,91 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Persisted across launches in a private SharedPreferences file. */
     private val prefs = app.getSharedPreferences("elftrace_prefs", Context.MODE_PRIVATE)
-    val isDarkMode = MutableStateFlow(prefs.getBoolean(KEY_DARK_MODE, true)) // Light / Dark mode toggle
+
+    // Theme, accent, font, text size and UI language, each persisted.
+    val appearance = io.elftrace.app.ui.theme.AppearanceState.load(
+        appContext,
+        legacyDark = if (prefs.contains(KEY_DARK_MODE)) prefs.getBoolean(KEY_DARK_MODE, true) else null
+    )
+
+    /** What the theme in use resolves to; the system bars follow it. */
+    val isDarkMode = MutableStateFlow(appearance.isDark(isSystemDark()))
+    val customAppearance = io.elftrace.app.ui.theme.CustomAppearance.load(appContext)
+    var language: io.elftrace.app.ui.theme.AppLanguage by
+        androidx.compose.runtime.mutableStateOf(
+            io.elftrace.app.ui.theme.AppLanguage.of(
+                appContext.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+                    .getString("language", null)
+            )
+        )
+        private set
+
+    fun updateLanguage(value: io.elftrace.app.ui.theme.AppLanguage) {
+        language = value
+        appContext.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+            .edit { putString("language", value.tag) }
+    }
+
+    private var codeFontCache: Pair<String, androidx.compose.ui.text.font.FontFamily?>? = null
+
+    /** The imported code font, read from its file once. */
+    fun customCodeFontFamily(): androidx.compose.ui.text.font.FontFamily? {
+        val path = customAppearance.fontPath ?: return null
+        codeFontCache?.takeIf { it.first == path }?.let { return it.second }
+        val family = io.elftrace.app.ui.theme.fileFontFamily(java.io.File(path))
+        codeFontCache = path to family
+        return family
+    }
+
+    fun importCodeFont(context: Context, uri: Uri, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val (font, name) = withContext(Dispatchers.IO) {
+                    val name = InputCache.displayName(context, uri, "font.ttf")
+                    val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read the file")
+                    val font = input.use { FontImport.copy(it, context.filesDir) }
+                    // Android hands back the default face for a file it cannot read.
+                    if (android.graphics.Typeface.createFromFile(font) == android.graphics.Typeface.DEFAULT) {
+                        font.delete()
+                        throw IOException("Android cannot read this font")
+                    }
+                    FontImport.keepOnly(context.filesDir, font)
+                    font to name
+                }
+                customAppearance.setFont(font.absolutePath, name)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onError(e.message ?: "Cannot read the font")
+            }
+        }
+    }
+
+    fun removeCodeFont() {
+        customAppearance.setFont(null, null)
+        viewModelScope.launch(Dispatchers.IO) { FontImport.keepOnly(appContext.filesDir, null) }
+    }
+
+    /** Takes the accent colour from a picture. */
+    fun pickAccentFromImage(context: Context, uri: Uri, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            val color = withContext(Dispatchers.IO) {
+                runCatching { ImageColor.average { context.contentResolver.openInputStream(uri) } }.getOrNull()
+            }
+            if (color == null) {
+                onError("Cannot read that image")
+            } else {
+                customAppearance.setAccent(androidx.compose.ui.graphics.Color(ImageColor.legible(color)))
+            }
+        }
+    }
+
+    fun isSystemDark(): Boolean =
+        (
+            appContext.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK
+            ) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
 
     val currentFileName = MutableStateFlow("")
 
@@ -445,8 +719,19 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleTheme() {
-        isDarkMode.value = !isDarkMode.value
-        prefs.edit { putBoolean(KEY_DARK_MODE, isDarkMode.value) }
+        updateThemeMode(
+            if (appearance.isDark(isSystemDark())) io.elftrace.app.ui.theme.ThemeMode.Light else appearance.darkChoice
+        )
+    }
+
+    fun updateThemeMode(mode: io.elftrace.app.ui.theme.ThemeMode) {
+        appearance.updateMode(mode)
+        syncDarkMode(isSystemDark())
+    }
+
+    /** Also called when the system switches day or night under Auto. */
+    fun syncDarkMode(systemDark: Boolean) {
+        isDarkMode.value = appearance.isDark(systemDark)
     }
 
     private companion object {
@@ -632,6 +917,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) {
             byteSearch.again()
             securityCheck.clear()
+            insights.codeChanged()
         }
         val addr = _currentAddress.value
         if (addr == 0L) return
@@ -729,6 +1015,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         instructionEditor.reset()
         stringEditor.close()
         functionIdentifier.close()
+        insights.close()
         byteSearch.close()
         securityCheck.clear()
         clearBuildDiff()
@@ -886,6 +1173,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         instructionEditor.reset()
         stringEditor.close()
         functionIdentifier.close()
+        insights.close()
         byteSearch.close()
         securityCheck.clear()
     }
@@ -920,6 +1208,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         clearHermesStringXrefs()
         clearHermesCalls()
 
+        _decryptorResult.value = null
         currentFileName.value = name
         _origin.value = origin
         symbolFilter.value = "all"
@@ -971,6 +1260,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         _undoDepth.value = b.undoLen()
+        refreshJournal()
 
         val info = b.getInfo()
         _elfInfo.value = info
@@ -1002,6 +1292,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         selectFunction(firstAddr, firstName, pushHistory = false)
         _stringsList.value = b.getStrings()
         _registerNatives.value = b.registerNatives()
+        if (_autoDeobfOnOpen.value) viewModelScope.launch { runAutoDeobf() }
         // After the first screen's work, which is already queued: the first
         // question about callers then needs no pass over the code.
         viewModelScope.launch(nativeDispatcher) { if (_bridge.value === b) b.prepareXrefs() }
@@ -1214,8 +1505,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val functionIdentifier = FunctionIdentifier(
         scope = viewModelScope,
         engine = object : IdentifyEngine {
-            override fun search(token: Long) =
-                _bridge.value?.identifyFunctions(token) ?: IdentifyReport(error = "No library is open")
+            override fun search(token: Long, picked: PickedSignatures?) =
+                _bridge.value?.identifyFunctions(token, picked?.text.orEmpty(), picked?.name.orEmpty())
+                    ?: IdentifyReport(error = "No library is open")
 
             override suspend fun name(matches: List<IdentifyMatch>): Boolean {
                 val bridge = _bridge.value ?: return false
@@ -2115,6 +2407,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         clearHermesCalls()
         stringEditor.close()
         functionIdentifier.close()
+        insights.close()
         clearBuildDiff()
         _hermesError.value = null
         viewModelScope.launch(nativeDispatcher) {
@@ -2395,6 +2688,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         if (sessionKey.isEmpty() || address == 0L) return
         if (original.isEmpty() || patched.isEmpty()) return
         store.appendJournal(sessionKey, address, kind, original, patched)
+        _journalRows.value = store.journal(sessionKey).map {
+            JournalRow(it.address, it.kind, it.original, it.patched, it.created)
+        }
     }
 
     fun applyQuickPatch(address: Long, patchType: Int, isThumb: Boolean = false, onComplete: (PatchResult) -> Unit) {
@@ -2451,12 +2747,20 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val addr = b.undoLast()
             _undoDepth.value = b.undoLen()
             if (addr >= 0) {
-                if (sessionKey.isNotEmpty()) store.removeLatestJournalAt(sessionKey, addr)
+                if (sessionKey.isNotEmpty()) {
+                    store.removeLatestJournalAt(sessionKey, addr)
+                    _journalRows.value = store.journal(sessionKey).map {
+                        JournalRow(it.address, it.kind, it.original, it.patched, it.created)
+                    }
+                }
                 _hexBytes.value = b.readBytes(_hexStartAddress.value, 2048)
             }
             // Same order as the patches: confirm first, reload after. The undone
             // byte count is not carried back, so the reload is not gated here.
-            launch(Dispatchers.Main) { onComplete(addr) }
+            launch(Dispatchers.Main) {
+                if (addr >= 0) insights.undone(addr)
+                onComplete(addr)
+            }
             if (addr >= 0) refreshAfterPatch(null)
         }
     }
@@ -2993,6 +3297,99 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 refreshAfterPatch(touched)
             }
         }
+    }
+
+    /** Writes this library's signature file into Download/. */
+    fun exportSignatures(context: Context, onResult: (SaveOutcome) -> Unit) {
+        viewModelScope.launch(nativeDispatcher) {
+            val outcome = try {
+                val json = checkNotNull(_bridge.value) { "No library is open" }.analyze("signatures", "{}", 0)
+                analysisReply<com.google.gson.JsonObject>(json, com.google.gson.JsonObject::class.java)
+                val name = currentFileName.value.substringBeforeLast('.').ifEmpty { "lib" }
+                SaveOutcome.Public(
+                    BinaryExport.toDownloads(context, "elftrace_$name.sig.json", json.toByteArray())
+                )
+            } catch (_: Exception) {
+                SaveOutcome.Failed
+            }
+            launch(Dispatchers.Main) { onResult(outcome) }
+        }
+    }
+
+    /**
+     * Looks this library's functions up in [uri], a signature file.
+     * [functionIdentifier] shows the matches, and names nothing until asked.
+     */
+    fun applySignatureFile(context: Context, uri: Uri, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val picked = withContext(Dispatchers.IO) {
+                    val name = InputCache.displayName(context, uri, "signatures.sig.json")
+                    val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read the file")
+                    input.use { readSignatures(name, it) }
+                }
+                functionIdentifier.show(picked)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onError(e.message ?: "Cannot read the signature file")
+            }
+        }
+    }
+
+    /** The current analysis as a Markdown report, written into Download/. */
+    fun exportAnalysisReport(context: Context, onResult: (SaveOutcome) -> Unit) =
+        exportReport(context, "md", ::markdownReport, onResult)
+
+    /** The same report as standalone HTML. */
+    fun exportAnalysisReportHtml(context: Context, onResult: (SaveOutcome) -> Unit) =
+        exportReport(context, "html", ::htmlReport, onResult)
+
+    private fun exportReport(
+        context: Context,
+        extension: String,
+        write: (ReportData) -> String,
+        onResult: (SaveOutcome) -> Unit
+    ) {
+        viewModelScope.launch(nativeDispatcher) {
+            val outcome = try {
+                SaveOutcome.Public(
+                    BinaryExport.toDownloads(
+                        context,
+                        "elftrace_report_${System.currentTimeMillis()}.$extension",
+                        write(reportData()).toByteArray()
+                    )
+                )
+            } catch (_: Exception) {
+                SaveOutcome.Failed
+            }
+            launch(Dispatchers.Main) { onResult(outcome) }
+        }
+    }
+
+    /** Runs on [nativeDispatcher]: the radar and the journal are read if no screen has yet. */
+    private suspend fun reportData(): ReportData {
+        val radar = insights.radar.value ?: _bridge.value?.let { bridge ->
+            runCatching {
+                analysisReply<RadarReport>(bridge.analyze("radar", "{}", 0), RadarReport::class.java)
+            }.getOrNull()
+        }
+        val journal = if (sessionKey.isEmpty()) {
+            emptyList()
+        } else {
+            store.journal(sessionKey).map { JournalRow(it.address, it.kind, it.original, it.patched, it.created) }
+        }
+        return ReportData(
+            fileName = currentFileName.value.ifEmpty { "unknown" },
+            version = BuildConfig.VERSION_NAME,
+            generated = java.util.Date().toString(),
+            info = _elfInfo.value,
+            radar = radar,
+            findings = _plugins.value.flatMap { plugin ->
+                plugin.lastReport?.findings.orEmpty().map { plugin.manifest.name to it }
+            },
+            journal = journal
+        )
     }
 }
 

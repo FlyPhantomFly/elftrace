@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,10 +81,12 @@ import io.elftrace.app.ui.components.UpdateNotifyUi
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
+import io.elftrace.app.viewmodel.Load
 import io.elftrace.app.viewmodel.UpdateCheckState
 import io.elftrace.app.viewmodel.UpdateChecker
 import io.elftrace.app.viewmodel.UpdateInstaller
@@ -185,6 +188,23 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showBinaryDialog by remember { mutableStateOf(false) }
     var showMcpDialog by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
+    var showRadar by remember { mutableStateOf(false) }
+    var showCallGraph by remember { mutableStateOf(false) }
+    var showPatchHistory by remember { mutableStateOf(false) }
+    var showStringHeat by remember { mutableStateOf(false) }
+    var showCloneSheet by remember { mutableStateOf(false) }
+    var showDeobf by remember { mutableStateOf(false) }
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
+    val journalRows by viewModel.journalRows.collectAsState()
+    val deobf by viewModel.insights.deobf.state.collectAsState()
+    // Registered here, not when asked for: the answer must find it again after a rotation.
+    val signaturePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        uri?.let { picked ->
+            viewModel.applySignatureFile(context, picked) { error ->
+                Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     var showSettings by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
     var settingsTab by remember { mutableIntStateOf(0) }
@@ -473,12 +493,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    // With large text or long names the buttons go under the title.
+                    FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
@@ -496,7 +517,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Bytecode & ELF",
+                                text = tr("Bytecode & ELF"),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.sp,
                                 lineHeight = 11.sp,
@@ -507,7 +528,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Asks for one line's width, so that it moves below the title before
+                        // it wraps itself.
+                        FlowRow(
+                            modifier = Modifier.width(IntrinsicSize.Max),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
                             IconButton(onClick = {
                                 mcpRunning = McpServer.isRunning()
                                 settingsTab = 0
@@ -528,10 +555,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(36.dp)
+                                modifier = Modifier.height(scaledHeight(36.dp))
                             ) {
                                 Text(
-                                    text = "Apps",
+                                    text = tr("Apps"),
                                     color = colors.textPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
@@ -548,12 +575,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 ),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                modifier = Modifier.height(36.dp)
+                                modifier = Modifier.height(scaledHeight(36.dp))
                             ) {
                                 Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Open",
+                                    text = tr("Open"),
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -625,7 +652,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "Bookmarks",
+                                    tr("Bookmarks"),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary,
@@ -668,7 +695,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     Text(
                                                         text = "0x%08X".format(bookmark.address),
                                                         fontSize = 10.sp,
-                                                        fontFamily = FontFamily.Monospace,
+                                                        fontFamily = LocalCodeFontFamily.current,
                                                         color = colors.address
                                                     )
                                                     if (bookmark.note.isNotEmpty()) {
@@ -748,8 +775,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = currentFileName.ifEmpty { "ELF Header Metadata" },
-                            fontFamily = FontFamily.Monospace,
+                            text = currentFileName.ifEmpty { tr("ELF Header Metadata") },
+                            fontFamily = LocalCodeFontFamily.current,
                             color = colors.textPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -758,7 +785,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         )
                         Text(
                             text = "$archName   $depCount   $symCount",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             color = colors.textSecondary,
                             fontSize = 10.5.sp,
                             maxLines = 1,
@@ -773,6 +800,54 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 il2cppPicker.launch(arrayOf("application/json", "*/*"))
                             },
                             OverflowAction("Bookmarks") { showBookmarksDialog = true },
+                            OverflowAction("Security radar") { showRadar = true },
+                            OverflowAction("Call graph") { showCallGraph = true },
+                            OverflowAction("Patch history") {
+                                viewModel.refreshJournal()
+                                showPatchHistory = true
+                            },
+                            OverflowAction("String heatmap") { showStringHeat = true },
+                            OverflowAction("Clone functions") { showCloneSheet = true },
+                            OverflowAction(
+                                if (deobf == Load.Busy) "Deobfuscation (scanning…)" else "Deobfuscation"
+                            ) { showDeobf = true },
+                            OverflowAction("Apply a signature file") { signaturePicker.launch(arrayOf("*/*")) },
+                            OverflowAction("Export signatures") {
+                                viewModel.exportSignatures(context) { outcome ->
+                                    Toast.makeText(
+                                        context,
+                                        when (outcome) {
+                                            is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
+                                            ELFTraceViewModel.SaveOutcome.Failed -> "Failed to export signatures"
+                                        },
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            OverflowAction("Export report") {
+                                viewModel.exportAnalysisReport(context) { outcome ->
+                                    Toast.makeText(
+                                        context,
+                                        when (outcome) {
+                                            is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
+                                            ELFTraceViewModel.SaveOutcome.Failed -> "Failed to write report"
+                                        },
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            OverflowAction("Export report (HTML)") {
+                                viewModel.exportAnalysisReportHtml(context) { outcome ->
+                                    Toast.makeText(
+                                        context,
+                                        when (outcome) {
+                                            is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
+                                            ELFTraceViewModel.SaveOutcome.Failed -> "Failed to write report"
+                                        },
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
                             OverflowAction("Compare Builds") { showBuildDiff = true },
                             OverflowAction("Recover Functions") {
                                 viewModel.recoverFunctions { res ->
@@ -821,7 +896,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = summary.file.ifEmpty { currentFileName },
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             color = colors.textPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -837,7 +912,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                         else -> "unpatched"
                                     }
                                     ),
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             color = colors.textSecondary,
                             fontSize = 10.5.sp,
                             maxLines = 1,
@@ -906,7 +981,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             listOf(
                                 "all" to "All",
                                 "funcs" to "Functions",
-                                "jni" to "JNI"
+                                "jni" to "JNI",
+                                "ida" to "IDA View"
                             ).forEach { (key, label) ->
                                 ChoiceChip(
                                     label = label,
@@ -938,109 +1014,113 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
 
                     Spacer(Modifier.height(4.dp))
 
-                    val filteredSyms = remember(searchQuery, symFilter, info.syms) {
-                        val cleanHex = hexQueryOf(searchQuery)
-                        info.syms.filter { sym ->
-                            val matchesTab = when (symFilter) {
-                                "funcs" -> sym.value != 0L && info.isExecutable(sym.value)
-                                "jni" -> sym.isJni
-                                else -> true
-                            }
-                            val matchesQuery = searchQuery.isBlank() ||
-                                sym.displayName.contains(searchQuery, ignoreCase = true) ||
-                                (cleanHex != null && addressHex(sym.value).contains(cleanHex, ignoreCase = true))
-                            matchesTab && matchesQuery
-                        }.distinctBy { it.value }
-                    }
+                    if (symFilter == "ida") {
+                        IdaViewPane(viewModel, searchQuery)
+                    } else {
+                        val filteredSyms = remember(searchQuery, symFilter, info.syms) {
+                            val cleanHex = hexQueryOf(searchQuery)
+                            info.syms.filter { sym ->
+                                val matchesTab = when (symFilter) {
+                                    "funcs" -> sym.value != 0L && info.isExecutable(sym.value)
+                                    "jni" -> sym.isJni
+                                    else -> true
+                                }
+                                val matchesQuery = searchQuery.isBlank() ||
+                                    sym.displayName.contains(searchQuery, ignoreCase = true) ||
+                                    (cleanHex != null && addressHex(sym.value).contains(cleanHex, ignoreCase = true))
+                                matchesTab && matchesQuery
+                            }.distinctBy { it.value }
+                        }
 
-                    val picked = remember(openFile) { RowSelection<Long>() }
-                    val modifiers = LocalWindowInfo.current.keyboardModifiers
-                    val clipboard = LocalClipboardManager.current
-                    val copyPicked = {
-                        val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
-                        copyText(
-                            context, clipboard,
-                            rows.joinToString("\n") { "0x${"%08X".format(it.value)}  ${it.displayName}" },
-                            "Copied ${plural(rows.size, "function")}"
-                        )
-                        picked.clear()
-                    }
-                    OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
-                    SelectionBar(picked, Modifier.padding(bottom = 4.dp)) {
-                        SelectionAction("Bookmark") {
+                        val picked = remember(openFile) { RowSelection<Long>() }
+                        val modifiers = LocalWindowInfo.current.keyboardModifiers
+                        val clipboard = LocalClipboardManager.current
+                        val copyPicked = {
                             val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
-                            viewModel.addBookmarks(rows.map { it.value to it.displayName }) { added ->
-                                Toast.makeText(context, "Added ${plural(added, "bookmark")}", Toast.LENGTH_SHORT).show()
-                            }
+                            copyText(
+                                context, clipboard,
+                                rows.joinToString("\n") { "0x${"%08X".format(it.value)}  ${it.displayName}" },
+                                "Copied ${plural(rows.size, "function")}"
+                            )
                             picked.clear()
                         }
-                        SelectionAction("Copy", copyPicked)
-                    }
-
-                    // Symbol list.
-                    LazyColumn(
-                        modifier = if (windowLayout.isShort) {
-                            Modifier.fillMaxWidth().height(280.dp)
-                        } else {
-                            Modifier.fillMaxSize()
-                        },
-                        flingBehavior = rememberMomentumFlingBehavior(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        itemsIndexed(
-                            items = filteredSyms,
-                            // The address is the identity: it is unique in an image, so a
-                            // row keeps its state and its slot when the filter changes.
-                            key = { _, sym -> sym.value },
-                            contentType = { _, _ -> "symbol_item" }
-                        ) { _, sym ->
-                            FlatRow(
-                                onClick = {
-                                    picked.click(sym.value, modifiers, order = { filteredSyms.map { it.value } }) {
-                                        viewModel.selectFunction(sym.value, sym.displayName)
-                                        viewModel.codeSubTab.value = 0
-                                        viewModel.showCode()
-                                    }
-                                },
-                                onClickLabel = if (picked.active) "Select ${sym.displayName}" else "Open ${sym.displayName}",
-                                onLongClick = { picked.toggle(sym.value) },
-                                onLongClickLabel = "Select",
-                                selected = sym.value in picked
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = sym.displayName,
-                                        color = if (sym.isJni) colors.primary else colors.textPrimary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    // Fixed gap, not a dot: the column keeps its width when
-                                    // the THUMB chip appears, so the sizes stay in line.
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "0x${"%08X".format(sym.value)}",
-                                            color = colors.address,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            maxLines = 1
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            text = "${sym.size} B",
-                                            color = colors.textSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            maxLines = 1
-                                        )
-                                    }
+                        OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = picked.active, action = copyPicked)
+                        SelectionBar(picked, Modifier.padding(bottom = 4.dp)) {
+                            SelectionAction("Bookmark") {
+                                val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
+                                viewModel.addBookmarks(rows.map { it.value to it.displayName }) { added ->
+                                    Toast.makeText(context, "Added ${plural(added, "bookmark")}", Toast.LENGTH_SHORT).show()
                                 }
-                                if (info.e_machine == 40 && sym.thumb) {
-                                    Spacer(Modifier.width(10.dp))
-                                    MetaChip("THUMB")
+                                picked.clear()
+                            }
+                            SelectionAction("Copy", copyPicked)
+                        }
+
+                        // Symbol list.
+                        LazyColumn(
+                            modifier = if (windowLayout.isShort) {
+                                Modifier.fillMaxWidth().height(280.dp)
+                            } else {
+                                Modifier.fillMaxSize()
+                            },
+                            flingBehavior = rememberMomentumFlingBehavior(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            itemsIndexed(
+                                items = filteredSyms,
+                                // The address is the identity: it is unique in an image, so a
+                                // row keeps its state and its slot when the filter changes.
+                                key = { _, sym -> sym.value },
+                                contentType = { _, _ -> "symbol_item" }
+                            ) { _, sym ->
+                                FlatRow(
+                                    onClick = {
+                                        picked.click(sym.value, modifiers, order = { filteredSyms.map { it.value } }) {
+                                            viewModel.selectFunction(sym.value, sym.displayName)
+                                            viewModel.codeSubTab.value = 0
+                                            viewModel.showCode()
+                                        }
+                                    },
+                                    onClickLabel = if (picked.active) "Select ${sym.displayName}" else "Open ${sym.displayName}",
+                                    onLongClick = { picked.toggle(sym.value) },
+                                    onLongClickLabel = "Select",
+                                    selected = sym.value in picked
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sym.displayName,
+                                            color = if (sym.isJni) colors.primary else colors.textPrimary,
+                                            fontFamily = LocalCodeFontFamily.current,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (sym.isJni) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        // Fixed gap, not a dot: the column keeps its width when
+                                        // the THUMB chip appears, so the sizes stay in line.
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "0x${"%08X".format(sym.value)}",
+                                                color = colors.address,
+                                                fontFamily = LocalCodeFontFamily.current,
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                text = "${sym.size} B",
+                                                color = colors.textSecondary,
+                                                fontFamily = LocalCodeFontFamily.current,
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    if (info.e_machine == 40 && sym.thumb) {
+                                        Spacer(Modifier.width(10.dp))
+                                        MetaChip("THUMB")
+                                    }
                                 }
                             }
                         }
@@ -1164,7 +1244,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text("Select Library or Bundle from APK", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Select Library or Bundle from APK"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         LazyColumn(
                             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -1195,7 +1275,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             Text(simpleName, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                             Text(entry.entryName, color = colors.textSecondary, fontSize = 10.sp, maxLines = 1)
                                         }
-                                        Text(sizeMb, color = colors.address, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(sizeMb, color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -1325,7 +1405,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 )
                             ) {
                                 Text(
-                                    text = "Binary Layout",
+                                    text = tr("Binary Layout"),
                                     color = colors.primary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
@@ -1382,7 +1462,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     ) {
                                                         Text(
                                                             text = lib,
-                                                            fontFamily = FontFamily.Monospace,
+                                                            fontFamily = LocalCodeFontFamily.current,
                                                             fontSize = 12.sp,
                                                             color = colors.textPrimary,
                                                             maxLines = 2,
@@ -1459,6 +1539,8 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
+        AppearanceHost(viewModel, showAppearance, onDismiss = { showAppearance = false })
+
         if (showSettings) {
             SettingsDialog(
                 versionName = BuildConfig.VERSION_NAME,
@@ -1468,6 +1550,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 updateState = updateState,
                 onDismiss = { showSettings = false },
                 onToggleTheme = viewModel::toggleTheme,
+                onOpenAppearance = {
+                    showSettings = false
+                    showAppearance = true
+                },
                 onOpenMcp = {
                     showSettings = false
                     showMcpDialog = true
@@ -1517,6 +1603,61 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             io.elftrace.app.ui.components.LicensesDialog(onDismiss = { showLicenses = false })
         }
 
+        if (showRadar) {
+            RadarSheet(viewModel, onDismiss = { showRadar = false })
+        }
+        if (showCallGraph) {
+            CallGraphSheet(viewModel, onDismiss = { showCallGraph = false })
+        }
+        if (showPatchHistory) {
+            PatchHistoryDialog(
+                rows = journalRows,
+                onDismiss = { showPatchHistory = false },
+                onOpenAddress = { addr ->
+                    showPatchHistory = false
+                    viewModel.selectFunction(addr, "")
+                    viewModel.codeSubTab.value = 0
+                    viewModel.navigateTo(io.elftrace.app.viewmodel.Screen.Code)
+                },
+                onExport = {
+                    val md = buildString {
+                        appendLine("# ELFTrace patch history")
+                        appendLine()
+                        appendLine("Target: ${viewModel.currentFileName.value}")
+                        appendLine()
+                        journalRows.asReversed().forEach { row ->
+                            appendLine(
+                                "- 0x%08X · %s · before %s → after %s".format(
+                                    row.address, row.kind,
+                                    row.original.joinToString(" ") { "%02x".format(it) },
+                                    row.patched.joinToString(" ") { "%02x".format(it) }
+                                )
+                            )
+                        }
+                    }
+                    try {
+                        val path = io.elftrace.app.core.BinaryExport.toDownloads(
+                            context,
+                            "elftrace_patch_history_${System.currentTimeMillis()}.md",
+                            md.toByteArray()
+                        )
+                        Toast.makeText(context, "Saved to $path", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Could not save report: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        }
+        if (showStringHeat) {
+            StringHeatSheet(viewModel, onDismiss = { showStringHeat = false })
+        }
+        if (showCloneSheet) {
+            CloneSheet(viewModel, onDismiss = { showCloneSheet = false })
+        }
+        if (showDeobf) {
+            DeobfToolkitSheet(viewModel, onDismiss = { showDeobf = false })
+        }
+
         if (showMcpDialog) {
             io.elftrace.app.ui.components.McpServerDialog(
                 onDismiss = { showMcpDialog = false }
@@ -1557,13 +1698,13 @@ private fun BinaryTabRow(
                         role = Role.Tab,
                         onClick = { onSelect(index) }
                     )
-                    .height(30.dp)
+                    .heightIn(min = 30.dp)
                     .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = label,
+                    text = tr(label),
                     fontSize = 11.5.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (isSelected) colors.textPrimary else colors.textSecondary,
@@ -1573,7 +1714,7 @@ private fun BinaryTabRow(
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = count.toString(),
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.sp,
                         color = if (isSelected) colors.primary else colors.textSecondary,
                         maxLines = 1
@@ -1621,7 +1762,7 @@ internal fun LayoutRow(
         Column(Modifier.weight(1f)) {
             Text(
                 text = name,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary,
@@ -1632,7 +1773,7 @@ internal fun LayoutRow(
             Row(Modifier.fillMaxWidth()) {
                 Text(
                     text = offset,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp,
                     color = colors.textSecondary,
                     maxLines = 1,
@@ -1641,7 +1782,7 @@ internal fun LayoutRow(
                 Spacer(Modifier.weight(1f))
                 Text(
                     text = size,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp,
                     color = colors.textSecondary,
                     textAlign = TextAlign.End,
@@ -1652,7 +1793,7 @@ internal fun LayoutRow(
         Spacer(Modifier.width(10.dp))
         Text(
             text = flags.ifEmpty { "—" },
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = if (isExec) colors.annotation else colors.address,
@@ -1695,7 +1836,7 @@ internal fun MetadataRow(
         verticalAlignment = Alignment.Top
     ) {
         Text(
-            text = label,
+            text = tr(label),
             color = colors.textSecondary,
             fontSize = 9.5.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1705,7 +1846,7 @@ internal fun MetadataRow(
         Text(
             text = value,
             color = colors.textPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.5.sp,
             lineHeight = 16.sp,
             maxLines = maxLines,
@@ -1847,7 +1988,7 @@ internal fun NativeLinksSheet(
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
         ) {
             Text(
-                text = "Native Links",
+                text = tr("Native Links"),
                 color = colors.primary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
@@ -1980,7 +2121,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
             Text(
                 text = row.methodName,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -1989,7 +2130,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
             Text(
                 text = compactClassName(row.className),
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.sp,
                 maxLines = 1,
                 softWrap = false,
@@ -2000,7 +2141,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                     Text(
                         text = row.library,
                         color = colors.annotation,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -2011,7 +2152,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                     Text(
                         text = compactAbi(row.abi),
                         color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -2021,7 +2162,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                     Text(
                         text = if (row.kind == "register_natives") "RegisterNatives" else row.kind,
                         color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalCodeFontFamily.current,
                         fontSize = 10.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -2030,9 +2171,9 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                 }
             } else {
                 Text(
-                    text = "no implementation in this package",
+                    text = tr("no implementation in this package"),
                     color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -2047,9 +2188,256 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                 else -> "missing"
             },
             color = if (row.implemented && !busy) colors.address else colors.textSecondary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
         )
+    }
+}
+
+/**
+ * The durable patch journal of the open binary: every applied patch with its
+ * before/after bytes, oldest first. Export writes a Markdown report into
+ * Download/ so a patch session can be reviewed or shared.
+ */
+@Composable
+private fun PatchHistoryDialog(
+    rows: List<ELFTraceViewModel.JournalRow>,
+    onDismiss: () -> Unit,
+    onOpenAddress: (Long) -> Unit,
+    onExport: () -> Unit
+) {
+    val colors = LocalELFTraceColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        BoxWithConstraints {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = dialogMaxHeight(maxHeight))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        tr("Patch history"),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
+                    )
+                    if (rows.isEmpty()) {
+                        Text(
+                            "No durable patches for this binary yet. Patches appear here after they are applied.",
+                            fontSize = 12.sp,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            rows.asReversed().forEach { row ->
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onOpenAddress(row.address) }
+                                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "0x%08X".format(row.address),
+                                            fontSize = 11.sp,
+                                            fontFamily = LocalCodeFontFamily.current,
+                                            color = colors.address,
+                                            modifier = Modifier.padding(vertical = 2.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            row.kind,
+                                            fontSize = 10.sp,
+                                            color = colors.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Text(
+                                        tr("before") + " " + row.original.joinToString(" ") { "%02x".format(it) },
+                                        fontSize = 10.sp,
+                                        fontFamily = LocalCodeFontFamily.current,
+                                        color = colors.textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        tr("after") + "  " + row.patched.joinToString(" ") { "%02x".format(it) },
+                                        fontSize = 10.sp,
+                                        fontFamily = LocalCodeFontFamily.current,
+                                        color = colors.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        DialogSecondaryButton(
+                            label = "Export",
+                            onClick = onExport,
+                            enabled = rows.isNotEmpty()
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        DialogCloseButton(onClick = onDismiss)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Functions whose normalized code is identical. */
+@Composable
+private fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    val state by viewModel.insights.clones.state.collectAsState()
+    LaunchedEffect(state) { if (state == Load.Idle) viewModel.insights.clones.load() }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text(tr("Clone functions"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Functions whose code is identical apart from operands and addresses.",
+                    color = colors.textSecondary, fontSize = 10.5.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                LoadContent(state, "Comparing functions…", { viewModel.insights.clones.run() }) { groups ->
+                    if (groups.isEmpty()) {
+                        Text("No clone groups found.", color = colors.textSecondary, fontSize = 12.sp)
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(groups, key = { it.fingerprint }) { group ->
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(colors.card)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        "${group.members.size} copies · ${group.size} B each",
+                                        color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold
+                                    )
+                                    group.members.zip(group.names).take(8).forEach { (address, name) ->
+                                        Text(
+                                            "0x%08X  %s".format(address, name),
+                                            color = colors.textPrimary,
+                                            fontFamily = LocalCodeFontFamily.current,
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (group.members.size > 8) {
+                                        Text("… ${group.members.size - 8} more", color = colors.textSecondary, fontSize = 9.5.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    DialogCloseButton(onClick = onDismiss)
+                }
+            }
+        }
+    }
+}
+
+/** Functions ranked by how many strings they reference, with a small sample. */
+@Composable
+private fun StringHeatSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    val state by viewModel.insights.heatmap.state.collectAsState()
+    LaunchedEffect(state) { if (state == Load.Idle) viewModel.insights.heatmap.load() }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+            modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text(tr("String heatmap"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                LoadContent(state, "Finding the strings each function uses…", { viewModel.insights.heatmap.run() }) { heat ->
+                    Text(
+                        counted(heat.cells, "string reference") + " across " + counted(heat.rows.size, "function") +
+                            (if (heat.truncated) ", the busiest listed." else "."),
+                        color = colors.textSecondary, fontSize = 10.5.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(heat.rows, key = { it.function }) { row ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.card)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        row.function_name,
+                                        color = colors.textPrimary,
+                                        fontFamily = LocalCodeFontFamily.current,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text("${row.strings}", color = colors.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    row.sample.joinToString("  ·  "),
+                                    color = colors.textSecondary,
+                                    fontFamily = LocalCodeFontFamily.current,
+                                    fontSize = 9.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    DialogCloseButton(onClick = onDismiss)
+                }
+            }
+        }
     }
 }

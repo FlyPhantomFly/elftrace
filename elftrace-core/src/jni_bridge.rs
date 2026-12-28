@@ -63,6 +63,13 @@ fn guard_value<T>(fallback: T, f: impl FnOnce() -> T) -> T {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(fallback)
 }
 
+fn jstring_of(env: &mut JNIEnv, value: String) -> jstring {
+    match env.new_string(value) {
+        Ok(s) => s.as_raw() as jstring,
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 // Native handlers.
 
 /// A zero-length byte array, or `null` when the VM refuses (out of memory).
@@ -324,6 +331,35 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_info0(
         "{\"error\":\"panic while parsing ELF info\"}",
         |env| handle_info(env, handle),
     )
+}
+
+/// One of the app's whole-image analyses (`analysis::run`): its reply, or
+/// `{"error": ...}`. `token` is what `cancel0` takes to stop it.
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_analyze0(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    kind: JString,
+    args: JString,
+    token: jlong,
+) -> jstring {
+    guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let mut text = |value: &JString| {
+            env.get_string(value)
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let (kind, args) = (text(&kind), text(&args));
+        let ctx = (handle != 0).then(|| &*(handle as *const ElfContext));
+        let reply = crate::request::with_token(token.max(0) as u64, || {
+            let args =
+                serde_json::from_str(&args).map_err(|e| format!("bad analysis arguments: {e}"))?;
+            crate::analysis::run(ctx, &kind, &args)
+        });
+        let reply = reply.unwrap_or_else(|error| serde_json::json!({ "error": error }).to_string());
+        jstring_of(env, reply)
+    })
 }
 
 /// `RegisterNatives` mappings found in `JNI_OnLoad`:
@@ -966,12 +1002,25 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_emulateFunction(
                             "access": fault.access,
                             "address": fault.address,
                         })),
-                        "return_value": run.return_value,
-                        "arg_registers": run.arg_registers,
+                        // Registers go to Kotlin as signed: its Long cannot
+                        // hold 2^63 and above, and -1 reads as -1.
+                        "return_value": run.return_value as i64,
+                        "arg_registers": run.arg_registers.iter().map(|&v| v as i64).collect::<Vec<_>>(),
                         "imports_called": run
                             .imports_called
                             .iter()
                             .map(|(name, calls)| serde_json::json!({"name": name, "calls": calls}))
+                            .collect::<Vec<_>>(),
+                        "stub_log": run
+                            .stub_log
+                            .iter()
+                            .map(|call| serde_json::json!({
+                                "name": call.name,
+                                "args": call.args.iter().map(|&v| v as i64).collect::<Vec<_>>(),
+                                "return_value": call.return_value.map(|v| v as i64),
+                                "handled": call.handled,
+                                "return_string": call.return_string,
+                            }))
                             .collect::<Vec<_>>(),
                         "writes": run
                             .writes
@@ -1579,6 +1628,18 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_startMcp0(
         Err(_) => serde_json::json!({ "error": "the server panicked while starting" }).to_string(),
     };
     jstring_or_null(&mut env, payload)
+}
+
+/// Set the MCP access mode: true blocks every write tool (read-only mode).
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setMcpReadOnly0(
+    _env: JNIEnv,
+    _class: JClass,
+    read_only: jboolean,
+) {
+    guard_value((), || {
+        crate::mcp::set_read_only(read_only == JNI_TRUE);
+    })
 }
 
 /// Stop the in-app MCP server. Returns whether one was running.
@@ -2315,7 +2376,8 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_hbcPreviewString0(
     })
 }
 
-/// Match every signature library for the open file's architecture:
+/// Match signatures against the open file: every library for its architecture,
+/// or only the file the user picked, whose text is `library`:
 /// `signatures::IdentifyReport`. Nothing is renamed.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_identifyFunctions0(
@@ -2323,15 +2385,27 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_identifyFunctions0(
     _class: JClass,
     handle: jlong,
     token: jlong,
+    library: JString,
+    name: JString,
 ) -> jstring {
     guard_jstring(&mut env, r#"{"error":"native panic"}"#, |env| {
+        let mut text = |value: &JString| {
+            env.get_string(value)
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let (library, name) = (text(&library), text(&name));
         let result = if handle == 0 {
             Err("no library is open".to_string())
         } else {
             let ctx = &mut *(handle as *mut ElfContext);
             crate::request::with_token(token.max(0) as u64, || {
                 let arch = crate::signatures::arch_of(ctx.get_info()?.e_machine);
-                let file = crate::mcp::all_signature_libraries(arch)?;
+                let file = if library.is_empty() {
+                    crate::mcp::all_signature_libraries(arch)?
+                } else {
+                    crate::signatures::picked(&library, &name, arch)?
+                };
                 let report = crate::signatures::identify(ctx, &file, false);
                 crate::request::check()?;
                 serde_json::to_value(report).map_err(|e| e.to_string())

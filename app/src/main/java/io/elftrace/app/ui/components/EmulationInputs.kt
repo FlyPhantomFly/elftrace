@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SelectableChip
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EmulationForm
 import io.elftrace.app.viewmodel.JavaArgument
 
@@ -41,7 +42,7 @@ internal fun MoreInputs(form: EmulationForm, open: Boolean, onOpen: (Boolean) ->
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            if (form.extras > 0) "More Inputs   ${form.extras} set" else "More Inputs",
+            if (form.extras > 0) tr("More Inputs   %s set", form.extras) else tr("More Inputs"),
             color = colors.primary,
             fontSize = 12.5.sp,
             modifier = Modifier.weight(1f)
@@ -91,6 +92,14 @@ internal fun MoreInputs(form: EmulationForm, open: Boolean, onOpen: (Boolean) ->
         Field("Call first", form.setup, "0x84ed0, 1") { onForm(form.copy(setup = it)) }
         Hint("An address and its arguments, run before the function in the same memory.")
 
+        Field("Stub returns", form.stubReturns, "fgets=0, getenv=hello") {
+            onForm(form.copy(stubReturns = it))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SelectableChip("Log import calls", form.stubLog, { onForm(form.copy(stubLog = !form.stubLog)) })
+        }
+        Hint("Override imported function stubs: name=number returns that value, name=text returns a heap C string. *suffix / prefix* match names, * matches all. Log records each call's arguments and return value.")
+
         Field("Package name", form.app.packageName, "com.example.app") {
             onForm(form.copy(app = form.app.copy(packageName = it)))
         }
@@ -113,7 +122,7 @@ private fun Field(
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text(label, maxLines = 1) },
+        label = { Text(tr(label), maxLines = 1) },
         placeholder = { Text(placeholder, maxLines = 1) },
         singleLine = true,
         modifier = modifier.fillMaxWidth(),

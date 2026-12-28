@@ -67,10 +67,19 @@ other wide window they run down the left side.
 | **Plugins** | Run ready-made searches, such as looking for root detection |
 
 The **Settings** button (the gear on the Files screen) opens a dialog with
-three tabs. **General** switches between day and night colours and opens the
-MCP server. **Updates** checks GitHub Releases for a newer version when asked.
-**About** shows the app version, links to the documentation and changelog for
-that version, and lists the licences.
+three tabs. **General** switches between day and night colours and opens
+**Appearance** and the MCP server. **Updates** checks GitHub Releases for a newer
+version when asked, and under **Links** has the changelog, the releases page and
+the [Reverse Engineering Discussion](https://t.me/+WeB9czfzI54zNWY5)
+group on Telegram. **About** shows the app version, links to the documentation
+and changelog for that version, and lists the licences.
+
+**Appearance** sets the theme (dark, light, AMOLED black, or the same as the
+phone), an accent colour (a preset, your own, or one taken from a picture), a
+tint for the page, the text size, the font of the code (you can import a font
+file; the Hex view stays monospace so its columns line up) and the language.
+With Hindi or Russian chosen, buttons, tabs, menus, headings and field names
+are translated. Explanations, messages and technical names stay in English.
 
 ### Keeping ELFTrace up to date
 

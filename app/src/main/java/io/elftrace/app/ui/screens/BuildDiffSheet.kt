@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,6 +28,7 @@ import io.elftrace.app.core.models.DiffFunction
 import io.elftrace.app.core.models.DiffFunctionRef
 import io.elftrace.app.core.models.DiffStringTable
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 
 /**
  * The build-diff sheet: summary counts and the changed/added/removed functions
@@ -109,7 +109,7 @@ internal fun BuildDiffSheet(
                 Spacer(Modifier.width(4.dp))
             }
             Text(
-                text = if (selected != null) selected?.name.orEmpty() else "Build Diff",
+                text = if (selected != null) selected?.name.orEmpty() else tr("Build Diff"),
                 color = colors.primary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
@@ -122,8 +122,8 @@ internal fun BuildDiffSheet(
         Text(
             text = when {
                 report != null -> summaryLine(report)
-                loading -> "Working"
-                error != null -> "Build diff failed"
+                loading -> tr("Working")
+                error != null -> tr("Build diff failed")
                 pickedPath != null -> "Ready to compare against the picked file"
                 else -> "Pick the older $fileKind to compare against"
             },
@@ -178,21 +178,21 @@ internal fun BuildDiffSheet(
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onPickOther, modifier = Modifier.weight(1f)) {
-                        Text("Choose $fileKind", fontSize = 12.sp)
+                        Text(tr("Choose %s", fileKind), fontSize = 12.sp)
                     }
                     Button(
                         onClick = onRun,
                         enabled = pickedPath != null,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Run", fontSize = 12.sp)
+                        Text(tr("Run"), fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = pickedPath?.substringAfterLast('/') ?: "No file picked",
                     color = colors.address,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -317,7 +317,7 @@ private fun StringTableChanges(changes: DiffStringTable, query: String, modifier
                 Text(
                     text = sign,
                     color = if (sign == "+") colors.primary else colors.fault,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 12.sp,
                     modifier = Modifier
                         .width(16.dp)
@@ -326,7 +326,7 @@ private fun StringTableChanges(changes: DiffStringTable, query: String, modifier
                 Text(
                     text = value,
                     color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.5.sp,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
@@ -402,7 +402,7 @@ private fun FunctionDiffRowView(
             Text(
                 text = row.name,
                 color = colors.textPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -412,7 +412,7 @@ private fun FunctionDiffRowView(
             Text(
                 text = diffRowSubLine(row),
                 color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 fontSize = 10.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -422,7 +422,7 @@ private fun FunctionDiffRowView(
         Text(
             text = statusLabel(row.status),
             color = statusColor(row.status, colors),
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
@@ -485,14 +485,14 @@ private fun DetailText(ref: io.elftrace.app.core.models.DiffDetailRef?, color: C
     Text(
         text = ref.address,
         color = colors.address,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 9.sp,
         maxLines = 1
     )
     Text(
         text = ref.text,
         color = color,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 10.sp,
         lineHeight = 13.sp,
         maxLines = 2,

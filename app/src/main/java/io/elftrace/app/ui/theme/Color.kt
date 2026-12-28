@@ -2,6 +2,7 @@ package io.elftrace.app.ui.theme
 
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 
 data class ELFTraceColors(
     val bg: Color,
@@ -75,6 +76,24 @@ val LightThemeColors = ELFTraceColors(
 )
 
 val LocalELFTraceColors = compositionLocalOf { DarkThemeColors }
+
+/** Code text family chosen in Appearance; monospace unless the user picks another. */
+val LocalCodeFontFamily = compositionLocalOf<FontFamily> { FontFamily.Monospace }
+
+/** True when the appearance asks for the AMOLED palette (pure black). */
+val AmoledThemeColors = DarkThemeColors.copy(
+    bg = Color(0xFF000000),
+    surface = Color(0xFF0A0A0A),
+    card = Color(0xFF121212),
+    elevated = Color(0xFF161616),
+    elevatedBorder = Color(0xFF2E2E2E),
+    border = Color(0xFF242424)
+)
+
+/** Accent applied over the palette; code colours stay as designed. */
+fun ELFTraceColors.withAccent(accent: Color): ELFTraceColors = copy(
+    primary = accent
+)
 
 // Fallback accents for code outside a composition.
 val CyanAccent get() = Color(0xFF00ACC1)

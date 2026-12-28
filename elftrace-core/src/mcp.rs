@@ -984,6 +984,20 @@ fn handle_one(host: &Host, caller: &str, msg: &Value) -> Option<Value> {
     Some(crate::request::with_request(&state, run))
 }
 
+/// Access mode set from the app's MCP settings: when true, every tool that
+/// changes a session or writes a file is refused.
+static READ_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Set the MCP access mode (read-only blocks every write tool).
+pub fn set_read_only(value: bool) {
+    READ_ONLY.store(value, Ordering::Relaxed);
+}
+
+/// Whether the server is currently in read-only mode.
+pub fn read_only() -> bool {
+    READ_ONLY.load(Ordering::Relaxed)
+}
+
 fn dispatch(host: &Host, method: &str, params: &Value) -> Result<Value, RpcError> {
     match method {
         "initialize" => Ok(initialize_result(params)),
@@ -1066,6 +1080,11 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
     PATIENCE.with(|patience| patience.set(None));
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
         contracts::check_arguments(name, &args)?;
+        if read_only() && writes(name, &args) {
+            return Err(format!(
+                "MCP server is in read-only mode: '{name}' changes a session or writes a file. Switch MCP Settings → Access mode to Read & write to allow it."
+            ));
+        }
         set_common_deadline(name, &args)?;
         let text = match workspace_host(host, name, &args)? {
             Some(workspace) => call_tool(&workspace, name, &args),
@@ -1091,8 +1110,9 @@ fn call_tool_message(host: &Host, params: &Value) -> Result<Value, RpcError> {
 }
 
 /// Tools whose own `timeout_ms` says something else or has other bounds.
-const OWN_TIMEOUT: [&str; 4] = [
+const OWN_TIMEOUT: [&str; 5] = [
     "decompile",
+    "deobf_emulate_decryptor",
     "export_code",
     "emulate_function",
     "triage_constant",
@@ -1122,7 +1142,10 @@ fn set_common_deadline(tool: &str, args: &Value) -> Result<(), String> {
     // An emulation budget is about the emulated code, not about the queue.
     if !given
         || NO_TIMEOUT.contains(&tool)
-        || matches!(tool, "emulate_function" | "triage_constant")
+        || matches!(
+            tool,
+            "emulate_function" | "triage_constant" | "deobf_emulate_decryptor"
+        )
     {
         return Ok(());
     }
@@ -1243,6 +1266,21 @@ pub const TOOL_NAMES: &[&str] = &[
     "security_scan",
     "entropy",
     "strings",
+    "deobf_scan",
+    "decode_string",
+    "apk_rebuild",
+    "load_il2cpp_script",
+    "find_clones",
+    "string_heatmap",
+    "call_graph",
+    "security_radar",
+    "deobf_patch",
+    "deobf_emulate_decryptor",
+    "deobf_stack_strings",
+    "patch_ideas",
+    "patch_callers",
+    "validate_plugin",
+    "add_plugin",
     "discover_functions",
     "list_plugins",
     "run_plugin",
@@ -1298,7 +1336,7 @@ pub const TOOL_NAMES: &[&str] = &[
 /// Tools that change a session or write files: memory edits, renames,
 /// discarding a cached file, and tools that write an output file. Everything
 /// else is read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 16] = [
+pub const WRITE_TOOLS: [&str; 21] = [
     "export_code",
     "open_workspace",
     "close_workspace",
@@ -1315,7 +1353,23 @@ pub const WRITE_TOOLS: [&str; 16] = [
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
+    "apk_rebuild",
+    "load_il2cpp_script",
+    "deobf_patch",
+    "patch_callers",
+    "add_plugin",
 ];
+
+/// Whether this call changes a session or writes a file: every write tool,
+/// but for the three that only do so when asked to (or not).
+fn writes(name: &str, args: &Value) -> bool {
+    match name {
+        "emulate_function" => optional_string(args, "output_out").is_some(),
+        "identify_functions" => optional_bool(args, "apply", false),
+        "patch_callers" => !optional_bool(args, "dry_run", false),
+        _ => WRITE_TOOLS.contains(&name),
+    }
+}
 
 fn tool_definitions() -> Value {
     let defs = json!([
@@ -1453,6 +1507,134 @@ fn tool_definitions() -> Value {
                 "limit": int_prop("Maximum strings to return (default 200, max 5000)"),
                 "offset": int_prop("Skip this many matches before returning rows")
             }), &["path"])
+        },
+        {
+            "name": "deobf_scan",
+            "description": "Automatic deobfuscation scan of an ELF: decodes suspicious strings (base64/hex/single-byte XOR), reconstructs stack-built strings, finds anti-debug/OLLVM patterns (calls, syscalls, traps, indirect branches, marker strings), lists detected decryptor candidate functions under 'decryptors', and optionally emulates them on suspicious inputs. Feed any decryptor to deobf_emulate_decryptor with your own input.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "emulate": bool_prop("Try detected decryptor functions under Unicorn (default true)")
+            }), &["path"])
+        },
+        {
+            "name": "decode_string",
+            "description": "Decode an obfuscated string: single/2-byte XOR brute force, repeating XOR with a key, RC4, Base64 or Hex. Returns ranked decoded candidates.",
+            "inputSchema": object_schema(json!({
+                "input": string_prop("Ciphertext as text, hex or base64"),
+                "mode": string_prop("auto, xor, rc4, base64 or hex (default auto)"),
+                "key": string_prop("XOR/RC4 key (text or hex:...); empty XOR key brute-forces single-byte keys"),
+                "hex": bool_prop("Treat input as hex bytes"),
+                "brute_two": bool_prop("Brute force 2-byte repeating XOR keys (slow)")
+            }), &["input"])
+        },
+        {
+            "name": "apk_rebuild",
+            "description": "Replace one member (native library or bundle) in an APK and write a copy into the MCP home folder. Every other member keeps its compressed bytes, stored libraries stay page aligned, and the old signature files are left out ('removed'). The copy is unsigned: it has to be signed before Android installs it. Split bundles are not handled.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the APK"),
+                "entry": string_prop("Entry name inside the APK to replace, e.g. lib/arm64-v8a/libx.so"),
+                "source": string_prop("Path to the replacement file (inside the home folder)"),
+                "out": string_prop("Optional output APK name/path inside the home folder")
+            }), &["path", "entry", "source"])
+        },
+        {
+            "name": "load_il2cpp_script",
+            "description": "Load an Il2CppDumper script.json and name the C# methods of the ELF by address, for this session. 'methods' counts the script entries applied; a symbol the file already names keeps its name.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "script": string_prop("Path to script.json (plain or .gz, inside the home folder)")
+            }), &["path", "script"])
+        },
+        {
+            "name": "find_clones",
+            "description": "Group functions whose code is identical once what depends on where it was placed is taken out (copies of one template or inlined helper). At most 40000 functions are compared.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
+            "name": "string_heatmap",
+            "description": "Per-function string counts: which functions reference the most strings, with a sample.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
+            "name": "call_graph",
+            "description": "Whole-image caller to callee graph with node/edge counts and edges.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "max_edges": int_prop("Maximum edges to return (default 20000)")
+            }), &["path"])
+        },
+        {
+            "name": "security_radar",
+            "description": "Anti-analysis radar: aggregate score and findings grouped by category.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
+            "name": "deobf_patch",
+            "description": "NOP-patch findings of the deobfuscation scan. Without 'addresses', only the ones safe to skip (ptrace calls and system calls, jumps to the next instruction); 'all' adds the other patchable ones (other anti-debug calls, traps), which can change what the program does.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "addresses": json!({"type": "array", "items": {"type": ["integer", "string"]}, "description": "Optional explicit addresses to NOP"}),
+                "all": bool_prop("Patch every patchable finding, not only the safe ones, when addresses is omitted (default false)")
+            }), &["path"])
+        },
+        {
+            "name": "deobf_emulate_decryptor",
+            "description": "Run one detected/custom string decryptor under Unicorn and read back its output: buffer mode passes the input as the first argument buffer and reads it back in place (decrypt(buf, len)); stack mode places the input as a C string on the stack and returns the string the function returns in x0. Use deobf_scan (field 'decryptors') to find candidates.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("Function address"),
+                "mode": string_prop("'buffer' (default, in-place buffer with args [len]) or 'stack' (input C string at x0, reads return_string)"),
+                "input": string_prop("Input text"),
+                "input_hex": string_prop("Input bytes as hex in buffer mode (takes precedence over input)"),
+                "max_instructions": int_prop("Instruction budget (default 200000)"),
+                "timeout_ms": int_prop("Timeout in milliseconds (default 3000)")
+            }), &["path", "address"])
+        },
+        {
+            "name": "deobf_stack_strings",
+            "description": "Reconstruct stack-built strings from mov/movk + str/mov-store instruction sequences.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file")
+            }), &["path"])
+        },
+        {
+            "name": "patch_ideas",
+            "description": "Suggest suitable one-tap patches for an instruction (NOP, return true/false, always/never branch, skip call).",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("Instruction address")
+            }), &["path", "address"])
+        },
+        {
+            "name": "patch_callers",
+            "description": "NOP every instruction that calls the target (calls through its own import stub included; jumps and data references are left alone). The result register then holds whatever it held before the call. dry_run lists the sites without patching.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("Target function/address"),
+                "dry_run": bool_prop("Only list call sites without patching (default false)")
+            }), &["path", "address"])
+        },
+        {
+            "name": "validate_plugin",
+            "description": "Check a plugin manifest (JSON text or a .json file) without installing it: id and name, rule types, byte patterns, match modes, architectures and whether the script parses. With 'path' a valid plugin is also run against that file ('test').",
+            "inputSchema": object_schema(json!({
+                "plugin": string_prop("Plugin JSON text or path to a .json file"),
+                "path": string_prop("Optional ELF path to test-run the plugin against")
+            }), &["plugin"])
+        },
+        {
+            "name": "add_plugin",
+            "description": "Check a plugin manifest as validate_plugin does and install it into <home folder>/plugins. An installed plugin with the same id is only overwritten with replace=true.",
+            "inputSchema": object_schema(json!({
+                "plugin": string_prop("Plugin JSON text or path to a .json file"),
+                "replace": bool_prop("Overwrite an installed plugin with the same id (default false)")
+            }), &["plugin"])
         },
         {
             "name": "discover_functions",
@@ -1691,7 +1873,13 @@ fn tool_definitions() -> Value {
                 "setup": {
                     "type": ["object", "integer", "string"],
                     "description": "Run this call first in the same image and keep what it leaves behind (carved code, heap, registered natives): {\"address\": \"0x84ed0\", \"args\": []}. Use it to run a packer's loader before a function it registers"
-                }
+                },
+                "stub_returns": {
+                    "type": "object",
+                    "description": "Override imported-function stubs before built-in servicing: {\"name-or-pattern\": integer-or-string}. A number is returned directly (e.g. {\"fgets\": 0, \"open\": -1}); a string is allocated as a C string on the emulator heap and its pointer is returned (e.g. {\"getenv\": \"1\"}); patterns support '*' at the start or end (\"*printf\", \"rand*\") and \"*\" matches every import; an exact name wins over a pattern, and a longer pattern over a shorter one. Overrides run before terminating imports too, so an overridden abort returns normally.",
+                    "additionalProperties": {"type": ["integer", "string"]}
+                },
+                "stub_log": bool_prop("Record every intercepted import call with its first four arguments, return value (null when the call ended the run) and how it was handled ('override', 'serviced', 'unserviced', 'aborted') as 'stub_log' (default false; capped at 128 calls)")
             }), &["path"])
         },
         {
@@ -2354,6 +2542,21 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "security_scan" => tool_security_scan(host, args),
         "entropy" => tool_entropy(host, args),
         "strings" => tool_strings(host, args),
+        "deobf_scan" => tool_deobf_scan(host, args),
+        "decode_string" => tool_decode_string(args),
+        "apk_rebuild" => tool_apk_rebuild(args),
+        "load_il2cpp_script" => tool_load_il2cpp_script(host, args),
+        "find_clones" => tool_find_clones(host, args),
+        "string_heatmap" => tool_string_heatmap(host, args),
+        "call_graph" => tool_call_graph(host, args),
+        "security_radar" => tool_security_radar(host, args),
+        "deobf_patch" => tool_deobf_patch(host, args),
+        "deobf_emulate_decryptor" => tool_deobf_emulate_decryptor(host, args),
+        "deobf_stack_strings" => tool_deobf_stack_strings(host, args),
+        "patch_ideas" => tool_patch_ideas(host, args),
+        "patch_callers" => tool_patch_callers(host, args),
+        "validate_plugin" => tool_validate_plugin(host, args),
+        "add_plugin" => tool_add_plugin(args),
         "discover_functions" => tool_discover_functions(host, args),
         "list_plugins" => tool_list_plugins(args),
         "run_plugin" => tool_run_plugin(host, args),
@@ -2368,6 +2571,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "server_status" => Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "build": build_info(),
+            "read_only": read_only(),
             "running": crate::request::running_in(host.session())
                 .into_iter()
                 .map(|call| call.to_json())
@@ -3444,6 +3648,42 @@ pub(crate) fn emulation_options(args: &Value) -> Result<EmulationOptions, String
             )
         }
     };
+    let stub_returns = match args.get("stub_returns") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Object(map)) => {
+            let mut list = Vec::with_capacity(map.len());
+            for (name, value) in map {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err("stub_returns names cannot be empty".to_string());
+                }
+                let spec = match value {
+                    // A negative number is its two's complement: -1 is how
+                    // most imports fail.
+                    Value::Number(number) => number
+                        .as_u64()
+                        .or_else(|| number.as_i64().map(|value| value as u64))
+                        .map(emulator::StubReturn::Value)
+                        .ok_or_else(|| {
+                            format!("stub_returns.{name} must be an integer or a string")
+                        })?,
+                    Value::String(text) => emulator::StubReturn::String(text.clone()),
+                    _ => {
+                        return Err(format!(
+                            "stub_returns.{name} must be an integer (return value) or a string (C string pointer)"
+                        ))
+                    }
+                };
+                list.push((name.to_string(), spec));
+            }
+            list
+        }
+        Some(_) => {
+            return Err(
+                "stub_returns is an object like {\"fgets\": 0, \"getenv\": \"value\"}".to_string(),
+            )
+        }
+    };
     Ok(EmulationOptions {
         args: register_args,
         string_args,
@@ -3495,6 +3735,8 @@ pub(crate) fn emulation_options(args: &Value) -> Result<EmulationOptions, String
                 args: Vec::new(),
             }),
         },
+        stub_returns,
+        stub_log: optional_bool(args, "stub_log", false),
     })
 }
 
@@ -3640,6 +3882,17 @@ fn tool_emulate_function(host: &Host, args: &Value) -> Result<String, String> {
             .imports_called
             .iter()
             .map(|(name, calls)| json!({"name": name, "calls": calls}))
+            .collect::<Vec<_>>(),
+        "stub_log": run
+            .stub_log
+            .iter()
+            .map(|call| json!({
+                "name": call.name,
+                "args": call.args.iter().map(|arg| hex(*arg)).collect::<Vec<_>>(),
+                "return_value": call.return_value.map(hex),
+                "handled": call.handled,
+                "return_string": call.return_string,
+            }))
             .collect::<Vec<_>>(),
         "syscalls": run
             .syscalls
@@ -4319,6 +4572,539 @@ fn tool_strings(host: &Host, args: &Value) -> Result<String, String> {
         "offset": offset,
         "returned": strings.len(),
         "strings": strings,
+    })
+    .to_string())
+}
+
+fn tool_deobf_scan(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let emulate = optional_bool(args, "emulate", true);
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    crate::request::check()?;
+    let report = crate::deobf::auto_scan(ctx, emulate)?;
+    crate::request::check()?;
+    let decoded = |rows: &[crate::deobf::Decoded]| -> Vec<Value> {
+        rows.iter()
+            .map(|row| {
+                json!({
+                    "address": hex(row.address),
+                    "original": row.original,
+                    "text": row.text,
+                    "label": row.label,
+                    "source": row.source,
+                })
+            })
+            .collect()
+    };
+    Ok(json!({
+        "decoded": decoded(&report.decoded),
+        "emulated": decoded(&report.emulated),
+        "decryptors": report
+            .decryptors
+            .iter()
+            .map(|c| json!({"address": hex(c.address), "name": c.name}))
+            .collect::<Vec<_>>(),
+        "decryptor_inputs": report.decryptor_inputs,
+        "stack_strings": stack_string_rows(&report.stack_strings),
+        "patterns": report
+            .patterns
+            .iter()
+            .map(|f| json!({
+                "kind": f.kind,
+                "title": f.title,
+                "detail": f.detail,
+                "address": hex(f.address),
+                "patchable": f.patchable,
+                "safe": f.safe,
+            }))
+            .collect::<Vec<_>>(),
+        "summary": {
+            "decoded": report.decoded.len(),
+            "emulated": report.emulated.len(),
+            "decryptors": report.decryptors.len(),
+            "stack_strings": report.stack_strings.len(),
+            "patterns": report.patterns.len(),
+        },
+        "truncated": report.truncated,
+    })
+    .to_string())
+}
+
+fn stack_string_rows(rows: &[crate::deobf::StackString]) -> Vec<Value> {
+    rows.iter()
+        .map(|row| json!({"address": hex(row.address), "text": row.text}))
+        .collect()
+}
+
+fn tool_decode_string(args: &Value) -> Result<String, String> {
+    let report = crate::deobf::decode_tool(args)?;
+    crate::request::check()?;
+    serde_json::to_string(&report).map_err(|e| format!("could not serialize decode result: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// Extended tools: rebuild, Il2Cpp, discovery, clones, heatmap, graph, radar,
+// Hermes diff, workspace, deobf automation, patch helpers, plugins, APK info
+// ---------------------------------------------------------------------------
+
+fn tool_apk_rebuild(args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let entry_name = string_arg(args, "entry")?;
+    let source = string_arg(args, "source")?;
+    let source_path = resolve_path(&source, "source")?;
+    let length = std::fs::metadata(&source_path)
+        .map_err(|e| format!("cannot read '{source_path}': {e}"))?
+        .len();
+    if length > crate::apk::MAX_ENTRY {
+        return Err(format!(
+            "'{source_path}' is {length} bytes; over the {} byte limit",
+            crate::apk::MAX_ENTRY
+        ));
+    }
+    let new_bytes =
+        std::fs::read(&source_path).map_err(|e| format!("cannot read '{source_path}': {e}"))?;
+    let (package, bytes) = read_package(&path)?;
+    if !package.parts.is_empty() {
+        return Err(
+            "apk_rebuild takes one APK, not a split bundle; use the app's Rebuild App".to_string(),
+        );
+    }
+    let stem = std::path::Path::new(&path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "app".to_string());
+    let out = optional_string(args, "out").unwrap_or_default();
+    let target = output_target(Some(&path), &out, &format!("{stem}_rebuilt.apk"))?;
+    let rebuilt = write_file_with(&target, |file| {
+        crate::apk::rewrite::replace_member(&bytes, &entry_name, &new_bytes, file)
+    })?;
+    Ok(json!({
+        "output": target.to_string_lossy(),
+        "entry": entry_name,
+        "bytes": rebuilt.bytes,
+        "removed": rebuilt.removed,
+        "signed": false,
+        "note": "The APK is unsigned: sign it (apksigner or any APK signer) before installing. \
+                 A copy signed with another key than the installed app only installs after that \
+                 app is uninstalled.",
+    })
+    .to_string())
+}
+
+fn tool_load_il2cpp_script(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let script = string_arg(args, "script")?;
+    let script_path = resolve_path(&script, "script")?;
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let count = crate::il2cpp::load_script_json(ctx, &script_path)?;
+    let syms = ctx.get_info().map(|i| i.syms.len()).unwrap_or(0);
+    Ok(json!({
+        "path": path,
+        "script": script_path,
+        "methods": count,
+        "symbols": syms,
+    })
+    .to_string())
+}
+
+fn tool_find_clones(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let groups = crate::clones::detect(ctx)?;
+    let clones: Vec<Value> = groups
+        .iter()
+        .map(|group| {
+            json!({
+                "fingerprint": group.fingerprint,
+                "size": group.size,
+                "members": group.members.iter().map(|&a| hex(a)).collect::<Vec<_>>(),
+                "names": group.names,
+            })
+        })
+        .collect();
+    Ok(json!({"path": path, "count": clones.len(), "clones": clones}).to_string())
+}
+
+fn tool_string_heatmap(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let heat = crate::string_heatmap::build(ctx)?;
+    let rows: Vec<Value> = heat
+        .rows
+        .iter()
+        .map(|row| {
+            json!({
+                "function": hex(row.function),
+                "function_name": row.function_name,
+                "strings": row.strings,
+                "sample": row.sample,
+            })
+        })
+        .collect();
+    Ok(
+        json!({"path": path, "rows": rows, "cells": heat.cells, "truncated": heat.truncated})
+            .to_string(),
+    )
+}
+
+fn tool_call_graph(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let max_edges = optional_usize(args, "max_edges", 20_000)?.clamp(1, 200_000);
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let graph = crate::call_graph::build(ctx, max_edges)?;
+    let rows: Vec<Value> = graph
+        .rows
+        .iter()
+        .map(|edge| {
+            json!({
+                "from": hex(edge.from),
+                "to": hex(edge.to),
+                "from_name": edge.from_name,
+                "to_name": edge.to_name,
+                "count": edge.count,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "path": path,
+        "nodes": graph.nodes,
+        "edges": graph.edges,
+        "truncated": graph.truncated,
+        "rows": rows,
+    })
+    .to_string())
+}
+
+fn tool_security_radar(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let report = crate::scanner::scan_security(ctx);
+    crate::request::check()?;
+    let mut radar = crate::scanner::radar(&report);
+    radar["path"] = json!(path);
+    Ok(radar.to_string())
+}
+
+fn tool_deobf_patch(host: &Host, args: &Value) -> Result<String, String> {
+    use crate::patcher::QuickPatchType;
+    let path = file_arg(args)?;
+    let explicit: Option<Vec<u64>> = match args.get("addresses") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(rows)) => {
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(match row {
+                    Value::String(s) => parse_hex_u64(s)?,
+                    other => u64_value(other, "addresses[]")?,
+                });
+            }
+            Some(out)
+        }
+        Some(_) => return Err("'addresses' must be an array".to_string()),
+    };
+    let all = optional_bool(args, "all", false);
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let addresses: Vec<u64> = if let Some(list) = explicit {
+        list
+    } else {
+        crate::deobf::auto_scan(&*ctx, false)?
+            .patterns
+            .iter()
+            .filter(|finding| finding.safe || (all && finding.patchable))
+            .map(|finding| finding.address)
+            .collect()
+    };
+    let mut patched = Vec::new();
+    let mut skipped = Vec::new();
+    for addr in addresses {
+        let is_thumb = crate::patcher::is_thumb_at(ctx, addr);
+        let res = crate::patcher::apply_quick_patch(ctx, addr, QuickPatchType::Nop, is_thumb);
+        if res.success {
+            patched.push(hex(addr));
+        } else {
+            skipped.push(hex(addr));
+        }
+    }
+    Ok(json!({
+        "path": path,
+        "patched": patched,
+        "skipped": skipped,
+        "undo_entries": ctx.undo_len(),
+    })
+    .to_string())
+}
+
+fn parse_hex_u64(text: &str) -> Result<u64, String> {
+    let trimmed = text.trim();
+    if let Some(hex_text) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex_text, 16).map_err(|_| format!("invalid address: {trimmed}"))
+    } else {
+        trimmed
+            .parse::<u64>()
+            .or_else(|_| u64::from_str_radix(trimmed, 16))
+            .map_err(|_| format!("invalid address: {trimmed}"))
+    }
+}
+
+fn tool_deobf_emulate_decryptor(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let mode = optional_string(args, "mode")
+        .map(|m| m.trim().to_lowercase())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "buffer".to_string());
+    if mode != "buffer" && mode != "stack" {
+        return Err(
+            "mode is 'buffer' (in-place buffer) or 'stack' (char* on the stack)".to_string(),
+        );
+    }
+    let hex_text = optional_string(args, "input_hex").filter(|s| !s.trim().is_empty());
+    let input_text = optional_string(args, "input").unwrap_or_default();
+    if mode == "stack" && hex_text.is_some() {
+        return Err(
+            "stack mode takes text 'input' only; use buffer mode for input_hex".to_string(),
+        );
+    }
+    let input_bytes = if let Some(hex_text) = hex_text {
+        crate::deobf::parse_hex_bytes(&hex_text).ok_or_else(|| "invalid input_hex".to_string())?
+    } else {
+        input_text.clone().into_bytes()
+    };
+    let max_instructions =
+        optional_usize(args, "max_instructions", 200_000)?.clamp(1, 10_000_000) as u64;
+    let timeout_ms = optional_usize(args, "timeout_ms", 3000)?.clamp(1, 60_000) as u64;
+    let options = if mode == "stack" {
+        crate::emulator::EmulationOptions {
+            stack_string: Some(input_text),
+            max_instructions,
+            timeout_ms,
+            capture_writes: false,
+            ..Default::default()
+        }
+    } else {
+        crate::emulator::EmulationOptions {
+            args: vec![input_bytes.len() as u64],
+            input_buffer: Some(input_bytes.clone()),
+            output_len: Some(input_bytes.len()),
+            max_instructions,
+            timeout_ms,
+            capture_writes: false,
+            ..Default::default()
+        }
+    };
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let run = crate::emulator::emulate_function(&ctx.raw[..], address, &options)?;
+    let output = run.output.clone().unwrap_or_default();
+    // Buffer mode decrypts in place; stack mode returns the string.
+    let output_text = match run.return_string.clone() {
+        Some(text) if mode == "stack" => text,
+        _ => crate::deobf::render_text(&output),
+    };
+    Ok(json!({
+        "function": hex(address),
+        "mode": mode,
+        "returned": run.returned,
+        "stop_reason": run.stop_reason,
+        "return_value": hex(run.return_value),
+        "return_string": run.return_string,
+        "output": output.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "),
+        "output_text": output_text,
+        "input_len": input_bytes.len(),
+    })
+    .to_string())
+}
+
+fn tool_deobf_stack_strings(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let (rows, truncated) = crate::deobf::stack_strings(ctx)?;
+    Ok(json!({
+        "count": rows.len(),
+        "stack_strings": stack_string_rows(&rows),
+        "truncated": truncated,
+    })
+    .to_string())
+}
+
+fn tool_patch_ideas(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let ctx_guard = host.context(&path)?;
+    let ctx = &*ctx_guard;
+    let ideas = crate::patcher::patch_ideas(ctx, address);
+    Ok(json!({"address": hex(address), "ideas": ideas}).to_string())
+}
+
+fn tool_patch_callers(host: &Host, args: &Value) -> Result<String, String> {
+    use crate::patcher::QuickPatchType;
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let dry_run = optional_bool(args, "dry_run", false);
+    let mut ctx_guard = host.context_mut(&path)?;
+    let ctx = &mut *ctx_guard;
+    let refs = crate::xref::find_callers_to(&*ctx, address)?;
+    let callers: Vec<u64> = refs
+        .iter()
+        .filter(|r| r.kind.eq_ignore_ascii_case("call"))
+        .map(|r| r.from_address)
+        .collect();
+    // Sorted by address, and one patch per site.
+    let mut callers = callers;
+    callers.dedup();
+    let mut patched = Vec::new();
+    let mut skipped = Vec::new();
+    if !dry_run {
+        for addr in &callers {
+            let is_thumb = crate::patcher::is_thumb_at(ctx, *addr);
+            let res = crate::patcher::apply_quick_patch(ctx, *addr, QuickPatchType::Nop, is_thumb);
+            if res.success {
+                patched.push(hex(*addr));
+            } else {
+                skipped.push(hex(*addr));
+            }
+        }
+    }
+    Ok(json!({
+        "path": path,
+        "target": hex(address),
+        "dry_run": dry_run,
+        "callers": callers.iter().map(|a| hex(*a)).collect::<Vec<_>>(),
+        "patched": patched,
+        "skipped": skipped,
+        "undo_entries": ctx.undo_len(),
+    })
+    .to_string())
+}
+
+/// Largest plugin manifest read or installed.
+const MAX_PLUGIN: u64 = 1 << 20;
+
+/// The `plugin` argument: the manifest itself, or a file holding it.
+fn read_plugin_text(args: &Value) -> Result<String, String> {
+    let too_large = || format!("the plugin is over {} KB", MAX_PLUGIN / 1024);
+    let plugin = string_arg(args, "plugin")?;
+    if plugin.trim_start().starts_with('{') {
+        if plugin.len() as u64 > MAX_PLUGIN {
+            return Err(too_large());
+        }
+        return Ok(plugin);
+    }
+    let path = resolve_path(&plugin, "plugin")?;
+    let fail = |e: std::io::Error| format!("cannot read plugin '{path}': {e}");
+    let meta = std::fs::metadata(&path).map_err(fail)?;
+    if !meta.is_file() {
+        return Err(format!("cannot read plugin '{path}': not a file"));
+    }
+    if meta.len() > MAX_PLUGIN {
+        return Err(too_large());
+    }
+    std::fs::read_to_string(&path).map_err(fail)
+}
+
+fn tool_validate_plugin(host: &Host, args: &Value) -> Result<String, String> {
+    let text = read_plugin_text(args)?;
+    let manifest: crate::plugins::PluginManifest = match serde_json::from_str(&text) {
+        Ok(m) => m,
+        Err(e) => {
+            return Ok(
+                json!({"valid": false, "errors": [format!("invalid plugin JSON: {e}")]})
+                    .to_string(),
+            )
+        }
+    };
+    let errors = crate::plugins::check_manifest(&manifest);
+    let mut reply = json!({
+        "valid": errors.is_empty(),
+        "errors": errors,
+        "id": manifest.id,
+        "name": manifest.name,
+        "version": manifest.version,
+        "rules": manifest.rules.len(),
+        "has_script": manifest.script.is_some(),
+    });
+    let test_run = optional_string(args, "path").is_some_and(|p| !p.trim().is_empty());
+    if test_run && reply["valid"] == json!(true) {
+        // Confined like every other file the server reads.
+        let path = file_arg(args)?;
+        let ctx_guard = host.context(&path)?;
+        let report = crate::plugins::run_plugin(&ctx_guard, &text);
+        reply["test"] = json!({
+            "plugin_id": report.plugin_id,
+            "findings": report.total_findings,
+            "error": report.error,
+            "truncated": report.truncated,
+        });
+    }
+    Ok(reply.to_string())
+}
+
+fn tool_add_plugin(args: &Value) -> Result<String, String> {
+    let text = read_plugin_text(args)?;
+    let manifest: crate::plugins::PluginManifest =
+        serde_json::from_str(&text).map_err(|e| format!("invalid plugin JSON: {e}"))?;
+    let errors = crate::plugins::check_manifest(&manifest);
+    if !errors.is_empty() {
+        return Err(errors.join("; "));
+    }
+    if home_dir().is_none() {
+        return Err("MCP home folder is not set".to_string());
+    }
+    // Resolved like any other path, so that a `plugins` link cannot carry the
+    // write out of the home folder.
+    let dir = resolve_path("plugins", "plugin")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create plugins folder: {e}"))?;
+    let dir = std::path::Path::new(&dir);
+    let replace = optional_bool(args, "replace", false);
+    // The file that already holds this id keeps it: two files with one id
+    // would leave one of them silently unused.
+    let installed = manifest_files(dir)?.into_iter().find(|file| {
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<crate::plugins::PluginManifest>(&text).ok())
+            .is_some_and(|other| other.id == manifest.id)
+    });
+    let file = installed.unwrap_or_else(|| {
+        let safe_id: String = manifest
+            .id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        dir.join(format!("{safe_id}.json"))
+    });
+    let replaced = file.exists();
+    if replaced && !replace {
+        return Err(format!(
+            "{} is already installed; pass replace=true to overwrite it",
+            file.display()
+        ));
+    }
+    let target = resolve_path(&file.to_string_lossy(), "plugin")?;
+    write_file(std::path::Path::new(&target), text.as_bytes())?;
+    Ok(json!({
+        "path": target,
+        "id": manifest.id,
+        "name": manifest.name,
+        "rules": manifest.rules.len(),
+        "has_script": manifest.script.is_some(),
+        "replaced": replaced,
     })
     .to_string())
 }
@@ -6717,6 +7503,25 @@ fn status_reason(status: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_only_refuses_the_calls_that_write_and_no_others() {
+        let none = json!({});
+        for name in WRITE_TOOLS {
+            let conditional = matches!(name, "emulate_function" | "identify_functions");
+            assert_eq!(writes(name, &none), !conditional, "{name}");
+        }
+        assert!(!writes("patch_callers", &json!({"dry_run": true})));
+        assert!(writes("patch_callers", &json!({"dry_run": false})));
+        assert!(writes(
+            "emulate_function",
+            &json!({"output_out": "out.bin"})
+        ));
+        assert!(writes("identify_functions", &json!({"apply": true})));
+        assert!(writes("identify_functions", &json!({"apply": "TRUE"})));
+        assert!(!writes("identify_functions", &json!({"apply": false})));
+        assert!(!writes("decompile", &none));
+    }
 
     #[test]
     fn parses_addresses_in_every_shape_a_model_sends() {

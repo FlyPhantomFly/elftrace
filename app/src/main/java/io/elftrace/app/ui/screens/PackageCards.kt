@@ -32,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,7 +40,9 @@ import io.elftrace.app.core.models.PackageHermes
 import io.elftrace.app.core.models.PackageHermesFunction
 import io.elftrace.app.core.models.PackageHermesPage
 import io.elftrace.app.core.models.PackageXref
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.tr
 
 /**
  * Package cards that survive the tab: the Hermes bundle row and the
@@ -73,7 +74,7 @@ internal fun HermesRow(
             Text(
                 bundle.name,
                 fontSize = 14.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 color = colors.textPrimary
             )
             val summary = bundle.summary
@@ -125,7 +126,7 @@ internal fun HermesRow(
                         .heightIn(min = 48.dp),
                     textStyle = androidx.compose.ui.text.TextStyle(
                         fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = LocalCodeFontFamily.current
                     ),
                     placeholder = {
                         Text("Name filter, e.g. render", fontSize = 12.sp, color = colors.textSecondary)
@@ -140,7 +141,7 @@ internal fun HermesRow(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    if (expanded) "Reload" else "Decompile",
+                    tr(if (expanded) "Reload" else "Decompile"),
                     fontSize = 12.sp,
                     color = colors.primary,
                     modifier = Modifier
@@ -232,7 +233,7 @@ internal fun HermesFunctions(
                     onClick = onMore,
                     modifier = Modifier.padding(top = 4.dp)
                 ) {
-                    Text("Show More", fontSize = 12.sp, color = colors.primary)
+                    Text(tr("Show More"), fontSize = 12.sp, color = colors.primary)
                 }
             }
         }
@@ -259,7 +260,7 @@ private fun HermesFunctionCard(function: PackageHermesFunction) {
             Text(
                 function.name.ifEmpty { "function #${function.index}" },
                 fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalCodeFontFamily.current,
                 color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -267,14 +268,14 @@ private fun HermesFunctionCard(function: PackageHermesFunction) {
             )
             if (source != null) {
                 Spacer(Modifier.width(8.dp))
-                Text(if (open) "Hide" else "Show", fontSize = 11.sp, color = colors.primary)
+                Text(tr(if (open) "Hide" else "Show"), fontSize = 11.sp, color = colors.primary)
             }
         }
         when {
             failure != null -> Text(failure, fontSize = 11.sp, color = colors.annotation)
             open && source != null -> {
                 if (source.isBlank()) {
-                    Text("Empty body", fontSize = 11.sp, color = colors.textSecondary)
+                    Text(tr("Empty body"), fontSize = 11.sp, color = colors.textSecondary)
                 } else {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -285,7 +286,7 @@ private fun HermesFunctionCard(function: PackageHermesFunction) {
                             Text(
                                 source,
                                 fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = LocalCodeFontFamily.current,
                                 color = colors.textPrimary,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -323,7 +324,7 @@ internal fun CodeXrefCard(
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(
-                "Cross-references",
+                tr("Cross-references"),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary,
@@ -376,15 +377,17 @@ internal fun CodeXrefCard(
                 onValueChange = { target = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = LocalCodeFontFamily.current),
                 label = {
                     Text(
-                        when (kind) {
-                            "string" -> "Literal"
-                            "type" -> "Class"
-                            "field" -> "Field name"
-                            else -> "Method name"
-                        },
+                        tr(
+                            when (kind) {
+                                "string" -> "Literal"
+                                "type" -> "Class"
+                                "field" -> "Field name"
+                                else -> "Method name"
+                            }
+                        ),
                         fontSize = 11.sp
                     )
                 },
@@ -402,8 +405,8 @@ internal fun CodeXrefCard(
                     onValueChange = { className = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = FontFamily.Monospace),
-                    label = { Text("Class (optional, com.foo.Bar)", fontSize = 11.sp) },
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, fontFamily = LocalCodeFontFamily.current),
+                    label = { Text(tr("Class (optional, com.foo.Bar)"), fontSize = 11.sp) },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary,
@@ -417,7 +420,7 @@ internal fun CodeXrefCard(
                 TextButton(
                     onClick = { onQuery(kind, target, className, mode) },
                     enabled = target.isNotBlank() && !loading
-                ) { Text("Look Up", fontSize = 13.sp) }
+                ) { Text(tr("Look Up"), fontSize = 13.sp) }
                 if (loading) {
                     Spacer(Modifier.width(10.dp))
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -442,7 +445,7 @@ internal fun CodeXrefCard(
                         Text(
                             report.matched_keys.take(4).joinToString("\n"),
                             fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             color = colors.annotation
                         )
                     }
@@ -466,7 +469,7 @@ internal fun CodeXrefCard(
                                         Text(
                                             "${hit.`class`}->${hit.method}",
                                             fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = LocalCodeFontFamily.current,
                                             color = colors.textPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -475,7 +478,7 @@ internal fun CodeXrefCard(
                                             Text(
                                                 hit.proto,
                                                 fontSize = 10.sp,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = LocalCodeFontFamily.current,
                                                 color = colors.textSecondary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis

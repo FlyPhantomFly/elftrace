@@ -25,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,8 +39,10 @@ import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.CrashReaderState
 
 internal class CrashActions(
@@ -79,7 +80,7 @@ internal fun CrashReportDialog(state: CrashReaderState, actions: CrashActions) {
 internal fun CrashReportSheet(state: CrashReaderState, actions: CrashActions) {
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-        Text("Crash report", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Crash report"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         val report = state.report
         val pathFrame = state.pathFrame
@@ -114,10 +115,10 @@ private fun ColumnScope.Ask(state: CrashReaderState, actions: CrashActions) {
     OutlinedTextField(
         value = state.text,
         onValueChange = actions.edit,
-        placeholder = { Text("#00 pc 000000000006bc98  /data/app/…/libfoo.so", fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+        placeholder = { Text("#00 pc 000000000006bc98  /data/app/…/libfoo.so", fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp) },
         minLines = 5,
         maxLines = 10,
-        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.textPrimary),
+        textStyle = TextStyle(fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp, color = colors.textPrimary),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
         colors = OutlinedTextFieldDefaults.colors(
@@ -156,7 +157,7 @@ private fun ColumnScope.Frames(report: CrashReport, actions: CrashActions) {
             )
         }
         listOfNotNull(report.process, report.signal, report.abort?.let { "Abort: $it" }).forEach {
-            Text(it, color = colors.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(it, color = colors.textSecondary, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         report.stacks.forEachIndexed { number, stack ->
             // Other threads only when they pass through this library.
@@ -182,7 +183,7 @@ private fun FrameRow(frame: CrashFrame, actions: CrashActions) {
         Text(
             "#%02d".format(frame.index),
             color = colors.textSecondary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             fontSize = 11.sp,
             modifier = Modifier.width(34.dp)
         )
@@ -191,18 +192,18 @@ private fun FrameRow(frame: CrashFrame, actions: CrashActions) {
                 Text(
                     frame.function?.let { "$it + 0x${(frame.offset ?: 0).toString(16)}" } ?: frame.pc,
                     color = colors.primary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(frame.pc, color = colors.address, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                Text(frame.pc, color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 10.sp)
             } else {
                 Text(
                     frame.symbol ?: frame.pc,
                     color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalCodeFontFamily.current,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -223,7 +224,7 @@ private fun ColumnScope.Path(frame: CrashFrame, path: PathToOffsetReport?, actio
     Text(
         "PATH  ${frame.function ?: "function"} + 0x${(frame.offset ?: 0).toString(16)}",
         color = colors.textSecondary,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = 11.sp
     )
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -238,14 +239,14 @@ private fun ColumnScope.Path(frame: CrashFrame, path: PathToOffsetReport?, actio
                         Text(
                             point.edge,
                             color = colors.annotation,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LocalCodeFontFamily.current,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.width(56.dp)
                         )
                         Column(Modifier.weight(1f)) {
-                            Text("%X".format(point.address), color = colors.address, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                            Text(point.instruction, color = colors.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                            Text("%X".format(point.address), color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 10.sp)
+                            Text(point.instruction, color = colors.textPrimary, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp)
                         }
                     }
                 }

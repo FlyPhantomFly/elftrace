@@ -14,7 +14,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -24,6 +23,7 @@ import io.elftrace.app.core.ExportFormat
 import io.elftrace.app.core.ExportOptions
 import io.elftrace.app.core.ExportScope
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.CodeExportState
 import io.elftrace.app.viewmodel.CodeExporter
 import io.elftrace.app.viewmodel.ExportPhase
@@ -67,7 +67,7 @@ internal fun CodeExportSheet(
 ) {
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-        Text("Export code", color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Export code"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text(
             text = state.options.title,
             color = colors.textSecondary,
@@ -219,12 +219,13 @@ private fun ScopeRow(
         selected = chosen
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = colors.textPrimary, fontSize = 13.sp)
+            Text(tr(title), color = colors.textPrimary, fontSize = 13.sp)
             Text(
-                detail,
+                // A single function's detail is its name.
+                if (scope == ExportScope.Function) detail else tr(detail),
                 color = colors.textSecondary,
                 fontSize = 11.sp,
-                fontFamily = if (scope == ExportScope.Function) FontFamily.Monospace else null,
+                fontFamily = if (scope == ExportScope.Function) LocalCodeFontFamily.current else null,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -271,14 +272,14 @@ private fun RunningExport(phase: ExportPhase.Running) {
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f)
         )
-        Text(elapsed(phase.seconds), color = colors.textSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        Text(elapsed(phase.seconds), color = colors.textSecondary, fontSize = 12.sp, fontFamily = LocalCodeFontFamily.current)
     }
     if (progress.function.isNotEmpty()) {
         Text(
             progress.function,
             color = colors.textSecondary,
             fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalCodeFontFamily.current,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -292,20 +293,20 @@ private fun FinishedExport(phase: ExportPhase.Done) {
     val colors = LocalELFTraceColors.current
     val summary = phase.summary
     Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-        Text("Saved", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Text(phase.path, color = colors.address, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        Text(tr("Saved"), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(phase.path, color = colors.address, fontSize = 12.sp, fontFamily = LocalCodeFontFamily.current)
         Spacer(Modifier.height(8.dp))
         Text(exportResultLine(summary.decompiled, summary.bytes), color = colors.textPrimary, fontSize = 12.sp)
     }
     if (summary.stopped != null) Note("The file reached its size limit, so later functions are missing.")
     if (summary.failed > 0) {
         Spacer(Modifier.height(10.dp))
-        Eyebrow("NOT DECOMPILED (${"%,d".format(summary.failed)})")
+        Eyebrow(tr("NOT DECOMPILED (%s)", "%,d".format(summary.failed)))
         for (error in summary.errors) {
             Column(Modifier.padding(vertical = 4.dp)) {
                 Text(
                     "${error.name} ${error.address}",
-                    color = colors.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                    color = colors.textPrimary, fontSize = 11.sp, fontFamily = LocalCodeFontFamily.current,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Text(error.error, color = colors.textSecondary, fontSize = 11.sp)

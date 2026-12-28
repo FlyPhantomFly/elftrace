@@ -114,6 +114,11 @@ fn tools_list_is_well_formed_and_read_only() {
             "hbc_patch_function",
             "hbc_patch_string",
             "hbc_save",
+            "apk_rebuild",
+            "load_il2cpp_script",
+            "deobf_patch",
+            "patch_callers",
+            "add_plugin",
         ]
         .contains(&name)
         {
@@ -347,7 +352,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        64
+        79
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -547,6 +552,11 @@ fn every_advertised_tool_dispatches_and_declares_annotations() {
         "hbc_patch_function",
         "hbc_patch_string",
         "hbc_save",
+        "apk_rebuild",
+        "load_il2cpp_script",
+        "deobf_patch",
+        "patch_callers",
+        "add_plugin",
     ];
 
     for tool in tools {
