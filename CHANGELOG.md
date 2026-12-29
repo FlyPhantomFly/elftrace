@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.5.0
 
 - **Changes to an app's code are kept.** A method you changed in the package
   screen is still changed after you open another package or close the app. The

@@ -584,7 +584,7 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
-### Unreleased
+### 4.5.0
 
 107. **Hermes code that does what the bytecode does.** hermes-decomp is our own
     maintained fork, with the unmerged work of others and fixes for literals,
