@@ -49,6 +49,7 @@ pub mod patcher;
 pub mod pattern;
 pub mod plugins;
 pub mod propagation;
+pub mod relocs;
 pub mod request;
 pub mod resources;
 pub mod scanner;

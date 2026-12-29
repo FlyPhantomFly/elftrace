@@ -1599,12 +1599,10 @@ impl ElfContext {
             })
             .collect();
         // A RELA library keeps a pointer's value in its relocation.
-        let addends: HashMap<u64, u64> = obj
-            .dynamic_relocations()
+        let addends: HashMap<u64, u64> = crate::relocs::read(obj)
+            .entries
             .into_iter()
-            .flatten()
-            .filter(|(_, reloc)| reloc.addend() > 0)
-            .map(|(address, reloc)| (address, reloc.addend() as u64))
+            .filter_map(|reloc| Some((reloc.at, reloc.addend.filter(|addend| *addend > 0)? as u64)))
             .collect();
         let width = if obj.is_64() { 8 } else { 4 };
         for section in obj.sections() {
@@ -2356,28 +2354,26 @@ pub fn register_native_rows(syms: &[SymsDTO]) -> Vec<(u64, String, String)> {
 /// 64-bit library they are zero in the file and only the relocations hold them.
 pub(crate) fn relocate(obj: &object::File, data: &mut [(u64, Vec<u8>)]) {
     use object::ObjectSymbolTable;
-    let Some(relocations) = obj.dynamic_relocations() else {
-        return;
-    };
     let width = if obj.is_64() { 8 } else { 4 };
     let symbols = obj.dynamic_symbol_table();
     data.sort_by_key(|(start, _)| *start);
-    for (at, relocation) in relocations {
-        let implicit = relocation.has_implicit_addend();
-        let base = match relocation.target() {
-            // A 32-bit slot already holds its image-relative address.
-            object::RelocationTarget::Absolute if implicit => continue,
-            object::RelocationTarget::Absolute => 0,
-            object::RelocationTarget::Symbol(index) => {
-                match symbols
-                    .as_ref()
-                    .and_then(|table| table.symbol_by_index(index).ok())
-                {
-                    Some(symbol) if symbol.address() != 0 => symbol.address(),
-                    _ => continue,
-                }
+    for relocation in crate::relocs::read(obj).entries {
+        let at = relocation.at;
+        let base = if relocation.symbol == 0 {
+            // The slot already holds its image-relative address.
+            if relocation.addend.is_none() {
+                continue;
             }
-            _ => continue,
+            0
+        } else {
+            let index = object::SymbolIndex(relocation.symbol as usize);
+            match symbols
+                .as_ref()
+                .and_then(|table| table.symbol_by_index(index).ok())
+            {
+                Some(symbol) if symbol.address() != 0 => symbol.address(),
+                _ => continue,
+            }
         };
         let index = data.partition_point(|(start, _)| *start <= at);
         let Some((start, bytes)) = index.checked_sub(1).and_then(|i| data.get_mut(i)) else {
@@ -2388,13 +2384,14 @@ pub(crate) fn relocate(obj: &object::File, data: &mut [(u64, Vec<u8>)]) {
             .checked_add(width)
             .and_then(|end| bytes.get_mut(offset..end))
         {
-            let addend = if implicit {
-                let mut held = [0u8; 8];
-                held[..width].copy_from_slice(slot);
-                u64::from_le_bytes(held)
-            } else {
-                relocation.addend() as u64
-            };
+            let addend = relocation.addend.map_or_else(
+                || {
+                    let mut held = [0u8; 8];
+                    held[..width].copy_from_slice(slot);
+                    u64::from_le_bytes(held)
+                },
+                |addend| addend as u64,
+            );
             let value = base.wrapping_add(addend);
             slot.copy_from_slice(&value.to_le_bytes()[..width]);
         }

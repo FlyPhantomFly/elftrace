@@ -17,10 +17,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-use object::{
-    Object, ObjectSection, ObjectSegment, ObjectSymbol, ObjectSymbolTable, RelocationFlags,
-    RelocationTarget,
-};
+use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol, ObjectSymbolTable};
 use unicorn_engine::unicorn_const::{
     Arch, HookType, MemType, Mode, Prot, Query, X86Insn, MILLISECOND_SCALE,
 };
@@ -3600,126 +3597,36 @@ fn write_bool_arg(
 /// Apply the dynamic relocations the loader can resolve. Returns the number of
 /// relocations left alone (unsupported type or target outside the image).
 /// The `PT_DYNAMIC` tables a loader needs when the section header table is
-/// gone: the symbol table, the string table and the relocation arrays.
+/// gone: the symbol table and the string table.
 struct DynamicTables {
     symtab: usize,
     strtab: usize,
     syment: usize,
     count: usize,
-    rela: Vec<(usize, usize)>,
 }
 
 fn parse_dynamic_tables(raw: &[u8]) -> Option<DynamicTables> {
-    let is64 = *raw.get(4)? == 2;
-    if *raw.get(5)? != 1 {
+    let dynamic = crate::relocs::Dynamic::parse(raw)?;
+    let (strtab, symtab, hash, syment) = (5, 6, 4, 11);
+    let symtab = dynamic.offset(dynamic.get(symtab)?)?;
+    let strtab = dynamic.offset(dynamic.get(strtab)?)?;
+    let least = if dynamic.is64 { 24 } else { 16 };
+    let syment = dynamic.get(syment).map_or(least, |size| size as usize);
+    if syment < least {
         return None;
     }
-    let at16 = |o: usize| -> Option<u16> {
-        Some(u16::from_le_bytes(raw.get(o..)?.get(..2)?.try_into().ok()?))
-    };
-    let at32 = |o: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(raw.get(o..)?.get(..4)?.try_into().ok()?))
-    };
-    let at64 = |o: usize| -> Option<u64> {
-        Some(u64::from_le_bytes(raw.get(o..)?.get(..8)?.try_into().ok()?))
-    };
-    let word = |o: usize| -> Option<u64> {
-        if is64 {
-            at64(o)
-        } else {
-            at32(o).map(u64::from)
+    let count = match dynamic.get(hash).and_then(|at| dynamic.offset(at)) {
+        Some(at) => {
+            let count = raw.get(at.checked_add(4)?..)?.get(..4)?;
+            u32::from_le_bytes(count.try_into().ok()?) as usize
         }
+        None => strtab.saturating_sub(symtab) / syment,
     };
-    let phoff = word(if is64 { 32 } else { 28 })? as usize;
-    let phentsize = at16(if is64 { 54 } else { 42 })? as usize;
-    let phnum = at16(if is64 { 56 } else { 44 })? as usize;
-    let mut loads = Vec::new();
-    let mut dynamic = None;
-    for i in 0..phnum {
-        let p = phoff.checked_add(i.checked_mul(phentsize)?)?;
-        let ty = at32(p)?;
-        // Elf64_Phdr has p_flags second, Elf32_Phdr near the end.
-        let (off_at, vaddr_at, filesz_at) = if is64 { (8, 16, 32) } else { (4, 8, 16) };
-        let off = word(p.saturating_add(off_at))?;
-        let vaddr = word(p.saturating_add(vaddr_at))?;
-        let filesz = word(p.saturating_add(filesz_at))?;
-        match ty {
-            1 => loads.push((vaddr, off, filesz)),
-            2 => dynamic = Some((off, filesz)),
-            _ => {}
-        }
-    }
-    let (dyn_off, dyn_sz) = dynamic?;
-    let va_to_off = |va: u64| -> Option<usize> {
-        loads
-            .iter()
-            .find(|(start, _, len)| {
-                start
-                    .checked_add(*len)
-                    .is_some_and(|end| va >= *start && va < end)
-            })
-            .and_then(|(start, off, _)| (va - start).checked_add(*off))
-            .map(|off| off as usize)
-            .filter(|off| *off < raw.len())
-    };
-    let entsize = if is64 { 16 } else { 8 };
-    let mut symtab = None;
-    let mut strtab = None;
-    let mut syment = if is64 { 24 } else { 16 };
-    let mut hash = None;
-    let mut rela = None;
-    let mut relasz = None;
-    let mut jmprel = None;
-    let mut pltrelsz = None;
-    let dyn_end = (dyn_off as usize).checked_add(dyn_sz as usize);
-    let mut o = dyn_off as usize;
-    while o
-        .checked_add(entsize)
-        .zip(dyn_end)
-        .is_some_and(|(next, end)| next <= end)
-    {
-        let tag = word(o)?;
-        let val = word(o + entsize / 2)?;
-        match tag {
-            2 => pltrelsz = Some(val),
-            4 => hash = Some(val),
-            5 => strtab = Some(val),
-            6 => symtab = Some(val),
-            7 => rela = Some(val),
-            8 => relasz = Some(val),
-            11 => syment = val as usize,
-            23 => jmprel = Some(val),
-            _ => {}
-        }
-        o += entsize;
-    }
-    let symtab = va_to_off(symtab?)?;
-    let strtab = va_to_off(strtab?)?;
-    if syment < entsize {
-        return None;
-    }
-    let count = match hash.and_then(va_to_off) {
-        Some(h) => at32(h.saturating_add(4))?.min(200_000) as usize,
-        None => (strtab.saturating_sub(symtab) / syment).min(200_000),
-    };
-    let mut rela_entries = Vec::new();
-    if let (Some(off), Some(sz)) = (rela.and_then(va_to_off), relasz) {
-        rela_entries.push((off, sz as usize));
-    }
-    if let (Some(off), Some(sz)) = (jmprel.and_then(va_to_off), pltrelsz) {
-        if !rela_entries
-            .iter()
-            .any(|(known, size)| *known == off && *size == sz as usize)
-        {
-            rela_entries.push((off, sz as usize));
-        }
-    }
     Some(DynamicTables {
         symtab,
         strtab,
         syment,
         count: count.min(200_000),
-        rela: rela_entries,
     })
 }
 
@@ -3736,6 +3643,7 @@ fn c_str_at(raw: &[u8], at: usize) -> Option<String> {
 /// forms are handled here; 32-bit targets fall back to the section path.
 fn apply_dynamic_relocations(
     raw: &[u8],
+    relocs: &[crate::relocs::Reloc],
     emu: &mut Unicorn<'_, ()>,
     guest: Guest,
     bias: u64,
@@ -3757,82 +3665,76 @@ fn apply_dynamic_relocations(
         Some(u64::from_le_bytes(raw.get(o..)?.get(..8)?.try_into().ok()?))
     };
     let mut skipped = 0u64;
-    for (off, size) in &tables.rela {
-        let Some(end) = off.checked_add(*size) else {
+    for reloc in relocs {
+        let target = bias.wrapping_add(reloc.at);
+        if !mapped
+            .iter()
+            .any(|(start, end)| target >= *start && target < *end)
+        {
+            skipped += 1;
             continue;
+        }
+        let addend = match reloc.addend {
+            Some(addend) => addend as u64,
+            None => emu
+                .mem_read_as_vec(target, 8)
+                .ok()
+                .and_then(|bytes| Some(u64::from_le_bytes(bytes.try_into().ok()?)))
+                .unwrap_or(0),
         };
-        let mut o = *off;
-        while o.checked_add(24).is_some_and(|next| next <= end) {
-            let (Some(r_offset), Some(r_info), Some(addend)) = (at64(o), at64(o + 8), at64(o + 16))
-            else {
-                break;
-            };
-            o += 24;
-            let target = bias.wrapping_add(r_offset);
-            if !mapped
-                .iter()
-                .any(|(start, end)| target >= *start && target < *end)
-            {
-                skipped += 1;
-                continue;
-            }
-            let r_type = (r_info & 0xffff_ffff) as u32;
-            let value = match (arm64, r_type) {
-                (true, R_AARCH64_RELATIVE) | (false, R_X86_64_RELATIVE) => {
-                    bias.wrapping_add(addend)
-                }
-                (true, R_AARCH64_ABS64 | R_AARCH64_GLOB_DAT | R_AARCH64_JUMP_SLOT)
-                | (false, R_X86_64_64 | R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT) => {
-                    let index = (r_info >> 32) as usize;
-                    // S + A: the addend matters for a pointer into an object.
-                    let entry = tables
-                        .symtab
-                        .checked_add(index.saturating_mul(tables.syment))
-                        .filter(|entry| *entry < raw.len());
-                    let st_value = entry
-                        .and_then(|entry| at64(entry.saturating_add(8)))
-                        .unwrap_or(0);
-                    if st_value != 0 {
-                        bias.wrapping_add(st_value).wrapping_add(addend)
+        let r_type = reloc.r_type;
+        let value = match (arm64, r_type) {
+            (true, R_AARCH64_RELATIVE) | (false, R_X86_64_RELATIVE) => bias.wrapping_add(addend),
+            (true, R_AARCH64_ABS64 | R_AARCH64_GLOB_DAT | R_AARCH64_JUMP_SLOT)
+            | (false, R_X86_64_64 | R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT) => {
+                let index = reloc.symbol as usize;
+                // S + A: the addend matters for a pointer into an object.
+                let entry = tables
+                    .symtab
+                    .checked_add(index.saturating_mul(tables.syment))
+                    .filter(|entry| *entry < raw.len());
+                let st_value = entry
+                    .and_then(|entry| at64(entry.saturating_add(8)))
+                    .unwrap_or(0);
+                if st_value != 0 {
+                    bias.wrapping_add(st_value).wrapping_add(addend)
+                } else {
+                    let name_off = entry.and_then(&at32).unwrap_or(0) as usize;
+                    let name = c_str_at(raw, tables.strtab.saturating_add(name_off))
+                        .unwrap_or_else(|| format!("<import {}>", stubs.names.len()));
+                    let sym_type = entry
+                        .and_then(|entry| at32(entry.saturating_add(4)))
+                        .unwrap_or(0) as u8
+                        & 0xf;
+                    let object_import = sym_type == 1 || (sym_type != 2 && is_data_import(&name));
+                    if object_import {
+                        stubs.data_slot(emu, &name, 8)?
                     } else {
-                        let name_off = entry.and_then(&at32).unwrap_or(0) as usize;
-                        let name = c_str_at(raw, tables.strtab.saturating_add(name_off))
-                            .unwrap_or_else(|| format!("<import {}>", stubs.names.len()));
-                        let sym_type = entry
-                            .and_then(|entry| at32(entry.saturating_add(4)))
-                            .unwrap_or(0) as u8
-                            & 0xf;
-                        let object_import =
-                            sym_type == 1 || (sym_type != 2 && is_data_import(&name));
-                        if object_import {
-                            stubs.data_slot(emu, &name, 8)?
-                        } else {
-                            match stubs.by_name.get(&name) {
-                                Some(at) => *at,
-                                None => {
-                                    if stubs.names.len() as u64 >= STUB_SLOTS {
-                                        skipped += 1;
-                                        continue;
-                                    }
-                                    let at = stubs.base + stubs.names.len() as u64 * STUB_STRIDE;
-                                    emu.mem_write(at, guest.ret_bytes())
-                                        .map_err(|e| format!("Failed to write stub: {}", e))?;
-                                    stubs.names.push(name.clone());
-                                    stubs.by_name.insert(name, at);
-                                    at
+                        match stubs.by_name.get(&name) {
+                            Some(at) => *at,
+                            None => {
+                                if stubs.names.len() as u64 >= STUB_SLOTS {
+                                    skipped += 1;
+                                    continue;
                                 }
+                                let at = stubs.base + stubs.names.len() as u64 * STUB_STRIDE;
+                                emu.mem_write(at, guest.ret_bytes())
+                                    .map_err(|e| format!("Failed to write stub: {}", e))?;
+                                stubs.names.push(name.clone());
+                                stubs.by_name.insert(name, at);
+                                at
                             }
                         }
                     }
                 }
-                _ => {
-                    skipped += 1;
-                    continue;
-                }
-            };
-            emu.mem_write(target, &value.to_le_bytes())
-                .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;
-        }
+            }
+            _ => {
+                skipped += 1;
+                continue;
+            }
+        };
+        emu.mem_write(target, &value.to_le_bytes())
+            .map_err(|e| format!("Failed to apply relocation at {:#x}: {}", target, e))?;
     }
     Ok(skipped)
 }
@@ -3988,35 +3890,30 @@ fn apply_relocations(
     mapped: &[(u64, u64)],
 ) -> Result<u64, String> {
     let mut skipped = 0u64;
-    let relocs: Vec<_> = obj
-        .dynamic_relocations()
-        .map(|relocs| relocs.collect())
-        .unwrap_or_default();
-    if relocs.is_empty() {
-        return apply_dynamic_relocations(raw, emu, guest, bias, stubs, mapped);
+    let relocations = crate::relocs::read(obj);
+    let relocs = relocations.entries;
+    // Without section headers `object` has no symbols to name the imports by.
+    if relocations.from_dynamic || obj.dynamic_symbol_table().is_none() {
+        return apply_dynamic_relocations(raw, &relocs, emu, guest, bias, stubs, mapped);
     }
-    for (offset, reloc) in relocs {
-        let target = bias.saturating_add(offset);
+    for reloc in relocs {
+        let target = bias.saturating_add(reloc.at);
         if !mapped.iter().any(|(s, e)| target >= *s && target < *e) {
             skipped += 1;
             continue;
         }
-        let r_type = match reloc.flags() {
-            RelocationFlags::Elf { r_type } => r_type.0,
-            _ => {
-                skipped += 1;
-                continue;
+        let r_type = reloc.r_type;
+        let addend = match reloc.addend {
+            Some(addend) => addend as u64,
+            None => {
+                let word = if guest.kind().is_32bit() { 4 } else { 8 };
+                let mut held = [0u8; 8];
+                if let Ok(bytes) = emu.mem_read_as_vec(target, word) {
+                    held[..word].copy_from_slice(&bytes);
+                }
+                u64::from_le_bytes(held)
             }
         };
-        let mut addend = reloc.addend() as u64;
-        if guest.kind().is_32bit() && reloc.has_implicit_addend() {
-            // `.rel.dyn` on 32-bit targets keeps the addend in the relocated word.
-            if let Ok(bytes) = emu.mem_read_as_vec(target, 4) {
-                if let Ok(word) = <[u8; 4]>::try_from(&bytes[..]) {
-                    addend = u32::from_le_bytes(word) as u64;
-                }
-            }
-        }
         let value = match (guest.kind(), r_type) {
             (ArchKind::Arm64, R_AARCH64_RELATIVE)
             | (ArchKind::Arm32, R_ARM_RELATIVE)
@@ -4026,12 +3923,15 @@ fn apply_relocations(
             | (ArchKind::Arm32, R_ARM_ABS32 | R_ARM_GLOB_DAT | R_ARM_JUMP_SLOT)
             | (ArchKind::X86_64, R_X86_64_64 | R_X86_64_GLOB_DAT | R_X86_64_JUMP_SLOT)
             | (ArchKind::X86_32, R_386_32 | R_386_GLOB_DAT | R_386_JUMP_SLOT) => {
-                match reloc.target() {
+                match reloc.symbol {
+                    // Relative-style target with an explicit addend.
+                    0 => bias.wrapping_add(addend),
                     // A relocation's symbol index is an index into `.dynsym`.
                     // `symbol_by_index` reads `.symtab` whenever the file has
                     // one, which turns imports into section-address symbols, so
                     // the stub is never written and the PLT branches into data.
-                    RelocationTarget::Symbol(index) => {
+                    index => {
+                        let index = object::SymbolIndex(index as usize);
                         let sym = obj
                             .dynamic_symbol_table()
                             .and_then(|table| table.symbol_by_index(index).ok());
@@ -4099,8 +3999,6 @@ fn apply_relocations(
                             }
                         }
                     }
-                    // Relative-style target with an explicit addend.
-                    _ => bias.wrapping_add(addend),
                 }
             }
             _ => {
