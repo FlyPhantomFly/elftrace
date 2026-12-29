@@ -6,8 +6,9 @@ effort), then the completed items. The numbers are stable IDs used by code comme
 `CHANGELOG.md` ("idea 24"); they are not ranks. Each item names the code it
 touches.
 
-hermes-decomp stays pinned to `FlyPhantomFly/hermes-decomp` until upstream
-merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
+hermes-decomp is pinned to the `maintained` branch of our own fork,
+`FlyPhantomFly/hermes-decomp`. The original has not merged fixes since
+October 2026 (SymbioticSec/hermes-decomp#36 is still open).
 
 ## Known limits
 
@@ -15,6 +16,12 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   hermes-decomp on a thread, which a cancel abandons but cannot stop.
 - **Very large Hermes functions.** `export_code` writes a function over 512 KB
   as HASM: hermes-decomp needs many minutes for one.
+- **Hermes code that still reads wrong.** Small programs compiled with the
+  official compilers and run again after decompiling show these left: `for..in`
+  loops, object rest patterns (`{a, ...rest}`), variables a nested function
+  shares with its parent in bytecode 96 and older, `i++` used as a value inside
+  a nested function, generators and `class B extends A` calls in 98 and 99.
+  The HASM of a function is exact; compare with it before relying on a detail.
 - **Signatures.** They fit the compiler and options of the reference: the same
   OpenSSL release built by someone else matches in part or not at all. Only
   arm64 has whole-body signatures; the other architectures compare the first
@@ -577,8 +584,13 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
-### Unreleased
+### 4.5.0
 
+107. **Hermes code that does what the bytecode does.** hermes-decomp is our own
+    maintained fork, with the unmerged work of others and fixes for literals,
+    shared code after branches, loops and `try`, and the order of reads and
+    stores. `tests/hermes_paths_tests.rs` covers it here; the fork runs its
+    programs through six compilers. What still reads wrong is under Known limits.
 78. **Bytecode edits that last, for AI clients too.** `dex_patch`, `dex_patches`
     and `dex_undo` keep edits per session; `dex_disasm` shows them. `apk_rebuild`
     takes several files, those edits, the manifest switches and split bundles,

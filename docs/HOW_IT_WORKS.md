@@ -36,7 +36,7 @@ decompiler of its own.
 **Other libraries** do specific jobs: [Capstone](https://www.capstone-engine.org/)
 turns machine code into readable instructions,
 [Unicorn](https://www.unicorn-engine.org/) emulates a processor, and
-[hermes-decomp](https://github.com/SymbioticSec/hermes-decomp) reads React Native
+[hermes-decomp](https://github.com/FlyPhantomFly/hermes-decomp) reads React Native
 bundles.
 
 **The MCP server** lets an AI assistant call the engine. MCP (Model Context

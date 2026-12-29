@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.5.0
 
 - **Changes to an app's code are kept.** A method you changed in the package
   screen is still changed after you open another package or close the app. The
@@ -26,6 +26,18 @@
   page has a blue tint. AMOLED keeps its black page and Phantom its own colors.
   If you never chose an accent or a tint, you will see the new ones after the
   update; **Appearance** changes them back (Teal and **No tint**).
+- **Decompiled Hermes code is right far more often.** The decompiler is now our
+  own maintained copy of hermes-decomp, with the work of
+  [SokolskyNikita/hermes-decomp](https://github.com/SokolskyNikita/hermes-decomp)
+  and our own fixes. In 246 checks (small programs, six official compilers from
+  bytecode 60 to 99), the decompiled code ran like the original in 200, up from
+  75. What changed:
+  - `undefined` inside an object or array no longer shifts the values after it
+    (bytecode 98 and 99). `{b: undefined, c: "x"}` showed `c: null`.
+  - Code after a `try`, in a `switch` or in nested loops is no longer missing
+    from some paths, and a `return` in the middle is kept.
+  - A value read before it is changed is no longer shown as read afterwards.
+  - `for..of` loops, `delete` and class methods read like the source.
 - **United States spelling** in the app, the messages and the guide: color,
   license, canceled.
 - **A constructor no longer returns at once.** Android refuses to load a class

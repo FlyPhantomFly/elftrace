@@ -94,7 +94,14 @@ fn post(address: SocketAddr, message: &Value) -> (u16, Value) {
         !head.contains("\r\nmcp-session-id:"),
         "no session id may be issued: {head}"
     );
-    (status, serde_json::from_str(&body).unwrap_or(json!(body)))
+    // A call that takes a while is answered as an event stream; the reply is
+    // the last event.
+    let last_event = body
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .next_back();
+    let text = last_event.unwrap_or(&body);
+    (status, serde_json::from_str(text).unwrap_or(json!(body)))
 }
 
 fn reply(answer: &Value) -> Value {
