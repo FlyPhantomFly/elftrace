@@ -95,7 +95,7 @@ data class UpdateActions(
 /**
  * The Settings dialog: the gear on the Files screen. General holds the
  * appearance switch and the MCP server; Updates checks GitHub Releases on
- * demand; About describes the app and links to its docs, code and licences.
+ * demand; About describes the app and links to its docs, code and licenses.
  * The documentation and changelog links are pinned to the installed release.
  */
 @Composable
@@ -256,7 +256,7 @@ private fun GeneralTab(
     Column {
         SettingRow(
             title = tr("Dark theme"),
-            subtitle = "Use the dark colour scheme.",
+            subtitle = "Use the dark color scheme.",
             leading = {
                 ThemeToggleIcon(
                     isDark = isDark,
@@ -271,7 +271,7 @@ private fun GeneralTab(
         )
         SettingRow(
             title = tr("Appearance"),
-            subtitle = "Theme, colours, text size, code font and language",
+            subtitle = "Theme, colors, text size, code font and language",
             leading = {
                 Icon(
                     Icons.Default.Palette,
@@ -655,7 +655,7 @@ private fun AboutTab(
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            "ELFTrace analyses ELF libraries, APK/DEX packages and Hermes bundles on Android. " +
+            "ELFTrace analyzes ELF libraries, APK/DEX packages and Hermes bundles on Android. " +
                 "It disassembles, decompiles, emulates, searches and patches, and can serve the " +
                 "same engine to AI clients over MCP.",
             color = colors.textSecondary,

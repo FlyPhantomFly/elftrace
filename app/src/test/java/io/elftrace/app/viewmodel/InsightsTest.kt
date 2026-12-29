@@ -19,7 +19,7 @@ import org.junit.Test
 /** The analyses' state against an engine that records what it is asked. */
 class InsightsTest {
     private val asked: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
-    private val cancelled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
+    private val canceled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
     private val nopped: MutableList<List<Long>> = Collections.synchronizedList(mutableListOf())
     private val refused = mutableSetOf<Long>()
 
@@ -44,7 +44,7 @@ class InsightsTest {
         override fun newToken(kind: String) = ++tokens
 
         override fun cancel(token: Long) {
-            cancelled += token
+            canceled += token
         }
     }
 
@@ -130,7 +130,7 @@ class InsightsTest {
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         onMain { insights.decoder.run("second") }
         assertEquals("new", awaitDone(insights.decoder).status)
-        assertEquals(setOf(1L), cancelled.toSet())
+        assertEquals(setOf(1L), canceled.toSet())
         release.countDown()
         Thread.sleep(50)
         assertEquals("new", onMain { insights.decoder.value!!.status })
@@ -153,7 +153,7 @@ class InsightsTest {
         assertEquals(Load.Idle, insights.listing.state.value)
         assertEquals(0L, insights.listingFrom.value)
         assertTrue(insights.listingHistory.value.isEmpty())
-        assertTrue(2L in cancelled)
+        assertTrue(2L in canceled)
     }
 
     @Test

@@ -156,7 +156,7 @@ class HermesBridge private constructor(
     fun export(): ByteArray = JNIBridge.hbcBytes(handle)
 
     override fun close() {
-        // Synchronised like JNIBridge.close: two closes racing past an
+        // Synchronized like JNIBridge.close: two closes racing past an
         // unguarded check would free the native bundle twice.
         synchronized(this) {
             if (isClosed) return

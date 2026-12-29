@@ -636,8 +636,8 @@ pub fn identify(ctx: &mut ElfContext, file: &SignatureFile, apply: bool) -> Iden
     for (index, (address, from)) in candidates.into_iter().enumerate() {
         if index.is_multiple_of(256) {
             if crate::request::stopped() {
-                // Nothing is renamed by a cancelled run; the MCP tool turns
-                // this into the "cancelled" error.
+                // Nothing is renamed by a canceled run; the MCP tool turns
+                // this into the "canceled" error.
                 return IdentifyReport::default();
             }
             crate::request::progress(index as u64, total, "matching signatures");

@@ -8,7 +8,7 @@ compiled into **DEX** files, and any native code into `.so` libraries.
 
 Use **Open** for a file, or **Apps** for something already installed. If the
 package contains libraries or bundles, ELFTrace offers them in a list. Pick one
-to analyse it, or tap **Open Package**.
+to analyze it, or tap **Open Package**.
 
 The package also stays available as a bar at the top of the Files screen while
 you study one of its libraries. Tap it to go back to the package.
@@ -18,7 +18,7 @@ The package screen has six tabs: **About**, **Classes**, **Strings**, **Uses**,
 
 ## About
 
-The first tab summarises the app.
+The first tab summarizes the app.
 
 **Signature.** Says whether the package's signature checks out, and shows the
 fingerprint of the certificate. "Signature verified" means the contents match
@@ -28,7 +28,7 @@ To know that, compare the fingerprint with a copy you trust.
 **Basics.** Package name, version, the Android versions it supports and the
 screen that opens first.
 
-**Built with.** Packers, protections and frameworks that ELFTrace recognises from
+**Built with.** Packers, protections and frameworks that ELFTrace recognizes from
 the names of files in the package. A *packer* hides or encrypts an app's code.
 Treat these as hints.
 
@@ -113,7 +113,7 @@ for, the links it answers, and **Open the class** to read its code.
 ## Resources
 
 *Resources* are the named values and files packed with the app, such as its text,
-colours and images. Filter by name, or by a number such as `0x7f010000` if you
+colors and images. Filter by name, or by a number such as `0x7f010000` if you
 found one in the code.
 
 ## Native links

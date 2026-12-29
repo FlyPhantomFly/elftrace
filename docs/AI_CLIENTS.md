@@ -97,7 +97,7 @@ On the desktop there is no such limit: the server can reach any file you can.
 - **Mind what you share.** What the assistant reads from a file is sent to the
   company that runs the assistant. Don't use it on files you are not allowed to
   share.
-- **Files can contain instructions.** Text inside an analysed file could be
+- **Files can contain instructions.** Text inside an analyzed file could be
   written to mislead an assistant. Check what it proposes before you let it
   change anything important.
 
@@ -105,7 +105,7 @@ On the desktop there is no such limit: the server can reach any file you can.
 
 - Patches made by an assistant stay in memory until it saves them with `save`
   (or `hbc_save`), which writes a new file.
-- Long jobs report progress and can be cancelled from the client.
+- Long jobs report progress and can be canceled from the client.
 - If the server stops answering while the screen is off, open the MCP dialog's
   **Settings** and tap **Battery exemption**.
 - Ready-made tasks are offered as MCP *prompts*: triage an app, a library or a

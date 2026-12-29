@@ -133,10 +133,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Teardown runs on [nativeDispatcher], not the main thread. `viewModelScope`
-     * is cancelled before `onCleared`, but a JNI call already executing is not
+     * is canceled before `onCleared`, but a JNI call already executing is not
      * interrupted — closing the handle on the main thread would free the
      * `ElfContext` under it. Queueing the close on the same single-threaded
-     * dispatcher serialises it behind whatever native call is in flight.
+     * dispatcher serializes it behind whatever native call is in flight.
      */
     private val teardownScope = CoroutineScope(SupervisorJob() + nativeDispatcher)
 
@@ -270,7 +270,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _flowchartNavHistory = MutableStateFlow<List<FlowchartNavPoint>>(emptyList())
 
     /**
-     * Function and block the Flowchart must centre and select after
+     * Function and block the Flowchart must center and select after
      * [flowchartBack]: the one the jump left, so a return lands where the reader
      * was rather than on Block 0. [address] identifies the caller's own graph,
      * since block ids repeat across functions. The screen clears it once it has
@@ -608,7 +608,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { FontImport.keepOnly(appContext.filesDir, null) }
     }
 
-    /** Takes the accent colour from a picture. */
+    /** Takes the accent color from a picture. */
     fun pickAccentFromImage(context: Context, uri: Uri, onError: (String) -> Unit) {
         viewModelScope.launch {
             val color = withContext(Dispatchers.IO) {
@@ -938,7 +938,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (_currentAddress.value != addr) return@launch
             decompileBuiltFor = want
-            // If the Ghidra run was cancelled, keep the in-house preview rather
+            // If the Ghidra run was canceled, keep the in-house preview rather
             // than replacing it with a failure message.
             if (text.isNullOrBlank()) {
                 if (_decompileText.value.isBlank()) {
@@ -1123,7 +1123,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         // Release the native ElfContext deterministically instead of waiting
         // for the GC. This is queued on the native dispatcher so it cannot free
-        // the context underneath a JNI call that is still running (cancelling
+        // the context underneath a JNI call that is still running (canceling
         // viewModelScope does not interrupt one already executing).
         val bridge = _bridge.value
         _bridge.value = null
@@ -1227,7 +1227,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     val token = JNIBridge.createToken("manifest")
                     val workDir = File(app.cacheDir, "manifest-apply-$token")
                     val unpackDir = File(app.cacheDir, "manifest-unpack-$token")
-                    // Stops the native planner too if the build coroutine is cancelled.
+                    // Stops the native planner too if the build coroutine is canceled.
                     val cancellation = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion {
                         JNIBridge.cancelToken(token)
                     }
@@ -1846,7 +1846,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val input = appContext.contentResolver.openInputStream(uri.toUri())
                 ?: throw java.io.IOException("the package can no longer be opened")
             // Copy beside the target and rename, so a failed read never leaves
-            // a truncated package for the next tap to analyse.
+            // a truncated package for the next tap to analyze.
             val part = File(out.absolutePath + ".part")
             try {
                 input.use { bytes -> FileOutputStream(part).use { bytes.copyTo(it) } }
@@ -2927,7 +2927,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Neutralise every caller in [addresses] by NOP-ing the branch instruction
+     * Neutralize every caller in [addresses] by NOP-ing the branch instruction
      * at each site. Sequential on the single native thread; each write goes
      * through the validated quick-patch path and is recorded for undo.
      */
@@ -3229,7 +3229,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     @Volatile private var pluginsStopped = false
 
-    private fun runCancellable(bridge: JNIBridge, json: String): PluginReport {
+    private fun runCancelable(bridge: JNIBridge, json: String): PluginReport {
         val token = JNIBridge.createToken("run_plugin")
         pluginToken = token
         return try {
@@ -3253,7 +3253,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val target = _plugins.value.firstOrNull { it.manifest.id == id } ?: return@launch
             pluginsStopped = false
             _isRunningPlugins.value = true
-            val report = runCancellable(b, target.rawJson)
+            val report = runCancelable(b, target.rawJson)
             _plugins.value = _plugins.value.map {
                 if (it.manifest.id == id) it.copy(lastReport = report) else it
             }
@@ -3401,7 +3401,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val seen = HashSet<String>()
             val updated = _plugins.value.map { plugin ->
                 if (plugin.enabled && !pluginsStopped) {
-                    val report = runCancellable(b, plugin.rawJson)
+                    val report = runCancelable(b, plugin.rawJson)
                     // Cross-plugin dedupe: keep only the first report of an
                     // identical (address, rule, severity, patch) finding when
                     // several plugins surface the same thing.

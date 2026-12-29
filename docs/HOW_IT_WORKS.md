@@ -73,7 +73,7 @@ different from what it would on a phone. The result lists what had to be assumed
 | Names from the file | Reliable. The file contains them. |
 | Decompiled code | A careful reconstruction. Types, variable names and sometimes the structure are guesses. |
 | Cross-references | What could be found by reading the code. Calls worked out at run time can be missed. |
-| Recognised library names | A match against known code. Good evidence, not proof. |
+| Recognized library names | A match against known code. Good evidence, not proof. |
 | Protection and plugin findings | Leads to check by hand, not verdicts. |
 
 When something matters, check it against the disassembly or run it in the

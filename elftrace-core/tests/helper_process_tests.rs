@@ -129,7 +129,7 @@ fn helper_survives_crash_and_hang() {
 
     // A hang, stopped by a client cancel instead of the 120 s deadline.
     let state = elftrace::request::RequestState::new("decompile");
-    let canceller = {
+    let canceler = {
         let state = std::sync::Arc::clone(&state);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(600));
@@ -138,7 +138,7 @@ fn helper_survives_crash_and_hang() {
     };
     let started = Instant::now();
     let hung = elftrace::request::with_request(&state, || helper.decompile(0xbeef, "hang"));
-    canceller.join().unwrap();
+    canceler.join().unwrap();
     assert!(hung.is_none());
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -152,7 +152,7 @@ fn helper_survives_crash_and_hang() {
     assert_eq!(
         ghidra_helper::status().expect("status").restarts,
         2,
-        "a cancelled hang restarts the helper"
+        "a canceled hang restarts the helper"
     );
 
     let _ = std::fs::remove_file(lib);
@@ -225,9 +225,9 @@ fn a_caller_waiting_for_the_helper_keeps_its_own_deadline_and_cancel() {
         std::thread::sleep(Duration::from_millis(200));
         let late = elftrace::request::RequestState::new("decompile");
         late.set_timeout_ms(200);
-        let cancelled = elftrace::request::RequestState::new("decompile");
-        cancelled.cancel();
-        for state in [late, cancelled] {
+        let canceled = elftrace::request::RequestState::new("decompile");
+        canceled.cancel();
+        for state in [late, canceled] {
             let started = Instant::now();
             let reply =
                 elftrace::request::with_request(&state, || helper.decompile(0x1000, "next"));

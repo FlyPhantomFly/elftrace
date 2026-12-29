@@ -147,7 +147,7 @@ fn scan_function_extent(ctx: &ElfContext, address: u64, thumb: bool, fallback: u
     // unknown symbol frequently ends WITHOUT a conventional terminator (tail
     // call, thunk, fallthrough into a shared epilogue). Without this clamp the
     // scan would decode into the following function and either (a) report a
-    // bogus size, or (b) stop at the NEIGHBOUR's `ret`, mis-attributing it here.
+    // bogus size, or (b) stop at the NEIGHBOR's `ret`, mis-attributing it here.
     // We still keep MAX_SCAN as a hard ceiling so a lone huge function can't
     // make this unbounded.
     let next_bound = ctx
@@ -223,7 +223,7 @@ pub fn decompile_to_c_in_house(ctx: &ElfContext, address: u64) -> String {
 }
 
 /// What stands in for a listing nobody waits for any more.
-pub(crate) const STOPPED: &str = "timed out or cancelled";
+pub(crate) const STOPPED: &str = "timed out or canceled";
 
 /// Why a listing is only a message, when it is one.
 pub(crate) fn failure(text: &str) -> Option<String> {

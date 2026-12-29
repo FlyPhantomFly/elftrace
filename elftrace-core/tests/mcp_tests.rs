@@ -186,7 +186,7 @@ fn protocol_errors_are_reported_not_ignored() {
 }
 
 #[test]
-fn analyses_a_real_elf_end_to_end() {
+fn analyzes_a_real_elf_end_to_end() {
     let path = self_exe();
     let host = Host::new();
 
@@ -760,7 +760,7 @@ fn list_patches_reports_the_session_and_empties_after_undo() {
 }
 
 #[test]
-fn find_pattern_locates_bytes_we_wrote_and_honours_wildcards() {
+fn find_pattern_locates_bytes_we_wrote_and_honors_wildcards() {
     let elf = std::env::current_exe().expect("test binary path");
     let path = elf.to_string_lossy().into_owned();
     let host = Host::new();

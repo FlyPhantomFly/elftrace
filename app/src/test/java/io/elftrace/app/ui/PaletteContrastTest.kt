@@ -13,7 +13,7 @@ import io.elftrace.app.ui.theme.themeColors
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Every text colour can be read on every page, whatever look the user puts together. */
+/** Every text color can be read on every page, whatever look the user puts together. */
 class PaletteContrastTest {
     private val tints = listOf(null, 0xFF2563EB, 0xFFDC2626, 0xFF16A34A, 0xFFFACC15, 0xFF000000, 0xFFFFFFFF)
         .map { it?.let(::Color) }

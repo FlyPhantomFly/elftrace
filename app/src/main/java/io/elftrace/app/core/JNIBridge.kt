@@ -652,7 +652,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
         }
     }
 
-    /** [token] is from [createToken]; cancelling it ends the run with an error. */
+    /** [token] is from [createToken]; canceling it ends the run with an error. */
     fun runPlugin(pluginJson: String, token: Long): PluginReport {
         val json = runPlugin(handle, pluginJson, token)
         return try {
@@ -715,7 +715,7 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
     fun undoLen(): Int = undoLen(handle)
 
     override fun close() {
-        // Synchronised so a close queued from teardown cannot interleave with a
+        // Synchronized so a close queued from teardown cannot interleave with a
         // second close. The flag is set before the native free: a caller that
         // races in afterwards sees "closed" instead of a dangling handle.
         synchronized(this) {

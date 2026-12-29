@@ -580,7 +580,7 @@ class PackageBrowser(
     /**
      * Runs [work] in [slot], replacing what runs there. The result of replaced
      * work is dropped: the engine stops at its token, and `withContext` does
-     * not hand a cancelled coroutine a value to write.
+     * not hand a canceled coroutine a value to write.
      */
     private fun start(
         slot: Slot,

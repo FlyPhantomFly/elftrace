@@ -201,7 +201,7 @@ class CodeExporter(
         try {
             return withSession { session ->
                 withContext(io) {
-                    // What a killed app left. Only once: a cancelled export may
+                    // What a killed app left. Only once: a canceled export may
                     // still be writing its own file.
                     if (!pruned) cacheDir.deleteRecursively()
                     pruned = true
@@ -226,7 +226,7 @@ class CodeExporter(
         }
     }
 
-    /** A cancelled caller still gives the copy back: it can be a large file. */
+    /** A canceled caller still gives the copy back: it can be a large file. */
     private suspend fun <T> withSession(use: suspend (Long) -> T): T {
         var session: Long? = null
         try {

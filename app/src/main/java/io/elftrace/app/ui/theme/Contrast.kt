@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.luminance
 /** What the accessibility guidelines (WCAG 2, level AA) ask of small text. */
 internal const val SMALL_TEXT_CONTRAST = 4.5f
 
-/** The contrast of two opaque colours: 1 for the same colour, 21 for black on white. */
+/** The contrast of two opaque colors: 1 for the same color, 21 for black on white. */
 internal fun contrast(a: Color, b: Color): Float {
     val (dark, light) = listOf(a.luminance(), b.luminance()).sorted()
     return (light + 0.05f) / (dark + 0.05f)
@@ -20,7 +20,7 @@ internal fun readableOn(fill: Color): Color {
     return if (contrast(dark, fill) >= contrast(Color.White, fill)) dark else Color.White
 }
 
-/** This colour, moved towards white or black only as far as small text on [pages] needs. */
+/** This color, moved toward white or black only as far as small text on [pages] needs. */
 internal fun Color.readableOnAll(pages: List<Color>): Color {
     fun enough(color: Color) = pages.all { contrast(color, it) >= SMALL_TEXT_CONTRAST }
     if (enough(this)) return this
@@ -31,7 +31,7 @@ internal fun Color.readableOnAll(pages: List<Color>): Color {
 /** The backgrounds small text is put on. */
 internal val ELFTraceColors.pages: List<Color> get() = listOf(bg, surface, card, elevated)
 
-/** Every colour used for text, by name. */
+/** Every color used for text, by name. */
 internal val ELFTraceColors.textColors: Map<String, Color>
     get() = mapOf(
         "primary" to primary, "alive" to alive, "textPrimary" to textPrimary, "textSecondary" to textSecondary,
@@ -40,7 +40,7 @@ internal val ELFTraceColors.textColors: Map<String, Color>
     )
 
 /**
- * The palette with every text colour readable on every page of it. The user may
+ * The palette with every text color readable on every page of it. The user may
  * have picked the accent and the page tint, so no fixed palette can promise that.
  */
 internal fun ELFTraceColors.readable(): ELFTraceColors {

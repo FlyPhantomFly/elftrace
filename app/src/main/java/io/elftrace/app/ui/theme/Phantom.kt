@@ -2,7 +2,7 @@ package io.elftrace.app.ui.theme
 
 // Written by `tools/make_logos.py`.
 
-/** A shape with its colour at the top and at the bottom; a [stroke] of 0 means filled. */
+/** A shape with its color at the top and at the bottom; a [stroke] of 0 means filled. */
 internal class PicturePart(val data: String, val top: Long, val bottom: Long, val stroke: Float = 0f)
 
 /** The phantom of the start screen, back to front, in the pixels of the picture it was traced from. */
@@ -88,6 +88,6 @@ internal val PhantomScenery = listOf(
     )
 )
 
-/** The page's own colour, rising to the slope. */
+/** The page's own color, rising to the slope. */
 internal const val PHANTOM_GROUND =
     "M0,226 L90,241 L190,261 L280,268 L360,280 L0,280 Z"

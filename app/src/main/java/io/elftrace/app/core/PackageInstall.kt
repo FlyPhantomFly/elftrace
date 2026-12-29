@@ -191,7 +191,7 @@ class PackageInstall(private val context: Context) {
 /** Android's verdict as a sentence, or null when the app is installed. */
 internal fun installFailure(status: Int, message: String?): String? = when (status) {
     PackageInstaller.STATUS_SUCCESS -> null
-    PackageInstaller.STATUS_FAILURE_ABORTED -> "The installation was cancelled"
+    PackageInstaller.STATUS_FAILURE_ABORTED -> "The installation was canceled"
     PackageInstaller.STATUS_FAILURE_CONFLICT -> "The app on this device has another signature: uninstall it first"
     PackageInstaller.STATUS_FAILURE_STORAGE -> "There is not enough free space to install it"
     PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "The app does not run on this device"

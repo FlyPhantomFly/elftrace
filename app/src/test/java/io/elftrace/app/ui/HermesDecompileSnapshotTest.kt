@@ -261,7 +261,7 @@ class HermesDecompileSnapshotTest {
     /**
      * The active hit has to stand out from the rest (MT Manager style): solid
      * amber with dark type under the current match, a faint amber wash under
-     * every other one that leaves the token colour alone. Before this, every
+     * every other one that leaves the token color alone. Before this, every
      * hit was the same 26 % amber and the active one was lost.
      */
     @Test
@@ -676,7 +676,7 @@ class HermesDecompileSnapshotTest {
      * HASM editor matches the String Table instead of the platform cursor.
      */
     @Test
-    fun hasm_editor_caret_and_selection_use_the_accent_colour() {
+    fun hasm_editor_caret_and_selection_use_the_accent_color() {
         val accent = android.graphics.Color.MAGENTA
         val field = hasmEditorView(
             context = RuntimeEnvironment.getApplication(),
@@ -693,20 +693,20 @@ class HermesDecompileSnapshotTest {
         )
         assertTrue(
             "the caret is drawn in the accent",
-            accent in (field.textCursorDrawable?.paintedColours() ?: emptySet())
+            accent in (field.textCursorDrawable?.paintedColors() ?: emptySet())
         )
         listOf(field.textSelectHandle, field.textSelectHandleLeft, field.textSelectHandleRight)
             .filterNotNull()
             .forEach { handle ->
                 assertTrue(
                     "every selection handle is drawn in the accent",
-                    accent in handle.paintedColours()
+                    accent in handle.paintedColors()
                 )
             }
     }
 
-    /** Solid colours a drawable actually paints when given a small box to fill. */
-    private fun Drawable.paintedColours(): Set<Int> {
+    /** Solid colors a drawable actually paints when given a small box to fill. */
+    private fun Drawable.paintedColors(): Set<Int> {
         val width = 24
         val height = 32
         setBounds(0, 0, width, height)
@@ -948,7 +948,7 @@ class DecompileSearchScrollTest {
     private val block = lineOf(text, offset) / CODE_CHUNK_LINES
 
     @Test
-    fun the_hit_line_is_centred_not_the_block_top() {
+    fun the_hit_line_is_centered_not_the_block_top() {
         lateinit var state: LazyListState
         lateinit var layouts: SnapshotStateMap<Int, TextLayoutResult>
         lateinit var scope: CoroutineScope

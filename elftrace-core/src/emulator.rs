@@ -112,7 +112,7 @@ pub const MAX_INSTRUCTION_TRACE: usize = 2_000;
 /// Unicorn instances cannot run concurrently inside one process: a second
 /// `emu_start` while another is executing returns at once without executing a
 /// single instruction, which used to surface as a phantom `instruction_limit`
-/// whenever two emulations ran on different threads. Runs are serialised here
+/// whenever two emulations ran on different threads. Runs are serialized here
 /// instead of trusting per-instance isolation.
 static EMULATION_LOCK: Mutex<()> = Mutex::new(());
 
@@ -279,7 +279,7 @@ pub struct EmulationOptions {
     pub object_args: Vec<(usize, String)>,
     /// The app the native belongs to, for the `Context` methods a packer asks
     /// (`getPackageName`, `getPackageCodePath`). The values come from the APK
-    /// the caller is analysing, so none is invented; without this, those calls
+    /// the caller is analyzing, so none is invented; without this, those calls
     /// are refused rather than answered with a made-up package.
     pub java_env: Option<JavaEnv>,
     /// Stop cleanly when execution reaches this image-relative address, which
@@ -1483,7 +1483,7 @@ fn pad_number(
 }
 
 /// One floating conversion, as the C library renders it: sign, digits in the
-/// conversion's own notation, exponent normalised to `+dd`/`-dd`.
+/// conversion's own notation, exponent normalized to `+dd`/`-dd`.
 fn fmt_float(
     value: f64,
     conv: u8,
@@ -1663,7 +1663,7 @@ mod float_format_tests {
 }
 
 /// Format a guest format string against a guest argument list. Anything the
-/// formatter cannot honour is named in `notes`; it never guesses silently.
+/// formatter cannot honor is named in `notes`; it never guesses silently.
 fn format_guest(
     uc: &mut Unicorn<'_, ()>,
     is_32bit: bool,
@@ -2525,7 +2525,7 @@ struct JniArray {
 /// with the other handles made the 4097th string read as the first class.
 const JNI_STRING_HANDLE_BASE: u64 = 0xE1F1_0000;
 /// First handle for a `jclass`. Unmapped like the string handles, so passing it
-/// somewhere the emulator does not recognise fails instead of reading memory.
+/// somewhere the emulator does not recognize fails instead of reading memory.
 const JNI_CLASS_HANDLE_BASE: u64 = 0xE1F0_1000;
 /// First handle for a `jmethodID` or `jfieldID`.
 const JNI_MEMBER_HANDLE_BASE: u64 = 0xE1F0_2000;
@@ -3520,7 +3520,7 @@ fn jni_member(calls: &JniCalls, handle: u64) -> Option<(String, String, String)>
 /// Strip a class name to the slash form `FindClass` uses, so
 /// `Landroid/content/Context;` and `android.content.Context` both become
 /// `android/content/Context`.
-fn normalise_class_name(name: &str) -> String {
+fn normalize_class_name(name: &str) -> String {
     let name = name.trim();
     let inner = name
         .strip_prefix('L')
@@ -3533,8 +3533,8 @@ fn normalise_class_name(name: &str) -> String {
 /// `JNI_CLASS_PARENTS`: an `Application` is a `Context`, and a `String` is an
 /// `Object`. Anything outside that table is only itself.
 fn class_matches(class: &str, target: &str) -> bool {
-    let class = normalise_class_name(class);
-    let target = normalise_class_name(target);
+    let class = normalize_class_name(class);
+    let target = normalize_class_name(target);
     if class == target {
         return true;
     }
@@ -3546,7 +3546,7 @@ fn class_matches(class: &str, target: &str) -> bool {
                 continue;
             }
             for parent in parents {
-                let parent = normalise_class_name(parent);
+                let parent = normalize_class_name(parent);
                 if parent == target {
                     return true;
                 }
@@ -4575,7 +4575,7 @@ pub fn emulate_function(
             return Err("object_args do not fit in one run".to_string());
         }
         let handle = JNI_OBJECT_HANDLE_BASE | arg_objects.len() as u64;
-        arg_objects.push(normalise_class_name(class));
+        arg_objects.push(normalize_class_name(class));
         arg_string_handles.push((*index, handle));
     }
     let set_up = |emu: &mut Unicorn<'_, ()>,
@@ -4872,7 +4872,7 @@ pub fn emulate_function(
                     let _ = uc.emu_stop();
                 }
             } else {
-                // Not modelled. Leaving x0 as its first argument reads as
+                // Not modeled. Leaving x0 as its first argument reads as
                 // success — `fgets` then looks like it filled the buffer, and a
                 // `while (fgets(..))` loop never ends. Answer failure instead and
                 // say which name is missing, once each.

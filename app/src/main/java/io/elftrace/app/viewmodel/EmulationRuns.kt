@@ -108,7 +108,7 @@ class EmulationRuns(private val store: RunStore) {
         _runs.value = emptyList()
     }
 
-    /** Keeps a finished run. A cancelled one says nothing worth keeping. */
+    /** Keeps a finished run. A canceled one says nothing worth keeping. */
     suspend fun keep(function: Long, form: EmulationForm, withObject: Boolean, report: EmulationReport) {
         if (report.error?.contains("cancel", ignoreCase = true) == true) return
         val inputs = gson.toJson(StoredInputs(form, withObject))

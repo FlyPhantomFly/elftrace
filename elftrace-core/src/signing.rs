@@ -161,7 +161,7 @@ fn content_digest<D: sha2::Digest>(sections: [&[u8]; 3]) -> Vec<u8> {
     let mut count = 0u32;
     for section in sections {
         for chunk in section.chunks(CHUNK) {
-            // The caller drops the result of a cancelled request.
+            // The caller drops the result of a canceled request.
             if crate::request::stopped() {
                 return Vec::new();
             }

@@ -93,9 +93,9 @@ internal fun novelNotes(
 
 /**
  * Splits a note into its leading symbol and the rest, so the panel can set the
- * symbol in the primary colour: `signal` + `is not serviced; it returns 0.`
+ * symbol in the primary color: `signal` + `is not serviced; it returns 0.`
  * Anything that does not start with a bare symbol comes back as `"" to note` —
- * `the guest called …` must not emphasise "the", so prose starters are
+ * `the guest called …` must not emphasize "the", so prose starters are
  * refused before the symbol-shape check.
  */
 internal fun noteSubject(note: String): Pair<String, String> {

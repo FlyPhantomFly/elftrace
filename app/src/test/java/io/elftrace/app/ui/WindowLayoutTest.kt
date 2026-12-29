@@ -109,7 +109,7 @@ class WindowLayoutTest {
     @Test
     fun flowchartOpensOnTheEntryBlockInsteadOfTheCanvasOrigin() {
         // The tab used to paint its first frame at (0,0) and jump to the
-        // centred view one frame later; this pan is what that first frame
+        // centered view one frame later; this pan is what that first frame
         // draws with. A block at the origin still lands in the middle of the
         // viewport, so the untouched view can never be the zero pan.
         val entryAtOrigin = flowchartPanFor(
@@ -120,7 +120,7 @@ class WindowLayoutTest {
         assertEquals(280f, entryAtOrigin.y, 0.001f)
         assertNotEquals(Offset.Zero, entryAtOrigin)
 
-        // Centring is scaled about the canvas origin, so the block's centre
+        // Centering is scaled about the canvas origin, so the block's center
         // (460, 630) still has to end up at the middle of the top third.
         val pan = flowchartPanFor(
             x = 400f, y = 600f, width = 120f, height = 60f,

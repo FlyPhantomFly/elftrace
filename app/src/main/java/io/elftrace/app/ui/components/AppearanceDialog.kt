@@ -45,7 +45,7 @@ data class AppearanceActions(
 /** The values the controls show. */
 data class AppearanceUi(
     val mode: ThemeMode = ThemeMode.Dark,
-    val accent: AccentPreset = AccentPreset.Teal,
+    val accent: AccentPreset = AccentPreset.Green,
     val customAccent: Color? = null,
     val wallpaper: Color? = null,
     val textScale: Float = 1f,
@@ -55,9 +55,9 @@ data class AppearanceUi(
     val logo: AppLogo = AppLogo.EPhantom
 )
 
-/** Page background tints offered beside "Custom colour". */
+/** Page background tints offered beside "Custom color". */
 private val Wallpapers = listOf(
-    "Blue" to Color(0xFF2563EB),
+    "Blue" to CustomAppearance.StartingWallpaper,
     "Purple" to Color(0xFF7C3AED),
     "Green" to Color(0xFF16A34A),
     "Red" to Color(0xFFDC2626),
@@ -118,7 +118,7 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
                 color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
             )
 
-            Section(tr("Accent colour"))
+            Section(tr("Accent color"))
             Swatches {
                 AccentPreset.entries.forEach { preset ->
                     Swatch(preset.label, preset.color, ui.customAccent == null && ui.accent == preset) {
@@ -128,11 +128,11 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
                 ui.customAccent?.let { Swatch("Custom", it, selected = true) { picking = Picking.Accent } }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { picking = Picking.Accent }) { Text(tr("Custom colour"), fontSize = 12.sp) }
+                TextButton(onClick = { picking = Picking.Accent }) { Text(tr("Custom color"), fontSize = 12.sp) }
                 TextButton(onClick = actions.onAccentFromImage) { Text(tr("Pick from image"), fontSize = 12.sp) }
             }
 
-            Section(tr("Wallpaper colour"))
+            Section(tr("Wallpaper color"))
             Text("Tints the page background.", color = colors.textSecondary, fontSize = 11.sp)
             Swatches {
                 Swatch("No tint", colors.card, ui.wallpaper == null) { actions.onWallpaper(null) }
@@ -143,7 +143,7 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
                     Swatch("Custom wallpaper", it, selected = true) { picking = Picking.Wallpaper }
                 }
             }
-            TextButton(onClick = { picking = Picking.Wallpaper }) { Text(tr("Custom colour"), fontSize = 12.sp) }
+            TextButton(onClick = { picking = Picking.Wallpaper }) { Text(tr("Custom color"), fontSize = 12.sp) }
 
             Section(tr("Text size"))
             // Saved when the finger lifts: applying each step would rescale the
@@ -201,8 +201,8 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
             Picking.Accent -> ui.customAccent ?: ui.accent.color
             Picking.Wallpaper -> ui.wallpaper ?: Wallpapers.first().second
         }
-        ColourDialog(
-            title = if (target == Picking.Accent) "Custom accent colour" else "Custom wallpaper colour",
+        ColorDialog(
+            title = if (target == Picking.Accent) "Custom accent color" else "Custom wallpaper color",
             initial = initial,
             onPick = {
                 if (target == Picking.Accent) actions.onCustomAccent(it) else actions.onWallpaper(it)
@@ -237,7 +237,7 @@ private fun LogoChoice(logo: AppLogo, selected: Boolean, modifier: Modifier, onC
 
 private enum class Picking { Accent, Wallpaper }
 
-/** The app's colours: Material's own inactive track is purple. */
+/** The app's colors: Material's own inactive track is purple. */
 @Composable
 private fun sliderColors(): SliderColors {
     val colors = LocalELFTraceColors.current
@@ -304,8 +304,8 @@ private fun Choice(
     }
 }
 
-/** "#RRGGBB" or "RRGGBB" as a colour, or null while it is not one. */
-internal fun parseHexColour(text: String): Color? {
+/** "#RRGGBB" or "RRGGBB" as a color, or null while it is not one. */
+internal fun parseHexColor(text: String): Color? {
     val digits = text.trim().removePrefix("#")
     if (digits.length != 6 || !digits.all { it.digitToIntOrNull(16) != null }) return null
     return Color(0xFF000000 or digits.toLong(16))
@@ -313,8 +313,8 @@ internal fun parseHexColour(text: String): Color? {
 
 private fun hexOf(color: Color): String = "#%06X".format(0xFFFFFF and color.toArgb())
 
-/** A colour being chosen, as hue, saturation and brightness and as hex text. */
-internal class ColourChoice(initial: Color) {
+/** A color being chosen, as hue, saturation and brightness and as hex text. */
+internal class ColorChoice(initial: Color) {
     var hue by mutableStateOf(0f)
         private set
     var saturation by mutableStateOf(0f)
@@ -322,7 +322,7 @@ internal class ColourChoice(initial: Color) {
     var brightness by mutableStateOf(0f)
         private set
 
-    /** Kept as typed; the sliders follow once it is a whole colour. */
+    /** Kept as typed; the sliders follow once it is a whole color. */
     var hex by mutableStateOf(hexOf(initial))
         private set
 
@@ -331,7 +331,7 @@ internal class ColourChoice(initial: Color) {
     }
 
     val color: Color
-        get() = parseHexColour(hex) ?: Color.hsv(hue, saturation, brightness)
+        get() = parseHexColor(hex) ?: Color.hsv(hue, saturation, brightness)
 
     fun slide(hue: Float = this.hue, saturation: Float = this.saturation, brightness: Float = this.brightness) {
         this.hue = hue
@@ -342,7 +342,7 @@ internal class ColourChoice(initial: Color) {
 
     fun type(text: String) {
         hex = text.take(7)
-        parseHexColour(hex)?.let(::moveSliders)
+        parseHexColor(hex)?.let(::moveSliders)
     }
 
     private fun moveSliders(color: Color) {
@@ -355,12 +355,12 @@ internal class ColourChoice(initial: Color) {
 }
 
 @Composable
-internal fun ColourDialog(title: String, initial: Color, onPick: (Color) -> Unit, onDismiss: () -> Unit) {
-    val choice = remember { ColourChoice(initial) }
+internal fun ColorDialog(title: String, initial: Color, onPick: (Color) -> Unit, onDismiss: () -> Unit) {
+    val choice = remember { ColorChoice(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr(title), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
-        text = { ColourEditor(choice) },
+        text = { ColorEditor(choice) },
         confirmButton = { TextButton(onClick = { onPick(choice.color) }) { Text(tr("Save")) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel")) } }
     )
@@ -368,7 +368,7 @@ internal fun ColourDialog(title: String, initial: Color, onPick: (Color) -> Unit
 
 /** The dialog's sliders and hex field over a preview. */
 @Composable
-internal fun ColourEditor(choice: ColourChoice) {
+internal fun ColorEditor(choice: ColorChoice) {
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Box(Modifier.fillMaxWidth().height(48.dp).background(choice.color, RoundedCornerShape(10.dp)))
         Spacer(Modifier.height(10.dp))
@@ -378,8 +378,8 @@ internal fun ColourEditor(choice: ColourChoice) {
         OutlinedTextField(
             value = choice.hex,
             onValueChange = choice::type,
-            label = { Text(tr("Hex colour")) },
-            isError = parseHexColour(choice.hex) == null,
+            label = { Text(tr("Hex color")) },
+            isError = parseHexColor(choice.hex) == null,
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )

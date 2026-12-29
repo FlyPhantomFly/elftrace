@@ -380,7 +380,7 @@ fn string_xrefs_point_at_the_functions_that_load_a_string() {
 
     // The Kotlin model reads these exact keys; `function_offset` is the one the
     // jump uses, `offset` is the instruction that loads the string.
-    let wire = serde_json::to_value(&xref).expect("xref serialises");
+    let wire = serde_json::to_value(&xref).expect("xref serializes");
     for key in ["function_id", "name", "offset", "function_offset", "opcode"] {
         assert!(wire.get(key).is_some(), "xref json: {key} missing");
     }

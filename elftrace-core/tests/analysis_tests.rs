@@ -312,7 +312,7 @@ fn the_app_reaches_every_analysis_through_one_call() {
     assert!(decoded.unwrap().contains("hello"));
     assert!(elftrace::analysis::run(Some(&ctx), "nonsense", &args).is_err());
 
-    // A cancelled question has no answer, not half of one.
+    // A canceled question has no answer, not half of one.
     let token = elftrace::request::token("analyze");
     elftrace::request::cancel_token(token);
     let reply = elftrace::request::with_token(token, || {

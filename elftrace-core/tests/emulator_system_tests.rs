@@ -47,7 +47,7 @@ fn returns(function: &str, expected: i32) -> Vec<Emulation> {
 }
 
 #[test]
-fn initialisers_run_exactly_once() {
+fn initializers_run_exactly_once() {
     returns("static_local", 42);
     returns("runs_once", 1);
     returns("thread_local_value", 7);
@@ -206,7 +206,7 @@ fn unpacked_code_shows_in_the_memory_diff() {
 fn a_cancel_stops_a_long_loop() {
     let state = RequestState::new("emulate_function");
     let stop = std::sync::Arc::clone(&state);
-    let canceller = std::thread::spawn(move || {
+    let canceler = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(100));
         stop.cancel();
     });
@@ -219,7 +219,7 @@ fn a_cancel_stops_a_long_loop() {
         ..EmulationOptions::default()
     };
     let run = with_request(&state, || run_with("arm64", "count_to", options));
-    canceller.join().unwrap();
+    canceler.join().unwrap();
     assert_eq!(run.stop_reason, "cancelled");
     assert!(started.elapsed() < Duration::from_secs(5));
 }

@@ -175,7 +175,7 @@ internal suspend fun revealSearchHit(
 
 /**
  * Tokens for the current search hit: solid amber under dark type, 9.7:1, so it
- * pops against every code colour on the card.
+ * pops against every code color on the card.
  */
 internal val SearchHitActiveBg = Color(0xFFEAB308)
 internal val SearchHitActiveText = Color(0xFF0F1419)
@@ -183,13 +183,13 @@ internal val SearchHitActiveText = Color(0xFF0F1419)
 /**
  * Faint amber under the other hits. 22 % is what reads as "matched" over the
  * dark card; the white card has little contrast headroom left for the keyword
- * and register colours, so day mode gets a lighter wash that keeps them legible.
+ * and register colors, so day mode gets a lighter wash that keeps them legible.
  */
 internal fun searchHitTint(colors: ELFTraceColors): Color =
     SearchHitActiveBg.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
 
 /**
- * Pseudo-C with token colours and search hits. [activeStart] is the chunk-local
+ * Pseudo-C with token colors and search hits. [activeStart] is the chunk-local
  * offset of the current hit (or -1): it gets the solid amber highlight the eye
  * lands on, while the other hits stay a faint tint. A function in [names] is a
  * link to [onName].
@@ -236,8 +236,8 @@ internal fun highlightPseudoC(
                 )
             } else {
                 word?.let { variables?.find(it) }?.let { variable ->
-                    // The colour of the text stays: a variable is everywhere in
-                    // the code, and a link colour on each would drown the calls.
+                    // The color of the text stays: a variable is everywhere in
+                    // the code, and a link color on each would drown the calls.
                     // A name the user gave is in italics.
                     addLink(
                         LinkAnnotation.Clickable(
@@ -264,7 +264,7 @@ internal fun highlightPseudoC(
                         // Solid amber on the current hit, a faint tint on the
                         // rest: the active one has to be findable at a glance.
                         // The inactive tint only lifts the ground and leaves the
-                        // token colour and weight alone, so the code reads as
+                        // token color and weight alone, so the code reads as
                         // code underneath it instead of turning flat and muddy.
                         background = if (active) SearchHitActiveBg else searchHitTint(colors),
                         color = if (active) SearchHitActiveText else Color.Unspecified,
@@ -376,7 +376,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val chunkStarts = remember(code.chunks) { chunkStartOffsets(code.chunks) }
 
     // Layout of every block that has been measured (bounded by the clear below).
-    // The scroll needs it to centre the hit's own wrapped line: a block is 120
+    // The scroll needs it to center the hit's own wrapped line: a block is 120
     // lines tall, so landing on its top leaves a late hit below the fold.
     val chunkLayouts = remember(code) { mutableStateMapOf<Int, TextLayoutResult>() }
 
@@ -603,7 +603,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                                 softWrap = true,
                                 onTextLayout = { result ->
                                     // Remember where each measured block's text
-                                    // sits, so a jump can centre the hit's line.
+                                    // sits, so a jump can center the hit's line.
                                     if (chunkLayouts.size >= 6 && !chunkLayouts.containsKey(index)) {
                                         chunkLayouts.clear()
                                     }

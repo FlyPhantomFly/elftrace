@@ -235,10 +235,10 @@ def t_cancel(m, lib):
     started = time.time()
     worker.join(120)
     err, text = out.get("reply", (False, ""))
-    assert err and "cancel" in text.lower(), f"not cancelled: {text[:200]}"
+    assert err and "cancel" in text.lower(), f"not canceled: {text[:200]}"
     status = m.call_json("server_status", {})
     assert not status["running"] or all(r["id"] != str(rid) for r in status["running"]), status
-    return f"cancelled, reply {time.time() - started:.1f}s after the cancel"
+    return f"canceled, reply {time.time() - started:.1f}s after the cancel"
 
 
 def mismatch(value, schema, where="reply"):

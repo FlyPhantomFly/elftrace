@@ -43,11 +43,11 @@ fn deep_nesting_is_decompiled_quickly_and_compactly() {
 #[test]
 fn the_in_house_engine_stops_at_a_cancel_and_a_deadline() {
     let (ctx, address) = nested();
-    let cancelled = RequestState::new("decompile");
-    cancelled.cancel();
+    let canceled = RequestState::new("decompile");
+    canceled.cancel();
     let late = RequestState::new("decompile");
     late.set_timeout_ms(3);
-    for state in [cancelled, late] {
+    for state in [canceled, late] {
         for decompile in [decompile_to_c_in_house, decompile_to_c_structured_in_house] {
             let text = with_request(&state, || decompile(&ctx, address));
             assert!(text.starts_with("/* Decompilation error: "), "{text}");
@@ -75,7 +75,7 @@ fn a_stopped_search_for_callers_is_an_error() {
         state.cancel();
         with_request(&state, || {
             let stopped = elftrace::find_callers_to(&ctx, address).unwrap_err();
-            assert!(stopped.contains("cancelled"), "{arch}: {stopped}");
+            assert!(stopped.contains("canceled"), "{arch}: {stopped}");
             assert!(elftrace::get_hierarchy(&ctx, address).is_err());
             let options = elftrace::propagation::PropagateOptions {
                 dry_run: false,

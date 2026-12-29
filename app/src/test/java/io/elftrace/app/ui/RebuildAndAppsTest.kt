@@ -68,7 +68,7 @@ class RebuildAndAppsTest {
     }
 
     @Test
-    fun `work can be cancelled`() {
+    fun `work can be canceled`() {
         sheet(before.copy(working = "Signing 2 of 3"))
         compose.onNodeWithText("Rebuild").assertIsNotEnabled()
         compose.onNodeWithText("Cancel").performClick()

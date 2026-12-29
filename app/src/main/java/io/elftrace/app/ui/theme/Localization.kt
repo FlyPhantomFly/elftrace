@@ -59,7 +59,7 @@ object UiStrings {
 }
 
 /**
- * Colours and fonts the user picked themselves: a custom accent (from a
+ * Colors and fonts the user picked themselves: a custom accent (from a
  * palette, a hex value or an image pixel), a wallpaper tint for the page
  * background, and a custom code font loaded from a file on the phone.
  */
@@ -68,10 +68,11 @@ class CustomAppearance internal constructor(private val prefs: android.content.S
         prefs.getInt(KEY_ACCENT, 0).takeIf { prefs.contains(KEY_ACCENT) }
     )
         private set
-    var wallpaper: Int? by androidx.compose.runtime.mutableStateOf(
+
+    /** The chosen tint, [NO_TINT] for none, or null when the user has not chosen. */
+    private var wallpaper: Int? by androidx.compose.runtime.mutableStateOf(
         prefs.getInt(KEY_WALLPAPER, 0).takeIf { prefs.contains(KEY_WALLPAPER) }
     )
-        private set
 
     /** Absolute path of the imported font file, if any. */
     var fontPath: String? by androidx.compose.runtime.mutableStateOf(
@@ -93,10 +94,9 @@ class CustomAppearance internal constructor(private val prefs: android.content.S
     }
 
     fun setWallpaper(color: Color?) {
-        wallpaper = color?.toArgb()
-        prefs.edit {
-            if (wallpaper == null) remove(KEY_WALLPAPER) else putInt(KEY_WALLPAPER, wallpaper!!)
-        }
+        val value = color?.toArgb() ?: NO_TINT
+        wallpaper = value
+        prefs.edit { putInt(KEY_WALLPAPER, value) }
     }
 
     fun setFont(path: String?, name: String?) {
@@ -109,12 +109,23 @@ class CustomAppearance internal constructor(private val prefs: android.content.S
     }
 
     val accentColor: Color? get() = accent?.let { Color(it) }
-    val wallpaperColor: Color? get() = wallpaper?.let { Color(it) }
+
+    /**
+     * The page tint in [mode]. Until the user chooses, it is blue, except where
+     * the page is the point of the theme: black in AMOLED, night blue in Phantom.
+     */
+    fun wallpaperFor(mode: ThemeMode): Color? = when (wallpaper) {
+        null -> StartingWallpaper.takeUnless { mode == ThemeMode.Amoled || mode == ThemeMode.Phantom }
+        NO_TINT -> null
+        else -> Color(wallpaper!!)
+    }
 
     companion object {
         private const val PREFS = "custom_appearance"
         private const val KEY_ACCENT = "accent"
         private const val KEY_WALLPAPER = "wallpaper"
+        private const val NO_TINT = 0
+        val StartingWallpaper = Color(0xFF2563EB)
         private const val KEY_FONT_PATH = "font_path"
         private const val KEY_FONT_NAME = "font_name"
 

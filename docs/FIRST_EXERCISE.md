@@ -109,7 +109,7 @@ an *emulator*, a simulated processor.
 4. Tap **Run Again** to return to the inputs, change the text to
    `ELF-2026-DEMO` and tap **Run**. The return value is 1.
 
-## 6. Change the behaviour
+## 6. Change the behavior
 
 Now make the check accept anything.
 

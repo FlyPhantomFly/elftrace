@@ -2,7 +2,7 @@
 """Draws the app's logos (app/src/main/res), the picture of the start screen
 (Phantom.kt) and the icon on the README's banner. Run it after changing a shape
 here; the files it writes are checked in, so a build does not need it. Needs
-Shapely (`pip install shapely`), which cuts the faces out of the single-colour
+Shapely (`pip install shapely`), which cuts the faces out of the single-color
 versions."""
 import math
 import pathlib
@@ -87,7 +87,7 @@ def phantom(body, wings, ribs, antennas=None):
     return [fill(WINGS, wings), stroke(RIBS, ribs, 1.3), stroke(ANTENNAS, antennas or body, 3), fill(BODY, body)]
 
 
-# Faces, each given its colours so that the single-colour version can cut them out.
+# Faces, each given its colors so that the single-color version can cut them out.
 def face_e(frame, arrow):
     return [stroke("M60.5,40 L45.5,40 L45.5,65 L60.5,65", frame, 5), stroke("M45.5,52.5 L57,52.5", arrow, 4.6),
             fill("M56,46.3 L66.5,52.5 L56,58.7 Z", arrow)]
@@ -118,8 +118,8 @@ def lights(points, r):
             (fill(ellipse(x, y, r * 1.7), VIOLET, .3), fill(ellipse(x, y, r), VIOLET), fill(ellipse(x, y, r * .5), "#F6E9FF"))]
 
 
-# Single-colour versions. Android uses only their outline and fills it with one
-# colour, so a face has to be a hole.
+# Single-color versions. Android uses only their outline and fills it with one
+# color, so a face has to be a hole.
 
 def points(data):
     """The path as lists of points, curves in small steps."""
@@ -225,7 +225,7 @@ def placed(part, place):
 
 
 def logos():
-    """name: (background, place, drawing, place of the single colour, its shape)"""
+    """name: (background, place, drawing, place of the single color, its shape)"""
     violet_cursor = "#C99BFF"
     hood = [stroke(ANTENNAS, CYAN, 3.2), fill(HOOD, CYAN), fill(HOOD_GAP, DEEP), fill(eyes(53, 7.2, 1.55), VIOLET)]
     hood_mono = [area(hood[1]).difference(area(hood[2])), area(hood[0]), area(hood[3])]
@@ -339,7 +339,7 @@ def reach(shapes, place):
 
 # The start screen's phantom, traced from the picture of the owner's crackme in that
 # picture's own pixels (512 x 768), so its proportions are the picture's.
-# (path, colour at the top, colour at the bottom, stroke width or 0)
+# (path, color at the top, color at the bottom, stroke width or 0)
 FIGURE = [
     ("M190,332 C168,314 152,284 141,246 Q135,232 122,237 L102,279 L107,291 L119,268 C102,318 74,392 40,459 "
      "C58,441 82,430 103,428 C114,446 116,488 107,525 C124,501 146,486 170,481 L196,400 Z "
@@ -394,12 +394,12 @@ def kotlin():
     scenery = ",\n".join(part(*p) for p in SCENERY)
     lamps = ", ".join(f"{x}f, {y}f" for x, y in FIGURE_EYES)
     return ("package io.elftrace.app.ui.theme\n\n// Written by `tools/make_logos.py`.\n\n"
-            "/** A shape with its colour at the top and at the bottom; a [stroke] of 0 means filled. */\n"
+            "/** A shape with its color at the top and at the bottom; a [stroke] of 0 means filled. */\n"
             "internal class PicturePart(val data: String, val top: Long, val bottom: Long, val stroke: Float = 0f)\n\n"
             f"/** The phantom of the start screen, back to front, in the pixels of the picture it was traced from. */\n"
             f"internal val PhantomFigure = listOf(\n{figure}\n)\n\n/** The middle of each eye, in the same pixels. */\n"
             f"internal val PhantomEyes = floatArrayOf({lamps})\n\n/** The mountains behind it, on 360 by 280. */\n"
-            f"internal val PhantomScenery = listOf(\n{scenery}\n)\n\n/** The page's own colour, rising to the slope. */\n"
+            f"internal val PhantomScenery = listOf(\n{scenery}\n)\n\n/** The page's own color, rising to the slope. */\n"
             f"internal const val PHANTOM_GROUND =\n    \"{GROUND}\"\n")
 
 

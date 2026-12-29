@@ -49,7 +49,7 @@ private const val TRACE_PREVIEW_ROWS = 8
 /** Memory changes shown before "Show All". */
 private const val MEMORY_PREVIEW_ROWS = 3
 
-/** Notes shown before `Show all`; past four the list reads as a wall of grey. */
+/** Notes shown before `Show all`; past four the list reads as a wall of gray. */
 private const val NOTES_PREVIEW_ROWS = 4
 
 /**
@@ -760,7 +760,7 @@ private fun EmuMemorySection(
     }
 }
 
-/** One engine note: its leading symbol in the text colour, the rest muted. */
+/** One engine note: its leading symbol in the text color, the rest muted. */
 @Composable
 private fun EmuNoteRow(note: String, colors: ELFTraceColors) {
     // The notes are list items, not sentences: a full stop at the end of each

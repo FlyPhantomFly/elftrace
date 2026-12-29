@@ -22,6 +22,12 @@
 - **Three more logos, and new names.** **Moon**, **Outline** and **Amber** join
   the choice under **Appearance**. E Ghost, Hex Ghost and Trace Ghost are now
   E Phantom, Hex Phantom and Trace Phantom; the logo you chose stays.
+- **New starting colors.** Until you choose your own, the accent is green and the
+  page has a blue tint. AMOLED keeps its black page and Phantom its own colors.
+  If you never chose an accent or a tint, you will see the new ones after the
+  update; **Appearance** changes them back (Teal and **No tint**).
+- **United States spelling** in the app, the messages and the guide: color,
+  license, canceled.
 - **A constructor no longer returns at once.** Android refuses to load a class
   whose constructor skips its parent's, so this change is now turned down.
 
@@ -45,12 +51,12 @@
   **Share** or **Undo**, and errors stay until closed. A line above the
   navigation shows what is running, with progress and **Cancel**; a notification
   does the same for long jobs when you leave the app.
-- **Easier to read.** No text is smaller than 11 sp, and every text colour has a
+- **Easier to read.** No text is smaller than 11 sp, and every text color has a
   contrast of at least 4.5 to 1 in each theme, accent and page tint. TalkBack
   reads headings, and icon descriptions follow the chosen language.
 - **A look of its own.** A phantom with bat wings and antennas is the new logo,
   with eight more to choose from under **Appearance**, each with a version for
-  Android's single-colour icons. It flies in over the mountains on the start
+  Android's single-color icons. It flies in over the mountains on the start
   screen. There is a night-blue **Phantom** theme too.
 - **Packed relocations.** Current build tools store the list of pointers a
   library needs filled in in a compact form (RELR, or Android's APS2). ELFTrace
@@ -89,7 +95,7 @@
   not match, holding a block offers patches, and a block's actions include the
   list of references, rename and a Frida hook.
 - **Appearance.** Settings has an **Appearance** row: dark, light, AMOLED or
-  following the system, an accent colour (a preset, your own, or taken from a
+  following the system, an accent color (a preset, your own, or taken from a
   picture), a tint for the page, text size, the code font (or a font file of
   your own). The code font is used by every code view and listing; the Hex
   view stays monospace.
@@ -213,7 +219,7 @@ from the released 4.2.0 (10/10).
   SHA-256 must match the release's `SHA256SUMS` and GitHub's own digest, and
   the APK must be ELFTrace, newer, and signed with the same key as the app you
   have. Android then asks you to install it. The download shows its progress
-  and can be cancelled; a verified APK is kept, so a declined install can be
+  and can be canceled; a verified APK is kept, so a declined install can be
   tried again without downloading it twice. If Android first needs you to
   allow ELFTrace to install apps, the tab takes you to that switch.
 
@@ -438,7 +444,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
   such a call fails with the error code a device would give; it used to return
   0, which reads as a valid descriptor or pointer. `warnings` names every value
   that was assumed, and time does not depend on the host.
-- Static locals are initialised. `__cxa_guard_acquire` returned 0, which means
+- Static locals are initialized. `__cxa_guard_acquire` returned 0, which means
   that another thread had done it, and `pthread_once` never ran its routine.
 - Java fields written through JNI can be read back.
 - JNI calls from 32-bit Thumb code work. The table led to Thumb stubs that ran
@@ -471,7 +477,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
 
 ### Disassembler
 
-- arm64 syscall 65 is labelled `readv` and 57 `close`; 65 was called `close`.
+- arm64 syscall 65 is labeled `readv` and 57 `close`; 65 was called `close`.
   About 30 more syscalls have a name.
 
 ### Desktop
@@ -531,7 +537,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
 - A text with accents or other non-ASCII letters is stored correctly when it
   has as many bytes as the old text.
 - Functions with thousands of registers decompile faster.
-- Cancelling a Hermes decompile now stops it. hermes-decomp cannot be
+- Canceling a Hermes decompile now stops it. hermes-decomp cannot be
   interrupted inside a function, so it ran on in a background thread and kept a
   core busy, for minutes on a large function. It runs in a process of its own
   now, which a cancel, a deadline or closing the bundle ends. A stack overflow
@@ -601,7 +607,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
   signature unverified, as it does on Android.
 - `apk_resources` reads styles, arrays, plurals and attribute definitions
   (`kind` `bag`, with the parent and the named items) instead of returning no
-  value, and gives colours, dimensions, fractions and theme attributes as text
+  value, and gives colors, dimensions, fractions and theme attributes as text
   instead of a raw type and data word. Checked against aapt2 on 3,844 style
   items.
 
@@ -627,7 +633,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
 ### In-house decompiler
 
 - Structured C keeps every block and runs it in the right order. Loops were
-  recognised by a few shapes and forced into them: a `while` tested its
+  recognized by a few shapes and forced into them: a `while` tested its
   condition before the statements in front of it, a loop entered in the middle
   lost the call it starts with, and some `goto`s led to labels that were never
   written. Blocks are now placed by the dominator tree, each once, with every
@@ -672,7 +678,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
 - Six `cargo-fuzz` targets (ELF, APK, manifest, resource table, DEX, Hermes)
   and a workflow that runs them nightly. Inputs that crash one become fixtures
   replayed by the ordinary tests.
-- The device job checks 14 server behaviours instead of 7 and drives the app's
+- The device job checks 14 server behaviors instead of 7 and drives the app's
   screens: an APK opened from another app, the class browser and the Plugins
   tab. A release carries the results as JSON.
 
@@ -684,7 +690,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
   a bare `.dex`: `dex_classes` (class list, or one class with its fields and
   methods), `dex_strings`, `dex_disasm` (one method as Dalvik instructions with
   names resolved and its exception handlers) and `dex_xrefs` (who uses a
-  string, method, field or type). They page, can be cancelled and report
+  string, method, field or type). They page, can be canceled and report
   progress. The server now has 58 tools. Pinned in `tests/dex_tests.rs`,
   including a listing compared with `dexdump`.
 - **Signatures are verified, not just listed.** v2, v3 and v3.1 signers are
@@ -696,7 +702,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
   base first, and their members are named `<split>.apk!/<member>`. A bundle
   counts as verified only when every split has the same signer.
 - **Fingerprints and ZIP anomalies.** `apk_info` and `apk_batch` name packers,
-  protections and frameworks recognised by shipped file names (a lead, with
+  protections and frameworks recognized by shipped file names (a lead, with
   the file as evidence). `apk_list` and `apk_info` report ZIP tricks used
   against analysis tools: duplicate names, unknown compression methods, names
   that leave the archive. ZIP64 archives are read.
@@ -728,7 +734,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
   for 78 small functions (AArch64, x86-64) and 36 (i386, ARM, Thumb), each
   built at `-O1` and `-O2`, is compiled and compared with the original source
   (`tests/roundtrip_tests.rs`). All now agree except one x86-64 jump table,
-  which the output marks as not modelled. Before, 17 of the first 47 were
+  which the output marks as not modeled. Before, 17 of the first 47 were
   wrong on x86-64. Fixed: a compare whose register or memory was overwritten
   before the branch; signed operations on 8-, 16- and 32-bit values; partial
   register writes on x86; shifted, extended and register-indexed operands;
@@ -737,7 +743,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
   read from the wrong slot in a function with a stack frame; `push`/`pop`
   pairs, pushed call arguments, `ldrd`/`ldm` and 32-bit ARM extensions.
   Tail calls name the function they reach. An instruction or a condition that
-  is not modelled is written as `__asm__` or `flags_cond`, never left out.
+  is not modeled is written as `__asm__` or `flags_cond`, never left out.
 - **ARM32 decompilation.** A conditional store, call or return (`strne`,
   `blne`, `popne`) was written as if it always ran; `blx rN` lost its target;
   `pop {.., pc}` now ends a function; `bic` and `bfi` no longer count as
@@ -755,7 +761,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
   instead of encoding something else.
 - **C++ classes and unwind data.** Virtual tables are found through the real
   Itanium layout and the relocations, with demangled names, on 32- and 64-bit
-  files. `.eh_frame` honours the encodings its entries declare; the function
+  files. `.eh_frame` honors the encodings its entries declare; the function
   count now equals `readelf`'s on six test libraries. Functions called from
   Thumb code are recorded as Thumb.
 - **String references in stripped AArch64 libraries.** `adrp` + `add`/`ldr`
@@ -878,7 +884,7 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
 - **Open `.so`, `.apk` and `.hbc` files from other apps (roadmap 32).**
   ELFTrace now appears in the Open with / Share chooser for content URIs
   carrying an APK, shared-library or octet-stream MIME type, and `.hbc`
-  bundles are also recognised by their header magic when the provider supplies
+  bundles are also recognized by their header magic when the provider supplies
   no filename. `MainActivity` (`singleTop`, so a second share lands in
   `onNewIntent`) queues the URI, brings up Files, and `HomeScreen` imports it
   through `InputCache` with the same magic probe and routing as the document
@@ -921,9 +927,9 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
   other than `WouldBlock` (for example `EMFILE`) was retried at once, pegging
   a core while the descriptor shortage lasted; it now backs off 50 ms.
 - **`input_bytes_text` works on its own.** `emulate_function` read it only
-  when `input_bytes` was also present. It is now honoured alone and listed in
+  when `input_bytes` was also present. It is now honored alone and listed in
   the tool's schema.
-- **`HermesBridge.close` is synchronised** like `JNIBridge.close`, so two
+- **`HermesBridge.close` is synchronized** like `JNIBridge.close`, so two
   racing closes cannot free the native bundle twice.
 - **The home-folder setting trims before expanding `~`,** so a pasted
   ` ~/ELFTrace` no longer becomes a literal `~` folder.
@@ -946,12 +952,12 @@ next increment after 3.6.4, so this release is numbered 4.0.0.
   home-folder setting does (`/storage/emulated/0` on the phone, `$HOME` on a
   desktop build) and are then confined like any other absolute path. Before,
   `~/x` became a literal `~` folder inside the home folder.
-- **Whole-bundle scans can be cancelled (roadmap 21).** The first
+- **Whole-bundle scans can be canceled (roadmap 21).** The first
   `hbc_string_xrefs` / `hbc_function_calls` call scans every function of the
   bundle on a worker thread that could not see the request; the worker now
   inherits it, checks for a cancel every 256 functions and reports progress.
-  A cancelled scan is not cached. `discover_functions` checks every 1 MiB of
-  code and `identify_functions` every 256 candidates; a cancelled
+  A canceled scan is not cached. `discover_functions` checks every 1 MiB of
+  code and `identify_functions` every 256 candidates; a canceled
   `identify_functions apply` renames nothing.
 - **Build provenance (roadmap 17).** `build.rs` records the rustc version,
   target, profile, NDK revision, cargo-ndk version and the pinned
@@ -1201,16 +1207,16 @@ Covers roadmap items 1, 2, 3, 8, 10 (libc++ only), 11 and 13.
 
 - **Cancellation.** `notifications/cancelled` stops a running `tools/call`:
   a wait on a busy file, a Hermes decompile, a batch APK scan, a plugin
-  script and a Ghidra decompile all check for it and reply "cancelled by the
+  script and a Ghidra decompile all check for it and reply "canceled by the
   client". The emulator is not interruptible (its runs are capped at 10 s).
-  A cancelled Hermes decompile frees the client and the bundle, but
+  A canceled Hermes decompile frees the client and the bundle, but
   hermes-decomp cannot be stopped mid-function, so its worker thread runs on
   in the background until the function is done.
 - **Progress.** A `tools/call` that sends `params._meta.progressToken` with
   `Accept: text/event-stream` is answered as an SSE stream: a
   `notifications/progress` every second (work done and total where the tool
   counts them, seconds elapsed otherwise), then the response. If the client
-  hangs up the call is cancelled. Clients that send neither get plain JSON
+  hangs up the call is canceled. Clients that send neither get plain JSON
   as before.
 - **`server_status`**: the running calls (id, tool, seconds, progress), the
   files held parsed and which call is using each, and where the decompiler
@@ -1256,7 +1262,7 @@ Covers roadmap items 1, 2, 3, 8, 10 (libc++ only), 11 and 13.
   `list_plugins` marks `overridden`. Each row has a `source`.
 - **New script functions**: `read_u8`, `read_bytes` (≤ 4096 bytes),
   `function_at`, `callers`, and `emulate` (200,000 instructions / 2 s per
-  call, 16 calls per script). Scripts stop when the request is cancelled.
+  call, 16 calls per script). Scripts stop when the request is canceled.
 - `docs/PLUGINS.md` documents the manifest format and the whole script API.
 
 ### CI
@@ -1312,7 +1318,7 @@ the source.
   in a different order in every process. With the per-rule match cap, even the
   *set* of matches could change. It is now a `BTreeMap` in address order.
   2.0.0-fixed achieved this by zeroing std's hash keys. The source fix keeps
-  HashDoS randomisation everywhere else.
+  HashDoS randomization everywhere else.
 - **Large replies are no longer cut into invalid JSON.** The 400,000-byte
   reply cap is now 16 MiB (the HTTP body limit). A reply that still exceeds it
   is marked `isError`.

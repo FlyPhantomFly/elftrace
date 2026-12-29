@@ -30,7 +30,7 @@ class FunctionIdentifierTest {
     @Volatile private var accept = true
     private val asked = java.util.Collections.synchronizedList(mutableListOf<String?>())
     private val named = java.util.Collections.synchronizedList(mutableListOf<Long>())
-    private val cancelled = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+    private val canceled = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
 
     private val engine = object : IdentifyEngine {
         private var tokens = 0L
@@ -38,7 +38,7 @@ class FunctionIdentifierTest {
             asked += picked?.name
             hold?.let { latch ->
                 while (!latch.await(5, TimeUnit.MILLISECONDS)) {
-                    if (token in cancelled) return IdentifyReport(error = "cancelled by the client")
+                    if (token in canceled) return IdentifyReport(error = "canceled by the client")
                 }
             }
             return report
@@ -50,7 +50,7 @@ class FunctionIdentifierTest {
         }
 
         override fun newToken() = ++tokens
-        override fun cancel(token: Long) { cancelled += token }
+        override fun cancel(token: Long) { canceled += token }
     }
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val native = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
@@ -103,7 +103,7 @@ class FunctionIdentifierTest {
         hold = CountDownLatch(1)
         identifier.show()
         identifier.hide()
-        assertEquals(setOf(1L), cancelled.toSet())
+        assertEquals(setOf(1L), canceled.toSet())
         assertFalse(state.visible)
         hold = null
         identifier.show()

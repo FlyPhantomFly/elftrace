@@ -70,7 +70,7 @@ fn every_dispatch_is_recovered_on_every_architecture() {
                 }
                 let func = lift(&ctx, name);
                 let found: Vec<usize> = tables(&func).iter().map(|t| t.cases.len()).collect();
-                // Without optimisation the last value is a bounds check.
+                // Without optimization the last value is a bounds check.
                 let last = usize::from(*name == "sw_masked" && level == "O0");
                 assert_eq!(found[0] + last, cases[0], "{arch} {level} {name}");
                 assert_eq!(indirect(&func), found.len(), "{arch} {level} {name}");

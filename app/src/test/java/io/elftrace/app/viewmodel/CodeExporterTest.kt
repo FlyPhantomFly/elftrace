@@ -34,7 +34,7 @@ class CodeExporterTest {
     val folder = TemporaryFolder()
 
     private val opened: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
-    private val cancelled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
+    private val canceled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
     private val published: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val counted: MutableList<ExportOptions> = Collections.synchronizedList(mutableListOf())
 
@@ -59,7 +59,7 @@ class CodeExporterTest {
             if (options.writesMap) File("$output.map").writeText("map")
             hold?.let { latch ->
                 while (!latch.await(10, TimeUnit.MILLISECONDS)) {
-                    if (token in cancelled) throw CodeExportException("cancelled by the client")
+                    if (token in canceled) throw CodeExportException("canceled by the client")
                 }
             }
             failure?.let { throw CodeExportException(it) }
@@ -69,7 +69,7 @@ class CodeExporterTest {
         override fun progress(token: Long) = ExportProgress(1, 3, "init")
         override fun close(session: Long) { opened -= session }
         override fun newToken(): Long = ++tokens
-        override fun cancel(token: Long) { cancelled += token }
+        override fun cancel(token: Long) { canceled += token }
     }
 
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()

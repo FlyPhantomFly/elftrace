@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The binary-layout rows are drawn, not boxed: this box has no emulator, so
  * these are the checks that the flat rows actually land on screen with the
- * colours the theme asks for.
+ * colors the theme asks for.
  *
  * PNGs land in `app/build/reports/screenshots/` for eyeballing.
  */

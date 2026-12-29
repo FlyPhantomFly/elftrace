@@ -105,7 +105,7 @@ class ApkRebuilderTest {
         failure = null
         rebuilder.build()
         assertNull(state.error)
-        failure = "The installation was cancelled"
+        failure = "The installation was canceled"
         rebuilder.install()
         assertFalse(state.installed)
         assertEquals(failure, state.error)

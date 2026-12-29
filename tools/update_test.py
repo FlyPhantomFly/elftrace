@@ -175,7 +175,7 @@ def leave_work(local):
     with sqlite3.connect(local) as db:
         session = {
             "fileKey": KEY, "path": "/storage/emulated/0/Download/libupdate.so", "displayName": "libupdate.so",
-            "lastOpened": now, "lastAddress": 0x1000, "lastName": "check_licence",
+            "lastOpened": now, "lastAddress": 0x1000, "lastName": "check_license",
             "pinned": 1, "label": "kept by the update test",
         }
         have = columns(db, "sessions")
@@ -183,9 +183,9 @@ def leave_work(local):
         db.execute(f"INSERT OR REPLACE INTO sessions ({','.join(kept)}) VALUES ({','.join('?' * len(kept))})",
                    list(kept.values()))
         db.execute("INSERT OR REPLACE INTO renames (fileKey, address, name) VALUES (?, ?, ?)",
-                   (KEY, 0x1000, "check_licence"))
+                   (KEY, 0x1000, "check_license"))
         db.execute("INSERT INTO bookmarks (fileKey, address, name, note, created) VALUES (?, ?, ?, ?, ?)",
-                   (KEY, 0x1040, "check_licence", "the branch to flip", now))
+                   (KEY, 0x1040, "check_license", "the branch to flip", now))
         db.execute("INSERT INTO journal (fileKey, address, kind, original, patched, created) VALUES (?, ?, ?, ?, ?, ?)",
                    (KEY, 0x1044, "assemble", bytes([0x60, 0x00, 0x00, 0x54]), bytes([0x1f, 0x20, 0x03, 0xd5]), now))
         db.commit()
@@ -281,9 +281,9 @@ def main():
             check("pin kept", row.get("pinned") == 1)
             if "label" in session:
                 check("file's name kept", row.get("label") == session["label"])
-            check("position kept", row.get("lastAddress") == 0x1000 and row.get("lastName") == "check_licence")
+            check("position kept", row.get("lastAddress") == 0x1000 and row.get("lastName") == "check_license")
             check("rename kept", db.execute("SELECT name FROM renames WHERE fileKey = ?", (KEY,)).fetchall()
-                  == [("check_licence",)])
+                  == [("check_license",)])
             check("bookmark kept", db.execute("SELECT note FROM bookmarks WHERE fileKey = ?", (KEY,)).fetchall()
                   == [("the branch to flip",)])
             patch = db.execute("SELECT original, patched FROM journal WHERE fileKey = ?", (KEY,)).fetchall()

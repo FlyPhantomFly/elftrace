@@ -38,7 +38,7 @@ newer).
   file.
 - **APK support** — APKs and split bundles (`.apks`, `.xapk`, `.apkm`): list
   and extract entries, verify the signature, inspect the manifest, components,
-  resources, icon and native library links, recognise packers and frameworks,
+  resources, icon and native library links, recognize packers and frameworks,
   and scan a folder.
 - **DEX bytecode** — classes and members, strings, Dalvik disassembly of a
   method, and who uses a string, method, field or type; make a method return a
@@ -74,14 +74,14 @@ newer).
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.
 - **Appearance** — dark, light, AMOLED, Phantom or the system's theme, twelve
-  logos for the home screen, accent and page colours, text size, the code font
+  logos for the home screen, accent and page colors, text size, the code font
   (or your own file), and Hindi or Russian for buttons, tabs, menus and headings.
 - **Settings** — a tabbed dialog with the theme, appearance and MCP server;
   an Updates tab that checks GitHub Releases on request or, if turned on, in
   the background with a notification, and installs a newer release after
   checking its SHA-256 and signer, with a link to the Telegram group; and an
   About tab with
-  the version, licence list, documentation and changelog for the installed
+  the version, license list, documentation and changelog for the installed
   release, plus links to the source code and issue tracker.
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts, shared through the clipboard. See

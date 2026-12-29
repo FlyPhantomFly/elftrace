@@ -1,5 +1,5 @@
 <resources>
-    <!-- The colour behind the first frame, the same as the logos'. -->
+    <!-- The color behind the first frame, the same as the logos'. -->
     <color name="night">#081831</color>
 
     <style name="Theme.ELFTrace" parent="android:Theme.Material.NoActionBar">

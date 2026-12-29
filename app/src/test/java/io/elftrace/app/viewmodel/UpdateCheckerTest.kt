@@ -126,7 +126,7 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun `cancelling a blocked check disconnects the request and returns to idle`() = runBlocking {
+    fun `canceling a blocked check disconnects the request and returns to idle`() = runBlocking {
         val started = CountDownLatch(1)
         val disconnected = CountDownLatch(1)
         val checker = UpdateChecker("3.6.4") { _, onConnection ->
@@ -142,7 +142,7 @@ class UpdateCheckerTest {
             onConnection(connection)
             started.countDown()
             if (!disconnected.await(5, TimeUnit.SECONDS)) {
-                throw AssertionError("cancelling did not disconnect the request")
+                throw AssertionError("canceling did not disconnect the request")
             }
             throw IOException("socket closed")
         }

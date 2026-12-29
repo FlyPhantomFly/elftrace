@@ -38,5 +38,5 @@ These pages describe **ELFTrace 4.4.0**.
 
 ## Please use it responsibly
 
-Only analyse and modify software that you own or have permission to examine.
-Changing an app can break its licence terms or the law where you live.
+Only analyze and modify software that you own or have permission to examine.
+Changing an app can break its license terms or the law where you live.

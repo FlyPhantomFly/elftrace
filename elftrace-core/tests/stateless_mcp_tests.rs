@@ -402,5 +402,5 @@ fn stdio_serves_both_revisions() {
     let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
         "params": {"requestId": id}});
     assert!(mcp::handle_message(&host, &cancel.to_string()).is_none());
-    assert!(state.is_cancelled());
+    assert!(state.is_canceled());
 }

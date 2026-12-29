@@ -14,7 +14,7 @@ After you open a library, the **Files** screen shows a card with its name,
 processor type, the number of libraries it depends on and the number of symbols.
 
 Tap the card to see the **binary layout**: processor, entry point, the libraries
-it needs, and its *segments* and *sections* (the labelled regions of the file).
+it needs, and its *segments* and *sections* (the labeled regions of the file).
 
 ## Find a function
 
@@ -210,7 +210,7 @@ to the library, with the bytes before and after. It can be saved to a file.
 Go to **Analysis**, then **Search**, to look through every function of the
 library at once. Choose what to look for:
 
-- **Code**: a word in the decompiled code, such as `strcmp` or `"licence"`.
+- **Code**: a word in the decompiled code, such as `strcmp` or `"license"`.
   This decompiles each function, so it is the slowest; leave **Quick
   decompiler** on unless you need Ghidra's output.
 - **Instruction**: part of an instruction as the disassembly writes it, such as
@@ -237,7 +237,7 @@ screen, under **Tools**.
 
 - **Recover Functions** looks for places where functions start and adds them to
   the list.
-- **Library Functions** recognises well-known code from libc++, OpenSSL,
+- **Library Functions** recognizes well-known code from libc++, OpenSSL,
   BoringSSL and the Flutter engine, and names it for you. You choose which
   matches to apply. This works on 64-bit ARM libraries.
 - **Il2Cpp JSON** is for Unity games. Load the `script.json` produced by

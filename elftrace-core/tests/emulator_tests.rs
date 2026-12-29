@@ -65,7 +65,7 @@ fn reports_the_string_x0_points_at() {
 
 #[test]
 fn names_the_import_an_indirect_call_reaches() {
-    // An unmodelled import answers failure (x0 = 0) instead of leaving its
+    // An unmodeled import answers failure (x0 = 0) instead of leaving its
     // argument in place, so the caller adds 7 to 0.
     let run = run("emu_call_import", args(&[1, 2]));
     assert!(run.returned, "stop: {}", run.stop_reason);
@@ -1243,7 +1243,7 @@ fn a_context_method_without_java_env_is_refused() {
 }
 
 #[test]
-fn an_unmodelled_context_method_is_refused_by_name() {
+fn an_unmodeled_context_method_is_refused_by_name() {
     for file in jni_files() {
         let opts = EmulationOptions {
             object_args: vec![(2, "Landroid/content/Context;".to_string())],
@@ -1747,7 +1747,7 @@ fn executable_ranges_end_where_code_ends() {
 }
 
 #[test]
-fn a_cancelled_token_stops_the_run() {
+fn a_canceled_token_stops_the_run() {
     let token = elftrace::request::token("emulate_function");
     assert!(elftrace::request::cancel_token(token), "the token is fresh");
     let ctx = fixture_context();

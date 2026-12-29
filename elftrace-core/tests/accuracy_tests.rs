@@ -342,7 +342,7 @@ fn test_item6_sxtw_shift_pair_renders_at_64_bits() {
     let c = cg.format_expr(src, &HashMap::new(), 0, 8);
 
     // `w23` renders as `(uint32_t)x23`, so emitting the raw shift pair would
-    // shift a 32-bit value by 32 — undefined behaviour, rejected by -Werror.
+    // shift a 32-bit value by 32 — undefined behavior, rejected by -Werror.
     assert_eq!(c, "(int64_t)((uint64_t)(uint32_t)x23 << 0x20) >> 0x20");
     // The widening must happen on the left shift and the ShrS must stay signed.
 

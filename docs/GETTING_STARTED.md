@@ -72,12 +72,12 @@ other wide window they run down the left side.
 | **Plugins** | Run ready-made searches, such as looking for root detection |
 
 The **Settings** button (the gear on the Files screen) opens a dialog with
-three tabs. **General** switches between day and night colours and opens
+three tabs. **General** switches between day and night colors and opens
 **Appearance** and the MCP server. **Updates** checks GitHub Releases for a newer
 version when asked, and under **Links** has the changelog, the releases page and
 the [Reverse Engineering Discussion](https://t.me/+WeB9czfzI54zNWY5)
 group on Telegram. **About** shows the app version, links to the documentation
-and changelog for that version, and lists the licences.
+and changelog for that version, and lists the licenses.
 
 While something runs, such as an export, a line above the navigation says so. Tap
 it to see how far it is, to go to it or to cancel it. Messages appear at the
@@ -85,11 +85,13 @@ bottom of the screen. After a file is saved, the message can open or share it;
 after a patch, it can undo it. A message about an error stays until you close it.
 
 **Appearance** sets the theme (dark, light, AMOLED black, the night-blue
-**Phantom**, or the same as the phone), the app's logo, an accent colour (a preset, your own, or one taken from a picture), a
+**Phantom**, or the same as the phone), the app's logo, an accent color (a preset, your own, or one taken from a picture), a
 tint for the page, the text size, the font of the code (you can import a font
 file; the Hex view stays monospace so its columns line up) and the language.
 With Hindi or Russian chosen, buttons, tabs, menus, headings and field names
 are translated. Explanations, messages and technical names stay in English.
+ELFTrace starts dark, with a green accent and a blue tint. AMOLED and Phantom
+have no tint until you choose one, and Phantom has its own accent.
 
 ### Keeping ELFTrace up to date
 

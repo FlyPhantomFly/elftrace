@@ -80,7 +80,7 @@ and parts.
 **Section.** A named part of an ELF file, such as `.text` for code.
 
 **Signature.** For an APK, cryptographic proof of who built it and that it has
-not changed. For library names, a fingerprint used to recognise known functions.
+not changed. For library names, a fingerprint used to recognize known functions.
 
 **Stripped.** Built with most names removed.
 

@@ -18,7 +18,7 @@ class DialogSizingTest {
     }
 
     @Test
-    fun `explicit fraction and maximum are honoured`() {
+    fun `explicit fraction and maximum are honored`() {
         assertEquals(260.dp, dialogMaxHeight(1000.dp, fraction = 0.5f, max = 260.dp))
     }
 }

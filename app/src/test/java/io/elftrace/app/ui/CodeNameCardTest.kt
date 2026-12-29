@@ -55,7 +55,7 @@ class CodeNameCardTest {
 
     @Test
     fun `a note is shown, changed and cleared`() {
-        card(current = true, note = "Checks the licence. Returns 1 when it is valid.", dark = false, scale = 2f)
+        card(current = true, note = "Checks the license. Returns 1 when it is valid.", dark = false, scale = 2f)
         compose.shot("name_note_light_200")
         compose.onNodeWithText("Open").assertDoesNotExist()
         compose.onNodeWithText("Edit Note").performClick()

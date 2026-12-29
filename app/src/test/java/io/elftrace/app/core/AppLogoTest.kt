@@ -79,7 +79,7 @@ class AppLogoTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(sdk = [34])
-    fun `every logo fits a round icon and keeps its face in one colour`() {
+    fun `every logo fits a round icon and keeps its face in one color`() {
         val logos = AppLogo.entries - AppLogo.Classic
         val sheet = Bitmap.createBitmap(216 * logos.size, 432, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(sheet).apply { drawColor(Color.DKGRAY) }
@@ -97,7 +97,7 @@ class AppLogoTest {
             val mono = picture(name + "_mono")
             // Android sees only the outline, so without holes the face would be gone.
             val face = (80..115).sumOf { y -> (90..126).count { x -> Color.alpha(mono.getPixel(x, y)) < 128 } }
-            assertTrue("$name has no face in one colour", face > 60)
+            assertTrue("$name has no face in one color", face > 60)
         }
         val file = File("build/reports/screenshots/logos.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }

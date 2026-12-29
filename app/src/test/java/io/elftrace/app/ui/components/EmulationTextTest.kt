@@ -127,7 +127,7 @@ class EmulationTextTest {
     }
 
     @Test
-    fun aProseNoteNeverEmphasisesItsFirstWord() {
+    fun aProseNoteNeverEmphasizesItsFirstWord() {
         // "the guest called ..." looked like a symbol after the 2.0 restyle.
         assertEquals(
             "" to "the guest called __android_log_assert.",

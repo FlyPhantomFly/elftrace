@@ -313,7 +313,7 @@ pub fn write(ctx: &ElfContext, options: &Options, out: &mut dyn Write) -> Result
     for target in selected {
         crate::request::progress(written as u64, selected.len() as u64, &target.name);
         let listing = listing(ctx, target.address, options.in_house);
-        if crate::request::timed_out() && !crate::request::cancelled() {
+        if crate::request::timed_out() && !crate::request::canceled() {
             summary.stopped = Some("timeout");
             break;
         }

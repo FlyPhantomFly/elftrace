@@ -117,7 +117,7 @@ class CodeRowFontScaleTest {
 
             // The chip drops its icon above the cap and narrows its padding, so
             // the widest label still has room. A label laid out at exactly its
-            // available width is one that ellipsised.
+            // available width is one that ellipsized.
             val chipPadding = if (scale > CODE_FONT_SCALE_CAP) 4f else 8f
             labels.forEach { label ->
                 compose.onNodeWithText(label).assertIsDisplayed()
@@ -199,7 +199,7 @@ class CodeRowFontScaleTest {
      * The byte cells fill the column between the rules instead of bunching against
      * the left one: eight equal cells, spread edge to edge, so the bytes reach the
      * right rule the way MT Manager's do. Each ruler digit takes a cell of its own,
-     * so it is centred over its byte even though a digit is half a byte's width.
+     * so it is centered over its byte even though a digit is half a byte's width.
      */
     @Test
     fun hex_byte_cells_fill_their_column_under_the_ruler() {
@@ -233,7 +233,7 @@ class CodeRowFontScaleTest {
                 1.0
             )
             assertEquals(
-                "ruler digit $i is centred over byte $i",
+                "ruler digit $i is centered over byte $i",
                 cell.boundsInRoot.center.x.toDouble(),
                 digits[i].center.x.toDouble(),
                 1.0
@@ -304,8 +304,8 @@ class CodeRowFontScaleTest {
 
     /**
      * The ruler and the row agree: both are built from the same three columns, so a
-     * ruler digit is centred over its byte, `01234567` sits over the gutter, and
-     * neither the bytes nor the gutter overlaps its neighbour.
+     * ruler digit is centered over its byte, `01234567` sits over the gutter, and
+     * neither the bytes nor the gutter overlaps its neighbor.
      */
     @Test
     fun hex_table_ruler_sits_over_the_row_columns() {
@@ -345,7 +345,7 @@ class CodeRowFontScaleTest {
         assertEquals("ASCII ruler starts over the first character", ascii.left.toDouble(), asciiRuler.left.toDouble(), 1.0)
         cells.forEachIndexed { i, cell ->
             assertEquals(
-                "ruler digit $i is centred over byte $i",
+                "ruler digit $i is centered over byte $i",
                 cell.boundsInRoot.center.x.toDouble(),
                 digits[i].center.x.toDouble(),
                 1.0
@@ -400,7 +400,7 @@ class CodeRowFontScaleTest {
     /**
      * The ruler is pinned above the list instead of being its first item: on the old
      * layout the header took item 0, so the first fling carried it off the top and
-     * left the rows unlabelled. A jump to row *n* must also land on row *n*, which
+     * left the rows unlabeled. A jump to row *n* must also land on row *n*, which
      * is why the header is no longer counted in the item index.
      */
     @Test

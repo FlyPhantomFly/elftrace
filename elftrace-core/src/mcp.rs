@@ -201,7 +201,7 @@ impl<T> Drop for Locked<T> {
 }
 
 /// A most-recently-used list of parsed files. The list lock is held only to
-/// find or insert an entry, never while a file is parsed or analysed.
+/// find or insert an entry, never while a file is parsed or analyzed.
 struct Cache<T> {
     slots: Mutex<Vec<Slot<T>>>,
 }
@@ -722,7 +722,7 @@ impl SessionManager {
         if sessions.len() >= MAX_SESSIONS {
             // Drop the oldest idle session that holds no unsaved edits. Past
             // the hard cap even an edited or busy session goes, with its
-            // running calls cancelled first.
+            // running calls canceled first.
             let idle = |entry: &SessionEntry| {
                 !entry.id.is_empty()
                     && crate::request::running_in(&entry.id).is_empty()
@@ -938,11 +938,11 @@ pub fn handle_message(host: &Host, raw: &str) -> Option<String> {
 
 /// `caller` is the namespace of the request id: who may cancel this call.
 fn handle_one(host: &Host, caller: &str, msg: &Value) -> Option<Value> {
-    // A message without an id is a notification (initialized, cancelled,
+    // A message without an id is a notification (initialized, canceled,
     // progress): JSON-RPC forbids replying to it. "id": null is still a request.
     let Some(id) = msg.get("id").cloned() else {
         // `notifications/cancelled` {requestId}: stop that call if it is still
-        // running (it then returns "cancelled by the client").
+        // running (it then returns "canceled by the client").
         if msg.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
             if let Some(request) = msg.pointer("/params/requestId") {
                 crate::request::cancel_in(caller, request);
@@ -1444,7 +1444,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "export_code",
-            "description": "Decompile many functions of a library or a Hermes bundle into one file, much faster than one decompile call each, and return {output, bytes, functions, decompiled, in_house, failed, errors, stopped, next_offset}. 'functions' is how many the scope selects, 'in_house' how many of the decompiled ones Ghidra could not do, 'errors' the first failures as {name, address, error}. When the time or size limit ends it early, 'stopped' says which, the file holds the functions so far, and 'next_offset' is the 'offset' to go on from. A cancelled export writes nothing. Reports progress per function. A bundle gives JavaScript; functions that cannot be decompiled, or are over 512 KB, are written as HASM and counted in 'failed'. With source_map a map is written beside it ('source_map' in the reply): metro-symbolicate and similar tools then turn 'address at index.android.bundle:1:48213' in a crash report into a line of the exported file.",
+            "description": "Decompile many functions of a library or a Hermes bundle into one file, much faster than one decompile call each, and return {output, bytes, functions, decompiled, in_house, failed, errors, stopped, next_offset}. 'functions' is how many the scope selects, 'in_house' how many of the decompiled ones Ghidra could not do, 'errors' the first failures as {name, address, error}. When the time or size limit ends it early, 'stopped' says which, the file holds the functions so far, and 'next_offset' is the 'offset' to go on from. A canceled export writes nothing. Reports progress per function. A bundle gives JavaScript; functions that cannot be decompiled, or are over 512 KB, are written as HASM and counted in 'failed'. With source_map a map is written beside it ('source_map' in the reply): metro-symbolicate and similar tools then turn 'address at index.android.bundle:1:48213' in a crash report into a line of the exported file.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file or Hermes bundle"),
                 "scope": string_prop("named (functions with a symbol, default), all (also those discovery finds; for stripped files) or callees (the function at 'address' and what it calls; default when 'address' is given)"),
@@ -1831,10 +1831,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "save",
-            "description": "Write the current, patched image to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder, the only folder the AI may write: a bare name picks the name there, and a full path is honoured only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.so'.",
+            "description": "Write the current, patched image to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder, the only folder the AI may write: a bare name picks the name there, and a full path is honored only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.so'.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
-                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'libfoo_patched.so'); a full path is honoured only inside the home folder")
+                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'libfoo_patched.so'); a full path is honored only inside the home folder")
             }), &["path"])
         },
         {
@@ -1936,7 +1936,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_list",
-            "description": "List the members of an APK worth analysing: native libraries (lib/<abi>/*.so, with ABI folders), classes*.dex and Hermes bundles. In a bundle of split APKs ('splits') the members of every split are listed as '<split>.apk!/<member>'. 'anomalies' reports zip tricks used against analysis tools (duplicate names, unknown compression methods). Returns {path, libraries, dex_files, abis, splits, anomalies, total, offset, returned, truncated, entries:[{name, size, compressed_size, method, kind}]}.",
+            "description": "List the members of an APK worth analyzing: native libraries (lib/<abi>/*.so, with ABI folders), classes*.dex and Hermes bundles. In a bundle of split APKs ('splits') the members of every split are listed as '<split>.apk!/<member>'. 'anomalies' reports zip tricks used against analysis tools (duplicate names, unknown compression methods). Returns {path, libraries, dex_files, abis, splits, anomalies, total, offset, returned, truncated, entries:[{name, size, compressed_size, method, kind}]}.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "kind": string_prop("Only this kind: 'native', 'dex', 'hermes' or 'other' (default all)"),
@@ -1956,7 +1956,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_info",
-            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex with class/method/string counts, and the signing schemes with the signer certificate SHA-256; after a proven key rotation 'signing.lineage' lists every certificate, oldest first, with the 'capabilities' Android still grants it. Each DEX row says whether its own checksum and SHA-1 fit ('checksum_ok', 'signature_ok'). 'fingerprints' names packers, protections, frameworks and hooking libraries recognised by shipped file names (a lead, with the file as 'evidence'), 'splits' the APKs of a bundle and 'anomalies' zip tricks used against analysis tools. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
+            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex with class/method/string counts, and the signing schemes with the signer certificate SHA-256; after a proven key rotation 'signing.lineage' lists every certificate, oldest first, with the 'capabilities' Android still grants it. Each DEX row says whether its own checksum and SHA-1 fit ('checksum_ok', 'signature_ok'). 'fingerprints' names packers, protections, frameworks and hooking libraries recognized by shipped file names (a lead, with the file as 'evidence'), 'splits' the APKs of a bundle and 'anomalies' zip tricks used against analysis tools. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "libraries": bool_prop("Include the full native library list (default true)")
@@ -1974,7 +1974,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_resources",
-            "description": "Query an APK's compiled resource table (resources.arsc) by name instead of by id: list its named resources with the resolved default value, filtered by 'filter' (case-insensitive substring of type/entry) and 'type' (e.g. string, drawable, layout), or look one up with 'id' (0x7f010000 or decimal). Also returns how many resources of each type the table names. In a table without name pools the list is empty and the counts stay zero, but 'id' still resolves the value (package, type and name are then null). A style, array, plural or attribute definition has 'kind' bag: its 'value' holds the 'parent' style and the 'items', each with a name (attribute, position or quantity) and a value. Colours, dimensions and fractions are text (#ff112233, 16dp, 50%), and 'kind' attribute is a theme attribute id. 'truncated' says 'limit' cut the list.",
+            "description": "Query an APK's compiled resource table (resources.arsc) by name instead of by id: list its named resources with the resolved default value, filtered by 'filter' (case-insensitive substring of type/entry) and 'type' (e.g. string, drawable, layout), or look one up with 'id' (0x7f010000 or decimal). Also returns how many resources of each type the table names. In a table without name pools the list is empty and the counts stay zero, but 'id' still resolves the value (package, type and name are then null). A style, array, plural or attribute definition has 'kind' bag: its 'value' holds the 'parent' style and the 'items', each with a name (attribute, position or quantity) and a value. Colors, dimensions and fractions are text (#ff112233, 16dp, 50%), and 'kind' attribute is a theme attribute id. 'truncated' says 'limit' cut the list.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "filter": string_prop("Case-insensitive substring of 'type/entry'"),
@@ -2003,7 +2003,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_batch",
-            "description": "Triage a whole folder of APKs and split bundles in one call: one compact row per package with its file, size, package name, label, version, min/target SDK, ABIs, DEX file and class counts, native library count, signing verdict and schemes, fingerprints (packers and frameworks recognised by file names), app-level reachability notes and how many components carry concerns. A file that fails to parse becomes a row with 'error' instead of failing the batch; files above 512 MiB go to 'skipped'. 'scanned' counts matching APKs, 'truncated' says 'limit' cut the rows.",
+            "description": "Triage a whole folder of APKs and split bundles in one call: one compact row per package with its file, size, package name, label, version, min/target SDK, ABIs, DEX file and class counts, native library count, signing verdict and schemes, fingerprints (packers and frameworks recognized by file names), app-level reachability notes and how many components carry concerns. A file that fails to parse becomes a row with 'error' instead of failing the batch; files above 512 MiB go to 'skipped'. 'scanned' counts matching APKs, 'truncated' says 'limit' cut the rows.",
             "inputSchema": object_schema(json!({
                 "directory": string_prop("Folder to scan for .apk, .apks, .xapk and .apkm files"),
                 "recursive": bool_prop("Walk sub-folders too (default false, depth 8)"),
@@ -2213,10 +2213,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_save",
-            "description": "Write the current, patched bundle to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder: a bare name picks the name there, and a full path is honoured only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
+            "description": "Write the current, patched bundle to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder: a bare name picks the name there, and a full path is honored only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
-                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'index.android_patched.bundle'); a full path is honoured only inside the home folder")
+                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'index.android_patched.bundle'); a full path is honored only inside the home folder")
             }), &[])
         }
     ]);
@@ -3279,7 +3279,7 @@ fn tool_save(host: &Host, args: &Value) -> Result<String, String> {
 
 /// Write `bytes` (the patched image of the file at `path`) to a new file. Shared
 /// by `save` and `hbc_save` so both follow the same rule: inside the app the
-/// file lands in the MCP home folder and a full path is honoured only there; a
+/// file lands in the MCP home folder and a full path is honored only there; a
 /// desktop build with no home folder writes the path as given. Neither can
 /// overwrite the input.
 fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String> {
@@ -5989,7 +5989,7 @@ pub fn serve_lines(
     let sessions = SessionManager::for_one_client();
     let host = sessions.default_host();
     let (sender, lines) = std::sync::mpsc::channel::<std::io::Result<String>>();
-    // Requests cancelled before their turn came.
+    // Requests canceled before their turn came.
     let dropped: Arc<Mutex<Vec<Value>>> = Arc::default();
     let reader_host = Arc::clone(&host);
     let reader_dropped = Arc::clone(&dropped);
@@ -6006,7 +6006,7 @@ pub fn serve_lines(
                 }
             }
             let text = String::from_utf8_lossy(&line).into_owned();
-            if let Some(id) = cancelled_id(&text) {
+            if let Some(id) = canceled_id(&text) {
                 if crate::request::cancel_in(reader_host.session(), &id) == 0 {
                     let mut dropped = reader_dropped.lock().unwrap_or_else(|p| p.into_inner());
                     // An id that already finished never comes back; keep only
@@ -6047,7 +6047,7 @@ pub fn serve_lines(
 }
 
 /// The request id in a `notifications/cancelled` line.
-fn cancelled_id(line: &str) -> Option<Value> {
+fn canceled_id(line: &str) -> Option<Value> {
     if !line.contains("notifications/cancelled") {
         return None;
     }
@@ -6585,7 +6585,7 @@ fn default_output_name(path: &str) -> String {
     }
 }
 
-/// A path the caller wrote out in full. It is honoured only inside the home
+/// A path the caller wrote out in full. It is honored only inside the home
 /// folder, which is the one tree the AI may write.
 fn is_absolute_output(output: &str) -> bool {
     output.starts_with('/')
@@ -6762,7 +6762,7 @@ fn handle_connection(
     }
 
     // The token before the body: the in-app server may listen on Wi-Fi, where
-    // a neighbour must neither read the user's binaries nor make the server
+    // a neighbor must neither read the user's binaries nor make the server
     // hold 16 MiB for each connection.
     if let Some(expected) = token {
         if !request_has_token(&request, expected) {
@@ -6859,7 +6859,7 @@ fn handle_connection(
                 None => write_response(&mut stream, 503, "too many open event streams"),
             }
         }
-        // DELETE ends the client session (cancelling its running calls).
+        // DELETE ends the client session (canceling its running calls).
         ("DELETE", "/mcp") => {
             if let Some((id, _)) = existing {
                 sessions.remove(&id);
@@ -7358,7 +7358,7 @@ fn progress_request(request: &HttpRequest) -> Option<(Value, String)> {
 /// second while the tool runs (work done and total when the tool reports
 /// them, else seconds elapsed), then the response. Clients that reset their
 /// timeout on progress therefore keep waiting for a long decompile instead of
-/// giving up. If the client hangs up, the request is cancelled. Without a
+/// giving up. If the client hangs up, the request is canceled. Without a
 /// `token` the stream carries only comments, which still notice that. With
 /// `quick`, an answer that is ready within a second is sent as plain JSON.
 fn serve_with_progress(
@@ -7774,7 +7774,7 @@ mod tests {
             Some("libexample.so")
         );
         // Naming another file must not borrow the open file's name, or a saved
-        // copy would be mislabelled after whichever binary happens to be open.
+        // copy would be mislabeled after whichever binary happens to be open.
         assert_eq!(
             name_for_open("/cache/other.so", Some(open), Some("libexample.so")),
             None

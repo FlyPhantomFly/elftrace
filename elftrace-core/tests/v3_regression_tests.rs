@@ -1,4 +1,4 @@
-//! Regression tests for the 3.0.0 fixes. Each test names the 2.0.0 behaviour
+//! Regression tests for the 3.0.0 fixes. Each test names the 2.0.0 behavior
 //! it guards against; the reconstruction's patches/README.md has the device
 //! evidence for every one of them.
 //!

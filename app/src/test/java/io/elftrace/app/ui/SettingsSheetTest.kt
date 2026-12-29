@@ -235,7 +235,7 @@ class SettingsSheetTest {
         show(dark = false)
         compose.onNodeWithText("About").performClick()
         compose.onNodeWithText("Version 3.6.4 (3604)").assertIsDisplayed()
-        compose.onNodeWithText("ELFTrace analyses ELF libraries", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("ELFTrace analyzes ELF libraries", substring = true).assertIsDisplayed()
         shot("about_light")
 
         compose.onNodeWithText("Documentation").performScrollTo().performClick()

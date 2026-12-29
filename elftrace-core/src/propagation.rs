@@ -1,6 +1,6 @@
 //! Patch Propagation Engine (MVP: exact-clone + caller propagation).
 //!
-//! A real reversing job means: find the check at one address, then neutralise
+//! A real reversing job means: find the check at one address, then neutralize
 //! *every copy / every caller / every inlined instance*. With `-O2`/LTO hot
 //! functions are frequently duplicated inline, so a single `quickPatch`
 //! "doesn't stick" — the check reappears from a clone a few hundred bytes away.

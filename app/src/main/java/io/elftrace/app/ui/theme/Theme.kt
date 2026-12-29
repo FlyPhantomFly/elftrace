@@ -28,7 +28,7 @@ private val LightScheme = lightColorScheme(
     onSurface = LightThemeColors.textPrimary
 )
 
-/** How much of the wallpaper colour goes into the page background. */
+/** How much of the wallpaper color goes into the page background. */
 internal const val WALLPAPER_TINT = 0.18f
 
 /** The palette of one appearance, with text that can be read on all its pages. */
@@ -68,7 +68,7 @@ fun ELFTraceTheme(
 
 /**
  * Render the app with one appearance. [mode] picks the palette (AMOLED is the
- * dark one with black surfaces), [accent] recolours the primary tint and
+ * dark one with black surfaces), [accent] recolors the primary tint and
  * [codeFont] is the family code panes request through [LocalCodeFontFamily].
  *
  * Text scale is applied at the composition root (via LocalDensity) in

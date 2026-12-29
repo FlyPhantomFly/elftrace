@@ -37,7 +37,7 @@ import org.junit.Test
 class PackageBrowserTest {
     private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val opened: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
-    private val cancelled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
+    private val canceled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
 
     @Volatile private var holdOpen: CountDownLatch? = null
 
@@ -128,7 +128,7 @@ class PackageBrowserTest {
 
         override fun newToken(): Long = ++tokens
         override fun cancel(token: Long) {
-            cancelled += token
+            canceled += token
         }
     }
 
@@ -225,7 +225,7 @@ class PackageBrowserTest {
         on { close() }
         assertFalse("no spinner is left behind", state.classes.loading)
         holdOpen!!.countDown()
-        waitFor("session") { cancelled.isNotEmpty() }
+        waitFor("session") { canceled.isNotEmpty() }
         waitFor("late close") { opened.isEmpty() }
         assertTrue(state.classes.rows.isEmpty())
     }

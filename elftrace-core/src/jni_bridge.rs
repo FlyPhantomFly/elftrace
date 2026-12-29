@@ -577,7 +577,7 @@ pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_readBytes0(
         // Only resolve through the program headers. The previous code silently fell
         // back to treating an unmapped vaddr as a raw file offset, which returns
         // bytes from a completely different location with no error. In a reversing
-        // tool that silent-wrong-data behaviour is worse than an empty result.
+        // tool that silent-wrong-data behavior is worse than an empty result.
         let offset = match ctx.vaddr_to_offset(address as u64) {
             Some(off) => off as usize,
             // Address 0 means "unknown" to the analysis, but a library maps its

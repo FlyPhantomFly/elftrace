@@ -376,7 +376,7 @@ fn save_writes_into_the_home_folder_and_never_outside_it() {
         Some(format!("{home}/{name}").as_str())
     );
 
-    // A full path inside the home folder is honoured as written.
+    // A full path inside the home folder is honored as written.
     let nested = format!("{home}/libx_nested.so");
     let (saved, is_error) = call_tool(&host, "save", json!({"path": path, "output": nested}));
     assert!(!is_error, "save inside the home folder refused: {saved}");

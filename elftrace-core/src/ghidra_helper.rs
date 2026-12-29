@@ -7,7 +7,7 @@
 //! an executable), and this module runs the decompiler there instead:
 //!
 //! - one request/reply line of JSON each way over the child's stdin/stdout;
-//! - every call has a deadline, and an MCP request that is cancelled stops
+//! - every call has a deadline, and an MCP request that is canceled stops
 //!   waiting at once; either way the child is killed, the call fails (the
 //!   caller falls back to the in-house decompiler) and the next call starts a
 //!   fresh child, whose [`Helper::generation`] tells the image cache to reload;
@@ -249,7 +249,7 @@ impl Helper {
                 Err(RecvTimeoutError::Disconnected) => return None,
                 Err(RecvTimeoutError::Timeout) => {
                     if started.elapsed() >= START_TIMEOUT
-                        || crate::request::cancelled()
+                        || crate::request::canceled()
                         || crate::request::timed_out()
                     {
                         return None;
@@ -269,13 +269,13 @@ impl Helper {
     }
 
     /// One request, one reply. `None` when the child could not start, died,
-    /// timed out, or the MCP request was cancelled or ran past its budget; the
+    /// timed out, or the MCP request was canceled or ran past its budget; the
     /// child is then gone, except when the budget was already spent before
     /// anything was sent.
     fn call(&self, request: Value, timeout: Duration) -> Option<Value> {
         // A request whose deadline (or cancel) arrived before sending has no
         // work to do and must not cost the idle helper its loaded image.
-        if crate::request::cancelled() || crate::request::timed_out() {
+        if crate::request::canceled() || crate::request::timed_out() {
             return None;
         }
         let mut slot = crate::request::lock_unless_stopped(&self.proc)?;
@@ -297,7 +297,7 @@ impl Helper {
         loop {
             let stop = |started: &Instant| {
                 started.elapsed() >= timeout
-                    || crate::request::cancelled()
+                    || crate::request::canceled()
                     || crate::request::timed_out()
             };
             match proc.lines.recv_timeout(POLL_INTERVAL) {

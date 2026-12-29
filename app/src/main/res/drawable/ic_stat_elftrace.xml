@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Monochrome status-bar glyph: the ELFTrace "E" with its trace arrow.
      Status-bar small icons are drawn as a white silhouette, so this is a
-     single-colour copy of ic_launcher_foreground rather than the adaptive icon.
-     The glyph is centred in a 68-unit viewport so it renders at the same
+     single-color copy of ic_launcher_foreground rather than the adaptive icon.
+     The glyph is centered in a 68-unit viewport so it renders at the same
      visual weight as the Wi-Fi and battery icons (~34px at 3x), rather than
      filling the whole 24dp slot. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"

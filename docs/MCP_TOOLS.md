@@ -88,7 +88,7 @@ Findings from these are leads to verify.
 | `add_plugin` ✎ | Installs a plugin into the home folder. It needs the phone's home folder. | **`plugin`**, `replace` |
 | `load_il2cpp_script` ✎ | Names the C# methods of a Unity game from Il2CppDumper's `script.json`. | **`script`**, `path` |
 | `list_signatures` | Lists the libraries of known functions. | none |
-| `identify_functions` ✎ | Recognises known library functions and can name them. | `apply`, `limit`, `path`, `signatures` |
+| `identify_functions` ✎ | Recognizes known library functions and can name them. | `apply`, `limit`, `path`, `signatures` |
 | `build_signatures` ✎ | Learns a new library of known functions from a file that still has names. | **`reference`**, `append`, `limit`, `out` |
 
 ## Running code
@@ -132,7 +132,7 @@ These work on APKs and split bundles.
 |---|---|---|
 | `apk_info` | Name, version, permissions, libraries, code files and signature. | `libraries`, `path` |
 | `apk_list` | The libraries, code files and bundles inside. | `kind`, `limit`, `offset`, `path` |
-| `apk_extract` ✎ | Takes one library or code file out so that it can be analysed. | `abi`, `entry`, `out`, `path` |
+| `apk_extract` ✎ | Takes one library or code file out so that it can be analyzed. | `abi`, `entry`, `out`, `path` |
 | `apk_rebuild` ✎ | Writes a copy of an app with new files, the `dex_patch` changes and manifest switches. You have to sign the copy. | `entry`, `files`, `manifest`, `out`, `path`, `source` |
 | `apk_components` | The app's activities, services, receivers and providers, and who can reach them. | `exported_only`, `filter`, `kind`, `limit`, `path` |
 | `apk_resources` | The app's resources, such as its text. | `filter`, `id`, `limit`, `path`, `type` |

@@ -62,7 +62,7 @@ rand = "0.10"
 strip = "symbols"
 
 # Fat LTO: full cross-crate inlining + dead-code elimination. Slower to link
-# (build-time only) but yields smaller code AND better i-cache behaviour, so
+# (build-time only) but yields smaller code AND better i-cache behavior, so
 # runtime is speed-neutral-to-faster. Strictly a win for a CPU-bound tool.
 lto = "fat"
 

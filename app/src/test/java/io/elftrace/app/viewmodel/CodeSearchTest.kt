@@ -27,7 +27,7 @@ import org.junit.Test
 /** The code search's state against an engine with ten functions, one hit in each even one. */
 class CodeSearchTest {
     private val opened: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
-    private val cancelled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
+    private val canceled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
     private val asked: MutableList<Pair<Int, Int>> = Collections.synchronizedList(mutableListOf())
 
     @Volatile private var hold: CountDownLatch? = null
@@ -46,7 +46,7 @@ class CodeSearchTest {
             failure?.let { throw CodeSearchException(it) }
             hold?.let { latch ->
                 while (!latch.await(10, TimeUnit.MILLISECONDS)) {
-                    if (token in cancelled) throw CodeSearchException("cancelled by the client")
+                    if (token in canceled) throw CodeSearchException("canceled by the client")
                 }
             }
             val end = minOf(TOTAL, from + max)
@@ -62,7 +62,7 @@ class CodeSearchTest {
 
         override fun newToken(): Long = ++tokens
         override fun cancel(token: Long) {
-            cancelled += token
+            canceled += token
         }
     }
 
@@ -110,7 +110,7 @@ class CodeSearchTest {
         act { stop() }
         assertTrue(state.stopped)
         assertFalse(state.running)
-        await("the engine to be told") { 1L in cancelled }
+        await("the engine to be told") { 1L in canceled }
         await("the copy to be freed") { opened.isEmpty() }
         hold = null
         act { start() }

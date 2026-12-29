@@ -18,12 +18,13 @@ import io.elftrace.app.core.ImageColor
 import io.elftrace.app.ui.components.AppearanceActions
 import io.elftrace.app.ui.components.AppearanceSheet
 import io.elftrace.app.ui.components.AppearanceUi
-import io.elftrace.app.ui.components.ColourChoice
-import io.elftrace.app.ui.components.ColourEditor
-import io.elftrace.app.ui.components.parseHexColour
+import io.elftrace.app.ui.components.ColorChoice
+import io.elftrace.app.ui.components.ColorEditor
+import io.elftrace.app.ui.components.parseHexColor
 import io.elftrace.app.ui.theme.AccentPreset
 import io.elftrace.app.ui.theme.AppLanguage
 import io.elftrace.app.ui.theme.AppearanceState
+import io.elftrace.app.ui.theme.CustomAppearance
 import io.elftrace.app.ui.theme.ThemeMode
 import io.elftrace.app.ui.theme.UiStrings
 import io.elftrace.app.ui.theme.fileFontFamily
@@ -51,7 +52,9 @@ class AppearanceTest {
 
     @Before
     fun forget() {
-        context.getSharedPreferences("appearance", Context.MODE_PRIVATE).edit().clear().commit()
+        for (file in listOf("appearance", "custom_appearance")) {
+            context.getSharedPreferences(file, Context.MODE_PRIVATE).edit().clear().commit()
+        }
     }
 
     @Test
@@ -90,16 +93,40 @@ class AppearanceTest {
     }
 
     @Test
-    fun `hex text is a colour only when whole`() {
-        assertEquals(Color(0xFF2CA1B6), parseHexColour("#2ca1b6"))
-        assertEquals(Color(0xFF000000), parseHexColour("000000"))
-        assertNull(parseHexColour("#2CA1"))
-        assertNull(parseHexColour("#-1CA1B"))
-        assertNull(parseHexColour("#2CA1BG"))
+    fun `the app starts green on a blue page, and a choice lasts`() {
+        val state = AppearanceState.load(context)
+        val custom = CustomAppearance.load(context)
+        val blue = Color(0xFF2563EB)
+        for (mode in listOf(ThemeMode.Dark, ThemeMode.Light, ThemeMode.Auto)) {
+            state.updateMode(mode)
+            assertEquals(AccentPreset.Green, state.accent)
+            assertEquals(blue, custom.wallpaperFor(mode))
+        }
+        // These two keep their own page, and Phantom its own accent.
+        assertNull(custom.wallpaperFor(ThemeMode.Amoled))
+        assertNull(custom.wallpaperFor(ThemeMode.Phantom))
+        state.updateMode(ThemeMode.Phantom)
+        assertEquals(AccentPreset.Teal, state.accent)
+
+        state.updateAccent(AccentPreset.Green)
+        custom.setWallpaper(null)
+        assertEquals(AccentPreset.Green, AppearanceState.load(context).accent)
+        assertNull(CustomAppearance.load(context).wallpaperFor(ThemeMode.Dark))
+        custom.setWallpaper(blue)
+        assertEquals(blue, CustomAppearance.load(context).wallpaperFor(ThemeMode.Amoled))
     }
 
     @Test
-    fun `an image gives its average colour, kept legible`() {
+    fun `hex text is a color only when whole`() {
+        assertEquals(Color(0xFF2CA1B6), parseHexColor("#2ca1b6"))
+        assertEquals(Color(0xFF000000), parseHexColor("000000"))
+        assertNull(parseHexColor("#2CA1"))
+        assertNull(parseHexColor("#-1CA1B"))
+        assertNull(parseHexColor("#2CA1BG"))
+    }
+
+    @Test
+    fun `an image gives its average color, kept legible`() {
         val bitmap = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(AndroidColor.rgb(200, 40, 40))
         val png = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
@@ -141,10 +168,10 @@ class AppearanceTest {
         compose.show { AppearanceSheet(AppearanceUi(), actions, onClose = {}) }
         click("AMOLED")
         compose.onNodeWithContentDescription("Purple").performClick()
-        compose.onNodeWithContentDescription("Teal").assertIsSelected()
+        compose.onNodeWithContentDescription("Green").assertIsSelected()
         compose.shot("appearance_top")
         click("Pick from image")
-        // The colours sit in a row that scrolls sideways; this scrolls the page.
+        // The colors sit in a row that scrolls sideways; this scrolls the page.
         compose.onNodeWithText("100% of the system font size").performScrollTo()
         compose.onNodeWithContentDescription("Green wallpaper").performScrollTo().performClick()
         compose.onNodeWithContentDescription("No tint").performClick()
@@ -162,17 +189,17 @@ class AppearanceTest {
     }
 
     @Test
-    fun `the colour editor keeps half-typed text until it is a whole colour`() {
-        val choice = ColourChoice(Color(0xFF2CA1B6))
-        compose.show { ColourEditor(choice) }
+    fun `the color editor keeps half-typed text until it is a whole color`() {
+        val choice = ColorChoice(Color(0xFF2CA1B6))
+        compose.show { ColorEditor(choice) }
         compose.onNodeWithText("#2CA1B6").performTextReplacement("#FF0")
         compose.onNodeWithText("#FF0").assertExists()
-        // The sliders still show the last whole colour.
+        // The sliders still show the last whole color.
         assertEquals(189f, choice.hue, 1f)
         compose.onNodeWithText("#FF0").performTextReplacement("#FF0000")
         assertEquals(Color(0xFFFF0000), choice.color)
         assertEquals(0f, choice.hue, 0.01f)
-        compose.shot("appearance_colour_editor")
+        compose.shot("appearance_color_editor")
         choice.slide(hue = 120f)
         compose.onNodeWithText("#00FF00").assertExists()
         assertEquals(Color(0xFF00FF00), choice.color)

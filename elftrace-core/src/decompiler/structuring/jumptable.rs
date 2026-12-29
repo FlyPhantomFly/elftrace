@@ -1089,7 +1089,7 @@ impl Search<'_> {
                 state.since = Since::Call(place.0, place.1);
                 state.slots.retain(|_, (_, v)| matches!(v, Value::Const(_)));
             }
-            // An instruction nobody modelled may have written any register it
+            // An instruction nobody modeled may have written any register it
             // names, and memory. On x86 an address only reads its registers.
             IrStmt::Asm(text) => {
                 let x86 = matches!(self.code.arch, ArchKind::X86_64 | ArchKind::X86_32);

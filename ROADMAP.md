@@ -28,7 +28,7 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   past 16 entries the oldest is dropped even if edited. Up to 32 client
   sessions stay warm (128 hard cap, dropping the oldest even if edited); idle
   sessions are evicted when a new one initializes.
-- **Cancelling a plugin.** A cancel stops a byte search, `get_xrefs` and
+- **Canceling a plugin.** A cancel stops a byte search, `get_xrefs` and
   `callers` at once, but `find_strings`, `find_jni_methods` and `entropy_of`
   finish the pass over the file they are in.
 - **Host tests.** CI installs `gcc-aarch64-linux-gnu`. Without it (as on the
@@ -94,8 +94,8 @@ how we know: *measured* (run on our own build), *read* (from our code) or
 Rules for every item:
 
 - Measure the problem on a real file before building, and again after.
-- New parsers are bounded, can be cancelled, and get a fuzz target.
-- A new dependency needs a permissive licence and a check of what it adds to
+- New parsers are bounded, can be canceled, and get a fuzz target.
+- A new dependency needs a permissive license and a check of what it adds to
   the APK. Large third-party engines run in a helper process.
 - A change to the app, its guide page, its tests and the phone check go together.
 - The desktop server gets what the engine gives it, and nothing extra.
@@ -120,7 +120,7 @@ GitHub releases or a FOSS repository (owner, 2026-12-28), so in-app updates
 
 1. Read [`EXTRA_DEVELOPER_VERIFICATION_FAILURE_REASON`](https://developer.android.com/reference/android/content/pm/PackageInstaller)
    (API 36.1) and say what really happened. Today a blocked install would be
-   reported as "The installation was cancelled".
+   reported as "The installation was canceled".
 2. Explain the setting and the wait before the rebuild, not after, and offer the
    saved APK with the `adb install` command.
 3. Never offer to uninstall the original before the user knows that the copy can
@@ -167,10 +167,10 @@ Steps, each useful alone:
 | **DexFile 1.8 in the app** (try first) | MIT, maintained, reads and writes versions 007 to 041, comes with Smali; already used and tested in dexfile-cli | Java: the phone's MCP server would have to call into the app for it, and the desktop server would go without |
 | **Our own writer in Rust** (if the trial fails) | `src/dex.rs` already reads the format; works in the app and over MCP | Most work |
 | [dexlib-oxide](https://github.com/Morrowhalo/dexlib-oxide) | Rust, Apache-2.0, has a writer and a smali assembler | Three commits, none since May 2026: a reference only |
-| [dexlib2](https://github.com/google/smali) in the app | Long proven, permissive licence | Java as well; [out-of-memory reports on phones](https://github.com/ReVanced/revanced-patcher/issues/253) |
+| [dexlib2](https://github.com/google/smali) in the app | Long proven, permissive license | Java as well; [out-of-memory reports on phones](https://github.com/ReVanced/revanced-patcher/issues/253) |
 | `smali` and `pulse-dex` crates | Rust, active | GPL-3.0: cannot be linked |
 
-- **Checked:** documentation and licences read; no option was run on a phone.
+- **Checked:** documentation and licenses read; no option was run on a phone.
 - **Done when (step 1):** every DEX of at least 100 real packages survives the
   round trip, agrees with `dexdump` and passes ART's verifier on the phone
   (`dalvikvm`), and memory for a large DEX is measured.
@@ -191,12 +191,12 @@ which cannot happen on a phone, and support for the newest ones is in
 [open pull requests and issues](https://github.com/worawit/blutter/issues/236).
 Two newer projects read the snapshot directly:
 
-| Project | Language, licence | Notes (reported by the projects) |
+| Project | Language, license | Notes (reported by the projects) |
 |---|---|---|
 | [dae](https://github.com/ejfkdev/dae) | Rust, MIT | Dart 3.0 to 3.14, older ones in part; a library as well as a program; also decompiles; one author, four months old |
 | [AOTopsy](https://github.com/BroNils/aotopsy) | Go, BSD-3-Clause | Dart 2.10 to 3.13; published accuracy tests, good to compare against |
 
-1. **Say what it is (S, in 4.4).** Recognise old and new symbol names, fix the
+1. **Say what it is (S, in 4.4).** Recognize old and new symbol names, fix the
    plugin, and show the snapshot hash and features in `elf_info` and the app.
 2. **Trial (S).** Run both on five Flutter apps of different ages. Go on only if
    function names agree at 95% or better, damaged files give errors instead of
@@ -353,7 +353,7 @@ resources, components and Hermes strings. One question ("where is this URL?")
 means asking many times, and native code search leaves Hermes out.
 
 1. An engine search over all of these and the member names, grouped by layer, in
-   pages, stopping at once when cancelled. It does not decompile anything unless
+   pages, stopping at once when canceled. It does not decompile anything unless
    asked. Offer it as an MCP tool.
 2. One search box in the app, reached from every screen and with Ctrl+K. It also
    takes an address, and the names of tools and settings, so that typing "clone"
@@ -470,7 +470,7 @@ nothing a user can add to.
 
 1. A package context for scripts: `classes`, `methods`, `dex_strings`,
    `dex_uses`, components, resources, members, `hermes_strings` and
-   `hermes_functions`, all bounded and cancellable.
+   `hermes_functions`, all bounded and cancelable.
 2. Rule types for DEX strings, manifest facts, resources and Hermes strings.
 3. Bundled plugins for hard-coded secrets, exported components and dangerous
    permissions. A finding opens its class, resource or function.
@@ -626,7 +626,7 @@ Considered and left out, so they are not proposed again without a new reason:
     same place, and two views share the screen (`ui/screens/ReadingPlace.kt`).
 
 106. **A look of its own.** Nine logos chosen by the owner, each with a
-    single-colour version, the phantom of the start screen traced from the
+    single-color version, the phantom of the start screen traced from the
     owner's own picture, and the Phantom theme (`tools/make_logos.py`,
     `core/AppLogo.kt`, `ui/components/PhantomScene.kt`). The launcher entries
     start a small activity of their own, which costs about 50 ms on a cold start
@@ -644,7 +644,7 @@ Considered and left out, so they are not proposed again without a new reason:
     NOPs for what is safe to skip (`src/deobf.rs`, `ui/screens/DeobfToolkit.kt`).
 
 74. **Views of the whole library.** Security radar, call graph, string heatmap
-    and clone groups behind one cancellable call (`src/analysis.rs`,
+    and clone groups behind one cancelable call (`src/analysis.rs`,
     `viewmodel/Insights.kt`, `ui/screens/Extras.kt`), with analysis reports and
     signature files (`viewmodel/AnalysisReport.kt`, `SignatureFiles.kt`).
 
@@ -894,7 +894,7 @@ Considered and left out, so they are not proposed again without a new reason:
     a cancel or the deadline, a wait for the one Ghidra helper ends with the
     caller's own budget (`request::lock_unless_stopped`), and deep nesting is
     structured in linear memory with a dominator tree.
-44. **Kill a cancelled Hermes decompile.** hermes-decomp runs in a process of
+44. **Kill a canceled Hermes decompile.** hermes-decomp runs in a process of
     its own (`src/hermes_worker.rs`), kept while the bundle is open and killed
     by a cancel or a deadline. A crash in it costs one function, not the app.
 30. **APK and DEX analysis in the app.** The package screen shows the signature
@@ -939,14 +939,14 @@ fixed mutation tests of 40.
 2. **Per-client sessions keyed by `Mcp-Session-Id`.** `initialize` over HTTP
    creates a session and returns `Mcp-Session-Id`; each session has its own
    cache view over a shared base parse and its own request-id namespace.
-   `DELETE /mcp` ends a session (cancelling its calls), unknown ids get 404,
+   `DELETE /mcp` ends a session (canceling its calls), unknown ids get 404,
    and the default session keeps stdio and session-less clients working.
    Touch `src/mcp.rs`, `src/request.rs`.
 
 32. **Open files from other apps.** `ACTION_VIEW` / `ACTION_SEND` filters for
     `.so`, `.apk` and `.hbc` hand the URI from `MainActivity` to `HomeScreen`,
     which imports it through `InputCache` and the ViewModel (Hermes also
-    recognised by header magic); a `FileProvider` over `cache/` backs Share in
+    recognized by header magic); a `FileProvider` over `cache/` backs Share in
     the open-file menu. Touch `AndroidManifest.xml`, `AppActivity.kt`,
     `HomeScreen.kt`, `core/InputCache.kt`, `viewmodel/ELFTraceViewModel.kt`.
 
@@ -977,7 +977,7 @@ fixed mutation tests of 40.
     keeps one `Host` across listener restarts; tested patch-then-restart.
 21. **Cancel and report progress in whole-bundle scans.** Hermes string-xref
     and closure indexes, `discover_functions` and `identify_functions` check
-    for a cancel and report progress; a cancelled index is not cached.
+    for a cancel and report progress; a canceled index is not cached.
 34. **Backup rules and token hygiene.** Backup and device transfer exclude the
     `mcp_server` preferences; NEW TOKEN rotates the token and restarts a
     server that requires it.

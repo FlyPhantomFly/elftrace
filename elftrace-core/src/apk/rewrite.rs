@@ -194,7 +194,7 @@ fn deflate(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
 }
 
 /// Write `apk` to `out` with `changes` made and without its signature files.
-/// Every member with a replaced name gets the new bytes. Cancellable.
+/// Every member with a replaced name gets the new bytes. Cancelable.
 pub fn rewrite(apk: &[u8], changes: &Changes, out: &mut dyn Write) -> Result<Rewritten, String> {
     let mut members = members(apk)?;
     let names: std::collections::HashSet<String> = members

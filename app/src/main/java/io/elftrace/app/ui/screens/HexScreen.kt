@@ -678,7 +678,7 @@ internal const val HEX_TABLE_FONT_SCALE_CAP = 1.05f
 
 /**
  * One digit per byte, one space apart. [HexByteCells] gives the digits the same
- * eight cells as the bytes, so a digit is centred over its byte at any width.
+ * eight cells as the bytes, so a digit is centered over its byte at any width.
  * Built from [HEX_BYTES_PER_ROW] so the ruler cannot drift from the byte count.
  */
 internal val HEX_RULER: String = (0 until HEX_BYTES_PER_ROW).joinToString(" ")
@@ -700,7 +700,7 @@ internal const val HEX_MID_RULE_ALPHA = 0.22f
 
 /**
  * The eight cells of the byte column, spread edge to edge: each cell takes an equal
- * share of the width and centres its text, so the bytes fill the column between the
+ * share of the width and centers its text, so the bytes fill the column between the
  * rules instead of bunching against the left one, and the ruler above them lines up
  * digit for byte. A short last row keeps its empty cells, so its bytes stay under
  * their own digits.

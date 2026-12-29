@@ -366,7 +366,7 @@ fn signal(name: &str, target: u64, signal: u64, notes: &mut Vec<String>) -> Answ
     }
 }
 
-/// Answer a libc call or a syscall. `None` when it is not modelled here.
+/// Answer a libc call or a syscall. `None` when it is not modeled here.
 pub(super) fn serve(
     uc: &mut Unicorn<'_, ()>,
     guest: Guest,
@@ -471,7 +471,7 @@ pub(super) fn serve(
         }
         "sched_yield" | "futex" => Value(0),
 
-        // A static local or a `call_once` runs its initialiser the first time.
+        // A static local or a `call_once` runs its initializer the first time.
         "__cxa_guard_acquire" => {
             let done = uc.mem_read_as_vec(args[0], 1).is_ok_and(|b| b[0] != 0);
             Value(u64::from(!done))

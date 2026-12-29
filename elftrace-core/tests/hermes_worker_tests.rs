@@ -4,7 +4,7 @@
 
 use elftrace::hermes::HermesBundle;
 use elftrace::hermes_worker;
-use elftrace::request::{with_request, RequestState, CANCELLED};
+use elftrace::request::{with_request, RequestState, CANCELED};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -123,7 +123,7 @@ fn a_cancel_or_a_deadline_kills_the_decompiler() {
     let pid_file = PathBuf::from(format!("{}.pid", script.display()));
 
     let state = RequestState::new("hbc_decompile");
-    let canceller = {
+    let canceler = {
         let state = std::sync::Arc::clone(&state);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(700));
@@ -132,8 +132,8 @@ fn a_cancel_or_a_deadline_kills_the_decompiler() {
     };
     let started = Instant::now();
     let result = with_request(&state, || bundle.decompile_or_disasm(0));
-    canceller.join().unwrap();
-    assert_eq!(result.unwrap_err(), CANCELLED);
+    canceler.join().unwrap();
+    assert_eq!(result.unwrap_err(), CANCELED);
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "{:?}",
