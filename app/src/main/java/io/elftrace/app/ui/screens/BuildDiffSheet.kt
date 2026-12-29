@@ -101,7 +101,7 @@ internal fun BuildDiffSheet(
                 IconButton(onClick = { selected = null }, modifier = Modifier.size(28.dp)) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to the function list",
+                        contentDescription = tr("Back to the function list"),
                         tint = colors.primary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -413,7 +413,7 @@ private fun FunctionDiffRowView(
                 text = diffRowSubLine(row),
                 color = colors.textSecondary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.5.sp,
+                fontSize = SmallText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -423,7 +423,7 @@ private fun FunctionDiffRowView(
             text = statusLabel(row.status),
             color = statusColor(row.status, colors),
             fontFamily = LocalCodeFontFamily.current,
-            fontSize = 10.5.sp,
+            fontSize = SmallText,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
@@ -478,7 +478,7 @@ private fun DiffDetailRowView(row: DiffDetailRow) {
 @Composable
 private fun DetailText(ref: io.elftrace.app.core.models.DiffDetailRef?, color: Color) {
     if (ref == null) {
-        Text("", fontSize = 10.sp)
+        Text("", fontSize = SmallText)
         return
     }
     val colors = LocalELFTraceColors.current
@@ -486,14 +486,14 @@ private fun DetailText(ref: io.elftrace.app.core.models.DiffDetailRef?, color: C
         text = ref.address,
         color = colors.address,
         fontFamily = LocalCodeFontFamily.current,
-        fontSize = 9.sp,
+        fontSize = SmallText,
         maxLines = 1
     )
     Text(
         text = ref.text,
         color = color,
         fontFamily = LocalCodeFontFamily.current,
-        fontSize = 10.sp,
+        fontSize = SmallText,
         lineHeight = 13.sp,
         maxLines = 2,
         softWrap = true,

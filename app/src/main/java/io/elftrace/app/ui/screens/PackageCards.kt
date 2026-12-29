@@ -42,6 +42,7 @@ import io.elftrace.app.core.models.PackageHermesPage
 import io.elftrace.app.core.models.PackageXref
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.tr
 
 /**
@@ -444,7 +445,7 @@ internal fun CodeXrefCard(
                     if (report.matched_keys.isNotEmpty()) {
                         Text(
                             report.matched_keys.take(4).joinToString("\n"),
-                            fontSize = 10.sp,
+                            fontSize = SmallText,
                             fontFamily = LocalCodeFontFamily.current,
                             color = colors.annotation
                         )
@@ -457,7 +458,7 @@ internal fun CodeXrefCard(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "Not indexed: ${report.skipped.take(3).joinToString("; ")}",
-                            fontSize = 10.sp,
+                            fontSize = SmallText,
                             color = colors.annotation
                         )
                     }
@@ -477,7 +478,7 @@ internal fun CodeXrefCard(
                                         if (hit.proto.isNotEmpty()) {
                                             Text(
                                                 hit.proto,
-                                                fontSize = 10.sp,
+                                                fontSize = SmallText,
                                                 fontFamily = LocalCodeFontFamily.current,
                                                 color = colors.textSecondary,
                                                 maxLines = 1,
@@ -539,7 +540,7 @@ private fun MetaChip(text: String) {
         Text(
             text,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-            fontSize = 10.sp,
+            fontSize = SmallText,
             color = colors.textSecondary
         )
     }

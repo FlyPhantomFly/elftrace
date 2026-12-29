@@ -1,6 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.elftrace.app.core.Messages
 import io.elftrace.app.ui.theme.DialogFooter
 import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogSecondaryButton
@@ -52,7 +52,7 @@ internal fun VariableDialog(viewModel: ELFTraceViewModel, variable: CodeVariable
         viewModel.renameVariable(variable.function, variable.original, name, type) { refused ->
             if (refused == null) {
                 onDismiss()
-                Toast.makeText(context, if (name.isBlank() && type.isBlank()) "Back to ${variable.original}" else "Variable saved", Toast.LENGTH_SHORT).show()
+                Messages.show(if (name.isBlank() && type.isBlank()) "Back to ${variable.original}" else "Variable saved")
             } else {
                 error = refused
             }

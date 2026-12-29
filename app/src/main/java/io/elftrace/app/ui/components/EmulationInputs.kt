@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SelectableChip
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EmulationForm
 import io.elftrace.app.viewmodel.JavaArgument
@@ -112,7 +113,7 @@ internal fun MoreInputs(form: EmulationForm, open: Boolean, onOpen: (Boolean) ->
 
 @Composable
 private fun Hint(text: String) =
-    Text(text, color = LocalELFTraceColors.current.textSecondary, fontSize = 10.5.sp, lineHeight = 14.sp)
+    Text(text, color = LocalELFTraceColors.current.textSecondary, fontSize = SmallText, lineHeight = 14.sp)
 
 @Composable
 private fun Field(

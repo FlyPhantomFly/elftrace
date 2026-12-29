@@ -1,6 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
@@ -67,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.elftrace.app.core.Clipboard
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.copyText
@@ -131,8 +131,8 @@ private data class CfgView(
 // / Width a single block needs to fit its own longest instruction line. Sizing
 // / every block by the widest line in the whole graph stretched short blocks (a
 // / two-row entry block ran to 380dp with a wide empty void on the right), so the
-// / width is per block. Monospace 10sp advance is ~6.2dp/char; the addr column is
-// / a fixed 72dp and the mnemonic column is the block's widest mnemonic plus an
+// / width is per block. Monospace 11sp advance is ~6.7dp/char; the addr column is
+// / a fixed 80dp and the mnemonic column is the block's widest mnemonic plus an
 // / 8dp gap, so the operands sit right after the mnemonic instead of behind a
 // / fixed void. The 24dp margin absorbs the card's horizontal padding and border.
 private fun nodeWidthFor(block: CfgBlock, textScale: Float): Float {
@@ -143,13 +143,14 @@ private fun nodeWidthFor(block: CfgBlock, textScale: Float): Float {
     val maxHintChars = block.returnHint
         ?.let { it.length + RETURN_HINT_PREFIX.length } ?: 0
     // Text grows with the font scale; the gap and the card's padding do not.
-    val textDp = (72f + (maxMnemonicChars + maxOf(maxOperandChars, maxHintChars)) * 6.3f) * textScale
+    val textDp = (ADDRESS_WIDTH_DP + (maxMnemonicChars + maxOf(maxOperandChars, maxHintChars)) * 6.9f) * textScale
     val contentDp = textDp + MNEMONIC_GAP_DP + 16f + 24f
     return contentDp.coerceIn(MIN_NODE_WIDTH_DP, MAX_NODE_WIDTH_DP * textScale)
 }
 
 private const val MIN_NODE_WIDTH_DP = 200f
-private const val MAX_NODE_WIDTH_DP = 350f
+private const val MAX_NODE_WIDTH_DP = 380f
+private const val ADDRESS_WIDTH_DP = 80f
 
 // / Gap between the mnemonic column and its operands, in dp.
 private const val MNEMONIC_GAP_DP = 8f
@@ -208,11 +209,15 @@ internal fun flowchartPanFor(
 ): Offset {
     val along = if (orientation.reversed) 2f / 3f else 1f / 3f
     val across = 0.5f
-    return Offset(
+    val pan = Offset(
         x = viewportWidth * (if (orientation.vertical) across else along) - (x + width / 2f) * scale,
         y = viewportHeight * (if (orientation.vertical) along else across) - (y + height / 2f) * scale
     )
+    // A block too tall for that keeps its first instructions in view.
+    return pan.copy(y = maxOf(pan.y, viewportHeight * TOP_MARGIN - y * scale))
 }
+
+private const val TOP_MARGIN = 0.03f
 
 internal data class NodeLayout(
     val block: CfgBlock,
@@ -227,7 +232,7 @@ internal data class NodeLayout(
 // Sizes the block cards draw at, in dp. The graph layout predicts each block's
 // height from these same numbers, so what it reserves is what the card occupies.
 private val CfgHeaderHeight = 26.dp
-private val CfgInsnRowHeight = 14.5.dp
+private val CfgInsnRowHeight = 16.dp
 private val CfgInsnSpacing = 1.5.dp
 private val CfgInsnPaddingV = 4.dp
 private val CfgFooterHeight = 24.dp
@@ -679,13 +684,9 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     val undoDepth by viewModel.undoDepth.collectAsState()
     var xrefs by remember(currentAddr) { mutableStateOf<Pair<String, List<XRefItem>>?>(null) }
 
-    fun toast(message: String) {
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-    }
-
     fun patchBlock(insn: CfgInsn, type: Int, label: String) {
         viewModel.applyQuickPatch(insn.address, type) { result ->
-            toast(if (result.success) "Patched $label" else (result.error ?: "Patch failed"))
+            viewModel.sayPatch(result, "Patched $label")
         }
     }
 
@@ -728,7 +729,34 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     LaunchedEffect(entryId) {
         if (selectedBlockId == null && entryId != null) selectedBlockId = entryId
     }
+    // The block a reader looks at here is where the other tabs open.
+    LaunchedEffect(selectedBlockId) {
+        val block = selectedBlockId?.takeIf { it != entryId }?.let { layouts[it]?.block } ?: return@LaunchedEffect
+        val addresses = block.instructions.map { it.address }
+        val at = viewModel.readingAt.value
+        val inside = addresses.isNotEmpty() && at in addresses.min()..addresses.max()
+        if (!inside) addresses.firstOrNull()?.let { viewModel.readingAt.value = it }
+    }
 
+    // The tab opens at the block the reader was at in another tab,
+    // and goes along when a view beside it is scrolled.
+    val readingAt by viewModel.readingAt.collectAsState()
+    var placedAt by remember(currentAddr) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(layouts, viewportSize, readingAt) {
+        if (placedAt == readingAt || layouts.isEmpty() || viewportSize.width == 0 || viewportSize.height == 0) return@LaunchedEffect
+        val entry = layouts[entryId]?.block?.instructions?.firstOrNull()?.address
+        if (entry != currentAddr) return@LaunchedEffect
+        val first = placedAt == null
+        placedAt = readingAt
+        val at = readingAt
+        val block = layouts.entries.firstOrNull { (_, node) -> node.block.instructions.any { it.address == at } }
+            ?: layouts.entries.firstOrNull { (_, node) ->
+                val addresses = node.block.instructions.map { it.address }
+                addresses.isNotEmpty() && at in addresses.min()..addresses.max()
+            }
+        if (block == null || block.key == selectedBlockId || (first && block.key == entryId)) return@LaunchedEffect
+        centerOnBlock(block.key, smooth = !first)
+    }
     // Back from a callee: centre and select the block the jump left, instead of
     // leaving the reader at the top of the caller. Only once the caller's own
     // graph is on screen (block ids repeat across functions), then consumed.
@@ -786,7 +814,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     Text(
                         text = graph.summary,
                         color = colors.textSecondary,
-                        fontSize = 10.5.sp,
+                        fontSize = SmallText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -846,7 +874,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 ) {
                     Icon(
                         Icons.Default.CenterFocusStrong,
-                        contentDescription = "Reset View",
+                        contentDescription = tr("Reset View"),
                         tint = colors.primary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -859,7 +887,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 ) {
                     Icon(
                         Icons.Default.ContentCopy,
-                        contentDescription = "Copy",
+                        contentDescription = tr("Copy"),
                         tint = colors.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -903,7 +931,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     Text(
                         "${it.size} block(s)",
                         color = colors.primary,
-                        fontSize = 10.sp,
+                        fontSize = SmallText,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -1054,7 +1082,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             val chars = node.block.instructions.maxOfOrNull { it.mnemonic.length } ?: 0
                             // Convert the text's own 10sp and multiply: Android scales a
                             // large sp value less than the small text it would hold.
-                            10.sp.toDp() * (chars * 0.61f) + MNEMONIC_GAP_DP.dp
+                            SmallText.toDp() * (chars * 0.61f) + MNEMONIC_GAP_DP.dp
                         }
 
                         Surface(
@@ -1109,7 +1137,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                         text = node.block.rangeLabel,
                                         color = colors.textSecondary,
                                         fontFamily = LocalCodeFontFamily.current,
-                                        fontSize = 9.5.sp,
+                                        fontSize = SmallText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1137,17 +1165,17 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 text = insn.addr,
                                                 color = colors.textSecondary,
                                                 fontFamily = LocalCodeFontFamily.current,
-                                                fontSize = 10.sp,
+                                                fontSize = SmallText,
                                                 maxLines = 1,
                                                 softWrap = false,
-                                                modifier = Modifier.width(72.dp * textScale)
+                                                modifier = Modifier.width(ADDRESS_WIDTH_DP.dp * textScale)
                                             )
                                             Text(
                                                 text = insn.mnemonic,
                                                 color = colors.mnemonic,
                                                 fontFamily = LocalCodeFontFamily.current,
                                                 fontWeight = FontWeight.Normal,
-                                                fontSize = 10.sp,
+                                                fontSize = SmallText,
                                                 modifier = Modifier.width(mnemonicCol),
                                                 maxLines = 1
                                             )
@@ -1155,7 +1183,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 text = insn.operands,
                                                 color = colors.operands,
                                                 fontFamily = LocalCodeFontFamily.current,
-                                                fontSize = 10.sp,
+                                                fontSize = SmallText,
                                                 maxLines = 1,
                                                 softWrap = false,
                                                 overflow = TextOverflow.Ellipsis,
@@ -1166,7 +1194,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                     text = RETURN_HINT_PREFIX + hint,
                                                     color = colors.annotation,
                                                     fontFamily = LocalCodeFontFamily.current,
-                                                    fontSize = 10.sp,
+                                                    fontSize = SmallText,
                                                     maxLines = 1,
                                                     softWrap = false
                                                 )
@@ -1197,7 +1225,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 color = RedAccent,
                                                 fontFamily = LocalCodeFontFamily.current,
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 9.5.sp
+                                                fontSize = SmallText
                                             )
                                         }
                                         for (e in outEdges) {
@@ -1236,7 +1264,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                         color = chipColor,
                                                         fontFamily = LocalCodeFontFamily.current,
                                                         fontWeight = FontWeight.Bold,
-                                                        fontSize = 9.5.sp,
+                                                        fontSize = SmallText,
                                                         maxLines = 1
                                                     )
                                                 }
@@ -1272,7 +1300,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                         color = colors.primary,
                                                         fontFamily = LocalCodeFontFamily.current,
                                                         fontWeight = FontWeight.Bold,
-                                                        fontSize = 9.5.sp,
+                                                        fontSize = SmallText,
                                                         maxLines = 1
                                                     )
                                                 }
@@ -1337,13 +1365,13 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         IconButton(
                             onClick = {
                                 Clipboard.copy(context, "${insn.addr}  $patchLabel")
-                                toast("Instruction copied")
+                                Messages.show("Instruction copied")
                             },
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 Icons.Default.ContentCopy,
-                                contentDescription = "Copy instruction",
+                                contentDescription = tr("Copy instruction"),
                                 tint = colors.textSecondary,
                                 modifier = Modifier.size(17.dp)
                             )
@@ -1354,7 +1382,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                     Text(
                         tr("PATCH"),
                         color = colors.textSecondary,
-                        fontSize = 10.sp,
+                        fontSize = SmallText,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.8.sp,
                         modifier = Modifier.padding(horizontal = 16.dp)
@@ -1423,13 +1451,13 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                     Icons.AutoMirrored.Filled.Undo
                                 ) {
                                     viewModel.undoLastPatch { addr ->
-                                        toast(if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo")
+                                        Messages.show(if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo")
                                     }
                                     sheetInsn = null
                                 },
                                 FlowchartAction("Export", Icons.Default.SaveAlt) {
                                     viewModel.savePatchedBinary(context) { outcome ->
-                                        toast(
+                                        Messages.show(
                                             when (outcome) {
                                                 is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
                                                 ELFTraceViewModel.SaveOutcome.Failed -> "Failed to export binary"
@@ -1470,7 +1498,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             confirmLabel = "Patch",
             onConfirm = {
                 viewModel.assemblePatch(assembleAddr, assembleText) { res ->
-                    toast(if (res.success) "Patched: ${res.patch_type}" else "Error: ${res.error}")
+                    viewModel.sayPatch(res, "Patched: ${res.patch_type}")
                 }
                 showAssemble = false
             },
@@ -1488,7 +1516,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             onConfirm = {
                 val start = elfInfo?.functionStart(currentAddr) ?: currentAddr
                 viewModel.renameFunction(start, renameText) { ok ->
-                    toast(if (ok) "Renamed" else "Rename failed")
+                    Messages.show(if (ok) "Renamed" else "Rename failed")
                 }
                 showRename = false
             },
@@ -1502,7 +1530,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.propagatePatch(propagateAddr, 1, "quick", "nop", dryRun = true) { report ->
-                        toast("${report.total_candidates} candidate(s)")
+                        Messages.show("${report.total_candidates} candidate(s)")
                     }
                     showPropagate = false
                 }) { Text(tr("Scan")) }
@@ -1522,7 +1550,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             confirmLabel = "Copy",
             onConfirm = {
                 Clipboard.copy(context, fridaText)
-                toast("Copied Frida script")
+                Messages.show("Copied Frida script")
                 showFrida = false
             },
             onDismiss = { showFrida = false }
@@ -1584,7 +1612,7 @@ private fun FlowchartActionGrid(
                     ) {
                         Icon(action.icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.height(4.dp))
-                        Text(tr(action.label), color = colors.textPrimary, fontSize = 10.5.sp, maxLines = 1)
+                        Text(tr(action.label), color = colors.textPrimary, fontSize = SmallText, maxLines = 1)
                     }
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }

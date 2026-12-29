@@ -17,8 +17,8 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
+import io.elftrace.app.AppActivity
 import io.elftrace.app.BuildConfig
-import io.elftrace.app.MainActivity
 import io.elftrace.app.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -238,7 +238,7 @@ object UpdateNotification {
         val open = PendingIntent.getActivity(
             context,
             2,
-            Intent(context, MainActivity::class.java)
+            Intent(context, AppActivity::class.java)
                 .setAction(ACTION_OPEN_UPDATES)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

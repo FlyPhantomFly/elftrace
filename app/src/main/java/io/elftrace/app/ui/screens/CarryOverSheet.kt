@@ -36,6 +36,7 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.heading
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.CarryMatch
 import io.elftrace.app.viewmodel.CarryOver
@@ -80,7 +81,7 @@ internal fun CarryOverDialog(state: CarryOverState, carry: CarryOver) {
 internal fun CarryOverSheet(state: CarryOverState, actions: CarryOverActions) {
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-        Text(tr("Carry over your work"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Carry over your work"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
         Spacer(Modifier.height(6.dp))
         when (state) {
             CarryOverState.Hidden -> Unit

@@ -35,6 +35,7 @@ import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.MetaChip
 import io.elftrace.app.ui.theme.MetaTone
 import io.elftrace.app.ui.theme.SelectableChip
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.rememberReportingFieldState
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.PackageUiState
@@ -187,7 +188,7 @@ internal fun ResourcesPane(state: PackageUiState, actions: PackageActions) {
                 }
             }
             Spacer(Modifier.width(8.dp))
-            Text(row.id, color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 10.5.sp)
+            Text(row.id, color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = SmallText)
         }
     }
 }

@@ -1,6 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,9 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -39,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.google.gson.Gson
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.LoadedPlugin
 import io.elftrace.app.core.models.PluginFinding
 import io.elftrace.app.core.models.PluginManifest
@@ -47,6 +45,7 @@ import io.elftrace.app.core.models.PluginRule
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import io.elftrace.app.viewmodel.Tool
 
 @Composable
 fun PluginsScreen(viewModel: ELFTraceViewModel) {
@@ -66,7 +65,6 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
     // confirmation (generic symbol names could match benign functions).
     var confirmPatchAllFor by remember { mutableStateOf<LoadedPlugin?>(null) }
     var showEditor by remember { mutableStateOf(false) }
-    var showRadar by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -107,11 +105,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
                         val imported = io.elftrace.app.core.PluginBundle.split(text.orEmpty())
                             .count { viewModel.importPluginJson(it).isSuccess }
-                        Toast.makeText(
-                            context,
-                            if (imported > 0) "Imported $imported plugin(s)" else "Clipboard has no plugin JSON",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        Messages.show(if (imported > 0) "Imported $imported plugin(s)" else "Clipboard has no plugin JSON")
                     },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
@@ -147,7 +141,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     onClick = {
                         val shareable = plugins.filterNot { it.isBuiltIn }
                         if (shareable.isEmpty()) {
-                            Toast.makeText(context, "No custom plugins to share", Toast.LENGTH_SHORT).show()
+                            Messages.show("No custom plugins to share")
                         } else {
                             val text = io.elftrace.app.core.PluginBundle.join(shareable.map { it.rawJson })
                             io.elftrace.app.core.Clipboard.copy(context, text, "ELFTrace plugins")
@@ -164,7 +158,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 // Anti-analysis radar: one aggregate score over the security
                 // findings, so a packed/root-checked library is obvious at a glance.
                 OutlinedButton(
-                    onClick = { showRadar = true },
+                    onClick = { viewModel.tools.open(Tool.Security) },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.height(scaledHeight(32.dp))
@@ -302,7 +296,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                         } else {
                             "Patch failed: ${res.error}"
                         }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        Messages.show(msg)
                     }
                 },
                 onPatchAll = {
@@ -313,14 +307,10 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     } else {
                         val patchable = plugin.lastReport?.findings?.filter { it.patch != null } ?: emptyList()
                         if (patchable.isEmpty()) {
-                            Toast.makeText(context, "No patchable findings", Toast.LENGTH_SHORT).show()
+                            Messages.show("No patchable findings")
                         } else {
                             viewModel.applyAllPluginPatches(patchable) { applied, skipped ->
-                                Toast.makeText(
-                                    context,
-                                    "Patched " + applied + (if (skipped > 0) ", skipped " + skipped else ""),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                Messages.show("Patched " + applied + (if (skipped > 0) ", skipped " + skipped else ""))
                             }
                         }
                     }
@@ -371,14 +361,10 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                             confirmPatchAllFor = null
                             val patchable = target.lastReport?.findings?.filter { it.patch != null } ?: emptyList()
                             if (patchable.isEmpty()) {
-                                Toast.makeText(context, "No patchable findings", Toast.LENGTH_SHORT).show()
+                                Messages.show("No patchable findings")
                             } else {
                                 viewModel.applyAllPluginPatches(patchable) { applied, skipped ->
-                                    Toast.makeText(
-                                        context,
-                                        "Patched " + applied + (if (skipped > 0) ", skipped " + skipped else ""),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    Messages.show("Patched " + applied + (if (skipped > 0) ", skipped " + skipped else ""))
                                 }
                             }
                         })
@@ -504,10 +490,6 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 }
             }
         }
-    }
-
-    if (showRadar) {
-        RadarSheet(viewModel, onDismiss = { showRadar = false })
     }
 }
 
@@ -642,7 +624,7 @@ internal fun PluginCard(
                             // Same fill and on-colour rule as the Patch All button
                             // in the XREF dialog, so one action has one colour.
                             val patchAllContent =
-                                if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
+                                colors.onPrimary
                             Surface(
                                 color = colors.primary,
                                 shape = RoundedCornerShape(8.dp),
@@ -678,7 +660,7 @@ internal fun PluginCard(
                     ) {
                         Icon(
                             Icons.Default.Delete,
-                            contentDescription = "Remove custom plugin",
+                            contentDescription = tr("Remove custom plugin"),
                             tint = RedAccent,
                             modifier = Modifier.size(20.dp)
                         )
@@ -780,7 +762,7 @@ private fun PluginFindingRow(
                 Text(
                     text = finding.severity.uppercase(),
                     color = sevColor,
-                    fontSize = 10.sp,
+                    fontSize = SmallText,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -838,7 +820,7 @@ private fun PluginFindingRow(
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.primary,
-                            contentColor = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
+                            contentColor = colors.onPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(scaledHeight(32.dp))
@@ -1006,9 +988,9 @@ private fun RhaiEditorDialog(
                         onClick = {
                             val manifest = viewModel.importPluginJson(script.text.trim().toString()).getOrNull()
                             if (manifest == null) {
-                                Toast.makeText(context, "Empty script — nothing to save", Toast.LENGTH_SHORT).show()
+                                Messages.show("Empty script — nothing to save")
                             } else {
-                                Toast.makeText(context, "Saved as \"${manifest.name}\"", Toast.LENGTH_SHORT).show()
+                                Messages.show("Saved as \"${manifest.name}\"")
                                 if (autoRun) viewModel.runPlugin(manifest.id)
                                 onClose()
                             }

@@ -23,6 +23,8 @@ import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.SmallText
+import io.elftrace.app.ui.theme.heading
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.SavedRun
 import io.elftrace.app.viewmodel.compareRuns
@@ -51,7 +53,7 @@ internal fun EarlierRuns(runs: List<SavedRun>, picked: List<Long>, actions: RunA
         if (picked.size == 2) {
             DialogTextButton("Compare", onClick = actions.compare, bold = true, tint = colors.primary)
         } else if (runs.size >= 2) {
-            Text(tr("Tap two to compare"), color = colors.textSecondary, fontSize = 10.sp)
+            Text(tr("Tap two to compare"), color = colors.textSecondary, fontSize = SmallText)
         }
     }
     runs.forEach { run ->
@@ -76,7 +78,7 @@ internal fun EarlierRuns(runs: List<SavedRun>, picked: List<Long>, actions: RunA
                 Text(
                     "${time(run.created)}  ·  ${run.outcome}",
                     color = if (run.report.fault != null || run.report.error != null) colors.fault else colors.textSecondary,
-                    fontSize = 10.sp,
+                    fontSize = SmallText,
                     maxLines = 1
                 )
             }
@@ -93,7 +95,7 @@ internal fun RunComparison(older: SavedRun, newer: SavedRun, onBack: () -> Unit)
     val lines = compareRuns(older, newer)
     val differ = lines.count { !it.same }
     Column(Modifier.fillMaxWidth()) {
-        Text(tr("Compare Runs"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Compare Runs"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
         Spacer(Modifier.height(4.dp))
         Text(
             when (differ) {
@@ -124,13 +126,13 @@ internal fun RunComparison(older: SavedRun, newer: SavedRun, onBack: () -> Unit)
                     )
                     .padding(vertical = 3.dp, horizontal = 2.dp)
             ) {
-                Text(line.label, color = colors.textSecondary, fontSize = 10.5.sp, modifier = Modifier.width(LABEL_WIDTH))
+                Text(line.label, color = colors.textSecondary, fontSize = SmallText, modifier = Modifier.width(LABEL_WIDTH))
                 listOf(line.left, line.right).forEach { value ->
                     Text(
                         value.ifEmpty { "—" },
                         color = if (line.same) colors.textSecondary else colors.textPrimary,
                         fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 10.5.sp,
+                        fontSize = SmallText,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 4.dp)

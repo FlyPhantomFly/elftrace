@@ -1,6 +1,5 @@
 package io.elftrace.app.ui.components
 
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +51,7 @@ import androidx.compose.ui.window.Dialog
 import io.elftrace.app.core.AppLinks
 import io.elftrace.app.core.AppUpdateChecker
 import io.elftrace.app.core.LastUpdateCheck
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.ReleaseInfo
 import io.elftrace.app.core.UpdateInterval
 import io.elftrace.app.ui.theme.DialogCloseButton
@@ -62,8 +62,10 @@ import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SegmentedTabs
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.ThemedSwitch
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.heading
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.UpdateCheckState
 import io.elftrace.app.viewmodel.UpdateInstallState
@@ -122,10 +124,10 @@ internal fun SettingsDialog(
             url = url,
             openUri = uriHandler::openUri,
             onRejected = {
-                Toast.makeText(context, "This link cannot be opened", Toast.LENGTH_SHORT).show()
+                Messages.show("This link cannot be opened")
             },
             onFailed = {
-                Toast.makeText(context, "No app can open links", Toast.LENGTH_SHORT).show()
+                Messages.show("No app can open links")
             }
         )
     }
@@ -184,7 +186,7 @@ internal fun SettingsSheet(
             tr("Settings"),
             color = colors.textPrimary,
             fontSize = 17.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold, modifier = Modifier.heading()
         )
         Spacer(Modifier.height(4.dp))
         Text(
@@ -647,7 +649,7 @@ private fun AboutTab(
             tr("Bytecode & ELF"),
             color = colors.textSecondary,
             fontFamily = FontFamily.Monospace,
-            fontSize = 9.sp,
+            fontSize = SmallText,
             lineHeight = 11.sp,
             letterSpacing = 0.4.sp
         )

@@ -55,111 +55,6 @@ internal fun <T> ColumnScope.LoadContent(
 }
 
 /**
- * Anti-analysis radar for the open image: a 0-100 score with every finding
- * grouped by category.
- */
-@Composable
-fun RadarSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
-    val colors = LocalELFTraceColors.current
-    val state by viewModel.insights.radar.state.collectAsState()
-    LaunchedEffect(state) { if (state == Load.Idle) viewModel.insights.radar.load() }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = colors.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
-            modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
-        ) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(tr("Anti-analysis radar"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                LoadContent(state, "Scanning the library…", { viewModel.insights.radar.run() }) { report ->
-                    val score = report.radar_score
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "$score",
-                            color = when {
-                                score >= 70 -> colors.changedReg
-                                score >= 40 -> colors.annotation
-                                else -> colors.address
-                            },
-                            fontSize = 28.sp, fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("/ 100", color = colors.textSecondary, fontSize = 12.sp)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(
-                        progress = { score / 100f },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                        color = colors.primary,
-                        trackColor = colors.card
-                    )
-                    Text(
-                        "Higher means the binary spends more effort hiding itself.",
-                        color = colors.textSecondary, fontSize = 10.5.sp,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    val findings = report.findings
-                    if (findings.isEmpty()) {
-                        Text("No anti-analysis indicators found.", color = colors.textSecondary, fontSize = 12.sp)
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.weight(1f, fill = false),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            items(findings) { finding ->
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(colors.card)
-                                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            finding.category,
-                                            color = colors.primary, fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Spacer(Modifier.weight(1f))
-                                        Text(
-                                            tr(finding.severity),
-                                            color = when (finding.severity) {
-                                                "High" -> colors.changedReg
-                                                "Medium" -> colors.annotation
-                                                else -> colors.textSecondary
-                                            },
-                                            fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    Text(finding.name, color = colors.textPrimary, fontSize = 12.sp)
-                                    Text(
-                                        "0x%08X  %s".format(finding.address, finding.matched_value.take(48)),
-                                        color = colors.address,
-                                        fontFamily = LocalCodeFontFamily.current,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    DialogCloseButton(onClick = onDismiss)
-                }
-            }
-        }
-    }
-}
-
-/**
  * Call-graph explorer: every caller -> callee edge of the image, filterable by
  * function name. Tapping an edge opens its target in Disasm.
  */
@@ -191,12 +86,12 @@ fun CallGraphSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("Call graph"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(tr("Call graph"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                     Spacer(Modifier.weight(1f))
                     if (graph != null) {
                         Text(
                             "${rows.size} of ${graph.edges} edges" + (if (graph.truncated) " · truncated" else ""),
-                            color = colors.textSecondary, fontSize = 10.sp
+                            color = colors.textSecondary, fontSize = SmallText
                         )
                     }
                 }
@@ -274,7 +169,7 @@ fun CallGraphSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
                                     "0x%08X".format(row.to),
                                     color = colors.address,
                                     fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 9.5.sp
+                                    fontSize = SmallText
                                 )
                                 if (row.count > 1) {
                                     Spacer(Modifier.width(6.dp))

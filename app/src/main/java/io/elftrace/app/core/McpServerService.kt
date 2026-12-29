@@ -14,7 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import io.elftrace.app.MainActivity
+import io.elftrace.app.AppActivity
 import io.elftrace.app.R
 import java.io.File
 import java.util.concurrent.Executors
@@ -229,7 +229,7 @@ class McpServerService : Service() {
             )
         }
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0, Intent(this, AppActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)

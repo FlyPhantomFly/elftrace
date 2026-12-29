@@ -63,15 +63,17 @@ newer).
   bookmarks and patches are kept per file and come back when it is opened
   again; pin a file, rename it, export or clear what was
   noted in it.
+- **Two views at once** — read the disassembly beside the flowchart, the bytes or
+  the decompiled code; back and forward through everything you opened.
 - **Tablets and keyboards** — on a wide window the code stays beside the lists;
   Ctrl shortcuts for search, go to address, copy and assemble (Meta+/ lists
   them); pick several rows to copy, bookmark or NOP.
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.
-- **Appearance** — dark, light, AMOLED or the system's theme, accent and page
-  colours, text size, the code font (or your own file), and Hindi or Russian
-  for buttons, tabs, menus and headings.
+- **Appearance** — dark, light, AMOLED, Phantom or the system's theme, nine
+  logos for the home screen, accent and page colours, text size, the code font
+  (or your own file), and Hindi or Russian for buttons, tabs, menus and headings.
 - **Settings** — a tabbed dialog with the theme, appearance and MCP server;
   an Updates tab that checks GitHub Releases on request or, if turned on, in
   the background with a notification, and installs a newer release after

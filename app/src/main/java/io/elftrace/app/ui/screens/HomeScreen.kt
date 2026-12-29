@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,6 +60,7 @@ import io.elftrace.app.core.AppUpdateChecker
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InstalledApp
 import io.elftrace.app.core.McpServer
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.UpdateDownload
 import io.elftrace.app.core.UpdateNotification
 import io.elftrace.app.core.UpdateSchedule
@@ -87,9 +87,13 @@ import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
 import io.elftrace.app.viewmodel.Load
+import io.elftrace.app.viewmodel.Suggestion
+import io.elftrace.app.viewmodel.SuggestionTarget
+import io.elftrace.app.viewmodel.Tool
 import io.elftrace.app.viewmodel.UpdateCheckState
 import io.elftrace.app.viewmodel.UpdateChecker
 import io.elftrace.app.viewmodel.UpdateInstaller
+import io.elftrace.app.viewmodel.suggestionsFor
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -97,6 +101,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val COPY_GONE = "The copy of that file is gone. Open the file again: what you noted in it is kept."
 
 data class ApkSoEntry(val entryName: String, val size: Long, val apkPath: String? = null)
 
@@ -116,11 +122,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         { session ->
             viewModel.openRecent(session) { ok ->
                 if (!ok) {
-                    Toast.makeText(
-                        context,
-                        "The copy of that file is gone. Open the file again: what you noted in it is kept.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Messages.show(COPY_GONE)
                 }
             }
         }
@@ -130,24 +132,20 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     val hermesSummary by viewModel.hermesSummary.collectAsState()
     val hermesError by viewModel.hermesError.collectAsState()
     val apkSource by viewModel.apkSource.collectAsState()
-    val nativeLinks by viewModel.nativeLinks.collectAsState()
-    val nativeLinksLoading by viewModel.nativeLinksLoading.collectAsState()
-    val nativeLinksError by viewModel.nativeLinksError.collectAsState()
     val nativeLinkOpening by viewModel.nativeLinkOpening.collectAsState()
     val origin by viewModel.origin.collectAsState()
-    val nativeLinkJump by viewModel.nativeLinkJump.collectAsState()
     val incomingFile by viewModel.incomingFile.collectAsState()
     val packageState by viewModel.packageBrowser.state.collectAsState()
 
     LaunchedEffect(openError) {
         openError?.let {
-            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            Messages.show(it)
             viewModel.openError.value = null
         }
     }
     LaunchedEffect(hermesError) {
         hermesError?.let {
-            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            Messages.show(it)
             viewModel.clearHermesError()
         }
     }
@@ -158,21 +156,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var askedBookmark by remember { mutableStateOf<CodeName?>(null) }
     askedBookmark?.let { FunctionDialog(viewModel, it) { askedBookmark = null } }
-    var showNativeLinks by remember { mutableStateOf(false) }
-    var showBuildDiff by remember { mutableStateOf(false) }
-    var diffPath by remember { mutableStateOf<String?>(null) }
-    val identify by viewModel.functionIdentifier.state.collectAsState()
-    val buildDiff by viewModel.buildDiff.collectAsState()
-    val buildDiffLoading by viewModel.buildDiffLoading.collectAsState()
-    val buildDiffError by viewModel.buildDiffError.collectAsState()
-    // The links sheet closes itself once a row has landed in Disasm.
-    LaunchedEffect(nativeLinkJump) {
-        if (nativeLinkJump > 0) showNativeLinks = false
-    }
-    LaunchedEffect(showNativeLinks, apkSource?.key) {
-        if (showNativeLinks) viewModel.loadNativeLinks()
-    }
-
     var apkSoList by remember { mutableStateOf<List<ApkSoEntry>>(emptyList()) }
     var showApkPicker by remember { mutableStateOf(false) }
     var isScanningApk by remember { mutableStateOf(false) }
@@ -188,23 +171,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showBinaryDialog by remember { mutableStateOf(false) }
     var showMcpDialog by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
-    var showRadar by remember { mutableStateOf(false) }
-    var showCallGraph by remember { mutableStateOf(false) }
     var showPatchHistory by remember { mutableStateOf(false) }
-    var showStringHeat by remember { mutableStateOf(false) }
-    var showCloneSheet by remember { mutableStateOf(false) }
-    var showDeobf by remember { mutableStateOf(false) }
+    var showExport by remember { mutableStateOf(false) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
     val journalRows by viewModel.journalRows.collectAsState()
-    val deobf by viewModel.insights.deobf.state.collectAsState()
-    // Registered here, not when asked for: the answer must find it again after a rotation.
-    val signaturePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        uri?.let { picked ->
-            viewModel.applySignatureFile(context, picked) { error ->
-                Toast.makeText(context, error, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
     var showSettings by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
     var settingsTab by remember { mutableIntStateOf(0) }
@@ -249,11 +219,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         if (granted) {
             setNotify(true)
         } else {
-            Toast.makeText(
-                context,
-                "Without the notification permission ELFTrace cannot tell you about updates",
-                Toast.LENGTH_LONG
-            ).show()
+            Messages.show("Without the notification permission ELFTrace cannot tell you about updates")
             notifyUi = readNotify()
         }
     }
@@ -293,7 +259,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
                         isScanningApk = false
-                        Toast.makeText(context, "Failed to load bundle: ${e.message}", Toast.LENGTH_SHORT).show()
+                        Messages.show("Failed to load bundle: ${e.message}")
                     }
                 }
             }
@@ -312,7 +278,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
                         isScanningApk = false
-                        Toast.makeText(context, "Failed to load ELF: ${e.message}", Toast.LENGTH_SHORT).show()
+                        Messages.show("Failed to load ELF: ${e.message}")
                     }
                 }
             }
@@ -387,7 +353,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
                         isScanningApk = false
-                        Toast.makeText(context, "Failed to read file: ${e.message}", Toast.LENGTH_SHORT).show()
+                        Messages.show("Failed to read file: ${e.message}")
                     }
                 }
             }
@@ -406,37 +372,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             throw e
         } catch (e: Exception) {
             viewModel.clearIncomingFile(incoming)
-            Toast.makeText(context, "Failed to open shared file: ${e.message}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val il2cppPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        uri?.let { selectedUri ->
-            coroutineScope.launch(Dispatchers.IO) {
-                val fileName = InputCache.displayName(context, selectedUri)
-                try {
-                    val tempFile = InputCache.storeUri(context, selectedUri, fileName, InputCache.SCRIPT_FOLDER)
-                    withContext(Dispatchers.Main) {
-                        viewModel.resolveIl2CppMetadata(tempFile.absolutePath) { count, kept ->
-                            val msg = when {
-                                count > 0 && kept -> "Resolved $count Il2Cpp methods"
-                                count > 0 -> "Resolved $count Il2Cpp methods, but could not keep them for next time"
-                                count == 0 -> "Metadata validated (use script.json for symbols)"
-                                else -> "Failed to load Il2Cpp metadata"
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "Failed to read file: ${e.message}", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
+            Messages.show("Failed to open shared file: ${e.message}")
         }
     }
 
@@ -448,30 +384,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         }
     }
 
-    // The build-diff picker copies the second .so into its own cache folder, so
-    // the report can read both images while the current one stays the open file.
-    val diffPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        uri?.let { selectedUri ->
-            coroutineScope.launch(Dispatchers.IO) {
-                try {
-                    val file = copyForDiff(context, selectedUri)
-                    withContext(Dispatchers.Main) { diffPath = file?.absolutePath }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            context,
-                            "Failed to read the second build: ${e.message}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            }
-        }
-    }
     OnKeyCommand(viewModel.keyCommands, KeyCommand.OpenFile) { filePicker.launch(arrayOf("*/*")) }
     val windowLayout = rememberWindowLayout()
     // Landscape is wide and short: keep the file list at a readable measure
@@ -486,6 +398,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         // and the symbol list. Portrait stacks them in one column; landscape puts
         // the first two in a left inspector column beside the list, the way a
         // desktop binary tool arranges the same information.
+        val openSettings = {
+            mcpRunning = McpServer.isRunning()
+            settingsTab = 0
+            notifyUi = readNotify()
+            showSettings = true
+        }
         val headerCard: @Composable () -> Unit = {
             Box(Modifier.fillMaxWidth()) {
                 Card(
@@ -519,7 +437,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             Text(
                                 text = tr("Bytecode & ELF"),
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 9.sp,
+                                fontSize = SmallText,
                                 lineHeight = 11.sp,
                                 color = colors.textSecondary,
                                 letterSpacing = 0.4.sp,
@@ -535,15 +453,10 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             itemVerticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = {
-                                mcpRunning = McpServer.isRunning()
-                                settingsTab = 0
-                                notifyUi = readNotify()
-                                showSettings = true
-                            }, modifier = Modifier.size(38.dp)) {
+                            IconButton(onClick = openSettings, modifier = Modifier.size(38.dp)) {
                                 Icon(
                                     Icons.Default.Settings,
-                                    contentDescription = "Settings",
+                                    contentDescription = tr("Settings"),
                                     tint = colors.textSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -571,17 +484,17 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 onClick = { filePicker.launch(arrayOf("*/*")) },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = colors.primary,
-                                    contentColor = Color.White
+                                    contentColor = colors.onPrimary
                                 ),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                                 modifier = Modifier.height(scaledHeight(36.dp))
                             ) {
-                                Icon(Icons.Default.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Default.FileOpen, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = tr("Open"),
-                                    color = Color.White,
+                                    color = colors.onPrimary,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false
@@ -694,7 +607,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     )
                                                     Text(
                                                         text = "0x%08X".format(bookmark.address),
-                                                        fontSize = 10.sp,
+                                                        fontSize = SmallText,
                                                         fontFamily = LocalCodeFontFamily.current,
                                                         color = colors.address
                                                     )
@@ -729,7 +642,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 ) {
                                                     Icon(
                                                         Icons.Default.Close,
-                                                        contentDescription = "Remove bookmark",
+                                                        contentDescription = tr("Remove bookmark"),
                                                         tint = colors.textSecondary,
                                                         modifier = Modifier.size(13.dp)
                                                     )
@@ -787,7 +700,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             text = "$archName   $depCount   $symCount",
                             fontFamily = LocalCodeFontFamily.current,
                             color = colors.textSecondary,
-                            fontSize = 10.5.sp,
+                            fontSize = SmallText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -796,75 +709,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     OverflowMenu(
                         contentDescription = "Binary actions",
                         actions = listOfNotNull(
-                            OverflowAction("Il2Cpp JSON") {
-                                il2cppPicker.launch(arrayOf("application/json", "*/*"))
-                            },
                             OverflowAction("Bookmarks") { showBookmarksDialog = true },
-                            OverflowAction("Security radar") { showRadar = true },
-                            OverflowAction("Call graph") { showCallGraph = true },
                             OverflowAction("Patch history") {
                                 viewModel.refreshJournal()
                                 showPatchHistory = true
                             },
-                            OverflowAction("String heatmap") { showStringHeat = true },
-                            OverflowAction("Clone functions") { showCloneSheet = true },
-                            OverflowAction(
-                                if (deobf == Load.Busy) "Deobfuscation (scanning…)" else "Deobfuscation"
-                            ) { showDeobf = true },
-                            OverflowAction("Apply a signature file") { signaturePicker.launch(arrayOf("*/*")) },
-                            OverflowAction("Export signatures") {
-                                viewModel.exportSignatures(context) { outcome ->
-                                    Toast.makeText(
-                                        context,
-                                        when (outcome) {
-                                            is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
-                                            ELFTraceViewModel.SaveOutcome.Failed -> "Failed to export signatures"
-                                        },
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
-                            OverflowAction("Export report") {
-                                viewModel.exportAnalysisReport(context) { outcome ->
-                                    Toast.makeText(
-                                        context,
-                                        when (outcome) {
-                                            is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
-                                            ELFTraceViewModel.SaveOutcome.Failed -> "Failed to write report"
-                                        },
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
-                            OverflowAction("Export report (HTML)") {
-                                viewModel.exportAnalysisReportHtml(context) { outcome ->
-                                    Toast.makeText(
-                                        context,
-                                        when (outcome) {
-                                            is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
-                                            ELFTraceViewModel.SaveOutcome.Failed -> "Failed to write report"
-                                        },
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
-                            OverflowAction("Compare Builds") { showBuildDiff = true },
-                            OverflowAction("Recover Functions") {
-                                viewModel.recoverFunctions { res ->
-                                    val msg = when {
-                                        res.error != null -> res.error
-                                        res.added == 0 ->
-                                            "No new functions" +
-                                                (if (res.truncated) " — partial scan" else "")
-                                        else ->
-                                            "Recovered ${res.added} new " +
-                                                (if (res.added == 1) "function" else "functions") +
-                                                (if (res.truncated) " — partial scan" else "")
-                                    }
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            OverflowAction("Library Functions") { viewModel.functionIdentifier.show() },
+                            OverflowAction("Export") { showExport = true },
                             OverflowAction("Recent Files", onClick = viewModel.recentFiles::show),
                             OverflowAction("Share") {
                                 shareDocument(
@@ -872,10 +722,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     viewModel.currentDocumentPath(),
                                     currentFileName.ifEmpty { "target.so" }
                                 )
-                            },
-                            // Only for a library of the package on this screen.
-                            origin?.takeIf { it.source.key == apkSource?.key }?.let {
-                                OverflowAction("Native Links") { showNativeLinks = true }
                             },
                             origin?.let { from -> OverflowAction("Rebuild App") { viewModel.rebuilder.show(from) } }
                         )
@@ -914,7 +760,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     ),
                             fontFamily = LocalCodeFontFamily.current,
                             color = colors.textSecondary,
-                            fontSize = 10.5.sp,
+                            fontSize = SmallText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -923,14 +769,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     OverflowMenu(
                         contentDescription = "Bundle actions",
                         actions = listOfNotNull(
-                            OverflowAction("Compare Builds") { showBuildDiff = true },
                             OverflowAction("Export .bundle") {
                                 viewModel.exportHermesBundle(context) { outcome ->
                                     when (outcome) {
                                         is ELFTraceViewModel.SaveOutcome.Public ->
-                                            Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
+                                            Messages.show("Saved to ${outcome.path}")
                                         ELFTraceViewModel.SaveOutcome.Failed ->
-                                            Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
+                                            Messages.show("Failed to export bundle")
                                     }
                                 }
                             },
@@ -954,6 +799,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             if (elfInfo != null) {
                 val info = elfInfo!!
                 Column(Modifier.fillMaxWidth()) {
+                    if (!windowLayout.isShort) SuggestionRow(viewModel, info)
                     Spacer(Modifier.height(8.dp))
 
                     var showSearch by remember { mutableStateOf(false) }
@@ -1049,7 +895,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             SelectionAction("Bookmark") {
                                 val rows = info.syms.filter { it.value in picked }.distinctBy { it.value }
                                 viewModel.addBookmarks(rows.map { it.value to it.displayName }) { added ->
-                                    Toast.makeText(context, "Added ${plural(added, "bookmark")}", Toast.LENGTH_SHORT).show()
+                                    Messages.show("Added ${plural(added, "bookmark")}")
                                 }
                                 picked.clear()
                             }
@@ -1104,7 +950,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 text = "0x${"%08X".format(sym.value)}",
                                                 color = colors.address,
                                                 fontFamily = LocalCodeFontFamily.current,
-                                                fontSize = 10.sp,
+                                                fontSize = SmallText,
                                                 maxLines = 1
                                             )
                                             Spacer(Modifier.width(10.dp))
@@ -1112,7 +958,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 text = "${sym.size} B",
                                                 color = colors.textSecondary,
                                                 fontFamily = LocalCodeFontFamily.current,
-                                                fontSize = 10.sp,
+                                                fontSize = SmallText,
                                                 maxLines = 1
                                             )
                                         }
@@ -1147,7 +993,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             viewModel.openNativeMethod(descriptor, method.name, method.signature)
                         },
                         openLibrary = { viewModel.openPackageEntry(it.apkPath, it.name) },
-                        showNativeLinks = { showNativeLinks = true },
+                        showNativeLinks = { viewModel.tools.open(Tool.NativeLinks) },
                         filterClasses = browser::setClassFilter,
                         filterStrings = browser::setStringFilter,
                         filterResources = browser::setResourceFilter,
@@ -1162,6 +1008,31 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         rebuild = { viewModel.rebuildPackage() }
                     )
                 }
+            )
+        } else if (elfInfo == null && hermesSummary == null && apkSource == null) {
+            val lastPlace by viewModel.lastPlace.collectAsState()
+            val last = recentFiles.files.firstOrNull { it.hasCopy && it.session.fileKey == lastPlace?.fileKey }
+            StartPane(
+                version = BuildConfig.VERSION_NAME,
+                recent = recentFiles.rows,
+                resume = last?.let { Resumable(it.session.title, lastPlace?.name.orEmpty()) },
+                // A file on its way from another app is what the user came for.
+                greet = !viewModel.greeted && incomingFile == null,
+                scene = !windowLayout.isShort,
+                actions = StartActions(
+                    apps = { showInstalledPicker = true },
+                    file = { filePicker.launch(arrayOf("*/*")) },
+                    server = { showMcpDialog = true },
+                    settings = openSettings,
+                    resume = {
+                        last?.let { file ->
+                            viewModel.resume(file.session) { ok -> if (!ok) Messages.show(COPY_GONE) }
+                        }
+                    },
+                    open = openRecent,
+                    manage = viewModel.recentFiles::show,
+                    greeted = { viewModel.greeted = true }
+                )
             )
         } else {
             // One column, at a readable measure. When the window is short — a rotated
@@ -1191,7 +1062,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             } else {
                                 OverflowAction("Libraries") { showApkPicker = true }
                             },
-                            OverflowAction("Native Links") { showNativeLinks = true },
+                            OverflowAction("Native Links") { viewModel.tools.open(Tool.NativeLinks) },
                             OverflowAction("Rebuild App") { viewModel.rebuildPackage() },
                             OverflowAction("Close Package") { viewModel.setApkSource(null) }
                         )
@@ -1244,7 +1115,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text(tr("Select Library or Bundle from APK"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Select Library or Bundle from APK"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                         Spacer(Modifier.height(8.dp))
                         LazyColumn(
                             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -1273,7 +1144,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(simpleName, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Text(entry.entryName, color = colors.textSecondary, fontSize = 10.sp, maxLines = 1)
+                                            Text(entry.entryName, color = colors.textSecondary, fontSize = SmallText, maxLines = 1)
                                         }
                                         Text(sizeMb, color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                     }
@@ -1341,43 +1212,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             }
         }
 
-        // Native Links: the package's DEX `native` methods and the .so code
-        // behind them. Rows jump straight to their address in Disasm.
-        if (showNativeLinks && apkSource != null) {
-            NativeLinksDialog(
-                label = apkSource!!.label,
-                report = nativeLinks,
-                loading = nativeLinksLoading,
-                error = nativeLinksError,
-                opening = nativeLinkOpening,
-                onRetry = { viewModel.loadNativeLinks() },
-                onOpen = { viewModel.openNativeLink(it) },
-                onDismiss = { showNativeLinks = false }
-            )
-        }
-
-        // Compare Builds: the open file is the newer side; the picked one is
-        // the older one. The sheet shows counts, changed rows and side-by-side
-        // listing per selected function.
-        if (showBuildDiff && (elfInfo != null || hermesSummary != null)) {
-            BuildDiffDialog(
-                fileKind = if (elfInfo != null) ".so" else "bundle",
-                report = buildDiff,
-                loading = buildDiffLoading,
-                error = buildDiffError,
-                pickedPath = diffPath,
-                onPickOther = { diffPicker.launch(arrayOf("*/*")) },
-                onRun = {
-                    diffPath?.let { path -> viewModel.compareBuilds(path) }
-                },
-                onDismiss = {
-                    showBuildDiff = false
-                    viewModel.clearBuildDiff()
-                }
-            )
-        }
-
-        IdentifyDialog(identify, viewModel.functionIdentifier)
         RecentFilesDialog(recentFiles, viewModel.recentFiles, openRecent, onCarryOver = viewModel.carryOver::start)
         val carryState by viewModel.carryOver.state.collectAsState()
         CarryOverDialog(carryState, viewModel.carryOver)
@@ -1408,7 +1242,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     text = tr("Binary Layout"),
                                     color = colors.primary,
                                     fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold, modifier = Modifier.heading()
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 BinaryTabRow(
@@ -1592,7 +1426,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     onCancelInstall = updateInstaller::cancel,
                     onAllowInstalls = {
                         runCatching { updateInstaller.allowInstalls() }.onFailure {
-                            Toast.makeText(context, "Android has no setting for this", Toast.LENGTH_SHORT).show()
+                            Messages.show("Android has no setting for this")
                         }
                     }
                 )
@@ -1603,12 +1437,6 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             io.elftrace.app.ui.components.LicensesDialog(onDismiss = { showLicenses = false })
         }
 
-        if (showRadar) {
-            RadarSheet(viewModel, onDismiss = { showRadar = false })
-        }
-        if (showCallGraph) {
-            CallGraphSheet(viewModel, onDismiss = { showCallGraph = false })
-        }
         if (showPatchHistory) {
             PatchHistoryDialog(
                 rows = journalRows,
@@ -1641,26 +1469,82 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             "elftrace_patch_history_${System.currentTimeMillis()}.md",
                             md.toByteArray()
                         )
-                        Toast.makeText(context, "Saved to $path", Toast.LENGTH_SHORT).show()
+                        Messages.show("Saved to $path")
                     } catch (e: Exception) {
-                        Toast.makeText(context, "Could not save report: ${e.message}", Toast.LENGTH_SHORT).show()
+                        Messages.show("Could not save report: ${e.message}")
                     }
                 }
             )
         }
-        if (showStringHeat) {
-            StringHeatSheet(viewModel, onDismiss = { showStringHeat = false })
-        }
-        if (showCloneSheet) {
-            CloneSheet(viewModel, onDismiss = { showCloneSheet = false })
-        }
-        if (showDeobf) {
-            DeobfToolkitSheet(viewModel, onDismiss = { showDeobf = false })
+        if (showExport) {
+            ExportDialog(
+                onExport = { kind ->
+                    fun say(failed: String): (ELFTraceViewModel.SaveOutcome) -> Unit = { outcome ->
+                        Messages.show(
+                            when (outcome) {
+                                is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
+                                ELFTraceViewModel.SaveOutcome.Failed -> failed
+                            }
+                        )
+                    }
+                    when (kind) {
+                        Export.Library -> viewModel.savePatchedBinary(context, say("Failed to export binary"))
+                        Export.Code -> viewModel.showCodeExport()
+                        Export.ReportMarkdown -> viewModel.exportAnalysisReport(context, say("Failed to write report"))
+                        Export.ReportHtml -> viewModel.exportAnalysisReportHtml(context, say("Failed to write report"))
+                        Export.Signatures -> viewModel.exportSignatures(context, say("Failed to export signatures"))
+                    }
+                },
+                onDismiss = { showExport = false }
+            )
         }
 
         if (showMcpDialog) {
             io.elftrace.app.ui.components.McpServerDialog(
                 onDismiss = { showMcpDialog = false }
+            )
+        }
+    }
+}
+
+/** What to look at next in the library that was just opened, until it is dismissed. */
+@Composable
+private fun SuggestionRow(viewModel: ELFTraceViewModel, info: io.elftrace.app.core.models.ElfInfo) {
+    val origin by viewModel.origin.collectAsState()
+    val fileName by viewModel.currentFileName.collectAsState()
+    var hidden by rememberSaveable(fileName) { mutableStateOf(false) }
+    if (hidden) return
+    val suggestions = remember(info, fileName, origin) { suggestionsFor(info, fileName, origin != null) }
+    SuggestionChips(suggestions, onHide = { hidden = true }) { suggestion ->
+        when (val target = suggestion.target) {
+            is SuggestionTarget.OpenTool -> viewModel.tools.open(target.tool)
+            is SuggestionTarget.Filter -> viewModel.symbolFilter.value = target.key
+            is SuggestionTarget.AnalysisTab -> {
+                viewModel.analysisSubTab.value = target.tab
+                viewModel.navigateTo(io.elftrace.app.viewmodel.Screen.Analysis)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SuggestionChips(suggestions: List<Suggestion>, onHide: () -> Unit, onOpen: (Suggestion) -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            suggestions.forEach { suggestion ->
+                ChoiceChip(suggestion.text, selected = false, onClick = { onOpen(suggestion) }, translate = false)
+            }
+        }
+        IconButton(onClick = onHide, modifier = Modifier.size(36.dp)) {
+            Icon(
+                Icons.Default.Close,
+                contentDescription = tr("Hide suggestions"),
+                tint = colors.textSecondary,
+                modifier = Modifier.size(16.dp)
             )
         }
     }
@@ -1715,7 +1599,7 @@ private fun BinaryTabRow(
                     Text(
                         text = count.toString(),
                         fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 10.sp,
+                        fontSize = SmallText,
                         color = if (isSelected) colors.primary else colors.textSecondary,
                         maxLines = 1
                     )
@@ -1774,7 +1658,7 @@ internal fun LayoutRow(
                 Text(
                     text = offset,
                     fontFamily = LocalCodeFontFamily.current,
-                    fontSize = 10.sp,
+                    fontSize = SmallText,
                     color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1783,7 +1667,7 @@ internal fun LayoutRow(
                 Text(
                     text = size,
                     fontFamily = LocalCodeFontFamily.current,
-                    fontSize = 10.sp,
+                    fontSize = SmallText,
                     color = colors.textSecondary,
                     textAlign = TextAlign.End,
                     maxLines = 1
@@ -1794,7 +1678,7 @@ internal fun LayoutRow(
         Text(
             text = flags.ifEmpty { "—" },
             fontFamily = LocalCodeFontFamily.current,
-            fontSize = 10.5.sp,
+            fontSize = SmallText,
             fontWeight = FontWeight.Bold,
             color = if (isExec) colors.annotation else colors.address,
             textAlign = TextAlign.End,
@@ -1838,7 +1722,7 @@ internal fun MetadataRow(
         Text(
             text = tr(label),
             color = colors.textSecondary,
-            fontSize = 9.5.sp,
+            fontSize = SmallText,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 1.sp,
             modifier = Modifier.width(96.dp).padding(top = 1.dp)
@@ -1868,7 +1752,7 @@ internal fun MetadataRow(
 private fun shareDocument(context: Context, path: String?, fileName: String) {
     val file = path?.let { File(it) }
     if (file == null || !file.exists()) {
-        Toast.makeText(context, "The open file is no longer in the cache", Toast.LENGTH_SHORT).show()
+        Messages.show("The open file is no longer in the cache")
         return
     }
     try {
@@ -1886,7 +1770,7 @@ private fun shareDocument(context: Context, path: String?, fileName: String) {
         }
         context.startActivity(Intent.createChooser(send, "Share $fileName"))
     } catch (e: Exception) {
-        Toast.makeText(context, "Could not share file: ${e.message}", Toast.LENGTH_SHORT).show()
+        Messages.show("Could not share file: ${e.message}")
     }
 }
 
@@ -1896,7 +1780,7 @@ private fun shareDocument(context: Context, path: String?, fileName: String) {
  * copies survive; a comparison does not use the shared [InputCache] and must
  * not evict the file the user has open.
  */
-private suspend fun copyForDiff(context: Context, uri: Uri): File? =
+internal suspend fun copyForDiff(context: Context, uri: Uri): File? =
     withContext(Dispatchers.IO) {
         val name = InputCache.displayName(context, uri, "compare.so")
         val safe = name.substringAfterLast('/').substringAfterLast('\\')
@@ -1991,7 +1875,7 @@ internal fun NativeLinksSheet(
                 text = tr("Native Links"),
                 color = colors.primary,
                 fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold, modifier = Modifier.heading()
             )
             Text(
                 text = report?.let {
@@ -2131,7 +2015,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                 text = compactClassName(row.className),
                 color = colors.textSecondary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.sp,
+                fontSize = SmallText,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.StartEllipsis
@@ -2142,7 +2026,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                         text = row.library,
                         color = colors.annotation,
                         fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 10.sp,
+                        fontSize = SmallText,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
@@ -2153,7 +2037,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                         text = compactAbi(row.abi),
                         color = colors.textSecondary,
                         fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 10.sp,
+                        fontSize = SmallText,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Visible
@@ -2163,7 +2047,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                         text = if (row.kind == "register_natives") "RegisterNatives" else row.kind,
                         color = colors.textSecondary,
                         fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 10.sp,
+                        fontSize = SmallText,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Visible
@@ -2174,7 +2058,7 @@ private fun NativeLinkRowView(row: NativeLinkRow, opening: String?, onClick: () 
                     text = tr("no implementation in this package"),
                     color = colors.textSecondary,
                     fontFamily = LocalCodeFontFamily.current,
-                    fontSize = 10.sp,
+                    fontSize = SmallText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -2259,14 +2143,14 @@ private fun PatchHistoryDialog(
                                         Spacer(Modifier.width(8.dp))
                                         Text(
                                             row.kind,
-                                            fontSize = 10.sp,
+                                            fontSize = SmallText,
                                             color = colors.primary,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                     Text(
                                         tr("before") + " " + row.original.joinToString(" ") { "%02x".format(it) },
-                                        fontSize = 10.sp,
+                                        fontSize = SmallText,
                                         fontFamily = LocalCodeFontFamily.current,
                                         color = colors.textSecondary,
                                         maxLines = 2,
@@ -2274,7 +2158,7 @@ private fun PatchHistoryDialog(
                                     )
                                     Text(
                                         tr("after") + "  " + row.patched.joinToString(" ") { "%02x".format(it) },
-                                        fontSize = 10.sp,
+                                        fontSize = SmallText,
                                         fontFamily = LocalCodeFontFamily.current,
                                         color = colors.textPrimary,
                                         maxLines = 2,
@@ -2306,7 +2190,7 @@ private fun PatchHistoryDialog(
 
 /** Functions whose normalized code is identical. */
 @Composable
-private fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
+internal fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
     val colors = LocalELFTraceColors.current
     val state by viewModel.insights.clones.state.collectAsState()
     LaunchedEffect(state) { if (state == Load.Idle) viewModel.insights.clones.load() }
@@ -2318,10 +2202,10 @@ private fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
             modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(tr("Clone functions"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Clone functions"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                 Text(
                     "Functions whose code is identical apart from operands and addresses.",
-                    color = colors.textSecondary, fontSize = 10.5.sp
+                    color = colors.textSecondary, fontSize = SmallText
                 )
                 Spacer(Modifier.height(8.dp))
                 LoadContent(state, "Comparing functions…", { viewModel.insights.clones.run() }) { groups ->
@@ -2342,20 +2226,20 @@ private fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
                                 ) {
                                     Text(
                                         "${group.members.size} copies · ${group.size} B each",
-                                        color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold
+                                        color = colors.primary, fontSize = SmallText, fontWeight = FontWeight.SemiBold
                                     )
                                     group.members.zip(group.names).take(8).forEach { (address, name) ->
                                         Text(
                                             "0x%08X  %s".format(address, name),
                                             color = colors.textPrimary,
                                             fontFamily = LocalCodeFontFamily.current,
-                                            fontSize = 10.5.sp,
+                                            fontSize = SmallText,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     if (group.members.size > 8) {
-                                        Text("… ${group.members.size - 8} more", color = colors.textSecondary, fontSize = 9.5.sp)
+                                        Text("… ${group.members.size - 8} more", color = colors.textSecondary, fontSize = SmallText)
                                     }
                                 }
                             }
@@ -2375,7 +2259,7 @@ private fun CloneSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
 
 /** Functions ranked by how many strings they reference, with a small sample. */
 @Composable
-private fun StringHeatSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
+internal fun StringHeatSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
     val colors = LocalELFTraceColors.current
     val state by viewModel.insights.heatmap.state.collectAsState()
     LaunchedEffect(state) { if (state == Load.Idle) viewModel.insights.heatmap.load() }
@@ -2387,12 +2271,12 @@ private fun StringHeatSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit)
             modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(tr("String heatmap"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("String heatmap"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                 LoadContent(state, "Finding the strings each function uses…", { viewModel.insights.heatmap.run() }) { heat ->
                     Text(
                         counted(heat.cells, "string reference") + " across " + counted(heat.rows.size, "function") +
                             (if (heat.truncated) ", the busiest listed." else "."),
-                        color = colors.textSecondary, fontSize = 10.5.sp
+                        color = colors.textSecondary, fontSize = SmallText
                     )
                     Spacer(Modifier.height(8.dp))
                     LazyColumn(
@@ -2423,7 +2307,7 @@ private fun StringHeatSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit)
                                     row.sample.joinToString("  ·  "),
                                     color = colors.textSecondary,
                                     fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 9.5.sp,
+                                    fontSize = SmallText,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )

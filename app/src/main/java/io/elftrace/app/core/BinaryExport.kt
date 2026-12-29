@@ -20,6 +20,11 @@ import java.io.OutputStream
  * server does not write here: it saves into its home folder.
  */
 object BinaryExport {
+    private val saved = java.util.concurrent.ConcurrentHashMap<String, SavedFile>()
+
+    /** The file behind a path this class returned, or null when other apps cannot be handed it. */
+    fun savedAt(path: String): SavedFile? = saved[path]
+
     /**
      * Returns the path shown to the user (`Download/<name>`). Throws when the
      * file could not be written.
@@ -88,7 +93,8 @@ object BinaryExport {
         resolver.update(uri, clear, null, null)
         // The store renames a name it already holds ("name (1).so"), so the
         // path the user is shown has to be the name the row actually got.
-        return "Download/${storedName(resolver, uri) ?: displayName}"
+        val name = storedName(resolver, uri) ?: displayName
+        return "Download/$name".also { saved[it] = SavedFile(uri, name) }
     }
 
     /** The display name the store gave [uri], or null when it cannot be read. */

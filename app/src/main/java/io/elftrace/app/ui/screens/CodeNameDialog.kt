@@ -1,6 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.theme.DialogCloseButton
 import io.elftrace.app.ui.theme.DialogFooter
@@ -52,6 +52,7 @@ import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SheetActionTile
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.WideDialogMax
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.viewmodel.CodeName
@@ -92,7 +93,7 @@ internal fun FunctionDialog(viewModel: ELFTraceViewModel, name: CodeName, onDism
                     leave {
                         viewModel.renameFunction(name.address, new) { ok ->
                             val text = if (ok) "Function renamed" else "Rename failed"
-                            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+                            Messages.show(text)
                         }
                     }
                 },
@@ -239,7 +240,7 @@ private fun UsesList(uses: List<XRefItem>?, modifier: Modifier, onOpen: (XRefIte
                         "0x%08X   ${use.instruction}".format(use.from_address),
                         color = colors.textSecondary,
                         fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 10.5.sp,
+                        fontSize = SmallText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

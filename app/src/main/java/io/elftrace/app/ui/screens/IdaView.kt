@@ -1,6 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.edit
 import io.elftrace.app.core.Clipboard
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.FullListing
 import io.elftrace.app.core.models.Instruction
 import io.elftrace.app.core.models.ListingData
@@ -199,7 +199,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                 if (index >= 0) {
                     listState.scrollToItem(index)
                 } else {
-                    Toast.makeText(context, "Address not in the listing", Toast.LENGTH_SHORT).show()
+                    Messages.show("Address not in the listing")
                 }
             }
             pending = null
@@ -235,7 +235,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
         ) {
             Text(
                 "${shownWithCollapse.size} of ${allRows.size} lines",
-                color = colors.textSecondary, fontSize = 10.sp,
+                color = colors.textSecondary, fontSize = SmallText,
                 modifier = Modifier.padding(end = 6.dp)
             )
             if (jumpHistory.isNotEmpty()) {
@@ -268,7 +268,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                 val range = minOf(anchor, jumpAnchor)..maxOf(anchor, jumpAnchor)
                 val text = shownWithCollapse.filter { it.address in range }.joinToString("\n", transform = ::plainLine)
                 if (text.isEmpty()) {
-                    Toast.makeText(context, "No lines in that range", Toast.LENGTH_SHORT).show()
+                    Messages.show("No lines in that range")
                 } else {
                     Clipboard.copy(context, text, "ELFTrace range")
                 }
@@ -280,7 +280,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (from > 0) "From 0x%08X".format(from) else tr("From the start"),
-                    color = colors.textSecondary, fontSize = 10.sp,
+                    color = colors.textSecondary, fontSize = SmallText,
                     modifier = Modifier.weight(1f)
                 )
                 if (pageHistory.isNotEmpty()) IdaAction("‹ PREV PAGE") { insights.previousListing() }
@@ -333,7 +333,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
             IdaAction("GO") {
                 val address = jumpInput.trim().removePrefix("0x").removePrefix("0X").toLongOrNull(16)
                 if (address == null) {
-                    Toast.makeText(context, "Enter a hex address", Toast.LENGTH_SHORT).show()
+                    Messages.show("Enter a hex address")
                 } else {
                     jumpTo(address)
                 }
@@ -344,7 +344,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
         if (showFunctionIndex) {
             Text(
                 "${functionList.size} of ${fullListing?.functions ?: 0} functions are on this page",
-                color = colors.textSecondary, fontSize = 10.sp
+                color = colors.textSecondary, fontSize = SmallText
             )
             LazyColumn(
                 modifier = Modifier
@@ -357,7 +357,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                         "%08X  %s".format(header.address, header.name),
                         color = colors.primary,
                         fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 10.sp,
+                        fontSize = SmallText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -403,7 +403,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                 "${index + 1}",
                                 color = colors.textSecondary.copy(alpha = 0.6f),
                                 fontFamily = LocalCodeFontFamily.current,
-                                fontSize = 9.sp,
+                                fontSize = SmallText,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.width(38.dp)
@@ -424,7 +424,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                 },
                                 color = colors.hexBytes,
                                 fontFamily = LocalCodeFontFamily.current,
-                                fontSize = 9.5.sp,
+                                fontSize = SmallText,
                                 maxLines = 1,
                                 modifier = Modifier.width(40.dp)
                             )
@@ -464,14 +464,14 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                     "; ===== SUBROUTINE =====",
                                     color = colors.textSecondary,
                                     fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 8.5.sp
+                                    fontSize = SmallText
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     header.name,
                                     color = colors.primary,
                                     fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 10.sp,
+                                    fontSize = SmallText,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -482,7 +482,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                     MetaChip("THUMB")
                                 }
                                 Spacer(Modifier.weight(1f))
-                                Text(if (closed) "▸" else "▾", color = colors.textSecondary, fontSize = 9.sp)
+                                Text(if (closed) "▸" else "▾", color = colors.textSecondary, fontSize = SmallText)
                             }
                         }
                         if (!closed) {
@@ -493,7 +493,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                     "; CODE XREF: ${xref.from_name}",
                                     color = colors.textSecondary.copy(alpha = 0.8f),
                                     fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 8.5.sp,
+                                    fontSize = SmallText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
@@ -527,7 +527,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                         "${index + 1}",
                                         color = colors.textSecondary.copy(alpha = 0.6f),
                                         fontFamily = LocalCodeFontFamily.current,
-                                        fontSize = 9.sp,
+                                        fontSize = SmallText,
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Visible,
@@ -556,7 +556,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                         ins.bytesHex,
                                         color = colors.hexBytes,
                                         fontFamily = LocalCodeFontFamily.current,
-                                        fontSize = 9.5.sp,
+                                        fontSize = SmallText,
                                         maxLines = 1,
                                         softWrap = false,
                                         modifier = Modifier.padding(end = 4.dp).widthIn(min = 80.dp)
@@ -571,7 +571,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                             ins.mnemonic,
                                             color = colors.mnemonic,
                                             fontFamily = LocalCodeFontFamily.current,
-                                            fontSize = 10.sp,
+                                            fontSize = SmallText,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             softWrap = false,
@@ -585,7 +585,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                             ),
                                             color = colors.textPrimary,
                                             fontFamily = LocalCodeFontFamily.current,
-                                            fontSize = 10.sp,
+                                            fontSize = SmallText,
                                             maxLines = 3,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -598,7 +598,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                             "-> $targetName",
                                             color = colors.primary.copy(alpha = 0.85f),
                                             fontFamily = LocalCodeFontFamily.current,
-                                            fontSize = 9.sp,
+                                            fontSize = SmallText,
                                             maxLines = 1,
                                             modifier = Modifier
                                                 .clickable { jumpTo(target) }
@@ -611,7 +611,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                             "; $comment",
                                             color = colors.annotation,
                                             fontFamily = LocalCodeFontFamily.current,
-                                            fontSize = 9.sp,
+                                            fontSize = SmallText,
                                             maxLines = 2
                                         )
                                     }
@@ -736,7 +736,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                             ) {
                                 Icon(
                                     Icons.Default.ContentCopy,
-                                    contentDescription = "Copy instruction",
+                                    contentDescription = tr("Copy instruction"),
                                     tint = colors.textSecondary,
                                     modifier = Modifier.size(17.dp)
                                 )
@@ -747,7 +747,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                         Text(
                             tr("PATCH"),
                             color = colors.textSecondary,
-                            fontSize = 10.sp,
+                            fontSize = SmallText,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.8.sp,
                             modifier = Modifier.padding(horizontal = 16.dp)
@@ -767,11 +767,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                         .clickable {
                                             patchFor = null
                                             viewModel.applyQuickPatch(ins.address, type) { result ->
-                                                Toast.makeText(
-                                                    context,
-                                                    if (result.success) "Patched $label" else (result.error ?: "Patch failed"),
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                viewModel.sayPatch(result, "Patched $label")
                                             }
                                         }
                                         .padding(vertical = 10.dp),
@@ -849,11 +845,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                 ) {
                                     patchFor = null
                                     viewModel.undoLastPatch { addr ->
-                                        Toast.makeText(
-                                            context,
-                                            if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        Messages.show(if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo")
                                     }
                                 }
                                 SheetTile("Export", Icons.Default.SaveAlt, Modifier.weight(1f), 46.dp) {
@@ -863,13 +855,13 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                             is ELFTraceViewModel.SaveOutcome.Public -> "Saved to ${outcome.path}"
                                             ELFTraceViewModel.SaveOutcome.Failed -> "Failed to export binary"
                                         }
-                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                        Messages.show(message)
                                     }
                                 }
                                 SheetTile("Bookmark", Icons.Default.Star, Modifier.weight(1f), 46.dp) {
                                     patchFor = null
                                     viewModel.toggleBookmark(ins.address, ins.mnemonic)
-                                    Toast.makeText(context, "Bookmark toggled", Toast.LENGTH_SHORT).show()
+                                    Messages.show("Bookmark toggled")
                                 }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -921,11 +913,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                 confirmLabel = "Patch",
                 onConfirm = {
                     viewModel.assemblePatch(assembleAddr, assembleText) { res ->
-                        Toast.makeText(
-                            context,
-                            if (res.success) "Patched: ${res.patch_type}" else "Error: ${res.error}",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        viewModel.sayPatch(res, "Patched: ${res.patch_type}")
                     }
                     showAssemble = false
                 },
@@ -942,11 +930,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                 confirmLabel = "Rename",
                 onConfirm = {
                     viewModel.renameFunction(renameAddr, renameText) { ok ->
-                        Toast.makeText(
-                            context,
-                            if (ok) "Renamed" else "Rename failed",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        Messages.show(if (ok) "Renamed" else "Rename failed")
                     }
                     showRename = false
                 },
@@ -960,11 +944,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                 confirmButton = {
                     TextButton(onClick = {
                         viewModel.propagatePatch(propagateAddr, 1, "quick", "nop", dryRun = true) { report ->
-                            Toast.makeText(
-                                context,
-                                "${report.total_candidates} candidate(s)",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            Messages.show("${report.total_candidates} candidate(s)")
                         }
                         showPropagate = false
                     }) { Text(tr("Scan")) }
@@ -984,7 +964,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                 confirmLabel = "Copy",
                 onConfirm = {
                     Clipboard.copy(context, fridaText)
-                    Toast.makeText(context, "Copied Frida script", Toast.LENGTH_SHORT).show()
+                    Messages.show("Copied Frida script")
                     showFrida = false
                 },
                 onDismiss = { showFrida = false }
@@ -1009,7 +989,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                             "%08X".format(step.address),
                                             color = colors.address,
                                             fontFamily = LocalCodeFontFamily.current,
-                                            fontSize = 10.sp,
+                                            fontSize = SmallText,
                                             modifier = Modifier.width(72.dp)
                                         )
                                         Column(Modifier.weight(1f)) {
@@ -1017,16 +997,16 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                                 step.instruction,
                                                 color = colors.textPrimary,
                                                 fontFamily = LocalCodeFontFamily.current,
-                                                fontSize = 10.sp
+                                                fontSize = SmallText
                                             )
                                             if (step.note.isNotEmpty()) {
-                                                Text(step.note, color = colors.textSecondary, fontSize = 9.sp)
+                                                Text(step.note, color = colors.textSecondary, fontSize = SmallText)
                                             }
                                         }
                                         Text(
                                             step.role,
                                             color = colors.annotation,
-                                            fontSize = 9.sp
+                                            fontSize = SmallText
                                         )
                                     }
                                 }
@@ -1185,7 +1165,7 @@ private fun IdaAction(label: String, onClick: () -> Unit) {
     Text(
         tr(label),
         color = LocalELFTraceColors.current.primary,
-        fontSize = 9.sp,
+        fontSize = SmallText,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
         modifier = Modifier.clickable(onClick = onClick).padding(6.dp)
@@ -1224,7 +1204,7 @@ private fun SheetTile(
         Text(
             tr(label),
             color = tint ?: colors.textPrimary,
-            fontSize = 10.sp,
+            fontSize = SmallText,
             maxLines = 1
         )
     }

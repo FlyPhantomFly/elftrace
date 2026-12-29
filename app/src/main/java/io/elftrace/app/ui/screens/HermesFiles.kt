@@ -36,6 +36,7 @@ import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.FocusSearch
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
@@ -110,7 +111,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                 },
                 color = colors.textSecondary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.sp,
+                fontSize = SmallText,
                 maxLines = 1
             )
             Spacer(Modifier.weight(1f))
@@ -179,7 +180,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                             text = "fn #${fn.id}   ${plural(fn.paramCount, "param")}   ${fn.size} B",
                             color = colors.textSecondary,
                             fontFamily = LocalCodeFontFamily.current,
-                            fontSize = 10.sp,
+                            fontSize = SmallText,
                             maxLines = 1
                         )
                     }

@@ -1,10 +1,15 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import io.elftrace.app.core.AppLogo
+import io.elftrace.app.core.Messages
 import io.elftrace.app.ui.components.AppearanceActions
 import io.elftrace.app.ui.components.AppearanceDialog
 import io.elftrace.app.ui.components.AppearanceUi
@@ -18,7 +23,7 @@ import io.elftrace.app.viewmodel.ELFTraceViewModel
 @Composable
 internal fun AppearanceHost(viewModel: ELFTraceViewModel, visible: Boolean, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val report: (String) -> Unit = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    val report: (String) -> Unit = { Messages.show(it) }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.pickAccentFromImage(context.applicationContext, it, report) }
     }
@@ -27,6 +32,7 @@ internal fun AppearanceHost(viewModel: ELFTraceViewModel, visible: Boolean, onDi
     }
     if (!visible) return
     val appearance = viewModel.appearance
+    var logo by remember { mutableStateOf(AppLogo.chosen(context)) }
     val custom = viewModel.customAppearance
     AppearanceDialog(
         ui = AppearanceUi(
@@ -37,7 +43,8 @@ internal fun AppearanceHost(viewModel: ELFTraceViewModel, visible: Boolean, onDi
             textScale = appearance.textScale,
             codeFont = appearance.codeFont,
             fontName = custom.fontPath?.let { custom.fontName ?: "font" },
-            language = viewModel.language
+            language = viewModel.language,
+            logo = logo
         ),
         actions = AppearanceActions(
             onMode = viewModel::updateThemeMode,
@@ -55,7 +62,11 @@ internal fun AppearanceHost(viewModel: ELFTraceViewModel, visible: Boolean, onDi
             },
             onImportFont = { font.launch(arrayOf("font/*", "application/octet-stream", "*/*")) },
             onRemoveFont = viewModel::removeCodeFont,
-            onLanguage = viewModel::updateLanguage
+            onLanguage = viewModel::updateLanguage,
+            onLogo = {
+                logo = it
+                AppLogo.choose(context.applicationContext, it)
+            }
         ),
         onDismiss = onDismiss
     )

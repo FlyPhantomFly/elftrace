@@ -244,7 +244,11 @@ data class SecurityFinding(
     val description: String = ""
 )
 
-data class SecurityScan(val findings: List<SecurityFinding> = emptyList())
+data class SecurityScan(
+    val findings: List<SecurityFinding> = emptyList(),
+    /** 0 to 100: how much effort the library spends on hiding itself. */
+    val radar_score: Int = 0
+)
 
 data class SectionEntropy(
     val name: String = "",

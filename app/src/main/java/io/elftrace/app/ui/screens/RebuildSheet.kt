@@ -41,7 +41,9 @@ import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.heading
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.ApkRebuilder
 import io.elftrace.app.viewmodel.RebuildState
@@ -85,7 +87,7 @@ internal fun RebuildCard(
         modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
     ) {
         Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp)) {
-            Text(tr("Rebuild the App"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Rebuild the App"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -96,7 +98,7 @@ internal fun RebuildCard(
                         state.origin.changes,
                         color = colors.textSecondary,
                         fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 10.5.sp
+                        fontSize = SmallText
                     )
                 }
                 when {
@@ -223,7 +225,7 @@ private fun ManifestSwitches(
                                             line,
                                             color = colors.textPrimary,
                                             fontFamily = LocalCodeFontFamily.current,
-                                            fontSize = 10.5.sp,
+                                            fontSize = SmallText,
                                             lineHeight = 14.sp
                                         )
                                     }

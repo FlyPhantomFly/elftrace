@@ -35,6 +35,8 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.ELFTraceColors
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.SmallText
+import io.elftrace.app.ui.theme.heading
 import io.elftrace.app.ui.theme.scaledHeight
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EmulationForm
@@ -127,19 +129,19 @@ fun EmulationPanel(
                 RunComparison(shown.first, shown.second, onBack = { comparing = null })
             }
         } else if (current == null) {
-            Text(tr("Emulate Function"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Emulate Function"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "Runs ${name ?: "the function"} at 0x${"%08X".format(address)} on a sandboxed emulator. Nothing is written to the file.",
                 color = colors.textSecondary,
-                fontSize = 10.sp
+                fontSize = SmallText
             )
             if (constructorName != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Constructor $constructorName available",
                     color = colors.textSecondary,
-                    fontSize = 10.sp,
+                    fontSize = SmallText,
                     maxLines = 1
                 )
             }
@@ -173,7 +175,7 @@ fun EmulationPanel(
                     Text(
                         text = tr("Optional"),
                         color = colors.textSecondary,
-                        fontSize = 10.sp,
+                        fontSize = SmallText,
                         modifier = Modifier
                             .background(colors.border.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -198,7 +200,7 @@ fun EmulationPanel(
                 Text(
                     text = arch.argumentHint,
                     color = colors.textSecondary,
-                    fontSize = 10.sp
+                    fontSize = SmallText
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -218,7 +220,7 @@ fun EmulationPanel(
                 Text(
                     text = "Placed on the stack before the call",
                     color = colors.textSecondary,
-                    fontSize = 10.sp
+                    fontSize = SmallText
                 )
                 MoreInputs(form, moreOpen, { moreOpen = it }) { more = it }
                 if (problem != null) Text(problem, color = colors.fault, fontSize = 11.sp)
@@ -300,13 +302,13 @@ fun EmulationPanel(
                     Text(
                         text = "Paste a crash or backtrace offset: Path lists the branch decisions, Run stops there.",
                         color = colors.textSecondary,
-                        fontSize = 10.sp
+                        fontSize = SmallText
                     )
                     val found = pathReport
                     if (found != null) {
                         Spacer(Modifier.height(8.dp))
                         if (found.error != null) {
-                            Text(found.error, color = colors.fault, fontSize = 10.sp)
+                            Text(found.error, color = colors.fault, fontSize = SmallText)
                         } else {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -318,7 +320,7 @@ fun EmulationPanel(
                                         " + 0x" + found.function_offset.toString(16),
                                     color = colors.textSecondary,
                                     fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 10.sp,
+                                    fontSize = SmallText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
@@ -335,7 +337,7 @@ fun EmulationPanel(
                                     text = "0x" + "%08X".format(found.target_address),
                                     color = colors.textSecondary,
                                     fontFamily = LocalCodeFontFamily.current,
-                                    fontSize = 10.sp,
+                                    fontSize = SmallText,
                                     maxLines = 1
                                 )
                             }
@@ -343,7 +345,7 @@ fun EmulationPanel(
                                 Text(
                                     text = "No branch decisions before this offset.",
                                     color = colors.textSecondary,
-                                    fontSize = 10.sp,
+                                    fontSize = SmallText,
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
                             } else {
@@ -489,14 +491,14 @@ private fun EmuResultHeader(
     showContext: Boolean,
     colors: ELFTraceColors
 ) {
-    Text(tr("Emulation Result"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    Text(tr("Emulation Result"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
     if (showContext) {
         Spacer(Modifier.height(2.dp))
         Text(
             text = (name ?: "function") + "  ·  0x" + "%08X".format(current.function),
             color = colors.textSecondary,
             fontFamily = LocalCodeFontFamily.current,
-            fontSize = 10.sp,
+            fontSize = SmallText,
             maxLines = 1
         )
     }
@@ -617,7 +619,7 @@ private fun EmuResultBody(
                 Text(
                     text = plural(current.trace.size, "target"),
                     color = colors.textSecondary,
-                    fontSize = 10.sp
+                    fontSize = SmallText
                 )
             }
             Spacer(Modifier.height(4.dp))
@@ -639,7 +641,7 @@ private fun EmuResultBody(
                 Text(
                     text = "${current.trace_dropped} more not shown (200-entry cap)",
                     color = colors.textSecondary,
-                    fontSize = 10.sp,
+                    fontSize = SmallText,
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
@@ -692,7 +694,7 @@ private fun EmuMemorySection(
         Text(
             text = plural(changes.size + report.memory_dropped, "range"),
             color = colors.textSecondary,
-            fontSize = 10.sp
+            fontSize = SmallText
         )
     }
     val shown = if (expanded) changes else changes.take(MEMORY_PREVIEW_ROWS)
@@ -714,7 +716,7 @@ private fun EmuMemorySection(
                 Text(
                     text = "${change.place} · ${plural(change.size, "byte")}",
                     color = colors.textSecondary,
-                    fontSize = 10.sp,
+                    fontSize = SmallText,
                     textAlign = TextAlign.End,
                     modifier = Modifier.weight(1f).padding(start = 8.dp)
                 )
@@ -732,7 +734,7 @@ private fun EmuMemorySection(
                 text = "was ${EmuMemoryChange.preview(change.before)}",
                 color = colors.textSecondary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.sp,
+                fontSize = SmallText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -752,7 +754,7 @@ private fun EmuMemorySection(
         Text(
             text = "${report.memory_dropped} more not shown (64-range cap)",
             color = colors.textSecondary,
-            fontSize = 10.sp,
+            fontSize = SmallText,
             modifier = Modifier.padding(top = 6.dp)
         )
     }
@@ -888,7 +890,7 @@ private fun PanelLabel(text: String, colors: ELFTraceColors) {
     Text(
         text = tr(text),
         color = colors.textSecondary,
-        fontSize = 10.sp,
+        fontSize = SmallText,
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.sp
     )
@@ -932,7 +934,7 @@ private fun EmuTraceRow(
             Text(
                 text = "call",
                 color = colors.textSecondary,
-                fontSize = 10.sp,
+                fontSize = SmallText,
                 modifier = Modifier.padding(start = 6.dp)
             )
         }
@@ -941,7 +943,7 @@ private fun EmuTraceRow(
                 text = "×${step.count}",
                 color = colors.textSecondary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.5.sp,
+                fontSize = SmallText,
                 modifier = Modifier.padding(start = 8.dp)
             )
         }
@@ -962,7 +964,7 @@ private fun EmuResultRow(
             // list rather than a repeated column of shouting.
             if (showLabel) tr(label).uppercase() else "",
             color = colors.textSecondary.copy(alpha = 0.6f),
-            fontSize = 10.sp,
+            fontSize = SmallText,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp,
             modifier = Modifier.width(92.dp)
@@ -1010,21 +1012,21 @@ private fun EmuPathRow(
             text = point.edge,
             color = colors.primary,
             fontFamily = LocalCodeFontFamily.current,
-            fontSize = 10.sp,
+            fontSize = SmallText,
             modifier = Modifier.width(52.dp)
         )
         Text(
             text = "0x" + "%08X".format(point.address),
             color = colors.address,
             fontFamily = LocalCodeFontFamily.current,
-            fontSize = 10.5.sp,
+            fontSize = SmallText,
             modifier = Modifier.width(88.dp)
         )
         Text(
             text = point.instruction,
             color = colors.textPrimary,
             fontFamily = LocalCodeFontFamily.current,
-            fontSize = 10.5.sp,
+            fontSize = SmallText,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)

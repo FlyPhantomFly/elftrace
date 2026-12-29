@@ -13,7 +13,6 @@ import android.view.ViewGroup
 import android.view.Window
 import android.widget.EditText
 import android.widget.ScrollView
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,7 +28,6 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Edit
@@ -67,6 +65,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.view.WindowCompat
 import androidx.core.widget.addTextChangedListener
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.HermesDisassembly
 import io.elftrace.app.core.models.HermesFunction
 import io.elftrace.app.core.models.HermesFunctionCalls
@@ -117,7 +116,6 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
     }
     val calls by viewModel.hermesCalls.collectAsState()
     val callsBusy by viewModel.hermesCallsBusy.collectAsState()
-    val navHistory by viewModel.hermesNavHistory.collectAsState()
     val context = LocalContext.current
     var editing by remember { mutableStateOf(false) }
     var editingRow by remember { mutableStateOf<HermesRow?>(null) }
@@ -148,20 +146,7 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
         // document-level actions on their own row.
         Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (navHistory.isNotEmpty()) {
-                    IconButton(
-                        onClick = { viewModel.navigateBackHermes() },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to previous function",
-                            tint = colors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                }
+                CodeHistory(viewModel)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = fn?.name?.ifBlank { "fn_${fn.id}" } ?: "No function selected",
@@ -206,16 +191,16 @@ fun HermesDisasmScreen(viewModel: ELFTraceViewModel) {
                     viewModel.exportHermesBundle(context) { outcome ->
                         when (outcome) {
                             is SaveOutcome.Public ->
-                                Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
+                                Messages.show("Saved to ${outcome.path}")
                             SaveOutcome.Failed ->
-                                Toast.makeText(context, "Failed to export bundle", Toast.LENGTH_SHORT).show()
+                                Messages.show("Failed to export bundle")
                         }
                     }
                 }
             )
             HermesEditsLine(edits, enabled = !busy) {
                 viewModel.undoHermesEdit { reason ->
-                    Toast.makeText(context, reason ?: "Took back the last edit", Toast.LENGTH_SHORT).show()
+                    Messages.show(reason ?: "Took back the last edit")
                 }
             }
         }
@@ -533,11 +518,6 @@ internal fun HermesPatchEditor(
 ) {
     val colors = LocalELFTraceColors.current
     val context = LocalContext.current
-    val currentToast = remember { mutableStateOf<Toast?>(null) }
-    fun toast(text: String) {
-        currentToast.value?.cancel()
-        currentToast.value = Toast.makeText(context, text, Toast.LENGTH_SHORT).also { it.show() }
-    }
     var hasm by remember(function.id) { mutableStateOf(disassembly.hasm) }
     var error by remember(function.id) { mutableStateOf<String?>(null) }
     val blocked = remember(function.id) { hasmTooLarge(disassembly.hasm) }
@@ -611,7 +591,7 @@ internal fun HermesPatchEditor(
                         onClick = {
                             onApply(hasm) { reason ->
                                 if (reason == null) {
-                                    toast("Patched ${function.name.ifBlank { "function" }}")
+                                    Messages.show("Patched ${function.name.ifBlank { "function" }}")
                                     onDismiss()
                                 } else {
                                     error = reason
@@ -627,7 +607,7 @@ internal fun HermesPatchEditor(
                     Text(
                         text = errorText,
                         color = colors.fault,
-                        fontSize = 10.5.sp,
+                        fontSize = SmallText,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -755,13 +735,13 @@ internal fun HermesInstructionEditor(
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
             ) {
-                Text(tr("Edit Instruction"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Edit Instruction"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "$address · ${function.name.ifBlank { "fn_${function.id}" }}",
                     color = colors.textSecondary,
                     fontFamily = LocalCodeFontFamily.current,
-                    fontSize = 10.5.sp,
+                    fontSize = SmallText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -844,11 +824,6 @@ internal fun HermesInstructionField(
 private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Unit) {
     val colors = LocalELFTraceColors.current
     val context = LocalContext.current
-    val currentToast = remember { mutableStateOf<Toast?>(null) }
-    fun toast(text: String) {
-        currentToast.value?.cancel()
-        currentToast.value = Toast.makeText(context, text, Toast.LENGTH_SHORT).also { it.show() }
-    }
     val busy by viewModel.hermesBusy.collectAsState()
     val rows by viewModel.hermesStrings.collectAsState()
     val total by viewModel.hermesStringTotal.collectAsState()
@@ -916,7 +891,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                             viewModel.patchHermesString(target.id, edit.text) { reason ->
                                 if (reason == null) {
                                     editor.close()
-                                    toast("Patched string #${target.id}")
+                                    Messages.show("Patched string #${target.id}")
                                     viewModel.loadHermesStrings(query)
                                 } else {
                                     editor.refused(reason)
@@ -991,7 +966,7 @@ private fun HermesStringPatchSheet(viewModel: ELFTraceViewModel, onDismiss: () -
                             plural(total, "string")
                         },
                         color = colors.textSecondary,
-                        fontSize = 10.5.sp,
+                        fontSize = SmallText,
                         modifier = Modifier.padding(horizontal = 2.dp)
                     )
 
@@ -1070,7 +1045,7 @@ internal fun HermesStringXrefDialog(
                     "string #${target.id}",
                     color = colors.textSecondary,
                     fontFamily = LocalCodeFontFamily.current,
-                    fontSize = 10.sp
+                    fontSize = SmallText
                 )
                 Spacer(Modifier.height(8.dp))
 
@@ -1147,14 +1122,14 @@ internal fun HermesXrefRow(ref: HermesStringXref, onClick: () -> Unit) {
                     "0x${"%08X".format(ref.offset)}",
                     color = colors.address,
                     fontFamily = LocalCodeFontFamily.current,
-                    fontSize = 10.sp
+                    fontSize = SmallText
                 )
             }
             Text(
                 ref.opcode,
                 color = colors.textPrimary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.sp,
+                fontSize = SmallText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1193,7 +1168,7 @@ internal fun HermesFunctionCallsDialog(
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
             ) {
-                Text(tr("Calls"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Calls"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                 Spacer(Modifier.height(4.dp))
                 Text(
                     target.name.ifBlank { "fn_${target.id}" },
@@ -1207,7 +1182,7 @@ internal fun HermesFunctionCallsDialog(
                     "fn #${target.id} · ${callsSummary(target)}",
                     color = colors.textSecondary,
                     fontFamily = LocalCodeFontFamily.current,
-                    fontSize = 10.sp
+                    fontSize = SmallText
                 )
                 Spacer(Modifier.height(8.dp))
 
@@ -1321,14 +1296,14 @@ internal fun HermesCallRow(ref: HermesFunctionRef, onClick: () -> Unit) {
                     "0x${"%08X".format(ref.offset)}",
                     color = colors.address,
                     fontFamily = LocalCodeFontFamily.current,
-                    fontSize = 10.sp
+                    fontSize = SmallText
                 )
             }
             Text(
                 "${ref.opcode}  fn #${ref.functionId}",
                 color = colors.textSecondary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.sp,
+                fontSize = SmallText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1387,7 +1362,7 @@ internal fun HermesCompactValueField(
                 Text(
                     text = label,
                     color = colors.textSecondary,
-                    fontSize = 10.5.sp,
+                    fontSize = SmallText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 118.dp)

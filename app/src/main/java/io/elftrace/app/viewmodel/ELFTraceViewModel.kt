@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.util.Log
-import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
@@ -24,6 +23,8 @@ import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.JNIBridge
 import io.elftrace.app.core.McpServer
+import io.elftrace.app.core.MessageAction
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.NativeCodeExportEngine
 import io.elftrace.app.core.NativeCodeSearchEngine
 import io.elftrace.app.core.NativePackageEngine
@@ -59,14 +60,20 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-sealed class Screen {
-    object Files : Screen()
-    object Code : Screen()
-    object Analysis : Screen()
-    object Plugins : Screen()
+sealed class Screen(
+    /** How it is saved. */
+    val route: String
+) {
+    object Files : Screen("files")
+    object Code : Screen("code")
+    object Analysis : Screen("analysis")
+    object Plugins : Screen("plugins")
 }
 
 /**
@@ -192,13 +199,64 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** The names and types the user gave variables of the open library. */
     val variables: StateFlow<List<io.elftrace.app.core.db.VariableRecord>> = _variables.asStateFlow()
 
-    /** One entry of the in-session navigation history. */
-    data class NavPoint(val address: Long, val name: String)
+    /** The start screen's drawing was played in this run of the app. */
+    var greeted = false
 
-    private val navStack = MutableStateFlow<List<NavPoint>>(emptyList())
+    private val lastPlaces = LastPlaceStore(app)
 
-    private val _canGoBack = MutableStateFlow(false)
-    val canGoBack: StateFlow<Boolean> = _canGoBack.asStateFlow()
+    /** Where the last run of the app ended, until a file is open. */
+    private val _lastPlace = MutableStateFlow(lastPlaces.load())
+    val lastPlace: StateFlow<LastPlace?> = _lastPlace.asStateFlow()
+
+    /** Set while the file of [lastPlace] opens: the screen and tab to show then. */
+    private var resuming: LastPlace? = null
+
+    /** The app goes out of sight, and Android may end it there. */
+    fun rememberPlace() {
+        val key = sessionKey.ifEmpty { hermesKey }
+        if (key.isEmpty() || (_bridge.value == null && hermesBridge == null)) return
+        val here = here()
+        val place = LastPlace(key, here.screen, here.codeTab, here.analysisTab, here.name, here.bundleFunction)
+        lastPlaces.save(place)
+        _lastPlace.value = place
+    }
+
+    /** Opens [session] at the screen and function [lastPlace] names. */
+    fun resume(session: SessionRecord, onComplete: (Boolean) -> Unit) {
+        resuming = _lastPlace.value?.takeIf { it.fileKey == session.fileKey }
+        openRecent(session, onComplete)
+    }
+
+    /** The file is open: shows the place it was left at, if that was asked for. */
+    private fun finishResuming(key: String) {
+        val place = resuming?.takeIf { it.fileKey == key }
+        resuming = null
+        if (place == null) return
+        codeSubTab.value = place.codeTab
+        analysisSubTab.value = place.analysisTab
+        _currentScreen.value = place.screen
+        place.bundleFunction?.let { selectHermesFunction(it) }
+    }
+
+    /** Every way back and forward. */
+    val trail = Trail()
+
+    /**
+     * The address the reader is at inside the open function, as the code tabs
+     * scroll. Another tab, and a return to this function, open there.
+     */
+    val readingAt = MutableStateFlow(0L)
+
+    /** Where the user is now. */
+    fun here() = Place(
+        screen = _currentScreen.value,
+        codeTab = codeSubTab.value,
+        analysisTab = analysisSubTab.value,
+        address = _currentAddress.value,
+        name = _selectedSymbolName.value,
+        row = readingAt.value,
+        bundleFunction = _hermesSelected.value?.id
+    )
 
     /**
      * A caller the Flowchart jumped out of, so its header can offer ← back.
@@ -455,7 +513,24 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val idaJumpTarget = MutableStateFlow<Long?>(null)
     val codeSubTab = MutableStateFlow(0) // 0: Disasm, 1: Decompile, 2: Flowchart, 3: Hex View
 
-    val analysisSubTab = MutableStateFlow(0) // 0: Strings, 1: Emulate, 2: Security, 3: Search
+    /** The second code view, beside or below the first; null for one view. */
+    val secondCodeTab = MutableStateFlow<Int?>(null)
+
+    /** Opens a second view of the function, or closes it. */
+    fun toggleSecondView() = secondCodeTab.update { second ->
+        if (second != null) {
+            null
+        } else if (codeSubTab.value == CODE_TAB_DISASM) {
+            CODE_TAB_DECOMPILE
+        } else {
+            CODE_TAB_DISASM
+        }
+    }
+
+    val analysisSubTab = MutableStateFlow(ANALYSIS_TAB_TOOLS)
+
+    /** The Tools tab: which tool is asked for, and what they last found. */
+    val tools = ToolShelf()
 
     // Plugins tab scroll position and expanded card live here, not in the screen:
     // jumping to a finding swaps PluginsScreen out of composition, which would
@@ -958,8 +1033,57 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _selectedSymbolName = MutableStateFlow("")
     val selectedSymbolName: StateFlow<String> = _selectedSymbolName.asStateFlow()
 
+    /** A jump to [screen]; Back returns to where it was made. */
     fun navigateTo(screen: Screen) {
+        if (screen == _currentScreen.value) return
+        trail.leave(here())
         _currentScreen.value = screen
+    }
+
+    /** The user picked [screen] in the navigation. */
+    fun chooseScreen(screen: Screen) {
+        if (screen == _currentScreen.value) return
+        trail.choose(here(), screen)
+        _currentScreen.value = screen
+    }
+
+    /**
+     * System back, once no sheet is open: the place before this one, then
+     * Files. False on Files, where it leaves the app.
+     */
+    fun systemBack(): Boolean {
+        if (_currentScreen.value == Screen.Files && !codeBeside) return false
+        val place = trail.back(here())
+        if (place != null) {
+            show(place)
+            return true
+        }
+        if (_currentScreen.value == Screen.Files) return false
+        _currentScreen.value = Screen.Files
+        return true
+    }
+
+    /** Opens a place of the history as a new step. */
+    fun openPlace(place: Place) {
+        trail.leave(here())
+        show(place.copy(screen = if (codeBeside) _currentScreen.value else Screen.Code, codeTab = codeSubTab.value))
+    }
+
+    private fun show(place: Place) {
+        val function = place.bundleFunction
+        val moved = !place.sameCode(here())
+        _currentScreen.value = place.screen
+        codeSubTab.value = place.codeTab
+        analysisSubTab.value = place.analysisTab
+        when {
+            !place.hasCode || !moved -> Unit
+            function != null -> selectHermesFunction(function, place.name, place.address)
+            else -> {
+                selectFunction(place.address, place.name, pushHistory = false)
+                syncFlowchartHistoryAfterBack(place.address)
+                readingAt.value = place.row
+            }
+        }
     }
 
     /** Set by the shell while a wide window shows the code next to the lists. */
@@ -991,13 +1115,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** One step back through the visited functions; false at the start. */
-    fun stepBack(): Boolean = when {
-        hermesNavHistory.value.isNotEmpty() -> {
-            navigateBackHermes()
-            true
-        }
-        else -> goBack()
-    }
+    fun stepBack(): Boolean = goBack()
 
     override fun onCleared() {
         // Release the native ElfContext deterministically instead of waiting
@@ -1016,6 +1134,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         stringEditor.close()
         functionIdentifier.close()
         insights.close()
+        tools.clear()
         byteSearch.close()
         securityCheck.clear()
         clearBuildDiff()
@@ -1174,6 +1293,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         stringEditor.close()
         functionIdentifier.close()
         insights.close()
+        tools.clear()
         byteSearch.close()
         securityCheck.clear()
     }
@@ -1228,8 +1348,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
         val b = newBridge
 
-        navStack.value = emptyList()
-        _canGoBack.value = false
+        // A library opened from its package leads back to the package.
+        trail.newFile(Place(Screen.Files).takeIf { packageBrowser.state.value.open })
 
         // Drop reports from the previous binary so the Plugins tab starts
         // clean instead of showing stale findings until the next run.
@@ -1290,6 +1410,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         val firstName = restored?.lastName?.takeIf { it.isNotEmpty() }
             ?: firstSym?.displayName ?: "entry"
         selectFunction(firstAddr, firstName, pushHistory = false)
+        finishResuming(sessionKey)
         _stringsList.value = b.getStrings()
         _registerNatives.value = b.registerNatives()
         if (_autoDeobfOnOpen.value) viewModelScope.launch { runAutoDeobf() }
@@ -1398,7 +1519,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull()
             }
             if (text == null) {
-                Toast.makeText(appContext, "The file could not be read, or is over 4 MB", Toast.LENGTH_SHORT).show()
+                Messages.show("The file could not be read, or is over 4 MB")
             } else {
                 crashReader.read(text)
             }
@@ -1904,8 +2025,6 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val hermesXrefString: StateFlow<HermesString?> = _hermesXrefString.asStateFlow()
 
     /** Functions a jump came from, newest last; drives ← in Code > Disasm. */
-    private val _hermesNavHistory = MutableStateFlow<List<HermesFunction>>(emptyList())
-    val hermesNavHistory: StateFlow<List<HermesFunction>> = _hermesNavHistory.asStateFlow()
 
     private val _hermesXrefs = MutableStateFlow<List<HermesStringXref>>(emptyList())
     val hermesXrefs: StateFlow<List<HermesStringXref>> = _hermesXrefs.asStateFlow()
@@ -1945,29 +2064,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Jump from a Calls row to that function in Code > Disasm. */
     fun openHermesCall(ref: HermesFunctionRef) {
         clearHermesCalls()
-        pushHermesNav(ref.functionId)
+        trail.leave(here())
         _currentScreen.value = Screen.Code
         codeSubTab.value = 0
         selectHermesFunction(ref.functionId, ref.name, ref.functionOffset)
-    }
-
-    /**
-     * Remember the function a jump starts from, so ← can go back to it. Only
-     * recorded from a function that is already on screen: a jump out of the
-     * bundle's Strings tab has nowhere to return to.
-     */
-    private fun pushHermesNav(targetId: Int) {
-        val current = _hermesSelected.value ?: return
-        if (current.id == targetId) return
-        _hermesNavHistory.value =
-            (_hermesNavHistory.value + current).takeLast(HERMES_NAV_DEPTH)
-    }
-
-    /** Step back to the function the last Calls or xref jump came from. */
-    fun navigateBackHermes() {
-        val previous = _hermesNavHistory.value.lastOrNull() ?: return
-        _hermesNavHistory.value = _hermesNavHistory.value.dropLast(1)
-        selectHermesFunction(previous.id, previous.name, previous.offset)
     }
 
     /**
@@ -1995,7 +2095,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Jump from a string xref to the referencing function in Code > Disasm. */
     fun openHermesXref(xref: HermesStringXref) {
         clearHermesStringXrefs()
-        pushHermesNav(xref.functionId)
+        trail.leave(here())
         _currentScreen.value = Screen.Code
         codeSubTab.value = 0
         selectHermesFunction(xref.functionId, xref.name, xref.functionOffset)
@@ -2103,7 +2203,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _hermesDisasm.value = null
             _hermesJs.value = null
             _hermesHex.value = null
-            _hermesNavHistory.value = emptyList()
+            trail.newFile(Place(Screen.Files).takeIf { packageBrowser.state.value.open })
 
             hermesFunctionQuery = ""
             val page = b.functions(limit = HERMES_FUNCTION_PAGE)
@@ -2115,6 +2215,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             page.items.firstOrNull()?.let { selectHermesFunction(it.id) }
 
             hermesKey = key
+            finishResuming(key)
             if (hermesKey.isNotEmpty()) {
                 store.touchSession(hermesKey, path, name, KIND_HERMES, File(path).length(), shelf.scriptKeys())
             }
@@ -2402,12 +2503,13 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _hermesStrings.value = emptyList()
         _hermesStringTotal.value = 0
         _hermesStringsLoading.value = false
-        _hermesNavHistory.value = emptyList()
+        trail.newFile(null)
         clearHermesStringXrefs()
         clearHermesCalls()
         stringEditor.close()
         functionIdentifier.close()
         insights.close()
+        tools.clear()
         clearBuildDiff()
         _hermesError.value = null
         viewModelScope.launch(nativeDispatcher) {
@@ -2434,15 +2536,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             // the arrow must not offer a caller you are no longer under.
             _flowchartNavHistory.value = emptyList()
             val prevAddr = _currentAddress.value
-            if (prevAddr != 0L && prevAddr != address) {
-                navStack.value = (navStack.value + NavPoint(prevAddr, _selectedSymbolName.value))
-                    .takeLast(64)
-                _canGoBack.value = true
-            }
+            if (prevAddr != address) trail.leave(here())
         }
         // These are StateFlow writes — non-blocking, safe on the UI thread.
         _currentAddress.value = address
         _selectedSymbolName.value = name
+        readingAt.value = address
         // Everything else runs on the single native thread. No `synchronized`
         // here: blocking the UI thread on the native lock causes ANRs.
         viewModelScope.launch(nativeDispatcher) {
@@ -2477,15 +2576,16 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         selectFunction(address, functionNameFor(address))
     }
 
-    /** Leave the current function and show the previous one. */
-    fun goBack(): Boolean {
-        val stack = navStack.value
-        if (stack.isEmpty()) return false
-        val prev = stack.last()
-        navStack.value = stack.dropLast(1)
-        _canGoBack.value = navStack.value.isNotEmpty()
-        selectFunction(prev.address, prev.name, pushHistory = false)
-        syncFlowchartHistoryAfterBack(prev.address)
+    /** Leaves the code on screen for the code read before it. */
+    fun goBack(): Boolean = step(trail::codeBack)
+
+    fun goForward(): Boolean = step(trail::codeForward)
+
+    /** A step through the code that stays on the screen and tab in use. */
+    private fun step(take: (Place) -> Place?): Boolean {
+        val here = here()
+        val place = take(here) ?: return false
+        show(place.copy(screen = here.screen, codeTab = here.codeTab, analysisTab = here.analysisTab))
         return true
     }
 
@@ -2738,6 +2838,21 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     // / Revert the most recent patch (quick, assemble, plugin, propagate, or hex).
     // / Returns the reverted address, or -1 if nothing to undo.
+    /** Says that a patch was made, with a button that takes it back. */
+    fun sayPatched(text: String) = Messages.show(
+        text,
+        error = false,
+        action = MessageAction("Undo") {
+            undoLastPatch { address ->
+                Messages.show(if (address >= 0) "Undid patch at 0x${address.toString(16)}" else "Nothing to undo")
+            }
+        }
+    )
+
+    /** [sayPatched] for a patch that may have been refused. */
+    fun sayPatch(result: PatchResult, done: String) =
+        if (result.success) sayPatched(done) else Messages.show(result.error ?: "Patch failed", error = true)
+
     fun undoLastPatch(onComplete: (Long) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: run {
@@ -3166,6 +3281,88 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         _buildDiff.value = null
         _buildDiffError.value = null
         _buildDiffLoading.value = false
+    }
+
+    /** What is running now, for the mark over the navigation and the notification. */
+    val jobs: StateFlow<List<RunningJob>> by lazy {
+        runningJobs(
+            viewModelScope,
+            listOf(
+                codeExporter.state.map { state ->
+                    (state.phase as? ExportPhase.Running)?.let { phase ->
+                        RunningJob(
+                            "Exporting code",
+                            "${phase.progress.done} of ${phase.progress.total}  ${phase.progress.function}".trim(),
+                            phase.progress.run { if (total > 0) done.toFloat() / total else null },
+                            lasting = true,
+                            cancel = codeExporter::cancel,
+                            open = ::showCodeExport
+                        )
+                    }
+                },
+                codeSearch.state.map { state ->
+                    RunningJob(
+                        "Searching the code",
+                        state.asked?.text.orEmpty(),
+                        if (state.total > 0) state.searched.toFloat() / state.total else null,
+                        lasting = true,
+                        cancel = codeSearch::stop,
+                        open = { showAnalysis(ANALYSIS_TAB_SEARCH) }
+                    ).takeIf { state.running }
+                },
+                rebuilder.state.map { state ->
+                    state?.working?.let { RunningJob("Rebuild App", it, lasting = true) }
+                },
+                _isRunningPlugins.map { on ->
+                    RunningJob(
+                        "Running plugins", lasting = true, cancel = ::cancelPlugins, open = { navigateTo(Screen.Plugins) }
+                    ).takeIf { on }
+                },
+                functionIdentifier.state.map { state ->
+                    RunningJob("Library Functions", cancel = functionIdentifier::hide, open = { functionIdentifier.show() })
+                        .takeIf { state.visible && state.phase == IdentifyPhase.Searching }
+                },
+                insightJob(insights.callGraph, Tool.CallGraph),
+                insightJob(insights.heatmap, Tool.StringHeat),
+                insightJob(insights.clones, Tool.Clones),
+                insightJob(insights.deobf, Tool.Deobfuscation),
+                securityCheck.state.map { state ->
+                    RunningJob("Security radar", open = { tools.open(Tool.Security) }).takeIf { state.loading }
+                },
+                _nativeLinksLoading.map { on ->
+                    RunningJob("Native Links", open = { tools.open(Tool.NativeLinks) }).takeIf { on }
+                },
+                _buildDiffLoading.map { on ->
+                    RunningJob("Compare Builds", open = { tools.open(Tool.CompareBuilds) }).takeIf { on }
+                },
+                combine(_decompileToken, _selectedSymbolName) { token, name ->
+                    RunningJob("Decompiling", name, cancel = ::cancelDecompile, open = ::showDecompiler)
+                        .takeIf { token != null }
+                },
+                _hermesDecompileToken.map { token ->
+                    RunningJob("Decompiling", cancel = ::cancelHermesDecompile, open = ::showDecompiler)
+                        .takeIf { token != null }
+                },
+                _emulationToken.map { token ->
+                    RunningJob("Emulating", cancel = ::cancelEmulation, open = { showAnalysis(ANALYSIS_TAB_EMULATE) })
+                        .takeIf { token != null }
+                }
+            )
+        )
+    }
+
+    private fun <T : Any> insightJob(analysis: Analysis<T>, tool: Tool) = analysis.state.map { state ->
+        RunningJob(tool.title, cancel = analysis::reset, open = { tools.open(tool) }).takeIf { state == Load.Busy }
+    }
+
+    private fun showAnalysis(tab: Int) {
+        analysisSubTab.value = tab
+        navigateTo(Screen.Analysis)
+    }
+
+    private fun showDecompiler() {
+        codeSubTab.value = CODE_TAB_DECOMPILE
+        showCode()
     }
 
     fun runAllEnabledPlugins() {

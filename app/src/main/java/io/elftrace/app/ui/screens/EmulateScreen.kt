@@ -1,8 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.EmuArch
 import io.elftrace.app.core.models.SymsDTO
 import io.elftrace.app.core.models.addressHex
@@ -33,6 +31,7 @@ import io.elftrace.app.ui.theme.FilterField
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
 import io.elftrace.app.ui.theme.scaledHeight
 import io.elftrace.app.ui.theme.tr
@@ -57,26 +56,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
     val filter = field.text.toString()
     var selected by remember { mutableStateOf<SymsDTO?>(null) }
     var recovering by remember { mutableStateOf(false) }
-    val crash by viewModel.crashReader.state.collectAsState()
     val runs by viewModel.emulationRuns.runs.collectAsState()
-    val crashFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let(viewModel::readCrashFile)
-    }
-    CrashReportDialog(
-        crash,
-        CrashActions(
-            edit = viewModel.crashReader::edit,
-            read = { viewModel.crashReader.read() },
-            openFile = { crashFile.launch("*/*") },
-            again = viewModel.crashReader::again,
-            code = { viewModel.openCrashPlace(it.address, it.function) },
-            path = viewModel.crashReader::path,
-            closePath = viewModel.crashReader::closePath,
-            open = { viewModel.openCrashPlace(it, null) },
-            hide = viewModel.crashReader::hide
-        )
-    )
-
     val functions = remember(info, filter) {
         val image = info ?: return@remember emptyList()
         val all = image.syms
@@ -125,7 +105,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.height(scaledHeight(30.dp))
                     ) {
-                        Text(tr("Crash Report"), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Crash Report"), fontSize = SmallText, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
                         onClick = {
@@ -139,7 +119,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                                         "Recovered ${res.added} new " +
                                             (if (res.added == 1) "function" else "functions")
                                 }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                Messages.show(msg)
                             }
                         },
                         enabled = info != null && !recovering,
@@ -147,7 +127,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.height(scaledHeight(30.dp))
                     ) {
-                        Text(tr("Recover Functions"), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("Recover Functions"), fontSize = SmallText, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -198,7 +178,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                                             text = "0x${"%08X".format(fn.value)}",
                                             color = colors.address,
                                             fontFamily = LocalCodeFontFamily.current,
-                                            fontSize = 10.sp
+                                            fontSize = SmallText
                                         )
                                         if (fn.size > 0) {
                                             Spacer(Modifier.width(8.dp))
@@ -206,7 +186,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                                                 text = plural(fn.size, "byte"),
                                                 color = colors.textSecondary,
                                                 fontFamily = LocalCodeFontFamily.current,
-                                                fontSize = 10.sp
+                                                fontSize = SmallText
                                             )
                                         }
                                     }
@@ -228,7 +208,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     IconButton(onClick = { selected = null }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to functions",
+                            contentDescription = tr("Back to functions"),
                             tint = colors.primary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -248,7 +228,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                             text = "0x${"%08X".format(target.value)}",
                             color = colors.textSecondary,
                             fontFamily = LocalCodeFontFamily.current,
-                            fontSize = 10.sp,
+                            fontSize = SmallText,
                             maxLines = 1
                         )
                     }

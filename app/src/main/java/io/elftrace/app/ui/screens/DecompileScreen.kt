@@ -313,7 +313,6 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
     val exportState by viewModel.codeExporter.state.collectAsState()
     val elfOpen = viewModel.bridge.collectAsState().value != null
     val bundleFunction by viewModel.hermesSelected.collectAsState()
-    CodeExportDialog(exportState, viewModel.codeExporter)
 
     val displayTitle = remember(symbolName, currentAddr) {
         symbolName.ifEmpty { "sub_%08X".format(currentAddr) }
@@ -425,6 +424,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            CodeHistory(viewModel)
             Text(
                 text = displayTitle,
                 color = colors.primary,
@@ -498,7 +498,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         } else {
                             Icon(
                                 Icons.Default.FileDownload,
-                                contentDescription = "Export code",
+                                contentDescription = tr("Export code"),
                                 tint = colors.textPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -514,7 +514,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                 ) {
                     Icon(
                         Icons.Default.ContentCopy,
-                        contentDescription = "Copy",
+                        contentDescription = tr("Copy"),
                         tint = colors.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -555,7 +555,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                             },
                             modifier = Modifier.size(26.dp)
                         ) {
-                            Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.ChevronLeft, contentDescription = tr("Prev Match"), tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                         }
                         IconButton(
                             onClick = {
@@ -563,7 +563,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                             },
                             modifier = Modifier.size(26.dp)
                         ) {
-                            Icon(Icons.Default.ChevronRight, contentDescription = "Next Match", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.ChevronRight, contentDescription = tr("Next Match"), tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }

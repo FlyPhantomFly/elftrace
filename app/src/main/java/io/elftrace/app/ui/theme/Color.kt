@@ -24,7 +24,11 @@ data class ELFTraceColors(
     val annotation: Color,
     val annotationBg: Color,
     val fault: Color,
-    val isDark: Boolean
+    val isDark: Boolean,
+    /** What is alive or was just found: a running job, a new finding. */
+    val alive: Color = primary,
+    /** Text and icons on a button filled with [primary]. */
+    val onPrimary: Color = readableOn(primary)
 )
 
 // Dark palette: charcoal base, not pure black.
@@ -39,7 +43,7 @@ val DarkThemeColors = ELFTraceColors(
     textPrimary = Color(0xFFECEFF1),
     textSecondary = Color(0xFF90A4AE),
     address = Color(0xFF6FB573), // Softer sage green (5.7:1 on card).
-    hexBytes = Color(0xFF78909C),
+    hexBytes = Color(0xFF7F97A3), // 4.6:1 on card.
     mnemonic = Color(0xFF6CB6E8), // Softer sky blue (6.3:1 on card).
     operands = Color(0xFFC5CFD6),
     register = Color(0xFFE6C06A), // Dimmed amber.
@@ -64,9 +68,9 @@ val LightThemeColors = ELFTraceColors(
     textSecondary = Color(0xFF5E6E85), // 4.7:1 on the slate card; #64748B was 4.3:1 there.
     address = Color(0xFF15803D), // Forest green, 4.6:1 on the slate card.
     hexBytes = Color(0xFF5E6E85), // Muted slate grey
-    mnemonic = Color(0xFF0284C7), // Keyword blue.
+    mnemonic = Color(0xFF0270AB), // Keyword blue, 4.9:1 on card.
     operands = Color(0xFF1E293B), // Charcoal operands.
-    register = Color(0xFFD97706), // Deep amber.
+    register = Color(0xFFA65A04), // Deep amber, 4.7:1 on card.
     changedReg = Color(0xFFDC2626), // Crimson.
     changedRegBg = Color(0xFFFFEBE9), // Soft pink-red highlight.
     annotation = Color(0xFF9C5C05), // Warm amber, the day-mode sibling of dark's #D4A72C (5.4:1 on card)
@@ -90,10 +94,30 @@ val AmoledThemeColors = DarkThemeColors.copy(
     border = Color(0xFF242424)
 )
 
-/** Accent applied over the palette; code colours stay as designed. */
-fun ELFTraceColors.withAccent(accent: Color): ELFTraceColors = copy(
-    primary = accent
+/**
+ * "Phantom": a night sky, steel lines, pale strokes, and violet only for what is
+ * alive or found.
+ */
+val PhantomThemeColors = DarkThemeColors.copy(
+    bg = Color(0xFF081831),
+    surface = Color(0xFF0C1F3D),
+    card = Color(0xFF11294B),
+    elevated = Color(0xFF163258),
+    elevatedBorder = Color(0xFF2F789F),
+    border = Color(0xFF1D5180),
+    primary = Color(0xFF7CC4EE),
+    textPrimary = Color(0xFFE8F2FA),
+    textSecondary = Color(0xFF9DB6CE),
+    address = Color(0xFF7FD1B9),
+    hexBytes = Color(0xFF8FAAC4),
+    mnemonic = Color(0xFF9FD4F0),
+    operands = Color(0xFFCBDCEB),
+    alive = Color(0xFFC79BFB) // The eyes' violet (#A855F7), light enough to read.
 )
+
+/** Accent applied over the palette; code colours stay as designed. */
+fun ELFTraceColors.withAccent(accent: Color): ELFTraceColors =
+    copy(primary = accent, alive = if (alive == primary) accent else alive)
 
 // Fallback accents for code outside a composition.
 val CyanAccent get() = Color(0xFF00ACC1)

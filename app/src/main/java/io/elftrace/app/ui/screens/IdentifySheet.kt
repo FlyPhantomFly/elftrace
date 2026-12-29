@@ -61,7 +61,7 @@ internal fun IdentifySheet(
 ) {
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-        Text(tr("Library functions"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Library functions"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
         state.picked?.let { Detail("From the signature file ${it.name}") }
         Spacer(Modifier.height(8.dp))
         when (val phase = state.phase) {

@@ -42,6 +42,7 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EditDraft
@@ -230,7 +231,7 @@ internal fun EditPreviewDialog(draft: EditDraft, onKeep: () -> Unit, onCancel: (
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Text(draft.edit.label, color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(draft.edit.where, color = colors.textSecondary, fontFamily = LocalCodeFontFamily.current, fontSize = 10.5.sp)
+                Text(draft.edit.where, color = colors.textSecondary, fontFamily = LocalCodeFontFamily.current, fontSize = SmallText)
                 Spacer(Modifier.height(10.dp))
                 val preview = draft.preview
                 when {
@@ -292,7 +293,7 @@ internal fun EditsBar(edits: List<DexEdit>, onRemove: (DexEdit) -> Unit, onRebui
                                 edit.where,
                                 color = colors.textSecondary,
                                 fontFamily = LocalCodeFontFamily.current,
-                                fontSize = 10.5.sp,
+                                fontSize = SmallText,
                                 maxLines = 1,
                                 overflow = TextOverflow.StartEllipsis
                             )

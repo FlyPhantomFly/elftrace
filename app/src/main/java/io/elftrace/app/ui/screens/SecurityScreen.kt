@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.elftrace.app.core.models.EntropyReport
 import io.elftrace.app.core.models.SectionEntropy
 import io.elftrace.app.core.models.SecurityFinding
 import io.elftrace.app.core.models.SecurityReport
@@ -35,6 +34,7 @@ import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.MetaChip
 import io.elftrace.app.ui.theme.MetaTone
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Loadable
@@ -87,7 +87,7 @@ internal fun SecurityPane(
 @Composable
 private fun Report(report: SecurityReport, onOpen: (Long) -> Unit) = LazyColumn(Modifier.fillMaxSize()) {
     val findings = report.scan.findings
-    item { Verdict(report.entropy) }
+    item { Verdict(report) }
     if (findings.isEmpty()) {
         item { Hint("No packer, protection, root, emulator or debugger check found, and no known cipher table.") }
     }
@@ -106,7 +106,9 @@ private fun Report(report: SecurityReport, onOpen: (Long) -> Unit) = LazyColumn(
 }
 
 @Composable
-private fun Verdict(entropy: EntropyReport) {
+private fun Verdict(report: SecurityReport) {
+    val entropy = report.entropy
+    val score = report.scan.radar_score
     val colors = LocalELFTraceColors.current
     Column(
         Modifier
@@ -127,6 +129,25 @@ private fun Verdict(entropy: EntropyReport) {
             fontSize = 11.5.sp,
             modifier = Modifier.padding(top = 4.dp)
         )
+        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$score",
+                color = when {
+                    score >= 70 -> colors.changedReg
+                    score >= 40 -> colors.annotation
+                    else -> colors.address
+                },
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "/ 100   Higher means the library spends more effort on hiding itself.",
+                color = colors.textSecondary,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
     }
 }
 
@@ -143,7 +164,7 @@ private fun Finding(finding: SecurityFinding, onOpen: (Long) -> Unit) {
                 if (finding.address != 0L) "0x%08X".format(finding.address) else "file offset 0x%X".format(finding.offset),
                 color = colors.address,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.5.sp
+                fontSize = SmallText
             )
         }
         Spacer(Modifier.width(8.dp))
