@@ -217,14 +217,14 @@ class NewScreensTest {
         val did = mutableListOf<Any>()
         compose.show {
             AppearanceDialog(
-                AppearanceUi(logo = AppLogo.EGhost),
+                AppearanceUi(logo = AppLogo.EPhantom),
                 AppearanceActions(onLogo = { did += it }, onMode = { did += it }),
                 onDismiss = {}
             )
         }
         compose.shot("appearance-logos")
-        compose.onNodeWithText("Trace Ghost").performScrollTo().performClick()
-        assertEquals(listOf<Any>(AppLogo.TraceGhost), did)
+        compose.onNodeWithText("Trace Phantom").performScrollTo().performClick()
+        assertEquals(listOf<Any>(AppLogo.TracePhantom), did)
     }
 
     @Test

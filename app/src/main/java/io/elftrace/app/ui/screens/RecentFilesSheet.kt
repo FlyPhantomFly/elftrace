@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import io.elftrace.app.core.db.KIND_ELF
+import io.elftrace.app.core.db.KIND_PACKAGE
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.readAtMost
 import io.elftrace.app.ui.theme.*
@@ -224,7 +226,16 @@ private fun FileRow(file: RecentFile, actions: RecentFilesActions, now: Long) {
                 ).joinToString("  ·  ")
             )
             notesLine(file)?.let { Line(it, colors.primary) }
-            if (!file.hasCopy) Line("No copy here. Open the file again to go on.", colors.fault)
+            if (!file.hasCopy) {
+                Line(
+                    if (session.kind == KIND_PACKAGE) {
+                        "Not installed. Open its APK again to go on."
+                    } else {
+                        "No copy here. Open the file again to go on."
+                    },
+                    colors.fault
+                )
+            }
         }
         IconToggleButton(
             checked = session.pinned,
@@ -254,7 +265,7 @@ private fun FileRow(file: RecentFile, actions: RecentFilesActions, now: Long) {
                     "Carry over to the open library",
                     enabled = !file.open &&
                         file.hasCopy &&
-                        session.kind == io.elftrace.app.core.db.KIND_ELF &&
+                        session.kind == KIND_ELF &&
                         file.notes.renames + file.notes.bookmarks > 0
                 ) { actions.carryOver(file) },
                 clearAction(file, NoteKind.NAMES, file.notes.renames, actions),
@@ -361,8 +372,13 @@ private fun wording(question: RecentQuestion, state: RecentFilesState): Triple<S
                 )
                 NoteKind.PATCHES -> Triple(
                     "Clear ${counted(question.kind, notes.patches)}?",
-                    "$title goes back to its original bytes. Files you saved are not changed. " +
-                        "This cannot be undone.",
+                    (
+                        if (question.file.session.kind == KIND_PACKAGE) {
+                            "Your changes to the code of $title are deleted. Copies you rebuilt are not changed. "
+                        } else {
+                            "$title goes back to its original bytes. Files you saved are not changed. "
+                        }
+                        ) + "This cannot be undone.",
                     "Clear"
                 )
             }

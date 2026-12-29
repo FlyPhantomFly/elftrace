@@ -46,7 +46,7 @@ class NotesImportTest {
             "not json" to "This is not a notes file",
             "[]" to "This is not a notes file",
             """{"format":"other"}""" to "This is not a notes file from ELFTrace",
-            """{"format":"elftrace-notes","version":2}""" to "This notes file is from a newer ELFTrace (version 2)",
+            """{"format":"elftrace-notes","version":3}""" to "This notes file is from a newer ELFTrace (version 3)",
             """{"format":"elftrace-notes","version":1,"sha256":"xyz"}""" to
                 "The notes file does not say which file it belongs to",
             file(names = """[{"address":"zz","name":"a"}]""") to "The notes file has a broken name 0",

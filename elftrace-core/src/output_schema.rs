@@ -37,6 +37,10 @@ const PIECES: &[(&str, &str)] = &[
         "$DECODED",
         "{address: str, original: str, text: str, label: str, source: str}",
     ),
+    (
+        "$DEXEDIT",
+        "{dex: str, class: str, method: str, signature: str, kind: str, at: int?, value: str?}",
+    ),
     ("$STACKSTRINGS", "[{address: str, text: str}]"),
     (
         "$PAGE",
@@ -154,7 +158,8 @@ const SHAPES: &[(&str, &str)] = &[
     ),
     (
         "apk_rebuild",
-        "{output: str, entry: str, bytes: int, removed: [str], signed: bool, note: str}",
+        "{output: str, entries: [str], dex_edits: int, manifest: [str], manifest_notes: [str], \
+          bytes: int, removed: [str], signed: bool, note: str}",
     ),
     (
         "load_il2cpp_script",
@@ -392,13 +397,27 @@ const SHAPES: &[(&str, &str)] = &[
         "{path: str, dex: str, class: str, name: str, signature: str, access: str, \
           registers: int, parameters: int, total: int, offset: int, returned: int, \
           truncated: bool, instructions: [{offset: int, mnemonic: str, operands: str}], \
-          handlers: [str], error: str?}",
+          handlers: [str], error: str?, edits: int}",
     ),
     (
         "dex_xrefs",
         "{path: str, kind: str, target: str, offset: int, returned: int, truncated: bool, \
           references: [{dex: str, class: str, method: str, signature: str, offset: int, \
             mnemonic: str, target: str}]}",
+    ),
+    (
+        "dex_patch",
+        "{path: str, dex: str, class: str, method: str, signature: str, kind: str, at: int?, \
+          value: str?, offset: int, before: [str], after: [str], dry_run: bool, replaced: int, \
+          edits: int}",
+    ),
+    (
+        "dex_patches",
+        "{path: str, count: int, undo_depth: int, patches: [$DEXEDIT]}",
+    ),
+    (
+        "dex_undo",
+        "{path: str, undone: [$DEXEDIT], edits: int, undo_depth: int}",
     ),
     (
         "triage_constant",

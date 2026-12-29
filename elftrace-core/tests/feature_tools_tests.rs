@@ -3,9 +3,7 @@
 
 mod common;
 
-use std::io::{Read, Write};
-
-use common::fixture;
+use common::{fixture, zip};
 use elftrace::apk::rewrite::{is_signature, replace_member};
 use elftrace::elf_parser::ElfContext;
 use elftrace::mcp::{self, Host};
@@ -24,60 +22,6 @@ fn scratch(name: &str) -> String {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("feature_tools");
     std::fs::create_dir_all(&dir).unwrap();
     dir.join(name).to_string_lossy().into_owned()
-}
-
-/// A zip with the given members, each stored (0) or deflated (8).
-fn zip(members: &[(&str, &[u8], u16)]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut directory = Vec::new();
-    for (name, data, method) in members {
-        let mut crc = flate2::Crc::new();
-        crc.update(data);
-        let packed = if *method == 8 {
-            let mut packed = Vec::new();
-            flate2::read::DeflateEncoder::new(*data, flate2::Compression::fast())
-                .read_to_end(&mut packed)
-                .unwrap();
-            packed
-        } else {
-            data.to_vec()
-        };
-        let offset = out.len() as u32;
-        let mut shared = Vec::new();
-        shared.write_all(&0u16.to_le_bytes()).unwrap();
-        shared.extend_from_slice(&method.to_le_bytes());
-        shared.extend_from_slice(&0x0021_0000u32.to_le_bytes());
-        shared.extend_from_slice(&crc.sum().to_le_bytes());
-        shared.extend_from_slice(&(packed.len() as u32).to_le_bytes());
-        shared.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        shared.extend_from_slice(&(name.len() as u16).to_le_bytes());
-
-        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&shared);
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(&packed);
-
-        directory.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        directory.extend_from_slice(&20u16.to_le_bytes());
-        directory.extend_from_slice(&20u16.to_le_bytes());
-        directory.extend_from_slice(&shared);
-        directory.extend_from_slice(&[0; 12]);
-        directory.extend_from_slice(&offset.to_le_bytes());
-        directory.extend_from_slice(name.as_bytes());
-    }
-    let start = out.len() as u32;
-    let count = members.len() as u16;
-    out.extend_from_slice(&directory);
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&(directory.len() as u32).to_le_bytes());
-    out.extend_from_slice(&start.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
 }
 
 /// `(method, data offset, the bytes as stored)` of a member, from its headers.

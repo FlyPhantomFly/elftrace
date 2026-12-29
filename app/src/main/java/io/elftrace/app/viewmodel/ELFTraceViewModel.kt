@@ -37,6 +37,7 @@ import io.elftrace.app.core.SearchKind
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.KIND_ELF
 import io.elftrace.app.core.db.KIND_HERMES
+import io.elftrace.app.core.db.KIND_PACKAGE
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.installedPaths
@@ -160,7 +161,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /** The files the app remembers and the sheet that manages them. */
-    val recentFiles = RecentFiles(
+    val recentFiles: RecentFiles = RecentFiles(
         scope = viewModelScope,
         store = store,
         shelf = shelf,
@@ -171,6 +172,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _bridge.value?.path?.let { loadElf(it, currentFileName.value, knownKey = sessionKey, origin = _origin.value) }
                 ?: hermesPath?.let { loadHermes(it, currentFileName.value, knownKey = hermesKey, origin = _origin.value) }
         },
+        packageChanged = { key -> viewModelScope.launch { packageBrowser.editsChanged(key) } },
+        installed = { name -> installedPaths(app.packageManager, name) != null },
         publish = { name, bytes -> BinaryExport.toDownloads(app, name, bytes) }
     )
 
@@ -1240,7 +1243,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                         unpackDir.deleteRecursively()
                     }
                 }
-                if (changes.isEmpty() && manifestAdditions.isEmpty()) throw IOException("There are no changes to rebuild")
+                if (changes.isEmpty() && manifestAdditions.isEmpty() && !origin.needsSigning) {
+                    throw IOException("There are no changes to rebuild")
+                }
                 return ApkBuilder.build(apks, changes, RebuildKey.get(), folder, progress, check, manifestAdditions)
             }
 
@@ -1277,8 +1282,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens Rebuild App for the package on screen with its code and manifest changes. */
     fun rebuildPackage() {
         val source = _apkSource.value ?: return
-        val edits = packageBrowser.state.value.edits
-        rebuilder.show(PackageOrigin(source, apk = null, member = "", dexEdits = edits))
+        val shown = packageBrowser.state.value
+        val verdict = shown.overview.value?.signing?.verdict
+        rebuilder.show(
+            PackageOrigin(
+                source, apk = null, member = "", dexEdits = shown.edits,
+                needsSigning = verdict == "unsigned" || verdict == "unverified"
+            )
+        )
     }
 
     /** The file behind the open document, for sharing it with another app. */
@@ -1456,7 +1467,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The package screen: its overview, classes, strings and references. */
-    val packageBrowser = PackageBrowser(viewModelScope, NativePackageEngine, Dispatchers.IO, ::materializeApk)
+    val packageBrowser: PackageBrowser = PackageBrowser(
+        viewModelScope, NativePackageEngine, Dispatchers.IO,
+        kept = DexEdits(store), editsSaved = { recentFiles.refresh() }, paths = ::materializeApk
+    )
 
     /** The export sheet of the Code tab. */
     val codeExporter = CodeExporter(
@@ -2758,9 +2772,23 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Re-open a remembered file from its copy, checked by content. Without one
      * the record stays: its names, bookmarks and patches belong to the content,
-     * so they come back when the user opens the file from where it is.
+     * so they come back when the user opens the file from where it is. An app
+     * opens from where it is installed.
      */
     fun openRecent(session: SessionRecord, onComplete: (Boolean) -> Unit = {}) {
+        if (session.kind == KIND_PACKAGE) {
+            viewModelScope.launch {
+                val paths = withContext(Dispatchers.IO) { installedPaths(appContext.packageManager, session.path) }
+                if (paths != null) {
+                    setApkSource(ApkSource(label = session.displayName, paths = paths, packageName = session.path))
+                    packageBrowser.open()
+                } else {
+                    recentFiles.refresh()
+                }
+                onComplete(paths != null)
+            }
+            return
+        }
         viewModelScope.launch(nativeDispatcher) {
             val file = recentFiles.locate(session)
             when {

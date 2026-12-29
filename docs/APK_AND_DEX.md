@@ -58,7 +58,7 @@ Tap **Change** under a method's facts to change what it does:
 
 - **Return**: the method returns at once, with a value you pick: `true` or
   `false`, a number, or `null` for a method that returns an object. A `void`
-  method simply does nothing.
+  method simply does nothing. A constructor (`<init>`) cannot do this.
 - **Constant**: pick one of the numbers or texts the method loads and type a new
   one. The new number must fit the same instruction (a `const/16` holds -32768 to
   32767), and a new text must be one the app already contains somewhere.
@@ -68,9 +68,25 @@ ELFTrace shows the instructions before and after; tap **Keep** to keep the
 change. Kept changes are listed in a bar above the package's pages, where you
 can remove one or tap **Rebuild App** to put them all into a copy of the app
 (see [Putting a change back into an app](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app)).
-They are kept until you open another package. The package screen's menu also
-offers **Rebuild App** without code changes, with switches for debuggable,
-cleartext traffic, exported components and trusting user certificates.
+The package screen's menu also offers **Rebuild App** without code changes, with
+switches for debuggable, cleartext traffic, exported components and trusting
+user certificates.
+
+ELFTrace remembers your changes. Close the app or open another package, and they
+are there again when you come back. The app you changed is listed in **Recent
+files**, where you can also export the changes with **Export notes** or clear
+them. An installed app opens from that list; for one that is not installed, open
+its APK again.
+
+Changes belong to one version of the app's code. After an update they are kept
+but not used, and the package screen says so: a change made to one version could
+do something else in the next.
+
+An AI assistant can make the same changes with
+[`dex_patch`](MCP_TOOLS.md#java-and-kotlin-code) and write them into a copy of the
+app. Its changes are its own and do not appear in your list. It cannot sign the
+copy. To install it, open the file from the `ELFTrace` folder, choose **Rebuild
+App** in the menu and tap **Rebuild**.
 
 The edits never move code around, so nothing else in the app changes. Code that
 an early return skips stays in the file but never runs.

@@ -33,10 +33,25 @@ class AppLogoTest {
     @Test
     fun `the launcher always has exactly one entry, the chosen logo's`() {
         assertEquals(listOf("io.elftrace.app.MainActivity"), launcherEntries())
-        for (logo in AppLogo.entries + AppLogo.EGhost) {
+        for (logo in AppLogo.entries + AppLogo.EPhantom) {
             AppLogo.choose(context, logo)
             assertEquals(listOf("io.elftrace.app" + logo.entry), launcherEntries())
             assertEquals(logo, AppLogo.chosen(context))
+        }
+    }
+
+    @Test
+    fun `a logo chosen in 4_4_0 is still the one on the launcher`() {
+        val saved = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        for ((name, logo, entry) in listOf(
+            Triple("EGhost", AppLogo.EPhantom, ".MainActivity"),
+            Triple("HexGhost", AppLogo.HexPhantom, ".LogoHexGhost"),
+            Triple("TraceGhost", AppLogo.TracePhantom, ".LogoTraceGhost")
+        )) {
+            saved.edit().putString("logo", name).commit()
+            assertEquals(logo, AppLogo.chosen(context))
+            AppLogo.apply(context)
+            assertEquals(listOf("io.elftrace.app$entry"), launcherEntries())
         }
     }
 
@@ -75,7 +90,7 @@ class AppLogoTest {
                 val drawn = picture(file)
                 canvas.drawBitmap(drawn, 216f * index, 216f * row, null)
                 val inked = (0 until 216 * 216).filter { Color.alpha(drawn.getPixel(it % 216, it / 216)) > 128 }
-                assertTrue("$file is empty", inked.size > 4000)
+                assertTrue("$file is empty", inked.size > 2000)
                 // The launcher's circle: 36 of 108 around the middle.
                 assertTrue("$file is cut off", inked.all { hypot(it % 216 - 107.5, it / 216 - 107.5) <= 72.5 })
             }

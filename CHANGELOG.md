@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- **Changes to an app's code are kept.** A method you changed in the package
+  screen is still changed after you open another package or close the app. The
+  app is listed in Recent Files, and **Export notes** and **Import notes** carry
+  the changes. They belong to the version of the code they were made to: after an
+  update they stay stored, but are not used. Notes files with such changes need
+  this version or a later one.
+- **AI clients can change an app's code.** `dex_patch` makes a method return a
+  value, changes a constant or turns a condition round, and can show the result
+  first with `dry_run`. `dex_patches` lists the edits and `dex_undo` takes them
+  back. `dex_disasm` shows the edited code. That makes 82 tools.
+- **`apk_rebuild` does more.** It takes several files at once (`files`), the
+  session's `dex_patch` edits and the manifest switches, and it handles bundles of
+  split APKs. The single `entry` and `source` still work. The reply lists
+  `entries` instead of one `entry`. It cannot sign: that stays with you.
+- **Sign a package that has no signature.** **Rebuild App** now works for one that
+  is unsigned or whose signature does not hold, without other changes, so a copy
+  from an AI client can be signed and installed.
+- **Three more logos, and new names.** **Moon**, **Outline** and **Amber** join
+  the choice under **Appearance**. E Ghost, Hex Ghost and Trace Ghost are now
+  E Phantom, Hex Phantom and Trace Phantom; the logo you chose stays.
+- **A constructor no longer returns at once.** Android refuses to load a class
+  whose constructor skips its parent's, so this change is now turned down.
+
 ## 4.4.0
 
 - **A Tools tab.** **Analysis** starts with every tool for the open file, in

@@ -25,7 +25,8 @@ pub fn list_resources() -> Value {
         json!({
             "uri": PATCHES, "name": "patches", "title": "Unsaved patches", "mimeType": JSON,
             "description": "The files this session has open and what is patched in each, \
-                            the newest first. Nothing is written until save or hbc_save.",
+                            the newest first. Nothing is written until save, hbc_save or \
+                            apk_rebuild.",
         }),
     ];
     for (id, text) in plugins() {
@@ -129,6 +130,14 @@ fn patches(host: &Host) -> String {
             Some(bundle) => json!({"kind": "hermes", "path": slot.key, "busy": false,
                                    "count": bundle.summary().patches}),
             None => json!({"kind": "hermes", "path": slot.key, "busy": true}),
+        };
+        files.push(row);
+    }
+    for slot in host.dexes.snapshot() {
+        let row = match slot.value.try_lock() {
+            Some(kept) => json!({"kind": "dex", "path": slot.key, "busy": false,
+                                 "count": kept.len(), "patches": kept.rows()}),
+            None => json!({"kind": "dex", "path": slot.key, "busy": true}),
         };
         files.push(row);
     }

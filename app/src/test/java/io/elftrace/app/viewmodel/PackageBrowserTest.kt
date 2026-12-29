@@ -110,6 +110,11 @@ class PackageBrowserTest {
             return edits.associate { it.dex to "$dir/patched.dex" }
         }
 
+        override fun hashes(session: Long, token: Long): Map<String, String> {
+            note("hashes")
+            return mapOf("classes.dex" to "aa", "classes2.dex" to "bb")
+        }
+
         override fun components(path: String): List<PackageComponent> {
             note("components $path")
             if ("split" in path) throw PackageEngineException("the package has no AndroidManifest.xml at its root")
@@ -131,7 +136,7 @@ class PackageBrowserTest {
     private val main: ExecutorCoroutineDispatcher =
         java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + main)
-    private val browser = PackageBrowser(scope, engine, Dispatchers.IO) { it.paths }
+    private val browser = PackageBrowser(scope, engine, Dispatchers.IO, paths = { it.paths })
     private val state get() = browser.state.value
 
     @After

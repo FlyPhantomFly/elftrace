@@ -52,7 +52,7 @@ data class AppearanceUi(
     val codeFont: CodeFont = CodeFont.Mono,
     val fontName: String? = null,
     val language: AppLanguage = AppLanguage.English,
-    val logo: AppLogo = AppLogo.EGhost
+    val logo: AppLogo = AppLogo.EPhantom
 )
 
 /** Page background tints offered beside "Custom colour". */

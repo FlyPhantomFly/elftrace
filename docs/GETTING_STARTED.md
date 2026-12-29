@@ -154,10 +154,11 @@ can also start it yourself: open the new version, then in Recent Files choose
 
 ## Choose a logo
 
-Under **Appearance**, **Logo** has nine icons for the home screen: E Ghost
-(the first one), Night Shell, Caped, Hex Ghost, Hood, Night Flight, Trace Ghost,
-Prompt Phantom, and Classic, the icon of earlier versions. When you choose another, some home screens drop the shortcut you placed. Put it back from
-the list of apps.
+Under **Appearance**, **Logo** has twelve icons for the home screen: E Phantom
+(the first one), Night Shell, Caped, Hex Phantom, Hood, Night Flight, Trace
+Phantom, Prompt Phantom, Moon, Outline, Amber, and Classic, the icon of earlier
+versions. When you choose another, some home screens drop the shortcut you
+placed. Put it back from the list of apps.
 
 ## Keyboard shortcuts
 

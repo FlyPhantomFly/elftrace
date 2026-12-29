@@ -33,7 +33,7 @@ type Images = [(String, Vec<u8>)];
 const MAX_DEX_BYTES: u64 = 512 * 1024 * 1024;
 
 /// The DEX images a path holds, `held` bytes of others being in memory already.
-fn images(path: &str, held: u64) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub(crate) fn images(path: &str, held: u64) -> Result<Vec<(String, Vec<u8>)>, String> {
     let raw = RawImage::open(path).map_err(|e| format!("cannot read '{path}': {e}"))?;
     if raw.starts_with(b"dex\n") {
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
@@ -141,6 +141,9 @@ pub enum Query {
     Patch {
         edit: crate::dex_patch::DexEdit,
     },
+    /// The SHA-256 of each DEX image, to tell whether an edit kept from
+    /// another day still belongs to this code.
+    Hashes {},
 }
 
 /// Answer a JSON [`Query`] about an opened package.
@@ -197,11 +200,26 @@ pub fn answer(session: u64, query: &str) -> Result<Value, String> {
             limit,
         } => xrefs_in(&images, &kind, &target, exact, Page { offset, limit }),
         Query::Patch { edit } => preview(&images, &edit),
+        Query::Hashes {} => {
+            let mut rows = Vec::new();
+            for (name, image) in images.iter() {
+                crate::request::check()?;
+                rows.push(json!({"dex": name, "sha256": sha256(image)}));
+            }
+            Ok(json!({ "dexes": rows }))
+        }
     }
 }
 
+/// The SHA-256 of a DEX image, in hex.
+pub(crate) fn sha256(image: &[u8]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(image);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The instructions an edit replaces and what takes their place.
-fn preview(images: &Images, edit: &crate::dex_patch::DexEdit) -> Result<Value, String> {
+pub(crate) fn preview(images: &Images, edit: &crate::dex_patch::DexEdit) -> Result<Value, String> {
     let (_, image) = images
         .iter()
         .find(|(name, _)| *name == edit.dex)
@@ -427,27 +445,45 @@ fn shortened(text: &str) -> String {
     }
 }
 
-/// The Dalvik bytecode of one method.
+/// The Dalvik bytecode of one method, with the `edits` that `check` accepts
+/// for their DEX made in memory. `edits` in the answer counts those of this method.
 pub fn disasm(
     path: &str,
     class: &str,
     method: &str,
     signature: Option<&str>,
     page: Page,
+    edits: &[crate::dex_patch::DexEdit],
+    check: impl Fn(&str, &[u8]) -> Result<(), String>,
 ) -> Result<Value, String> {
-    with_path(
-        path,
-        disasm_in(&images(path, 0)?, class, method, signature, page),
-    )
+    let mut images = images(path, 0)?;
+    for (name, image) in &mut images {
+        let mine: Vec<_> = edits.iter().filter(|edit| edit.dex == *name).collect();
+        if !mine.is_empty() {
+            check(name, image)?;
+            *image = crate::dex_patch::apply(image, &mine)?;
+        }
+    }
+    let mut answer = disasm_in(&images, class, method, signature, page)?;
+    let here = edits.iter().filter(|edit| {
+        answer["dex"] == edit.dex
+            && answer["class"] == edit.class
+            && answer["name"] == edit.method
+            && answer["signature"] == edit.signature
+    });
+    answer["edits"] = json!(here.count());
+    with_path(path, Ok(answer))
 }
 
-fn disasm_in(
-    images: &Images,
+/// A method with bytecode: its DEX image, the class descriptor and the
+/// method. An overloaded name needs its signature.
+#[allow(clippy::type_complexity)]
+pub(crate) fn find_method<'a>(
+    images: &'a Images,
     class: &str,
     method: &str,
     signature: Option<&str>,
-    page: Page,
-) -> Result<Value, String> {
+) -> Result<(&'a str, Dex<'a>, String, crate::dex::Method), String> {
     let wanted = descriptor(class);
     let (name, dex, index) = find_class(images, &wanted)?;
     let (_, methods) = named(name, dex.outline(index))?;
@@ -462,7 +498,7 @@ fn disasm_in(
                 signature.unwrap_or_default()
             ))
         }
-        [row] => *row,
+        [row] => (*row).clone(),
         several => {
             let signatures: Vec<&str> = several.iter().map(|row| row.signature.as_str()).collect();
             return Err(format!(
@@ -484,6 +520,17 @@ fn disasm_in(
             }
         ));
     }
+    Ok((name, dex, wanted, row))
+}
+
+fn disasm_in(
+    images: &Images,
+    class: &str,
+    method: &str,
+    signature: Option<&str>,
+    page: Page,
+) -> Result<Value, String> {
+    let (name, dex, wanted, row) = find_method(images, class, method, signature)?;
     let body = named(name, dex.disassemble(row.code_offset))?;
     let total = body.instructions.len();
     let shown: Vec<_> = body

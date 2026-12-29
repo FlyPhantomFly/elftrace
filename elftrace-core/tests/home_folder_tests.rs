@@ -555,6 +555,12 @@ fn the_analysis_patch_and_plugin_tools_confine_their_paths() {
             "apk_rebuild",
             json!({"entry": "classes.dex", "source": "new.bin"}),
         ),
+        (
+            "dex_patch",
+            json!({"class": "A", "method": "a", "kind": "return"}),
+        ),
+        ("dex_patches", json!({})),
+        ("dex_undo", json!({})),
     ] {
         arguments["path"] = json!(outside);
         refused(tool, arguments);
@@ -568,6 +574,12 @@ fn the_analysis_patch_and_plugin_tools_confine_their_paths() {
     refused(
         "apk_rebuild",
         json!({"path": "app.apk", "entry": "classes.dex", "source": "/etc/hostname"}),
+    );
+    refused(
+        "apk_rebuild",
+        json!({"path": "app.apk", "files": [
+            {"entry": "resources.arsc", "source": "new.bin"},
+            {"entry": "classes.dex", "source": "/etc/hostname"}]}),
     );
     let escaped = format!(
         "{}/elftrace-outside-{}.apk",

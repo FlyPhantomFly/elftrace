@@ -144,6 +144,8 @@ class AppearanceTest {
         compose.onNodeWithContentDescription("Teal").assertIsSelected()
         compose.shot("appearance_top")
         click("Pick from image")
+        // The colours sit in a row that scrolls sideways; this scrolls the page.
+        compose.onNodeWithText("100% of the system font size").performScrollTo()
         compose.onNodeWithContentDescription("Green wallpaper").performScrollTo().performClick()
         compose.onNodeWithContentDescription("No tint").performClick()
         click("Import a font file…")

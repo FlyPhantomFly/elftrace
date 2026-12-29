@@ -72,6 +72,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/plugin_limit_tests.rs` | how much a plugin may scan, that its mistakes are reported, and that a cancel stops it |
 | `tests/analysis_tests.rs` | the whole-library analyses against `fixtures_src/analysis.c` (`build-analysis.sh`): listing pages, call graph, clones, string heatmap, radar, Thumb string references, stub overrides and signature export |
 | `tests/deobf_tests.rs` | the deobfuscation scan against `fixtures_src/deobf.c` (`build-deobf.sh`) on AArch64, Thumb and x86-64: planted patterns, stack strings, the key a string is decoded with, a decryptor run in the emulator, and patching only what is safe to skip |
+| `tests/package_edit_tests.rs` | `dex_patch`, `dex_patches` and `dex_undo` per session and workspace, and what `apk_rebuild` writes with them, with manifest switches and into a split bundle |
 | `tests/feature_tools_tests.rs` | what `apk_rebuild`, `patch_callers`, the decryptor, Il2Cpp names and `validate_plugin` do, beyond the shape of their replies |
 
 `./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
@@ -166,7 +167,7 @@ The script installs the APK and starts the service from a root shell, which
 also reads the server's token from the app's settings. It
 copies the app's own libraries and three fixtures into `<home>/ci-smoke`, the
 scratch folder the tests read from, and a plugin into `<home>/plugins`. Then
-`tools/device_smoke.py` checks the server (16 checks with `--cancel`) and
+`tools/device_smoke.py` checks the server (17 checks with `--cancel`) and
 `tools/device_ui.py` drives the app: an APK opened from another app, the
 package screen with its tabs, the Security tab of its library, the Plugins
 tab and the Settings dialog. `UI_DISPLAY=none` skips the screens, and

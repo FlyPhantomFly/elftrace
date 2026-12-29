@@ -44,8 +44,9 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
   stay as they were.
 - **Bytecode edits.** Only three kinds, all the size of the code they replace:
   an object method can return only `null`, a new constant must fit its
-  instruction, and a new string must already be in the DEX. The app keeps the
-  edits until another package is opened.
+  instruction, and a new string must already be in the DEX.
+  They belong to one version of the code: after an update of the app they are
+  kept, but not used.
 - **Code search.** A text search decompiles every function, which takes minutes
   on a large library even with the in-house decompiler; it lists at most 20
   places a function and 2000 in all. Hermes bundles are not searched.
@@ -54,8 +55,8 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 - **Deobfuscation scan.** It goes by patterns, so what it reports are leads. It
   reads at most 1.5 million instructions and says when there was more.
 - **Clone functions.** At most 40000 functions are compared.
-- **APK rebuild over MCP.** `apk_rebuild` takes one APK, not a split bundle, and
-  leaves it unsigned; the app's Rebuild App signs what was changed in the app.
+- **APK rebuild over MCP.** `apk_rebuild` replaces members but adds none of the
+  client's own, and leaves the copy unsigned: the user signs it in the app.
 - **Languages.** Hindi and Russian cover short labels (`ui/theme/Translations.kt`);
   explanations and messages are in English, and no native speaker has checked
   the wording.
@@ -69,9 +70,9 @@ Three things stand out after 4.4.0:
 - **The ELF side is mature.** It reads the packed pointer lists that current build
   tools write (77). What is left there is better names and types (85, 86), not
   more views.
-- **Changing apps is the best way to grow.** Small bytecode edits exist, but AI
-  clients cannot reach them and they are forgotten (78). A real DEX writer (79)
-  and a manifest editor (80) follow.
+- **Changing apps is the best way to grow.** Small bytecode edits now
+  last and AI clients can make them (78). A real DEX writer (79) and a manifest
+  editor (80) follow.
 - **Dart no longer needs Blutter.** Newer tools read a Flutter app's code
   without compiling a Dart runtime for each version (81).
 
@@ -80,7 +81,7 @@ left of that.
 
 | Release | Items | Theme |
 |---|---|---|
-| 4.5 | 78, first step of 81, the trial of 79, 90, 103 | Bytecode edits that last, installing, comfort |
+| 4.5 | 78 (done), first step of 81, the trial of 79, 90, 103 | Bytecode edits that last, installing, comfort |
 | 4.6 | 85, 106, second step of 79 | Names |
 | 5.0 | Rest of 79, 81 if its trial passes, 105 | DEX surgery and Dart |
 | Later | The rest, by demand | |
@@ -102,32 +103,6 @@ Rules for every item:
 ## Open, highest priority first
 
 ### High
-
-#### 78. Finish the bytecode editing we have (M)
-
-The app can make a method return a fixed value, change a constant or turn an
-`if` round (item 63). Three gaps keep that from being useful: AI clients cannot
-do it, the edits are forgotten when another package is opened, and `apk_rebuild`
-replaces one file of one APK.
-
-1. Add the MCP tools `dex_patch` (with `dry_run`), `dex_patches` and `dex_undo`,
-   kept per session as library patches are.
-2. Keep the app's edits in the workspace database by package and DEX hash, as
-   Hermes edits are (item 50), and put them in the notes export and import.
-3. Let `apk_rebuild` take several files, the session's DEX edits, the manifest
-   switches of item 67, and split bundles.
-
-Signing stays in the app: its key is in the Android Keystore, and an AI client
-must not be able to sign an app without the user.
-
-- **Checked:** read.
-- **Done when:** an MCP client can change a method and rebuild, the user can
-  sign and install the result, and an edit survives closing the app.
-- **Touch:** `src/dex_patch.rs`, `src/dex_query.rs`, `src/mcp.rs`,
-  `src/output_schema.rs`, `src/jni_bridge.rs`, `core/PackageEngine.kt`,
-  `core/db/WorkspaceStore.kt`, `viewmodel/PackageBrowser.kt`,
-  `viewmodel/NotesImport.kt`, `viewmodel/ApkRebuilder.kt`,
-  `docs/APK_AND_DEX.md`.
 
 #### 90. Installing under developer verification (M, before 2027)
 
@@ -601,6 +576,16 @@ Considered and left out, so they are not proposed again without a new reason:
   Hindi and Russian labels stay as they are.
 
 ## Done
+
+### Unreleased
+
+78. **Bytecode edits that last, for AI clients too.** `dex_patch`, `dex_patches`
+    and `dex_undo` keep edits per session; `dex_disasm` shows them. `apk_rebuild`
+    takes several files, those edits, the manifest switches and split bundles,
+    and still cannot sign. The app keeps its edits in the workspace by package
+    and by the SHA-256 of the DEX they were made to, lists the app in Recent
+    Files, and puts them in the notes export and import. Rebuild App signs a
+    package that has no valid signature even without other changes.
 
 ### 4.4.0
 

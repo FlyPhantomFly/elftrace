@@ -18,14 +18,20 @@ enum class AppLogo(
     @DrawableRes val background: Int,
     @DrawableRes val foreground: Int
 ) {
-    EGhost("E Ghost", ".MainActivity", R.drawable.logo_back_night, R.drawable.logo_e_ghost),
+    EPhantom("E Phantom", ".MainActivity", R.drawable.logo_back_night, R.drawable.logo_e_phantom),
     NightShell("Night Shell", ".LogoNightShell", R.drawable.logo_back_stars, R.drawable.logo_night_shell),
     Caped("Caped", ".LogoCaped", R.drawable.logo_back_dusk, R.drawable.logo_caped),
-    HexGhost("Hex Ghost", ".LogoHexGhost", R.drawable.logo_back_night, R.drawable.logo_hex_ghost),
+
+    // The entries of Hex Phantom and Trace Phantom keep the names they had in 4.4.0:
+    // under a new name the launcher would lose the icon after an update.
+    HexPhantom("Hex Phantom", ".LogoHexGhost", R.drawable.logo_back_night, R.drawable.logo_hex_phantom),
     Hood("Hood", ".LogoHood", R.drawable.logo_back_night, R.drawable.logo_hood),
     NightFlight("Night Flight", ".LogoNightFlight", R.drawable.logo_back_peaks, R.drawable.logo_night_flight),
-    TraceGhost("Trace Ghost", ".LogoTraceGhost", R.drawable.logo_back_night, R.drawable.logo_trace_ghost),
+    TracePhantom("Trace Phantom", ".LogoTraceGhost", R.drawable.logo_back_night, R.drawable.logo_trace_phantom),
     PromptPhantom("Prompt Phantom", ".LogoPromptPhantom", R.drawable.logo_back_night, R.drawable.logo_prompt_phantom),
+    Moon("Moon", ".LogoMoon", R.drawable.logo_back_stars, R.drawable.logo_moon),
+    Outline("Outline", ".LogoOutline", R.drawable.logo_back_deep, R.drawable.logo_outline),
+    Amber("Amber", ".LogoAmber", R.drawable.logo_back_amber, R.drawable.logo_amber),
     Classic("Classic", ".LogoClassic", R.drawable.ic_launcher_background, R.drawable.ic_launcher_foreground);
 
     companion object {
@@ -35,7 +41,8 @@ enum class AppLogo(
 
         fun chosen(context: Context): AppLogo {
             val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-            return entries.firstOrNull { it.name == name } ?: EGhost
+                ?.replace("Ghost", "Phantom") // as 4.4.0 called them
+            return entries.firstOrNull { it.name == name } ?: EPhantom
         }
 
         fun choose(context: Context, logo: AppLogo) {
@@ -55,7 +62,7 @@ enum class AppLogo(
         private fun set(context: Context, logo: AppLogo, on: Boolean) {
             val packages = context.packageManager
             val component = ComponentName(context.packageName, NAMESPACE + logo.entry)
-            val byDefault = logo == EGhost
+            val byDefault = logo == EPhantom
             val now = when (packages.getComponentEnabledSetting(component)) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
                 PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> byDefault

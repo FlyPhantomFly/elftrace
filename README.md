@@ -41,7 +41,9 @@ newer).
   resources, icon and native library links, recognise packers and frameworks,
   and scan a folder.
 - **DEX bytecode** — classes and members, strings, Dalvik disassembly of a
-  method, and who uses a string, method, field or type.
+  method, and who uses a string, method, field or type; make a method return a
+  value, change a constant or turn a condition round, with the changes kept
+  per version of the app.
 - **Package screen** — an opened APK or installed app as a document of its
   own: signature verdict and key history, packers and frameworks, archive
   oddities, and the bytecode from class to method to instruction, with a jump
@@ -71,7 +73,7 @@ newer).
 - **Open from other apps** — a shared `.so`, `.apk` or `.hbc` from a file
   manager or chat app opens straight in ELFTrace; the open cached copy can
   also be shared back through the app's `FileProvider`.
-- **Appearance** — dark, light, AMOLED, Phantom or the system's theme, nine
+- **Appearance** — dark, light, AMOLED, Phantom or the system's theme, twelve
   logos for the home screen, accent and page colours, text size, the code font
   (or your own file), and Hindi or Russian for buttons, tabs, menus and headings.
 - **Settings** — a tabbed dialog with the theme, appearance and MCP server;
@@ -84,7 +86,7 @@ newer).
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts, shared through the clipboard. See
   [docs/PLUGINS.md](docs/PLUGINS.md).
-- **MCP server** — 79 tools over the Streamable HTTP endpoint `/mcp`
+- **MCP server** — 82 tools over the Streamable HTTP endpoint `/mcp`
   (default `http://127.0.0.1:8765/mcp`), with per-client sessions
   (`Mcp-Session-Id`, or a `workspace` handle under the session-less protocol
   revision 2026-07-28), cancellation, progress notifications, paged replies and

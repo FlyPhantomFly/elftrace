@@ -67,7 +67,8 @@ object ApkBuilder {
     ): RebuiltPackage = build(apks, listOf(target to bytes), key, folder, progress, check)
 
     /**
-     * Every member in [changes] replaced, each part signed. In a split bundle
+     * Every member in [changes] replaced, each part signed; without changes the
+     * package is only signed. In a split bundle
      * the members all name its parts (`split.apk!/classes.dex`).
      */
     fun build(
@@ -75,15 +76,18 @@ object ApkBuilder {
         progress: (String) -> Unit = {}, check: () -> Unit = {},
         additions: List<Pair<PackageMember, ByteArray>> = emptyList()
     ): RebuiltPackage {
-        require(changes.isNotEmpty() || additions.isNotEmpty()) { "Nothing to change" }
         folder.deleteRecursively()
         if (!folder.mkdirs()) throw IOException("There is no room to work in")
         // One unsigned part at a time, beside the signed ones.
         val newBytesTotal = (changes.asSequence() + additions.asSequence()).sumOf { it.second.size.toLong() }
         requireRoom(folder, apks.sumOf { it.length() } * 2 + newBytesTotal)
 
-        val firstTarget = changes.firstOrNull()?.first ?: additions.first().first
-        val bundle = File(firstTarget.apk).takeIf { "!/" in firstTarget.member && holdsApks(it) }
+        val firstTarget = changes.firstOrNull()?.first ?: additions.firstOrNull()?.first
+        val bundle = if (firstTarget == null) {
+            apks.singleOrNull()?.takeIf(::holdsApks)
+        } else {
+            File(firstTarget.apk).takeIf { "!/" in firstTarget.member && holdsApks(it) }
+        }
         val parts = if (bundle != null) unpack(bundle, folder, progress, check) else apks.map { it.name to it }
         fun partKey(target: PackageMember) =
             if (bundle != null) target.member.substringBefore("!/") else target.apk

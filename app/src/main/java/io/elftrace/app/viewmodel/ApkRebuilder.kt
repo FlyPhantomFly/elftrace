@@ -24,7 +24,9 @@ data class PackageOrigin(
     /** The member's full name, `split.apk!/lib/…` in a split bundle; empty when no open file goes back. */
     val member: String,
     /** Changes to the app's bytecode that go in too. */
-    val dexEdits: List<io.elftrace.app.core.models.DexEdit> = emptyList()
+    val dexEdits: List<io.elftrace.app.core.models.DexEdit> = emptyList(),
+    /** Android would not install it as it is, such as a copy an AI client wrote: signing alone helps. */
+    val needsSigning: Boolean = false
 ) {
     /** What goes into the copy, in a line. */
     val changes: String
@@ -76,9 +78,10 @@ data class RebuildState(
         get() = manifestEdits.isEmpty ||
             (manifestDiff.value != null && manifestDiff.error == null && !manifestDiff.loading)
 
-    /** True when anything (code, library or manifest) would actually change. */
+    /** True when anything (code, library, manifest or a missing signature) would actually change. */
     val canRebuild: Boolean
-        get() = origin.member.isNotEmpty() ||
+        get() = origin.needsSigning ||
+            origin.member.isNotEmpty() ||
             origin.dexEdits.isNotEmpty() ||
             (!manifestEdits.isEmpty && manifestDiff.value?.lines?.isNotEmpty() == true)
 }
