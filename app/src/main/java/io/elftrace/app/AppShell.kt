@@ -24,10 +24,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.WindowLayout
+import io.elftrace.app.ui.components.JobsMark
 import io.elftrace.app.ui.screens.*
 import io.elftrace.app.ui.theme.*
-import io.elftrace.app.viewmodel.ELFTraceViewModel
-import io.elftrace.app.viewmodel.Screen
+import io.elftrace.app.viewmodel.*
 
 /**
  * The frame around the screens: a bar below them on a phone, a rail beside
@@ -42,6 +42,7 @@ internal fun AppShell(
     codeBeside: Boolean,
     onNavigate: (Screen) -> Unit,
     hidePlugins: Boolean,
+    jobs: List<RunningJob> = emptyList(),
     list: @Composable (Screen) -> Unit,
     code: @Composable () -> Unit
 ) {
@@ -55,7 +56,10 @@ internal fun AppShell(
         containerColor = colors.bg,
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets,
         bottomBar = {
-            if (!window.hasRail) BottomNavBar(screen, onNavigate, colors, hidePlugins)
+            Column(Modifier.background(colors.bg)) {
+                JobsMark(jobs)
+                if (!window.hasRail) BottomNavBar(screen, onNavigate, colors, hidePlugins)
+            }
         }
     ) { insets ->
         Row(Modifier.fillMaxSize().background(colors.bg).padding(insets)) {
@@ -101,49 +105,123 @@ internal fun CodePane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
         if (hermesActive && codeTab == 2) viewModel.codeSubTab.value = 0
     }
     val states = rememberSaveableStateHolder()
-    Column(modifier = Modifier.fillMaxSize()) {
-        ELFTraceTopTabBar(
-            selectedTabIndex = selectedTab,
-            tabs = codeTabs,
-            onTabSelected = { index ->
-                viewModel.codeSubTab.value = if (hermesActive && index == 2) 3 else index
-            }
-        )
-        states.SaveableStateProvider("code$selectedTab") {
+    val second by viewModel.secondCodeTab.collectAsState()
+    // Two views only of a library's function: a bundle's cannot follow each other.
+    val split = second?.takeIf { !hermesActive }
+    // Never the same view twice: the first gives way to what the other shows.
+    LaunchedEffect(split, codeTab) {
+        if (split == codeTab) viewModel.secondCodeTab.value = if (codeTab == 0) 1 else 0
+    }
+    val view: @Composable (Int) -> Unit = { tab ->
+        states.SaveableStateProvider("code$tab") {
             when {
-                selectedTab == 0 && hermesActive -> HermesDisasmScreen(viewModel)
-                selectedTab == 0 -> DisasmScreen(viewModel)
-                selectedTab == 1 -> DecompileScreen(viewModel)
-                hermesActive && selectedTab == 2 -> HermesHexScreen(viewModel)
-                selectedTab == 2 -> FlowchartScreen(viewModel)
+                tab == 0 && hermesActive -> HermesDisasmScreen(viewModel)
+                tab == 0 -> DisasmScreen(viewModel)
+                tab == 1 -> DecompileScreen(viewModel)
+                hermesActive && tab == 2 -> HermesHexScreen(viewModel)
+                tab == 2 -> FlowchartScreen(viewModel)
                 else -> HexScreen(viewModel)
+            }
+        }
+    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                ELFTraceTopTabBar(
+                    selectedTabIndex = selectedTab,
+                    tabs = codeTabs,
+                    onTabSelected = { index ->
+                        viewModel.codeSubTab.value = if (hermesActive && index == 2) 3 else index
+                    }
+                )
+            }
+            if (!hermesActive) {
+                IconButton(onClick = viewModel::toggleSecondView, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        Icons.Default.VerticalSplit,
+                        contentDescription = tr(if (split == null) "Show two views" else "Show one view"),
+                        tint = if (split == null) LocalELFTraceColors.current.textSecondary else LocalELFTraceColors.current.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+        if (split == null || split == codeTab) {
+            view(selectedTab)
+        } else {
+            TwoViews(
+                first = { view(selectedTab) },
+                second = {
+                    Column {
+                        // The view already on the other side is not offered.
+                        val others = codeTabs.indices.filter { it != selectedTab }
+                        ELFTraceTopTabBar(
+                            selectedTabIndex = others.indexOf(split),
+                            tabs = others.map { codeTabs[it] },
+                            onTabSelected = { viewModel.secondCodeTab.value = others[it] }
+                        )
+                        view(split)
+                    }
+                }
+            )
+        }
+    }
+}
+
+/** Two views side by side where the width allows it, else one above the other. */
+@Composable
+internal fun TwoViews(first: @Composable () -> Unit, second: @Composable () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth >= SideBySideMinWidth) {
+            Row(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxHeight()) { first() }
+                VerticalDivider(color = colors.border)
+                Box(Modifier.weight(1f).fillMaxHeight()) { second() }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { first() }
+                HorizontalDivider(color = colors.border)
+                Box(Modifier.weight(1f).fillMaxWidth()) { second() }
             }
         }
     }
 }
 
+private val SideBySideMinWidth = 640.dp
+
 @Composable
 internal fun AnalysisPane(viewModel: ELFTraceViewModel, hermesActive: Boolean) {
     val analysisTab by viewModel.analysisSubTab.collectAsState()
-    // A bundle is not an address-mapped image, so there is nothing to emulate:
-    // Strings stays and Emulate is not offered.
-    val analysisTabs = if (hermesActive) listOf("Strings") else listOf("Strings", "Emulate", "Security", "Search")
-    LaunchedEffect(hermesActive) {
-        if (hermesActive) viewModel.analysisSubTab.value = 0
+    // A bundle is not an address-mapped image, so there is nothing to emulate,
+    // scan or search by instruction.
+    val tabs = if (hermesActive) {
+        listOf(ANALYSIS_TAB_TOOLS to "Tools", ANALYSIS_TAB_STRINGS to "Strings")
+    } else {
+        listOf(
+            ANALYSIS_TAB_TOOLS to "Tools",
+            ANALYSIS_TAB_STRINGS to "Strings",
+            ANALYSIS_TAB_EMULATE to "Emulate",
+            ANALYSIS_TAB_SECURITY to "Security",
+            ANALYSIS_TAB_SEARCH to "Search"
+        )
     }
-    val pane = if (hermesActive) 0 else analysisTab
+    val pane = analysisTab.takeIf { chosen -> tabs.any { it.first == chosen } } ?: ANALYSIS_TAB_TOOLS
+    LaunchedEffect(pane) { viewModel.analysisSubTab.value = pane }
     val states = rememberSaveableStateHolder()
     Column(modifier = Modifier.fillMaxSize()) {
         ELFTraceTopTabBar(
-            selectedTabIndex = pane,
-            tabs = analysisTabs,
-            onTabSelected = { viewModel.analysisSubTab.value = it }
+            selectedTabIndex = tabs.indexOfFirst { it.first == pane },
+            tabs = tabs.map { it.second },
+            onTabSelected = { viewModel.analysisSubTab.value = tabs[it].first }
         )
         states.SaveableStateProvider("analysis$pane") {
             when (pane) {
-                0 -> StringsScreen(viewModel)
-                1 -> EmulateScreen(viewModel)
-                2 -> SecurityScreen(viewModel)
+                ANALYSIS_TAB_TOOLS -> ToolsScreen(viewModel)
+                ANALYSIS_TAB_STRINGS -> StringsScreen(viewModel)
+                ANALYSIS_TAB_EMULATE -> EmulateScreen(viewModel)
+                ANALYSIS_TAB_SECURITY -> SecurityScreen(viewModel)
                 else -> SearchScreen(viewModel)
             }
         }
@@ -275,7 +353,7 @@ private fun NavItem(
         Text(
             text = tr(destination.label),
             color = if (selected) colors.textPrimary else colors.textSecondary,
-            fontSize = 10.5.sp,
+            fontSize = SmallText,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false

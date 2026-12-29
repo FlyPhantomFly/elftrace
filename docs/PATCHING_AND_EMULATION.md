@@ -71,7 +71,7 @@ a stack trace to logcat. Its lines look like this:
 #00 pc 000000000006bc98  /data/app/…/lib/arm64/libfoo.so (BuildId: 1f2e…)
 ```
 
-On **Analysis > Emulate**, tap **Crash Report**. Paste the report, or tap
+On **Analysis > Tools**, tap **Crash Report** (it is on **Emulate** too). Paste the report, or tap
 **Open File** to pick a tombstone or a saved logcat, then tap **Read**.
 
 ELFTrace lists the frames of the thread that crashed, and of any other thread

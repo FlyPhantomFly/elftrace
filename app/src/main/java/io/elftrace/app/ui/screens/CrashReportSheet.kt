@@ -41,7 +41,9 @@ import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.heading
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.CrashReaderState
 
@@ -80,7 +82,7 @@ internal fun CrashReportDialog(state: CrashReaderState, actions: CrashActions) {
 internal fun CrashReportSheet(state: CrashReaderState, actions: CrashActions) {
     val colors = LocalELFTraceColors.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-        Text(tr("Crash report"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Crash report"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
         Spacer(Modifier.height(6.dp))
         val report = state.report
         val pathFrame = state.pathFrame
@@ -198,7 +200,7 @@ private fun FrameRow(frame: CrashFrame, actions: CrashActions) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(frame.pc, color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 10.sp)
+                Text(frame.pc, color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = SmallText)
             } else {
                 Text(
                     frame.symbol ?: frame.pc,
@@ -208,7 +210,7 @@ private fun FrameRow(frame: CrashFrame, actions: CrashActions) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(frame.libraryName, color = colors.textSecondary.copy(alpha = 0.7f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(frame.libraryName, color = colors.textSecondary.copy(alpha = 0.7f), fontSize = SmallText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (frame.inLibrary) {
@@ -245,7 +247,7 @@ private fun ColumnScope.Path(frame: CrashFrame, path: PathToOffsetReport?, actio
                             modifier = Modifier.width(56.dp)
                         )
                         Column(Modifier.weight(1f)) {
-                            Text("%X".format(point.address), color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 10.sp)
+                            Text("%X".format(point.address), color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = SmallText)
                             Text(point.instruction, color = colors.textPrimary, fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp)
                         }
                     }

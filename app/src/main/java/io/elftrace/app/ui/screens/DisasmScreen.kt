@@ -1,18 +1,18 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.ArrowForward
@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.google.gson.GsonBuilder
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.CallHierarchy
 import io.elftrace.app.core.models.ElfInfo
 import io.elftrace.app.core.models.EmuArch
@@ -139,25 +140,34 @@ internal fun InstructionRow(
     }
 }
 
+/**
+ * The listing's scroll state: it opens at the address the reader was at, in this
+ * tab or another, and says where they scroll to.
+ */
+@Composable
+private fun readingListState(
+    viewModel: ELFTraceViewModel,
+    function: Long,
+    instructions: List<Instruction>
+): LazyListState {
+    val state = rememberLazyListState()
+    val rows = remember(instructions) { instructions.map { it.address } }
+    // The listing of the function before stays until the new one is read.
+    FollowReading(state, rows, viewModel.readingAt, enabled = rows.firstOrNull() == function)
+    return state
+}
+
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DisasmScreen(viewModel: ELFTraceViewModel) {
     val context = LocalContext.current
     val colors = LocalELFTraceColors.current
-    // One live toast: Android queues toasts, so a patch confirmed while an older
-    // toast is still up used to read as a late, unrelated message.
-    val currentToast = remember { mutableStateOf<Toast?>(null) }
-    fun toast(text: String, duration: Int = Toast.LENGTH_SHORT) {
-        currentToast.value?.cancel()
-        currentToast.value = Toast.makeText(context, text, duration).also { it.show() }
-    }
     val instructions by viewModel.instructions.collectAsState()
     val symbolName by viewModel.selectedSymbolName.collectAsState()
     val currentAddr by viewModel.currentAddress.collectAsState()
     val elfInfo by viewModel.elfInfo.collectAsState()
     val origin by viewModel.origin.collectAsState()
     val undoDepth by viewModel.undoDepth.collectAsState()
-    val canGoBack by viewModel.canGoBack.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
     // A reference opens the listing inside a function; what acts on the function
     // takes its start.
@@ -222,7 +232,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
         if (row != null) {
             viewModel.instructionEditor.open(row.address, "${row.mnemonic} ${row.op_str}".trim())
         } else {
-            Toast.makeText(context, "Select one instruction first", Toast.LENGTH_SHORT).show()
+            Messages.show("Select one instruction first")
         }
     }
     var showFridaDialog by remember { mutableStateOf(false) }
@@ -270,20 +280,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (canGoBack) {
-                IconButton(
-                    onClick = { viewModel.goBack() },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to previous function",
-                        tint = colors.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-            }
+            CodeHistory(viewModel)
             Text(
                 text = shortTitle,
                 color = colors.textPrimary,
@@ -303,7 +300,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             Text(
                 text = "0x${"%08X".format(currentAddr)}",
                 color = colors.address,
-                fontSize = 10.sp,
+                fontSize = SmallText,
                 fontFamily = LocalCodeFontFamily.current,
                 maxLines = 1
             )
@@ -351,11 +348,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
         SelectionBar(picked, Modifier.padding(bottom = 6.dp)) {
             SelectionAction("NOP") {
                 viewModel.nopRows(picked.keys.sorted()) { count, error ->
-                    Toast.makeText(
-                        context,
-                        "Replaced ${plural(count, "instruction")}" + error?.let { ", then: $it" }.orEmpty(),
-                        if (error == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
-                    ).show()
+                    Messages.show("Replaced ${plural(count, "instruction")}" + error?.let { ", then: $it" }.orEmpty())
                 }
                 picked.clear()
             }
@@ -369,6 +362,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 // system font scale is capped here to keep them aligned.
                 ClampedCodeFontScale {
                     LazyColumn(
+                        state = readingListState(viewModel, currentAddr, instructions),
                         modifier = Modifier.fillMaxSize(),
                         flingBehavior = rememberMomentumFlingBehavior(),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -417,7 +411,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             val branchTarget = parseBranchTarget(ins.mnemonic, ins.op_str)
             LaunchedEffect(ins) { viewModel.instructionEditor.select(ins.address) }
             val patched = { res: PatchResult, label: String ->
-                if (res.success) toast("Patched: $label") else toast("${res.error}", Toast.LENGTH_LONG)
+                if (res.success) viewModel.sayPatched("Patched: $label") else Messages.show("${res.error}", error = true)
                 selectedInsn = null
             }
 
@@ -479,13 +473,13 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                             IconButton(
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(instructionLine))
-                                    Toast.makeText(context, "Instruction copied", Toast.LENGTH_SHORT).show()
+                                    Messages.show("Instruction copied")
                                 },
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     Icons.Default.ContentCopy,
-                                    contentDescription = "Copy instruction",
+                                    contentDescription = tr("Copy instruction"),
                                     tint = colors.textSecondary,
                                     modifier = Modifier.size(17.dp)
                                 )
@@ -587,20 +581,16 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 enabled = undoDepth > 0
                             ) {
                                 viewModel.undoLastPatch { addr ->
-                                    Toast.makeText(
-                                        context,
-                                        if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    Messages.show(if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo")
                                 }
                             },
                             SheetAction("Export", Icons.Default.SaveAlt, colors.primary) {
                                 viewModel.savePatchedBinary(context) { outcome ->
                                     when (outcome) {
                                         is io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Public ->
-                                            Toast.makeText(context, "Saved to ${outcome.path}", Toast.LENGTH_LONG).show()
+                                            Messages.show("Saved to ${outcome.path}")
                                         io.elftrace.app.viewmodel.ELFTraceViewModel.SaveOutcome.Failed ->
-                                            Toast.makeText(context, "Failed to export binary", Toast.LENGTH_SHORT).show()
+                                            Messages.show("Failed to export binary")
                                     }
                                     selectedInsn = null
                                 }
@@ -639,7 +629,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text(tr("Go to Address"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Go to Address"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                         Spacer(Modifier.height(4.dp))
                         Text("Enter virtual address to disassemble:", color = colors.textSecondary, fontSize = 11.sp)
                         Spacer(Modifier.height(8.dp))
@@ -671,7 +661,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                         viewModel.selectFunction(addr, "sub_${"%08X".format(addr)}")
                                         showGotoDialog = false
                                     } else {
-                                        Toast.makeText(context, "Invalid hex address", Toast.LENGTH_SHORT).show()
+                                        Messages.show("Invalid hex address")
                                     }
                                 }
                             )
@@ -717,7 +707,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                         onClick = {
                                             confirmPatchAll = false
                                             viewModel.patchCallers(callers.map { it.from_address }) { applied, skipped ->
-                                                toast(
+                                                Messages.show(
                                                     "Patched " + applied +
                                                         (if (skipped > 0) ", skipped " + skipped else "")
                                                 )
@@ -840,14 +830,14 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                         "0x${"%08X".format(ref.from_address)}",
                                                         color = colors.address,
                                                         fontFamily = LocalCodeFontFamily.current,
-                                                        fontSize = 10.sp
+                                                        fontSize = SmallText
                                                     )
                                                 }
                                                 Text(
                                                     ref.instruction,
                                                     color = colors.textSecondary,
                                                     fontFamily = LocalCodeFontFamily.current,
-                                                    fontSize = 10.sp,
+                                                    fontSize = SmallText,
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -899,7 +889,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                         Text(
                                                             "${callee.call_count}x",
                                                             color = colors.address,
-                                                            fontSize = 10.sp,
+                                                            fontSize = SmallText,
                                                             fontWeight = FontWeight.Bold
                                                         )
                                                     }
@@ -913,7 +903,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                             "0x${"%08X".format(callee.target_address)}",
                                                             color = colors.address,
                                                             fontFamily = LocalCodeFontFamily.current,
-                                                            fontSize = 10.sp,
+                                                            fontSize = SmallText,
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
@@ -922,7 +912,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                             callee.instruction,
                                                             color = colors.textSecondary,
                                                             fontFamily = LocalCodeFontFamily.current,
-                                                            fontSize = 10.sp,
+                                                            fontSize = SmallText,
                                                             maxLines = 2,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
@@ -932,7 +922,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                         callee.instruction,
                                                         color = colors.textSecondary,
                                                         fontFamily = LocalCodeFontFamily.current,
-                                                        fontSize = 10.sp,
+                                                        fontSize = SmallText,
                                                         maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -975,7 +965,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 },
                                 color = colors.textSecondary,
                                 fontFamily = LocalCodeFontFamily.current,
-                                fontSize = 10.sp,
+                                fontSize = SmallText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1074,7 +1064,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                         text = "0x${"%08X".format(step.address)}",
                                                         color = colors.address,
                                                         fontFamily = LocalCodeFontFamily.current,
-                                                        fontSize = 10.sp,
+                                                        fontSize = SmallText,
                                                         maxLines = 1
                                                     )
                                                 }
@@ -1091,7 +1081,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                                     text = step.note,
                                                     color = colors.textSecondary,
                                                     fontFamily = LocalCodeFontFamily.current,
-                                                    fontSize = 10.sp,
+                                                    fontSize = SmallText,
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -1119,7 +1109,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text(tr("Frida Hook Script"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Frida Hook Script"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                         Spacer(Modifier.height(8.dp))
                         Box(
                             modifier = Modifier
@@ -1146,7 +1136,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 label = "Copy Script",
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(fridaCode))
-                                    Toast.makeText(context, "Copied Frida script to clipboard", Toast.LENGTH_SHORT).show()
+                                    Messages.show("Copied Frida script to clipboard")
                                     showFridaDialog = false
                                 }
                             )
@@ -1165,7 +1155,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-                        Text(tr("Rename Function"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("Rename Function"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                         Spacer(Modifier.height(4.dp))
                         Text(tr("Enter new name for %s:", "0x" + "%08X".format(functionAddr)), color = colors.textSecondary, fontSize = 11.sp)
                         Spacer(Modifier.height(8.dp))
@@ -1191,7 +1181,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     val newName = renameInput.trim()
                                     if (newName.isNotEmpty()) {
                                         viewModel.renameFunction(functionAddr, newName) { ok ->
-                                            Toast.makeText(context, if (ok) "Function renamed" else "Rename failed", Toast.LENGTH_SHORT).show()
+                                            Messages.show(if (ok) "Function renamed" else "Rename failed")
                                         }
                                         showRenameDialog = false
                                     }
@@ -1258,7 +1248,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 viewModel.assemblePatch(editor.address, editor.text) { res ->
                     if (res.success) {
                         viewModel.instructionEditor.hide()
-                        toast("Patched ${res.patched_bytes.size} bytes")
+                        viewModel.sayPatched("Patched ${res.patched_bytes.size} bytes")
                     } else {
                         viewModel.instructionEditor.refused(res.error ?: "The patch failed")
                     }
@@ -1498,7 +1488,7 @@ private fun PropagationReviewDialog(
                 // Scope is fixed to Exact Clones (see rationale above).
                 Text(
                     tr("Scope: Exact Clones"),
-                    color = colors.textSecondary, fontSize = 10.sp
+                    color = colors.textSecondary, fontSize = SmallText
                 )
                 Spacer(Modifier.height(6.dp))
 
@@ -1510,7 +1500,7 @@ private fun PropagationReviewDialog(
                             label = label,
                             selected = patchValue == v,
                             onClick = { patchValue = v },
-                            fontSize = 10.sp
+                            fontSize = SmallText
                         )
                         Spacer(Modifier.width(6.dp))
                     }
@@ -1550,7 +1540,7 @@ private fun PropagationReviewDialog(
                                             fontFamily = LocalCodeFontFamily.current, fontSize = 11.sp
                                         )
                                         if (!isCandidate && e.reason != null) {
-                                            Text(e.reason, color = colors.textSecondary, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(e.reason, color = colors.textSecondary, fontSize = SmallText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -1571,13 +1561,9 @@ private fun PropagationReviewDialog(
                         onClick = {
                             viewModel.propagatePatch(seedAddr, mode, "quick", patchValue, dryRun = false) { applied ->
                                 if (applied.error != null) {
-                                    Toast.makeText(context, "Error: " + applied.error, Toast.LENGTH_LONG).show()
+                                    Messages.show("Error: " + applied.error)
                                 } else {
-                                    Toast.makeText(
-                                        context,
-                                        "Applied " + applied.applied + ", skipped " + applied.skipped,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    Messages.show("Applied " + applied.applied + ", skipped " + applied.skipped)
                                 }
                                 onDismiss()
                             }

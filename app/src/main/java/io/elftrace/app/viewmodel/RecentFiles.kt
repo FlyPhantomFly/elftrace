@@ -57,9 +57,10 @@ data class RecentFilesState(
     val failed: Boolean = false
 ) {
     /** For the row on the start screen: all pinned files and the last few others. */
-    val row: List<SessionRecord>
-        get() = files.filter { it.session.pinned }.map { it.session } +
-            files.filterNot { it.session.pinned }.map { it.session }.take(RECENT_LIMIT)
+    val rows: List<RecentFile>
+        get() = files.filter { it.session.pinned } + files.filterNot { it.session.pinned }.take(RECENT_LIMIT)
+
+    val row: List<SessionRecord> get() = rows.map { it.session }
 }
 
 /** The files the workspace remembers, their copies, and what the user did in them. */

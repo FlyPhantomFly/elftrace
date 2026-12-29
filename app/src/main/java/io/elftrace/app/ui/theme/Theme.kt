@@ -7,6 +7,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontFamily
@@ -30,6 +31,28 @@ private val LightScheme = lightColorScheme(
 /** How much of the wallpaper colour goes into the page background. */
 internal const val WALLPAPER_TINT = 0.18f
 
+/** The palette of one appearance, with text that can be read on all its pages. */
+internal fun themeColors(
+    mode: ThemeMode,
+    dark: Boolean,
+    accent: AccentPreset = AccentPreset.Teal,
+    customAccent: Color? = null,
+    wallpaper: Color? = null
+): ELFTraceColors {
+    val base = when {
+        mode == ThemeMode.Amoled -> AmoledThemeColors
+        mode == ThemeMode.Phantom -> PhantomThemeColors
+        dark -> DarkThemeColors
+        else -> LightThemeColors
+    }
+    // Phantom has an accent of its own until the user picks another than the default.
+    val own = mode == ThemeMode.Phantom && customAccent == null && accent == AccentPreset.Teal
+    val accented = if (own) base else base.withAccent(customAccent ?: accent.color)
+    return accented
+        .let { palette -> wallpaper?.let { palette.copy(bg = lerp(palette.bg, it, WALLPAPER_TINT)) } ?: palette }
+        .readable()
+}
+
 /** Upstream callers pass just the day/night switch. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -49,7 +72,7 @@ fun ELFTraceTheme(
  * [codeFont] is the family code panes request through [LocalCodeFontFamily].
  *
  * Text scale is applied at the composition root (via LocalDensity) in
- * MainActivity so dialogs and system-measured text follow it too.
+ * AppActivity so dialogs and system-measured text follow it too.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -65,23 +88,18 @@ fun ELFTraceTheme(
     content: @Composable () -> Unit
 ) {
     val dark = when (mode) {
-        ThemeMode.Dark, ThemeMode.Amoled -> true
+        ThemeMode.Dark, ThemeMode.Amoled, ThemeMode.Phantom -> true
         ThemeMode.Light -> false
         ThemeMode.Auto -> systemDark
     }
-    val base = when {
-        mode == ThemeMode.Amoled -> AmoledThemeColors
-        dark -> DarkThemeColors
-        else -> LightThemeColors
-    }
-    val accentColor = customAccent ?: accent.color
-    val colors = base.withAccent(accentColor).let { palette ->
-        // A tint, so text stays readable whatever colour was picked.
-        wallpaper?.let { palette.copy(bg = lerp(palette.bg, it, WALLPAPER_TINT)) } ?: palette
+    val colors = remember(mode, dark, accent, customAccent, wallpaper) {
+        themeColors(mode, dark, accent, customAccent, wallpaper)
     }
     val scheme = (if (dark) DarkScheme else LightScheme).copy(
-        primary = accentColor,
-        onPrimary = if (dark) Color(0xFF0A0A0A) else Color.White
+        primary = colors.primary,
+        onPrimary = colors.onPrimary,
+        background = colors.bg,
+        surface = colors.surface
     )
 
     CompositionLocalProvider(

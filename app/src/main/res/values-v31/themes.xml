@@ -1,0 +1,7 @@
+<resources>
+    <!-- Android draws the icon of the launcher entry in use, so the chosen logo. -->
+    <style name="Theme.ELFTrace" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:windowSplashScreenBackground">@color/night</item>
+    </style>
+</resources>

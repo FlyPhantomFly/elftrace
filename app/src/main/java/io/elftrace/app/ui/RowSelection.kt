@@ -1,7 +1,6 @@
 package io.elftrace.app.ui
 
 import android.content.Context
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -29,8 +28,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.elftrace.app.core.Messages
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.KeyCommand
 import io.elftrace.app.viewmodel.KeyCommands
 
@@ -122,7 +123,7 @@ fun SelectionBar(
         IconButton(onClick = selection::clear, modifier = Modifier.size(44.dp)) {
             Icon(
                 Icons.Default.Close,
-                contentDescription = "End selection",
+                contentDescription = tr("End selection"),
                 tint = colors.textSecondary,
                 modifier = Modifier.size(18.dp)
             )
@@ -157,5 +158,5 @@ fun copyText(context: Context, clipboard: ClipboardManager, text: String, done: 
         clipboard.setText(AnnotatedString(text))
         done
     }
-    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    Messages.show(message)
 }

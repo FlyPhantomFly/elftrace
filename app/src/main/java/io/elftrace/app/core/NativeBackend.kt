@@ -10,7 +10,7 @@ import java.io.File
  * signature libraries.
  *
  * Both the activity and the MCP service call [ensureInstalled]. In 2.0.0 only
- * MainActivity did, so a server started by the service in a process where the
+ * AppActivity did, so a server started by the service in a process where the
  * activity never ran decompiled with the in-house fallback instead of Ghidra,
  * and `list_plugins` / `run_plugin <id>` found no plugins directory at all.
  */

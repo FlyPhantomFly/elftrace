@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -35,6 +34,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.net.toUri
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.McpServerService
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.McpActivity
 import io.elftrace.app.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -132,7 +132,7 @@ fun McpServerDialog(
                 } else {
                     "MCP server failed to start: $detail"
                 }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                Messages.show(message)
             }
         }
     }
@@ -155,10 +155,10 @@ fun McpServerDialog(
                 } else {
                     "MCP server failed to restart: ${McpServer.lastStartError.orEmpty()}"
                 }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                Messages.show(message)
             }
         } else {
-            Toast.makeText(context, "New token saved", Toast.LENGTH_SHORT).show()
+            Messages.show("New token saved")
         }
     }
 
@@ -205,10 +205,10 @@ fun McpServerDialog(
                     detail.isNullOrBlank() -> "MCP server failed to start"
                     else -> "MCP server failed to start: $detail"
                 }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                Messages.show(message)
             }
         } else {
-            Toast.makeText(context, "Settings saved", Toast.LENGTH_SHORT).show()
+            Messages.show("Settings saved")
         }
         showSettings = false
     }
@@ -238,7 +238,7 @@ fun McpServerDialog(
     fun requestBatteryExemption() {
         val power = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         if (power.isIgnoringBatteryOptimizations(context.packageName)) {
-            Toast.makeText(context, "Battery optimisation is already off for ELFTrace", Toast.LENGTH_SHORT).show()
+            Messages.show("Battery optimisation is already off for ELFTrace")
             batteryExempt = true
             return
         }
@@ -416,7 +416,7 @@ private fun ServerBody(
             value = McpServer.localUrl(context),
             onCopied = {
                 copyToClipboard(context, McpServer.localUrl(context))
-                Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
+                Messages.show("URL copied")
             }
         )
         if (lanOpen) {
@@ -425,7 +425,7 @@ private fun ServerBody(
                 value = url,
                 onCopied = {
                     copyToClipboard(context, url)
-                    Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
+                    Messages.show("URL copied")
                 }
             )
         }
@@ -435,7 +435,7 @@ private fun ServerBody(
                 value = token,
                 onCopied = {
                     copyToClipboard(context, token)
-                    Toast.makeText(context, "Token copied", Toast.LENGTH_SHORT).show()
+                    Messages.show("Token copied")
                 }
             )
         }
@@ -448,7 +448,7 @@ private fun ServerBody(
             maxLines = 16,
             onCopied = {
                 copyToClipboard(context, config)
-                Toast.makeText(context, "Client config copied", Toast.LENGTH_SHORT).show()
+                Messages.show("Client config copied")
             }
         )
         ActivitySection()
@@ -493,7 +493,7 @@ private fun ActivitySection() {
         }
         Text(
             "Open sessions: $files",
-            color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+            color = colors.textSecondary, fontSize = SmallText, lineHeight = 14.sp,
             maxLines = 3, overflow = TextOverflow.Ellipsis
         )
     }
@@ -552,7 +552,7 @@ private fun SettingsBody(
             "Available range ${McpServer.MIN_PORT}–${McpServer.MAX_PORT}"
         },
         color = if (portError) RedAccent else colors.textSecondary,
-        fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
+        fontSize = SmallText, modifier = Modifier.padding(top = 4.dp)
     )
     Spacer(Modifier.height(12.dp))
     FieldLabel("Access mode")
@@ -577,7 +577,7 @@ private fun SettingsBody(
             "Read & write: the AI client can patch, rename, save, rebuild APKs, install plugins and run write tools inside the home folder."
         },
         color = if (readOnly) colors.address else colors.textSecondary,
-        fontSize = 10.5.sp, lineHeight = 14.sp
+        fontSize = SmallText, lineHeight = 14.sp
     )
     Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -606,7 +606,7 @@ private fun SettingsBody(
             maxLines = 3,
             onCopied = {
                 copyToClipboard(context, token)
-                Toast.makeText(context, "Token copied", Toast.LENGTH_SHORT).show()
+                Messages.show("Token copied")
             }
         )
         Spacer(Modifier.height(10.dp))
@@ -617,17 +617,17 @@ private fun SettingsBody(
             maxLines = 3,
             onCopied = {
                 copyToClipboard(context, "Authorization: Bearer $token")
-                Toast.makeText(context, "Authorization header copied", Toast.LENGTH_SHORT).show()
+                Messages.show("Authorization header copied")
             }
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "Replace it if it was shared by mistake; clients then need the new one.",
-                color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+                color = colors.textSecondary, fontSize = SmallText, lineHeight = 14.sp,
                 modifier = Modifier.weight(1f)
             )
             Text(
-                tr("NEW TOKEN"), color = colors.primary, fontSize = 10.sp,
+                tr("NEW TOKEN"), color = colors.primary, fontSize = SmallText,
                 fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
                 modifier = Modifier
                     .clickable(onClick = onRotateToken)
@@ -674,7 +674,7 @@ private fun SettingsBody(
         maxLines = 16,
         onCopied = {
             copyToClipboard(context, configJson)
-            Toast.makeText(context, "Client config copied", Toast.LENGTH_SHORT).show()
+            Messages.show("Client config copied")
         }
     )
     Row(
@@ -683,7 +683,7 @@ private fun SettingsBody(
     ) {
         Spacer(Modifier.weight(1f))
         Text(
-            tr("COPY URL-ONLY FORM"), color = colors.primary, fontSize = 9.sp,
+            tr("COPY URL-ONLY FORM"), color = colors.primary, fontSize = SmallText,
             fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
             modifier = Modifier
                 .clickable {
@@ -692,7 +692,7 @@ private fun SettingsBody(
                         if (tokenRequired) token else null
                     )
                     copyToClipboard(context, urlOnly)
-                    Toast.makeText(context, "URL config copied", Toast.LENGTH_SHORT).show()
+                    Messages.show("URL config copied")
                 }
                 .padding(horizontal = 2.dp, vertical = 6.dp)
         )
@@ -701,7 +701,7 @@ private fun SettingsBody(
         "Streamable HTTP config for Cursor, Cline, Gemini CLI, Cherry Studio, " +
             "VS Code Copilot and other MCP clients. Paste the URL and Bearer " +
             "token, or the full JSON, into the client's MCP settings.",
-        color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+        color = colors.textSecondary, fontSize = SmallText, lineHeight = 14.sp,
         modifier = Modifier.padding(top = 4.dp)
     )
     Spacer(Modifier.height(12.dp))
@@ -715,7 +715,7 @@ private fun SettingsBody(
     } else {
         {
             Text(
-                tr("GRANT"), color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                tr("GRANT"), color = colors.primary, fontSize = SmallText, fontWeight = FontWeight.Bold,
                 letterSpacing = 0.5.sp,
                 modifier = Modifier
                     .clickable(onClick = onRequestAllFiles)
@@ -750,12 +750,12 @@ private fun SettingsBody(
             "The AI can read and write here. Everything outside this folder is denied."
         },
         color = if (homeError) RedAccent else colors.textSecondary,
-        fontSize = 10.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp)
+        fontSize = SmallText, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp)
     )
     if (!allFilesGranted) {
         Text(
             "Shared storage needs All files access to open this folder.",
-            color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+            color = colors.textSecondary, fontSize = SmallText, lineHeight = 14.sp,
             modifier = Modifier.padding(top = 4.dp)
         )
     }
@@ -765,7 +765,7 @@ private fun SettingsBody(
             FieldLabel("Background")
             Text(
                 "Keep the MCP server answering while the screen is off.",
-                color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp
+                color = colors.textSecondary, fontSize = SmallText, lineHeight = 14.sp
             )
         }
         Text(
@@ -775,7 +775,7 @@ private fun SettingsBody(
                 tr("BATTERY EXEMPTION")
             },
             color = if (batteryExempt) colors.textSecondary else colors.primary,
-            fontSize = if (batteryExempt) 10.sp else 9.sp,
+            fontSize = if (batteryExempt) SmallText else SmallText,
             fontWeight = if (batteryExempt) FontWeight.Normal else FontWeight.Bold,
             letterSpacing = if (batteryExempt) 0.sp else 0.5.sp,
             modifier = Modifier
@@ -811,7 +811,7 @@ private fun CopyRow(value: String, monospace: Boolean, maxLines: Int = 1, onCopi
             modifier = Modifier.weight(1f)
         )
         Text(
-            tr("COPY"), color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            tr("COPY"), color = colors.primary, fontSize = SmallText, fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp,
             modifier = Modifier
                 .clickable(onClick = onCopied)
@@ -826,7 +826,7 @@ private fun FieldLabel(text: String) {
     Text(
         tr(text).uppercase(),
         color = colors.textSecondary,
-        fontSize = 10.sp,
+        fontSize = SmallText,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.8.sp
     )
@@ -836,7 +836,7 @@ private fun FieldLabel(text: String) {
 private fun EndpointRow(label: String, value: String, onCopied: () -> Unit) {
     val colors = LocalELFTraceColors.current
     Text(
-        tr(label), color = colors.textSecondary, fontSize = 10.sp,
+        tr(label), color = colors.textSecondary, fontSize = SmallText,
         modifier = Modifier.padding(top = 8.dp)
     )
     CopyRow(value = value, monospace = true, onCopied = onCopied)

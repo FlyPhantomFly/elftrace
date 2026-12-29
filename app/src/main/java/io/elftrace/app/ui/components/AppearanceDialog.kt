@@ -20,9 +20,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import io.elftrace.app.core.AppLogo
 import io.elftrace.app.ui.theme.*
 
 /** What the appearance controls change; the view model stores it. */
@@ -36,7 +38,8 @@ data class AppearanceActions(
     val onCodeFont: (CodeFont) -> Unit = {},
     val onImportFont: () -> Unit = {},
     val onRemoveFont: () -> Unit = {},
-    val onLanguage: (AppLanguage) -> Unit = {}
+    val onLanguage: (AppLanguage) -> Unit = {},
+    val onLogo: (AppLogo) -> Unit = {}
 )
 
 /** The values the controls show. */
@@ -48,7 +51,8 @@ data class AppearanceUi(
     val textScale: Float = 1f,
     val codeFont: CodeFont = CodeFont.Mono,
     val fontName: String? = null,
-    val language: AppLanguage = AppLanguage.English
+    val language: AppLanguage = AppLanguage.English,
+    val logo: AppLogo = AppLogo.EGhost
 )
 
 /** Page background tints offered beside "Custom colour". */
@@ -80,15 +84,38 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
     val colors = LocalELFTraceColors.current
     var picking by remember { mutableStateOf<Picking?>(null) }
     Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp)) {
-        Text(tr("Appearance"), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Appearance"), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
         Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Section(tr("Theme"))
-            val modes = listOf(ThemeMode.Dark, ThemeMode.Light, ThemeMode.Amoled, ThemeMode.Auto)
-            SegmentedTabs(
-                labels = listOf(tr("Dark"), tr("Light"), tr("AMOLED"), tr("Auto")),
-                selected = modes.indexOf(ui.mode),
-                onSelect = { actions.onMode(modes[it]) },
-                minTabHeight = 40.dp
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    ThemeMode.Dark to "Dark",
+                    ThemeMode.Light to "Light",
+                    ThemeMode.Amoled to "AMOLED",
+                    ThemeMode.Phantom to "Phantom",
+                    ThemeMode.Auto to "Auto"
+                ).forEach { (mode, name) ->
+                    SelectableChip(name, ui.mode == mode, onClick = { actions.onMode(mode) })
+                }
+            }
+
+            Section(tr("Logo"))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                maxItemsInEachRow = 3
+            ) {
+                AppLogo.entries.forEach { logo ->
+                    LogoChoice(logo, ui.logo == logo, Modifier.weight(1f)) { actions.onLogo(logo) }
+                }
+            }
+            Text(
+                "Changes the icon on the home screen. Some home screens then drop a shortcut you placed; " +
+                    "put it back from the list of apps.",
+                color = colors.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
             )
 
             Section(tr("Accent colour"))
@@ -182,6 +209,28 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
                 picking = null
             },
             onDismiss = { picking = null }
+        )
+    }
+}
+
+@Composable
+private fun LogoChoice(logo: AppLogo, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.5.dp, if (selected) colors.primary else Color.Transparent, RoundedCornerShape(12.dp))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        LogoImage(logo, Modifier.size(56.dp))
+        Text(
+            logo.label,
+            color = if (selected) colors.primary else colors.textSecondary,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 5.dp)
         )
     }
 }

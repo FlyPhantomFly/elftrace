@@ -67,7 +67,7 @@ fun routeShortcut(
         Shortcut.Open -> KeyRoute(Screen.Files, command = KeyCommand.OpenFile)
         Shortcut.Search -> when {
             open == OpenKind.None -> null
-            screen == Screen.Analysis && (analysisTab == 0 || open == OpenKind.Bundle) ->
+            screen == Screen.Analysis && analysisTab == ANALYSIS_TAB_STRINGS ->
                 KeyRoute(command = KeyCommand.SearchStrings)
             screen == Screen.Code && codeTab == CODE_TAB_DECOMPILE -> KeyRoute(command = KeyCommand.SearchCode)
             else -> KeyRoute(Screen.Files, command = KeyCommand.SearchFunctions)
@@ -85,6 +85,13 @@ fun routeShortcut(
         Shortcut.Bookmark -> KeyRoute().takeIf { open == OpenKind.Elf }
     }
 }
+
+/** The Analysis tabs, by the numbers the view model keeps; the order on screen is the strip's. */
+internal const val ANALYSIS_TAB_STRINGS = 0
+internal const val ANALYSIS_TAB_EMULATE = 1
+internal const val ANALYSIS_TAB_SECURITY = 2
+internal const val ANALYSIS_TAB_SEARCH = 3
+internal const val ANALYSIS_TAB_TOOLS = 4
 
 internal const val CODE_TAB_DISASM = 0
 internal const val CODE_TAB_DECOMPILE = 1

@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.elftrace.app.core.AppLinks
 import io.elftrace.app.core.LastUpdateCheck
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.ReleaseAsset
 import io.elftrace.app.core.ReleaseInfo
 import io.elftrace.app.core.UpdateInterval
@@ -58,7 +59,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowToast
 
 /** The Settings sheet on the JVM: every tab, every update state and the links. */
 @RunWith(RobolectricTestRunner::class)
@@ -348,7 +348,7 @@ class SettingsSheetTest {
         compose.onNodeWithText("Updates").performClick()
         compose.onNodeWithText("Release 4.0.0 on GitHub").performScrollTo().performClick()
         assertTrue(opened.isEmpty())
-        assertEquals("This link cannot be opened", ShadowToast.getTextOfLatestToast())
+        assertEquals("This link cannot be opened", Messages.current.value?.text)
     }
 
     private val installable = release.copy(

@@ -122,7 +122,7 @@ class UpdateNotificationsTest {
         assertEquals(UpdateNotification.CHANNEL_ID, posted.channelId)
         val intent = shadowOf(posted.contentIntent).savedIntent
         assertEquals(UpdateNotification.ACTION_OPEN_UPDATES, intent.action)
-        assertEquals("io.elftrace.app.MainActivity", intent.component?.className)
+        assertEquals("io.elftrace.app.AppActivity", intent.component?.className)
         assertTrue(shadowOf(posted.contentIntent).isActivityIntent)
         assertNotNull(manager.getNotificationChannel(UpdateNotification.CHANNEL_ID))
     }

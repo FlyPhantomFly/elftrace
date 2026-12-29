@@ -42,7 +42,7 @@ internal fun HermesStringEditView(
             IconButton(onClick = onBack, enabled = !state.applying, modifier = Modifier.size(32.dp)) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to the string table",
+                    contentDescription = tr("Back to the string table"),
                     tint = colors.primary,
                     modifier = Modifier.size(18.dp)
                 )
@@ -141,7 +141,7 @@ private fun UseRow(place: HermesStringUse, changed: Boolean) {
                 text = "#${place.functionId}+0x${"%x".format(place.offset)}",
                 color = colors.address,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.sp
+                fontSize = SmallText
             )
         }
         CodeLine(place.before, if (changed) colors.textSecondary else colors.textPrimary)
@@ -155,7 +155,7 @@ private fun CodeLine(text: String, color: androidx.compose.ui.graphics.Color, le
         text = lead + text,
         color = color,
         fontFamily = LocalCodeFontFamily.current,
-        fontSize = 10.5.sp,
+        fontSize = SmallText,
         lineHeight = 14.sp,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis

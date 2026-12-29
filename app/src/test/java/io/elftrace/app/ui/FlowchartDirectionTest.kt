@@ -109,4 +109,10 @@ class FlowchartDirectionTest {
         assertEquals(295f to 295f, at(CfgOrientation.LeftRight).let { it.x to it.y })
         assertEquals(595f to 295f, at(CfgOrientation.RightLeft).let { it.x to it.y })
     }
+
+    @Test
+    fun `a block taller than the view shows its top`() {
+        val pan = flowchartPanFor(0f, 200f, 300f, 2000f, 900f, 600f, 1f)
+        assertTrue("top at ${pan.y + 200f}", pan.y + 200f in 0f..60f)
+    }
 }

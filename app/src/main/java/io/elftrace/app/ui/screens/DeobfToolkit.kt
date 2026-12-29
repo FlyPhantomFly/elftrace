@@ -1,7 +1,6 @@
 package io.elftrace.app.ui.screens
 
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +33,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.google.gson.Gson
 import io.elftrace.app.core.Clipboard
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.DeobfCandidate
 import io.elftrace.app.core.models.DeobfDecoded
 import io.elftrace.app.core.models.DeobfFinding
@@ -78,16 +78,16 @@ internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Un
                             tr("Deobfuscation toolkit"),
                             color = colors.primary,
                             fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold, modifier = Modifier.heading()
                         )
                         Text(
                             "String decoder · stack strings · anti-debug and obfuscation patterns",
                             color = colors.textSecondary,
-                            fontSize = 10.5.sp
+                            fontSize = SmallText
                         )
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.textSecondary)
+                        Icon(Icons.Default.Close, contentDescription = tr("Close"), tint = colors.textSecondary)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -236,7 +236,7 @@ private fun ColumnScope.StackStringList(viewModel: ELFTraceViewModel, report: De
         "${report.stack_strings.size} stack string candidate(s): bytes a function stores on the stack, " +
             "joined into printable runs.",
         color = colors.textSecondary,
-        fontSize = 10.5.sp
+        fontSize = SmallText
     )
     Spacer(Modifier.height(6.dp))
     if (report.stack_strings.isEmpty()) {
@@ -259,7 +259,7 @@ private fun openInDisasm(viewModel: ELFTraceViewModel, address: Long) {
 
 private fun copy(context: Context, text: String, label: String) {
     Clipboard.copy(context, text, label)
-    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    Messages.show("Copied")
 }
 
 @Composable
@@ -281,7 +281,7 @@ private fun StackStringRow(viewModel: ELFTraceViewModel, item: DeobfStackString,
         Column(Modifier.weight(1f)) {
             Text(
                 "0x%08X".format(item.address),
-                color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 10.sp
+                color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = SmallText
             )
             Text(
                 item.text,
@@ -301,7 +301,7 @@ private fun CopyButton(onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(32.dp)) {
         Icon(
             Icons.Default.ContentCopy,
-            contentDescription = "Copy",
+            contentDescription = tr("Copy"),
             tint = LocalELFTraceColors.current.textSecondary,
             modifier = Modifier.size(15.dp)
         )
@@ -323,18 +323,18 @@ private fun FindingCard(viewModel: ELFTraceViewModel, finding: DeobfFinding, pat
             Text(
                 finding.kind,
                 color = colors.annotation,
-                fontSize = 9.5.sp,
+                fontSize = SmallText,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
-            if (patched) Text(tr("PATCHED"), color = colors.address, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            if (patched) Text(tr("PATCHED"), color = colors.address, fontSize = SmallText, fontWeight = FontWeight.Bold)
         }
         Text(finding.title, color = colors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
         Text(
             finding.detail,
             color = colors.textSecondary,
             fontFamily = LocalCodeFontFamily.current,
-            fontSize = 10.sp,
+            fontSize = SmallText,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
@@ -344,7 +344,7 @@ private fun FindingCard(viewModel: ELFTraceViewModel, finding: DeobfFinding, pat
                 SmallAction("Patch NOP", colors.primary) {
                     viewModel.insights.patchFindings(listOf(finding.address)) { done ->
                         val message = if (done > 0) "NOP patched at 0x%08X".format(finding.address) else "Patch failed"
-                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        Messages.show(message)
                     }
                 }
             }
@@ -374,7 +374,7 @@ private fun ColumnScope.PatternList(viewModel: ELFTraceViewModel, report: DeobfR
         Text(
             "${counted(report.patterns.size, "finding")} · ${open.size} patchable",
             color = colors.textSecondary,
-            fontSize = 10.5.sp,
+            fontSize = SmallText,
             modifier = Modifier.weight(1f)
         )
         if (safe.isNotEmpty()) SmallAction(tr("NOP safe (%s)", safe.size), colors.primary) { confirm = safe }
@@ -410,7 +410,7 @@ private fun ColumnScope.PatternList(viewModel: ELFTraceViewModel, report: DeobfR
                 TextButton(onClick = {
                     confirm = null
                     viewModel.insights.patchFindings(chosen.map { it.address }) { done ->
-                        Toast.makeText(context, "$done of ${chosen.size} patched", Toast.LENGTH_SHORT).show()
+                        Messages.show("$done of ${chosen.size} patched")
                     }
                 }) { Text(tr("Patch")) }
             },
@@ -441,7 +441,7 @@ private fun DecryptorLab(viewModel: ELFTraceViewModel, candidates: List<DeobfCan
         Text(
             "Pick a detected decryptor, give it a ciphertext and run it under Unicorn. Buffer mode decrypts " +
                 "in place (buf, len); Stack mode passes a C string in x0 and reads the string it returns.",
-            color = colors.textSecondary, fontSize = 10.5.sp, lineHeight = 14.sp
+            color = colors.textSecondary, fontSize = SmallText, lineHeight = 14.sp
         )
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -480,7 +480,7 @@ private fun DecryptorLab(viewModel: ELFTraceViewModel, candidates: List<DeobfCan
             })
             Text(
                 "0x%08X".format(selected.address),
-                color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = 9.5.sp
+                color = colors.address, fontFamily = LocalCodeFontFamily.current, fontSize = SmallText
             )
         }
         OutlinedTextField(
@@ -503,7 +503,7 @@ private fun DecryptorLab(viewModel: ELFTraceViewModel, candidates: List<DeobfCan
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(tr("Samples"), color = colors.textSecondary, fontSize = 9.5.sp)
+                Text(tr("Samples"), color = colors.textSecondary, fontSize = SmallText)
                 inputs.forEach { sample ->
                     SmallAction(sample.take(16), colors.primary) {
                         input = sample
@@ -529,7 +529,7 @@ private fun DecryptorLab(viewModel: ELFTraceViewModel, candidates: List<DeobfCan
             Spacer(Modifier.width(8.dp))
             Text(
                 if (mode == "buffer") "in-place buffer (buf, len)" else "C string in x0, reads returned string",
-                color = colors.textSecondary, fontSize = 9.5.sp
+                color = colors.textSecondary, fontSize = SmallText
             )
         }
         result?.let { DecryptorResultCard(it, context) }
@@ -551,7 +551,7 @@ private fun DecryptorResultCard(res: DecryptorRun, context: Context) {
         if (outText != null) {
             Text(
                 "OUTPUT · ${res.candidate.name} · ${res.mode}",
-                color = colors.primary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold
+                color = colors.primary, fontSize = SmallText, fontWeight = FontWeight.Bold
             )
             Text(
                 outText,
@@ -566,20 +566,20 @@ private fun DecryptorResultCard(res: DecryptorRun, context: Context) {
             Text(
                 "HEX ${if (hex.length > 160) hex.take(160) + "…" else hex}",
                 color = colors.textSecondary, fontFamily = LocalCodeFontFamily.current,
-                fontSize = 9.5.sp, lineHeight = 13.sp
+                fontSize = SmallText, lineHeight = 13.sp
             )
         }
         if (res.note.isNotBlank()) {
             Text(
                 res.note,
                 color = if (res.failed) colors.fault else colors.textSecondary,
-                fontSize = 10.sp, lineHeight = 13.5.sp
+                fontSize = SmallText, lineHeight = 13.5.sp
             )
         }
         if (res.imports.isNotEmpty()) {
             Text(
                 "Imports: ${res.imports.joinToString(", ")}",
-                color = colors.textSecondary, fontSize = 9.5.sp, lineHeight = 13.sp
+                color = colors.textSecondary, fontSize = SmallText, lineHeight = 13.sp
             )
         }
     }
@@ -590,7 +590,7 @@ private fun AutoSectionHeader(text: String) {
     Text(
         text,
         color = LocalELFTraceColors.current.primary,
-        fontSize = 10.sp,
+        fontSize = SmallText,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(top = 4.dp, bottom = 1.dp)
     )
@@ -612,14 +612,14 @@ private fun DecodedRow(item: DeobfDecoded, context: Context) {
                 "0x%08X · %s".format(item.address, item.label),
                 color = colors.primary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.sp,
+                fontSize = SmallText,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 "enc: ${item.original.take(80)}",
                 color = colors.textSecondary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.sp,
+                fontSize = SmallText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -662,7 +662,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
         )
     }
 
-    Text(tr("Input (text, hex or base64)"), color = colors.textSecondary, fontSize = 10.5.sp)
+    Text(tr("Input (text, hex or base64)"), color = colors.textSecondary, fontSize = SmallText)
     Spacer(Modifier.height(4.dp))
     Box(
         Modifier
@@ -739,7 +739,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
     Spacer(Modifier.height(4.dp))
     if (state == Load.Idle) return
     LoadContent(state, "Decoding…", ::decode) { reply ->
-        Text(reply.status, color = colors.textSecondary, fontSize = 10.5.sp)
+        Text(reply.status, color = colors.textSecondary, fontSize = SmallText)
         Spacer(Modifier.height(6.dp))
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -758,7 +758,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
                         Text(
                             result.label,
                             color = colors.primary,
-                            fontSize = 10.sp,
+                            fontSize = SmallText,
                             fontWeight = FontWeight.SemiBold,
                             fontFamily = LocalCodeFontFamily.current
                         )
@@ -784,7 +784,7 @@ private fun SmallAction(label: String, tint: Color, onClick: () -> Unit) {
     Text(
         tr(label),
         color = tint,
-        fontSize = 10.sp,
+        fontSize = SmallText,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))

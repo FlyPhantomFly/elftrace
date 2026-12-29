@@ -87,6 +87,7 @@ import io.elftrace.app.ui.theme.MetaTone
 import io.elftrace.app.ui.theme.OverflowAction
 import io.elftrace.app.ui.theme.OverflowMenu
 import io.elftrace.app.ui.theme.SegmentedTabs
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.ui.theme.rememberReportingFieldState
 import io.elftrace.app.ui.theme.tr
@@ -210,7 +211,7 @@ internal fun PackageBar(state: PackageUiState, onOpen: () -> Unit, actions: List
                     ?: "Package   classes, strings and signature",
                 color = colors.textSecondary,
                 fontFamily = LocalCodeFontFamily.current,
-                fontSize = 10.5.sp,
+                fontSize = SmallText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -256,7 +257,7 @@ private fun PackageHeader(state: PackageUiState, actions: PackageActions) {
                     text = subtitle,
                     color = colors.textSecondary,
                     fontFamily = LocalCodeFontFamily.current,
-                    fontSize = 10.5.sp,
+                    fontSize = SmallText,
                     maxLines = 1,
                     // The end of a package name says more than its start.
                     overflow = TextOverflow.StartEllipsis
@@ -713,7 +714,7 @@ private fun InstructionLine(
             text = "%04x".format(offset),
             color = colors.address,
             fontFamily = LocalCodeFontFamily.current,
-            fontSize = 10.5.sp,
+            fontSize = SmallText,
             maxLines = 1,
             softWrap = false,
             modifier = Modifier.alignByBaseline()
@@ -1132,7 +1133,7 @@ private fun RowNote(
         text = text,
         color = color ?: LocalELFTraceColors.current.textSecondary,
         fontFamily = LocalCodeFontFamily.current,
-        fontSize = 10.sp,
+        fontSize = SmallText,
         lineHeight = 14.sp,
         maxLines = lines,
         overflow = if (startEllipsis && lines == 1) TextOverflow.StartEllipsis else TextOverflow.Ellipsis,
@@ -1147,7 +1148,7 @@ private fun RowValue(text: String) {
         text = text,
         color = LocalELFTraceColors.current.address,
         fontFamily = LocalCodeFontFamily.current,
-        fontSize = 10.5.sp,
+        fontSize = SmallText,
         maxLines = 1,
         softWrap = false
     )

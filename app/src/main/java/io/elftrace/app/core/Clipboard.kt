@@ -3,7 +3,6 @@ package io.elftrace.app.core
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.widget.Toast
 
 /**
  * Copying text to the clipboard.
@@ -39,23 +38,15 @@ object Clipboard {
             // letting the exception reach the input dispatcher.
             try {
                 manager.setPrimaryClip(ClipData.newPlainText(label, payload.take(64_000)))
-                Toast.makeText(
-                    context,
-                    "Copied the first 64 KB (clipboard limit)",
-                    Toast.LENGTH_SHORT
-                ).show()
+                Messages.show("Copied the first 64 KB (clipboard limit)")
                 return true
             } catch (_: Exception) {
-                Toast.makeText(context, "Clipboard is not available", Toast.LENGTH_SHORT).show()
+                Messages.show("Clipboard is not available")
                 return false
             }
         }
         if (cut) {
-            Toast.makeText(
-                context,
-                "Copied ${MAX_CHARS / 1000}K of ${text.length / 1000}K chars (clipboard limit)",
-                Toast.LENGTH_SHORT
-            ).show()
+            Messages.show("Copied ${MAX_CHARS / 1000}K of ${text.length / 1000}K chars (clipboard limit)")
         }
         return cut
     }

@@ -64,23 +64,24 @@ merges SymbioticSec/hermes-decomp#36; then pin upstream's merge commit.
 
 ## The plan
 
-Four things stand out after 4.3.0:
+Three things stand out after 4.4.0:
 
-- **The ELF side is mature.** What was missing was reading the packed pointer
-  lists that current build tools write (77, fixed and waiting for a release).
-  What is left there is better names and types (85, 86), not more views.
+- **The ELF side is mature.** It reads the packed pointer lists that current build
+  tools write (77). What is left there is better names and types (85, 86), not
+  more views.
 - **Changing apps is the best way to grow.** Small bytecode edits exist, but AI
   clients cannot reach them and they are forgotten (78). A real DEX writer (79)
   and a manifest editor (80) follow.
 - **Dart no longer needs Blutter.** Newer tools read a Flutter app's code
   without compiling a Dart runtime for each version (81).
-- **The app has outgrown its layout.** 4.3.0 added many tools, and most of them
-  went into one long menu (100 to 105). It also deserves a look of its own (106).
+
+The app's layout and look were renewed in 4.4.0; 103, 105 and 106 hold what is
+left of that.
 
 | Release | Items | Theme |
 |---|---|---|
-| 4.4 | 77, 78, 100, 102, first step of 81, the trial of 79 | Correct on today's apps, tools that can be found |
-| 4.5 | 90, 101, 103, 104, 106, 85, second step of 79 | Installing, comfort and a new look, names |
+| 4.5 | 78, first step of 81, the trial of 79, 90, 103 | Bytecode edits that last, installing, comfort |
+| 4.6 | 85, 106, second step of 79 | Names |
 | 5.0 | Rest of 79, 81 if its trial passes, 105 | DEX surgery and Dart |
 | Later | The rest, by demand | |
 
@@ -127,54 +128,6 @@ must not be able to sign an app without the user.
   `core/db/WorkspaceStore.kt`, `viewmodel/PackageBrowser.kt`,
   `viewmodel/NotesImport.kt`, `viewmodel/ApkRebuilder.kt`,
   `docs/APK_AND_DEX.md`.
-
-#### 100. Tools that can be found (M)
-
-The ⋮ menu of an open library is one flat list of 17 entries, 19 when it came
-from a package. **Security radar**, **Export report (HTML)** and **Share** sit
-side by side in no order, while the Analysis screen has only four tabs. A new
-user will not find half of what the app can do.
-
-1. Make Analysis the home of the tools. Its first tab, **Tools**, shows cards in
-   groups, each with one line saying what it does and its last result:
-   - *Understand:* Security radar, Call graph, String heatmap, Clone functions,
-     Deobfuscation
-   - *Name:* Recover Functions, Library Functions, Il2Cpp JSON, signature files
-   - *Compare and connect:* Compare Builds, Native Links, crash report
-2. Cut the ⋮ menu to what concerns the file: Bookmarks, Patch history, Export,
-   Share, Recent Files, Rebuild App. **Export** opens one sheet for the report
-   (Markdown or HTML), signatures and code.
-3. Radar findings and the Security tab overlap: show them in one place.
-4. Give packages and Hermes bundles the same Tools tab, with only what applies.
-
-- **Checked:** read (`ui/screens/HomeScreen.kt`).
-- **Done when:** no menu has more than eight entries, every tool is at most two
-  taps from an open file, nothing was lost (a test compares the list), and it
-  works at 200% text, in landscape and on a wide window.
-- **Touch:** `ui/screens/HomeScreen.kt`, `ui/screens/Extras.kt`,
-  `ui/screens/SecurityScreen.kt`, `AppShell.kt`, `viewmodel/KeyCommands.kt`,
-  the guide.
-
-#### 102. Messages that stay, and work you can see (M)
-
-The app reports through 95 pop-up messages (toasts), 82 of them the short kind.
-An error can be gone before it is read, and "Saved to …" has no way to open or
-share the file. Long jobs each show progress in their own sheet, so once it is
-closed nothing shows that an export is still running.
-
-1. One message bar in `AppShell` for results, with an action where there is one:
-   **Open**, **Share**, **Undo**, **Copy**. Errors stay until dismissed, or
-   appear beside the field or row that caused them.
-2. A small activity mark in the frame while something runs. It opens a list of
-   the jobs with progress and Cancel, and leads back to each one's screen.
-3. A notification for a job that is still running when the user leaves the app,
-   and when it ends. Check what Android allows for the export's length first.
-
-- **Checked:** read.
-- **Done when:** no error is shown only as a toast, each saved file can be
-  opened or shared from its message, and TalkBack reads the messages.
-- **Touch:** `AppShell.kt`, `MainActivity.kt`, a new `viewmodel/Activity.kt`,
-  the screens that call `Toast.makeText`, `viewmodel/CodeExporter.kt`.
 
 #### 90. Installing under developer verification (M, before 2027)
 
@@ -291,146 +244,41 @@ as unknown instead of guessing. If the trial fails, keep step 1 and stop.
 
 ### Medium
 
-#### 101. Back, forward and where was I (S)
+#### 103. Readable and usable for everyone: what is left (S)
 
-System back walks through the functions that were opened. With none left it
-leaves the app, even from Analysis or in the middle of a package's code. The
-flowchart, the Hermes code, the package browser and IDA View each keep a history
-of their own, and only IDA View has a forward button.
+Contrast, text sizes, headings and translated descriptions came with 4.4.0. Open:
 
-1. One order for back: close the sheet, undo the last step in the code, return
-   to the screen it was opened from, then Files, and only then leave.
-2. A **Forward** button, and a list of recent places on a long press of Back.
-3. Keep the scroll position and the chosen row with each place.
+1. Go through one whole task with TalkBack: open a file, find a function, patch
+   it, save it. Give long presses a named action where one is missing.
+2. Measure the real touch areas on the phone and widen those that are too small.
+   Android advises 48 dp; some icon buttons are smaller.
+3. A compact density for those who want the row heights of 4.3.0. Text size at
+   90% comes close.
 
-- **Checked:** read (`MainActivity.kt`, `viewmodel/ELFTraceViewModel.kt`).
-- **Done when:** a test walks from a package to a method, its library, a string
-  and a caller, and back returns through each. Android's predictive back
-  animation shows the right screen.
-- **Touch:** `MainActivity.kt`, `AppShell.kt`, `viewmodel/ELFTraceViewModel.kt`,
-  `viewmodel/PackageBrowser.kt`, `ui/screens/FlowchartScreen.kt`,
-  `ui/screens/HermesCodeScreen.kt`, `ui/screens/IdaView.kt`.
-
-#### 103. Readable and usable for everyone (M)
-
-- **Small text.** 200 places use text under 11 sp, down to 8.5 sp. Text size can
-  be raised, but the default is hard to read for many.
-- **Weak contrast.** Accessibility guidelines (WCAG) ask for 4.5 to 1 for small
-  text. In the light theme register names reach 2.9 and mnemonics 3.8. White on
-  the dark theme's main colour, as on **Open**, reaches 3.1.
-- **TalkBack.** Only two places are marked as headings, nothing offers its long
-  press as a named action, and the 40 icon descriptions written in the code are
-  English in every language.
-- **Small buttons.** Many icon buttons are 26 to 44 dp; Android advises 48 dp.
-
-1. Correct the colours, and add a test that computes the contrast of each theme,
-   page tint and accent.
-2. A type scale in the theme with 11 sp as the smallest size, used instead of
-   numbers in the screens. Row heights may grow; offer a compact density for
-   those who want today's.
-3. Headings, row actions and translated descriptions. Then go through one whole
-   task with TalkBack: open a file, find a function, patch it, save it.
-4. Measure the real touch areas on the phone and widen those that are too small.
-
-- **Checked:** contrast computed from `ui/theme/Color.kt`; the rest read.
 - **Touch:** `ui/theme/`, `ui/screens/`, `ui/components/`.
 
-#### 104. A first screen that helps (S)
+#### 106. The new look: small touches (S)
 
-With nothing open, the app shows the title, **Apps**, **Open** and a row of
-small chips for recent files. It does not say what it can open or what to do
-next, and nothing is saved for when Android closes the app in the background.
+The logos, the start screen and the Phantom theme came with 4.4.0. Open: the
+chosen logo on the About page, and the same hand in empty lists and in the wait
+for a long decompile. The code itself stays calm, and nothing may add a wait or
+a tap.
 
-1. Three starting points, each with one sentence: an installed app, a file, and
-   the MCP server for AI clients.
-2. Recent files as rows with their kind, date and notes, instead of chips.
-3. After opening a file, up to three suggestions from what was found, such as
-   "This library has 12 native methods" or "This is a Flutter app".
-4. Return to the last file, screen and function after Android closed the app.
-   Offer it rather than doing it at once: a large file takes a while.
+- **Touch:** `ui/components/`, `ui/screens/`; `tools/make_logos.py` draws the
+  pictures.
 
-- **Checked:** read. Try first what happens now when the system ends the app.
-- **Touch:** `ui/screens/HomeScreen.kt`, `ui/screens/RecentFilesSheet.kt`,
-  `viewmodel/ELFTraceViewModel.kt`, `viewmodel/RecentFiles.kt`.
+#### 105. The decompiled code follows the other views (M)
 
-#### 106. A look of its own: logo, launch screen and phantom theme (M)
+Since 4.4.0 Disasm, Flowchart and Hex keep to the same place, and two views fit on
+one screen. **Decompile** does not follow them: the Ghidra adapter
+(`tools/ghidra-decompiler/adapter.cc`) prints plain text. Addresses for each line
+need Ghidra's markup output, a rebuilt helper library, and a way to keep them
+through our own clean-up of the text. Then tapping a decompiled line can mark its
+instructions, and the other way round.
 
-The app looks tidy and a little anonymous. The owner's GitHub profile already has
-a strong picture to draw from: a winged phantom in night blue with violet eyes,
-traced in horizontal strokes like terminal output, with stars, thin lines, wide
-small capitals and an `adb` prompt. How the app works comes first: none of this
-may add a wait, a tap or noise to a working screen.
-
-**1. The theme "Phantom",** beside Dark, Light and AMOLED. Night `#081831` for
-the page, steel `#1D5180` for borders, signal `#2F789F` and the pale blue of the
-strokes for accents, violet `#A855F7` only for what is alive or found: a running
-job, a new finding. Signal blue is dark on night, so it is for lines, not text;
-the contrast test of 103 decides.
-
-**2. A better logo.** Keep the idea of the E whose middle bar is a trace arrow,
-and draw it again: even stroke widths, optical centring, readable at 24 dp. The
-single-colour layer for Android's themed icons gets a drawing of its own; today it
-reuses the coloured one.
-
-**3. A choice of logos** under Settings, Appearance, each with a preview:
-
-| Name | Picture |
-|---|---|
-| Trace | The new E with its arrow, the default |
-| Phantom | The winged phantom's outline and two violet eyes |
-| Phantom E | The E with wings, eyes in the arrow bar |
-| Terminal | A prompt and a block cursor in the profile's strokes |
-| Classic | Today's icon |
-
-The choice changes the launcher icon, the launch screen and the About page. The
-launcher icon switches through `activity-alias` entries, one per logo. Some
-launchers then drop a shortcut the user placed, so say so before switching, and
-keep the files, share targets and update path working from every alias.
-
-**4. The launch screen.** Android 12 and later always show the icon first; use
-that moment for a short animation of the chosen logo (under one second, never
-held longer than loading takes) and give older versions the same background. It
-runs into the start screen of 104, which carries the scene: the phantom drawn
-stroke by stroke over a few stars, eyes blinking, the version and the last file
-in a prompt line, then the three starting points. It plays once per launch, a tap
-skips it, and it is still when Android's animations are off. Opening a file from
-another app goes straight to that file.
-
-**5. Small touches** in the same hand: empty lists, the wait for a long decompile
-and the About page. The code itself stays calm.
-
-- **Order:** sketches of the logos and the start screen for the owner to choose
-  from, then 1 and 2, then 3 to 5.
-- **Watch out for:** the phantom is built on Android's robot. Read
-  [Google's brand rules](https://developer.android.com/distribute/marketing-tools/brand-guidelines)
-  before it becomes an app icon, or draw a head of our own.
-- **Checked:** the profile and our icon looked at; launcher behaviour not tried.
-- **Done when:** the start to a usable screen is no slower than in 4.3.0
-  (measured), every logo is sharp in round, square and themed shapes, the choice
-  survives an update, and the pictures are vectors that add little to the APK.
-- **Touch:** `app/src/main/res/`, `AndroidManifest.xml`, `MainActivity.kt`,
-  `ui/theme/Appearance.kt`, `ui/theme/Color.kt`,
-  `ui/components/AppearanceDialog.kt`, `ui/screens/HomeScreen.kt`,
-  `docs/assets/banner.svg`.
-
-#### 105. Read two views of a function together (M)
-
-Disasm, Decompile, Flowchart and Hex are separate tabs. Comparing a decompiled
-line with its instructions means switching and searching each time.
-
-1. **Keep the place.** Switching tabs shows the same address in the other view.
-   This helps phones most and needs no new layout.
-2. **Side by side.** On a wide window let the code area hold two views that
-   scroll together; on a phone in portrait, one above the other on request.
-3. **Tap to match.** Mark the instructions of a decompiled line. That needs
-   addresses in the decompiler's output: check what Ghidra's adapter and the
-   in-house decompiler can give before promising it.
-4. A header with the function's name that stays while scrolling.
-
-- **Checked:** read; whether the addresses exist was not checked.
-- **Touch:** `AppShell.kt`, `ui/WindowLayout.kt`, `ui/screens/DisasmScreen.kt`,
-  `ui/screens/DecompileScreen.kt`, `ui/screens/FlowchartScreen.kt`,
-  `ui/screens/HexScreen.kt`, `src/ghidra.rs`, `src/decompiler/codegen.rs`.
+- **Checked:** read.
+- **Touch:** `src/ghidra.rs`, `src/decompiler/codegen.rs`,
+  `ui/screens/DecompileScreen.kt`, `ui/screens/DisasmScreen.kt`.
 
 #### 85. Names from debug data (M)
 
@@ -534,7 +382,7 @@ means asking many times, and native code search leaves Hermes out.
    asked. Offer it as an MCP tool.
 2. One search box in the app, reached from every screen and with Ctrl+K. It also
    takes an address, and the names of tools and settings, so that typing "clone"
-   finds Clone functions. Depends on 100 for the list of tools.
+   finds Clone functions. It belongs on the **Tools** tab.
 3. Each hit opens in its own view, and back returns to the results.
 
 - **Checked:** read.
@@ -710,9 +558,9 @@ DexFile (79) reads and writes it, should that change.
 
 #### 99. Split the largest files (M)
 
-`src/mcp.rs` has 7,800 lines, `ELFTraceViewModel.kt` 3,475 and `HomeScreen.kt`
-2,443. Move a part out whenever an item above touches it: 100 for `HomeScreen.kt`,
-101 for the view model's history. No separate rewrite.
+`src/mcp.rs` has 7,800 lines, `ELFTraceViewModel.kt` 3,672 and `HomeScreen.kt`
+2,327. Move a part out whenever an item above touches it, as 4.4.0 did with the
+export sheet, the tools and the history. No separate rewrite.
 
 #### 92. HTTP keep-alive and compressed requests (S)
 
@@ -754,7 +602,7 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
-### Unreleased
+### 4.4.0
 
 77. **Packed relocations: RELR and Android APS2.** One bounded reader
     (`src/relocs.rs`) for the plain and packed lists of pointers a loader fills
@@ -767,6 +615,38 @@ Considered and left out, so they are not proposed again without a new reason:
     from API 28, and of 77 system libraries sampled, 58 use APS2 and 75 RELR.
     `tests/packed_relocation_tests.rs` compares four forms on four
     architectures.
+
+100. **Tools that can be found.** The **Tools** tab under Analysis holds every
+    tool that applies to the open file, in groups, and **Export** is one sheet
+    (`viewmodel/Tools.kt`, `ui/screens/ToolsScreen.kt`, `ExportSheet.kt`).
+
+101. **Back, forward and where was I.** One history for code, screens and tabs,
+    with a list of recent places (`viewmodel/Trail.kt`). The package browser, IDA
+    View and the Hermes code keep their own steps inside their screen.
+
+102. **Messages that stay, and work you can see.** A message bar with actions,
+    a mark with the running jobs, and a notification outside the app
+    (`core/Messages.kt`, `core/JobService.kt`, `viewmodel/RunningJob.kt`).
+    Android stops this kind of notification job after six hours a day.
+
+103. **Readable for everyone, first part.** No text under 11 sp, contrast of at
+    least 4.5 to 1 checked by a test in every theme, accent and tint, headings
+    for TalkBack and translated descriptions (`ui/theme/Contrast.kt`).
+
+104. **A first screen that helps.** Three ways in, recent files with their notes,
+    suggestions after opening a library, and going on where you were
+    (`ui/screens/StartScreen.kt`, `viewmodel/LastPlace.kt`, `Suggestions.kt`).
+
+105. **Two views of a function, first part.** Disasm, Flowchart and Hex keep the
+    same place, and two views share the screen (`ui/screens/ReadingPlace.kt`).
+
+106. **A look of its own.** Nine logos chosen by the owner, each with a
+    single-colour version, the phantom of the start screen traced from the
+    owner's own picture, and the Phantom theme (`tools/make_logos.py`,
+    `core/AppLogo.kt`, `ui/components/PhantomScene.kt`). The launcher entries
+    start a small activity of their own, which costs about 50 ms on a cold start
+    (319 against 269 ms, median of 8). Without it Android closes the app, and the
+    file open in it, when another logo is chosen.
 
 ### 4.3.0
 
@@ -1082,7 +962,7 @@ fixed mutation tests of 40.
     `.so`, `.apk` and `.hbc` hand the URI from `MainActivity` to `HomeScreen`,
     which imports it through `InputCache` and the ViewModel (Hermes also
     recognised by header magic); a `FileProvider` over `cache/` backs Share in
-    the open-file menu. Touch `AndroidManifest.xml`, `MainActivity.kt`,
+    the open-file menu. Touch `AndroidManifest.xml`, `AppActivity.kt`,
     `HomeScreen.kt`, `core/InputCache.kt`, `viewmodel/ELFTraceViewModel.kt`.
 
 33. **Stream Hermes bundles into native memory.** `HermesBundle::open_path`

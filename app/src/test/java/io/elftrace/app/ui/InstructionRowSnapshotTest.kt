@@ -49,11 +49,14 @@ import io.elftrace.app.ui.screens.SheetAction
 import io.elftrace.app.ui.screens.SheetActionGrid
 import io.elftrace.app.ui.screens.isReturnInstruction
 import io.elftrace.app.ui.screens.patchPresetsFor
+import io.elftrace.app.ui.theme.AccentPreset
 import io.elftrace.app.ui.theme.ChoiceChip
 import io.elftrace.app.ui.theme.DarkThemeColors
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.ui.theme.LightThemeColors
 import io.elftrace.app.ui.theme.SheetActionTile
+import io.elftrace.app.ui.theme.ThemeMode
+import io.elftrace.app.ui.theme.themeColors
 import java.io.File
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -607,7 +610,7 @@ class InstructionRowSnapshotTest {
 
         assertTrue(
             "selected chip border is the accent, got #${Integer.toHexString(border)}",
-            channelDelta(border, DarkThemeColors.primary.toArgb()) <= 24
+            channelDelta(border, themeColors(ThemeMode.Dark, true, AccentPreset.Teal, null, null).primary.toArgb()) <= 24
         )
         assertTrue(
             "selected chip keeps the surface showing through, got #${Integer.toHexString(inner)}",

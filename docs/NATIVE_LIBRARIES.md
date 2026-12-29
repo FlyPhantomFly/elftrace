@@ -65,8 +65,15 @@ The buttons above the code:
 | **Calls** | List who calls this function (**Callers**) and what it calls (**Callees**) |
 | **Trace** | Follow one register: where its value came from and where it goes |
 
-The star bookmarks the function, and the arrow takes you back to the previous
-one.
+The star bookmarks the function. The arrows take you back to the code you read
+before and forward again; hold the back arrow for a list of recent places.
+Android's own back goes the same way, screen by screen, before it leaves the app.
+
+Changing between **Disasm**, **Flowchart** and **Hex** keeps your place in the
+function. The button at the end of the tabs shows two views at once, side by side
+on a wide window and one above the other on a phone. When you scroll
+**Disasm** or **Hex**, or tap a block of the flowchart, the other view follows. **Decompile** does not follow, because its lines
+carry no addresses.
 
 Tap an instruction for more actions. **Jump** follows a branch or call, **Find
 XREFs** lists the code that refers to the address, **Rename** gives the function
@@ -161,8 +168,8 @@ These are leads to check, not proof.
 ## Hidden text and anti-debugging
 
 Some libraries keep their text scrambled, or check whether someone is watching
-them run. In the menu on the file card, choose **Deobfuscation**. It has four
-tabs.
+them run. Go to **Analysis**, then **Tools**, and tap **Deobfuscation**. It has
+four tabs.
 
 - **Auto** shows what a scan of the whole library found: text it could
   unscramble, and functions that look like they do the unscrambling
@@ -184,17 +191,19 @@ The scan goes by patterns, so treat its results as leads to verify.
 
 ## Views of the whole library
 
-The menu on the file card also has:
+The **Tools** tab on the **Analysis** screen lists everything ELFTrace can do
+with the open file, and shows the last result of each tool. Among them:
 
-- **Security radar**: the security findings grouped by kind, with a score out
-  of 100. A higher score means the library works harder at hiding itself.
+- **Security radar** opens the **Security** tab. Its score out of 100 is higher
+  the harder the library works at hiding itself.
 - **Call graph**: which function calls which, and how often. Type to filter,
   and tap a row to open the function that is called.
 - **String heatmap**: the functions that use the most text, with examples. They
   are often a good place to start.
 - **Clone functions**: groups of functions with the same code.
-- **Patch history**: the changes you have made to the library, with the bytes
-  before and after. It can be saved to a file.
+
+**Patch history**, in the menu on the file card, lists the changes you have made
+to the library, with the bytes before and after. It can be saved to a file.
 
 ## Search all the code
 
@@ -223,8 +232,8 @@ how many more there were.
 ## When names are missing
 
 A *stripped* library has had most of its names removed. Functions show up as
-`sub_` followed by an address. Three things help. They are in the menu on the
-file card.
+`sub_` followed by an address. Three things help. They are on the **Analysis**
+screen, under **Tools**.
 
 - **Recover Functions** looks for places where functions start and adds them to
   the list.
@@ -237,8 +246,9 @@ file card.
   time you open the library.
 
 **Library Functions** knows the libraries that ship with ELFTrace. To use a
-signature file of your own, choose **Apply a signature file**; **Export
-signatures** makes one from a library that still has its names.
+signature file of your own, choose **Apply a signature file**. To make one from a
+library that still has its names, choose **Export** in the menu on the file card,
+then **Signatures**.
 
 Then rename functions yourself as you work out what they do. A good name makes
 every function that calls it easier to read.
@@ -248,7 +258,7 @@ every function that calls it easier to read.
 To see what changed in an update:
 
 1. Open the newer library.
-2. In the menu on the file card, choose **Compare Builds**.
+2. Go to **Analysis**, then **Tools**, and tap **Compare Builds**.
 3. Pick the older file and run the comparison.
 
 Functions are listed as changed, added, removed or unchanged. Tap one to see the
@@ -256,10 +266,10 @@ two side by side.
 
 ## Write a report
 
-**Export report** in the file card's menu writes a summary of the library to a
-Markdown file in your Download folder: its details, the security findings, any
-plugin findings and the patches you made. **Export report (HTML)** writes the
-same as a web page. Your names and notes are not in it; **Export notes** saves
+Choose **Export** in the menu on the file card, then **Report (Markdown)**. It
+writes a summary of the library to a file in your Download folder: its details,
+the security findings, any plugin findings and the patches you made. **Report
+(HTML)** writes the same as a web page. Your names and notes are not in it; **Export notes** saves
 those.
 
 ## Export code
@@ -271,7 +281,9 @@ programs. The file goes to your Download folder.
 
 Large libraries take a long time, up to an hour with Ghidra. **Quick** uses the
 built-in decompiler, which is much faster and gives rougher code. You can hide
-the export and keep working, but leave ELFTrace open or Android may stop it.
+the export and keep working. If you leave ELFTrace, a notification shows how far
+it is. Android still limits how long an app may work out of sight, so keep
+ELFTrace open for a very large library.
 
 ## Plugins
 

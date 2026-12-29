@@ -56,6 +56,11 @@ Android asks you before it does anything.
 
 ## Find your way around
 
+With nothing open, the Files screen offers three ways to start: an installed app,
+a file, or the [MCP server](AI_CLIENTS.md) for AI clients. After you open a
+library, a row above the function list suggests what to look at next; the cross
+hides it.
+
 There are four screens, listed along the bottom of the window. On a tablet or
 other wide window they run down the left side.
 
@@ -63,7 +68,7 @@ other wide window they run down the left side.
 |---|---|
 | **Files** | Open files and browse the list of functions |
 | **Code** | Read one function: **Disasm**, **Decompile**, **Flowchart** and **Hex** |
-| **Analysis** | Search the text in a file (**Strings**), run functions (**Emulate**), check a library (**Security**) and search all its code (**Search**) |
+| **Analysis** | See every tool for the open file (**Tools**), search its text (**Strings**), run functions (**Emulate**), check a library (**Security**) and search all its code (**Search**) |
 | **Plugins** | Run ready-made searches, such as looking for root detection |
 
 The **Settings** button (the gear on the Files screen) opens a dialog with
@@ -74,8 +79,13 @@ the [Reverse Engineering Discussion](https://t.me/+WeB9czfzI54zNWY5)
 group on Telegram. **About** shows the app version, links to the documentation
 and changelog for that version, and lists the licences.
 
-**Appearance** sets the theme (dark, light, AMOLED black, or the same as the
-phone), an accent colour (a preset, your own, or one taken from a picture), a
+While something runs, such as an export, a line above the navigation says so. Tap
+it to see how far it is, to go to it or to cancel it. Messages appear at the
+bottom of the screen. After a file is saved, the message can open or share it;
+after a patch, it can undo it. A message about an error stays until you close it.
+
+**Appearance** sets the theme (dark, light, AMOLED black, the night-blue
+**Phantom**, or the same as the phone), the app's logo, an accent colour (a preset, your own, or one taken from a picture), a
 tint for the page, the text size, the font of the code (you can import a font
 file; the Hex view stays monospace so its columns line up) and the language.
 With Hindi or Russian chosen, buttons, tabs, menus, headings and field names
@@ -124,7 +134,8 @@ to get some of them back.
 ## Coming back later
 
 When no file is open, the Files screen lists what you used lately under
-**Recent**. Your function names (those from an Il2Cpp JSON too), notes, bookmarks
+**Recent**. **Go on where you were** opens the last file at the function and tab
+you left it at. Your function names (those from an Il2Cpp JSON too), notes, bookmarks
 and patches for a library are kept and return when you open it again, and so are
 your edits to a Hermes bundle.
 Tap **Manage** (or choose **Recent Files** from the menu on the file card) to pin,
@@ -140,6 +151,13 @@ Tick the ones you want and tap **Carry over**. Unsure matches start unticked.
 Patches stay behind, because the bytes they change differ between versions. You
 can also start it yourself: open the new version, then in Recent Files choose
 **Carry over to the open library** on the old one.
+
+## Choose a logo
+
+Under **Appearance**, **Logo** has nine icons for the home screen: E Ghost
+(the first one), Night Shell, Caped, Hex Ghost, Hood, Night Flight, Trace Ghost,
+Prompt Phantom, and Classic, the icon of earlier versions. When you choose another, some home screens drop the shortcut you placed. Put it back from
+the list of apps.
 
 ## Keyboard shortcuts
 

@@ -1,6 +1,5 @@
 package io.elftrace.app.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,7 +26,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -41,6 +39,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import io.elftrace.app.core.Messages
 import io.elftrace.app.ui.OnKeyCommand
 import io.elftrace.app.ui.components.ClampedCodeFontScale
 import io.elftrace.app.ui.copyText
@@ -92,6 +91,8 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
         }
         list
     }
+    val rowAddresses = remember(rows) { rows.map { it.address } }
+    FollowReading(listState, rowAddresses, viewModel.readingAt, enabled = search.current == null)
     LaunchedEffect(search.current, rows) {
         val at = search.current ?: return@LaunchedEffect
         val index = rows.indexOfFirst { at in it.address until it.address + it.bytes.size }
@@ -132,7 +133,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        Icons.Default.ChevronLeft, contentDescription = "Prev 2KB",
+                        Icons.Default.ChevronLeft, contentDescription = tr("Prev 2KB"),
                         tint = if (startAddress >=
                             2048L
                         ) {
@@ -148,7 +149,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     onClick = { viewModel.loadHexDump(startAddress + 2048L, 2048) },
                     modifier = Modifier.size(32.dp)
                 ) {
-                    Icon(Icons.Default.ChevronRight, contentDescription = "Next 2KB", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.ChevronRight, contentDescription = tr("Next 2KB"), tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                 }
 
                 IconButton(
@@ -158,7 +159,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     },
                     modifier = Modifier.size(32.dp)
                 ) {
-                    Icon(Icons.Default.NearMe, contentDescription = "Go to Address", tint = colors.primary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.NearMe, contentDescription = tr("Go to Address"), tint = colors.primary, modifier = Modifier.size(18.dp))
                 }
 
                 val copyDump = {
@@ -181,7 +182,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                     onClick = copyDump,
                     modifier = Modifier.size(32.dp)
                 ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Hex", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.ContentCopy, contentDescription = tr("Copy Hex"), tint = colors.textPrimary, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -301,7 +302,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 text = "u32: 0x${"%08X".format(u32)}",
                                 color = colors.textSecondary,
                                 fontFamily = CodeFont.Mono.family,
-                                fontSize = 10.sp,
+                                fontSize = SmallText,
                                 maxLines = 1
                             )
                         }
@@ -335,7 +336,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = colors.primary,
-                                contentColor = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
+                                contentColor = colors.onPrimary
                             ),
                             modifier = Modifier.height(scaledHeight(36.dp))
                         ) {
@@ -388,17 +389,17 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         clean.length % 2 != 0 ||
                                         !clean.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
                                     ) {
-                                        Toast.makeText(context, "Invalid hex bytes", Toast.LENGTH_SHORT).show()
+                                        Messages.show("Invalid hex bytes")
                                     } else {
                                         val newBytes = ByteArray(clean.length / 2) { idx ->
                                             clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
                                         }
                                         viewModel.patchHexBytes(row.address, newBytes) { ok ->
                                             if (ok) {
-                                                Toast.makeText(context, "Patched ${plural(newBytes.size, "byte")}", Toast.LENGTH_SHORT).show()
+                                                viewModel.sayPatched("Patched ${plural(newBytes.size, "byte")}")
                                                 editingRow = null
                                             } else {
-                                                Toast.makeText(context, "Patch failed", Toast.LENGTH_SHORT).show()
+                                                Messages.show("Patch failed")
                                             }
                                         }
                                     }
@@ -564,14 +565,14 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                             viewModel.loadHexDump(addr, 2048)
                                             showGotoDialog = false
                                         } else {
-                                            Toast.makeText(context, "Invalid hex address", Toast.LENGTH_SHORT).show()
+                                            Messages.show("Invalid hex address")
                                         }
                                     } else if (dialogMode == "calc") {
                                         if (calcValue != null && calcValue >= 0L) {
                                             viewModel.loadHexDump(calcValue, 2048)
                                             showGotoDialog = false
                                         } else {
-                                            Toast.makeText(context, "Invalid expression", Toast.LENGTH_SHORT).show()
+                                            Messages.show("Invalid expression")
                                         }
                                     } else {
                                         val query = if (findText) gotoAddressInput else gotoAddressInput.trim()

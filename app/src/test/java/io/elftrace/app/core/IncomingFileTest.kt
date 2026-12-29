@@ -6,7 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.FileProvider
-import io.elftrace.app.MainActivity
+import io.elftrace.app.AppActivity
 import java.io.ByteArrayInputStream
 import java.io.File
 import org.junit.Assert.assertArrayEquals
@@ -120,7 +120,7 @@ class IncomingFileTest {
     }
 
     @Test
-    fun `view and send intents resolve to MainActivity for so apk and hbc`() {
+    fun `view and send intents resolve to AppActivity for so apk and hbc`() {
         for (mime in listOf(
             "application/vnd.android.package-archive",
             "application/x-sharedlib",
@@ -175,5 +175,5 @@ class IncomingFileTest {
     private fun resolves(intent: Intent): Boolean =
         context.packageManager
             .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            .any { it.activityInfo?.name == MainActivity::class.java.name }
+            .any { it.activityInfo?.name == AppActivity::class.java.name }
 }

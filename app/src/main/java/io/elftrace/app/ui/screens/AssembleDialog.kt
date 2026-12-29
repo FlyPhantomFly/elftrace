@@ -77,7 +77,7 @@ internal fun AssembleSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column {
-                Text(tr("Assemble"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Assemble"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                 Text(
                     "0x%08X".format(state.address),
                     color = colors.address,

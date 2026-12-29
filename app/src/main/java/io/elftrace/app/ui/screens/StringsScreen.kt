@@ -228,14 +228,14 @@ fun StringsScreen(viewModel: ELFTraceViewModel) {
                                                 "0x${"%08X".format(ref.from_address)}",
                                                 color = colors.address,
                                                 fontFamily = LocalCodeFontFamily.current,
-                                                fontSize = 10.sp
+                                                fontSize = SmallText
                                             )
                                         }
                                         Text(
                                             ref.instruction,
                                             color = colors.textPrimary,
                                             fontFamily = LocalCodeFontFamily.current,
-                                            fontSize = 10.sp,
+                                            fontSize = SmallText,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -369,7 +369,7 @@ private fun HermesStringsPane(viewModel: ELFTraceViewModel) {
             Text(
                 text = stringCountLabel(rows.size, total),
                 color = colors.textSecondary,
-                fontSize = 10.5.sp,
+                fontSize = SmallText,
                 modifier = Modifier.padding(horizontal = 2.dp)
             )
         }

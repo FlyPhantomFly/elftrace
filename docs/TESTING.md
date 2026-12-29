@@ -87,7 +87,11 @@ and `viewmodel/CodeExporterTest.kt` do for the code export and
 `ui/IdentifySheetTest.kt` and `viewmodel/FunctionIdentifierTest.kt` for the
 library functions,
 `ui/HermesStringEditViewTest.kt` and `viewmodel/HermesStringEditorTest.kt` for
-the string editor; the Compose tests
+the string editor; `ui/NewScreensTest.kt` renders the start screen, the Tools
+tab, exports, jobs and messages, `ui/PaletteContrastTest.kt` checks that text is
+readable in every theme, accent and page tint, and `viewmodel/TrailTest.kt` walks
+back and forward; `core/AppLogoTest.kt` checks that the launcher has one entry and
+that every logo fits a round icon and keeps its face in one colour. The Compose tests
 also cover the cancel/elapsed UI in the decompile, emulate and Hermes screens.
 
 `tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`
@@ -221,6 +225,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 4.4.0 | 820/820 | 575/575 | phone smoke 16/16, screens 7/7, both on a side-by-side copy on a second display; by script: two views that follow each other, going on at the same function and tab after the process ended, a long export that goes on outside the app, Undo from the message bar, choosing each new logo with the app staying open; update from 4.3.0 on an Android 16 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.3.0 | 809/809 | 542/542 | phone smoke 16/16, screens 7/7 on a second display; targeted 22/22 with the same replies as the desktop server, path confinement 5/5, read-only mode 12/12; Frida 17 hooks 6/6 (ARM64 and Thumb); update from 4.2.0 on an Android 16 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.2.0 | 766/766 | 487/487 | phone smoke 16/16, screens 7/7; targeted 11/11 (manifest switches: debuggable `run-as`, cleartext HTTP 200, exported component launched from outside on a non-debuggable app, user-CA TLS trust, in-place network security config edit, stale build discarded); update from 4.1.0 on an Android 14 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.1.0 | 738/738 | 470/470 | phone smoke 16/16, screens 7/7 on a second display; targeted 7/7 (callers questions cost a round trip once indexed, `search_code` by import and instruction, `read_crash` by build ID and another build's); update from 4.0.0 on an Android 14 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |

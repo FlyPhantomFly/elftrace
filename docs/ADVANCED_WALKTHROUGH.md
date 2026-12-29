@@ -55,7 +55,7 @@ method by a long name such as `Java_com_example_App_unlock`. A library can
 instead hand Java a table of its methods when it loads. ELFTrace found such a
 table and took the name `unlock` from it.
 
-Now open the menu on the file card and choose **Recover Functions**. The count
+Now go to **Analysis**, then **Tools**, and tap **Recover Functions**. The count
 goes from 12 to 22 symbols. The new ones are called `sub_` plus their address.
 
 > **Don't stop at the first list.** Before this step the library seemed to have

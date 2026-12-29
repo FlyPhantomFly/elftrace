@@ -14,7 +14,7 @@ import androidx.core.content.edit
 import java.io.File
 
 /** Theme choice; Auto follows the system's day/night setting. */
-enum class ThemeMode { Dark, Light, Amoled, Auto }
+enum class ThemeMode { Dark, Light, Amoled, Auto, Phantom }
 
 /** Accent choices; the colour itself comes from [AccentPreset.color]. */
 enum class AccentPreset(val label: String, val color: Color) {
@@ -99,7 +99,7 @@ class AppearanceState internal constructor(private val prefs: SharedPreferences)
     fun updateMode(value: ThemeMode) {
         mode = value
         persist(KEY_MODE, value.name)
-        if (value == ThemeMode.Dark || value == ThemeMode.Amoled) persist(KEY_LAST_DARK, value.name)
+        if (value != ThemeMode.Light && value != ThemeMode.Auto) persist(KEY_LAST_DARK, value.name)
     }
 
     fun updateAccent(value: AccentPreset) {
@@ -126,7 +126,7 @@ class AppearanceState internal constructor(private val prefs: SharedPreferences)
         (systemScale * textScale).coerceIn(0.5f, 3f)
 
     fun isDark(systemDark: Boolean): Boolean = when (mode) {
-        ThemeMode.Dark, ThemeMode.Amoled -> true
+        ThemeMode.Dark, ThemeMode.Amoled, ThemeMode.Phantom -> true
         ThemeMode.Light -> false
         ThemeMode.Auto -> systemDark
     }

@@ -68,7 +68,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -76,6 +75,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +88,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.drop
+
+/** Marks a title, so a screen reader can jump from one to the next. */
+fun Modifier.heading(): Modifier = semantics { this.heading() }
 
 /**
  * Small label that names a group of controls or a block of metadata.
@@ -103,11 +106,11 @@ fun Eyebrow(
     Text(
         text = tr(text),
         color = color ?: colors.textSecondary,
-        fontSize = 9.5.sp,
+        fontSize = SmallText,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 1.1.sp,
         maxLines = 1,
-        modifier = modifier
+        modifier = modifier.heading()
     )
 }
 
@@ -172,7 +175,7 @@ fun MetaChip(
             Text(
                 text = tr(text),
                 color = fg,
-                fontSize = 9.5.sp,
+                fontSize = SmallText,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.6.sp,
                 maxLines = 1,
@@ -378,7 +381,7 @@ fun DialogPrimaryButton(
     val colors = LocalELFTraceColors.current
     // Same rule the segmented tabs use: the bright dark-theme teal takes the
     // page background, the darker light-theme blue keeps white.
-    val onPrimary = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
+    val onPrimary = colors.onPrimary
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -516,7 +519,7 @@ fun SegmentedTabs(
     val colors = LocalELFTraceColors.current
     // White on the dark-theme teal sits at ~2.7:1; the page colour on it is ~7:1.
     // The light-theme sky blue is dark enough that white stays the readable choice.
-    val onActive = if (colors.primary.luminance() > 0.25f) colors.bg else Color.White
+    val onActive = colors.onPrimary
     // Names that do not fit side by side (large text) go onto a second row.
     FitRow(
         modifier = modifier
@@ -727,7 +730,7 @@ fun OverflowMenu(
         IconButton(onClick = { open = true }, modifier = Modifier.size(40.dp)) {
             Icon(
                 Icons.Default.MoreVert,
-                contentDescription = contentDescription,
+                contentDescription = tr(contentDescription),
                 tint = colors.textSecondary,
                 modifier = Modifier.size(20.dp)
             )
@@ -836,7 +839,7 @@ fun FilterField(
                     IconButton(onClick = { state.clearText() }, modifier = Modifier.size(40.dp)) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = "Clear filter",
+                            contentDescription = tr("Clear filter"),
                             tint = colors.textSecondary,
                             modifier = Modifier.size(15.dp)
                         )

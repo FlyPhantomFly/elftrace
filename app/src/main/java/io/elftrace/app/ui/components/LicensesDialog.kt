@@ -48,12 +48,12 @@ fun LicensesDialog(onDismiss: () -> Unit) {
             Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp)) {
                 Text(
                     tr("Licenses"),
-                    color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold
+                    color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading()
                 )
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.weight(1f, fill = false)) {
                     items(lines) { line ->
-                        Text(line, color = colors.textSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+                        Text(line, color = colors.textSecondary, fontSize = SmallText, lineHeight = 14.sp)
                     }
                 }
                 DialogFooter { DialogCloseButton(onClick = onDismiss) }

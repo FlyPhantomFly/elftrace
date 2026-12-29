@@ -163,7 +163,7 @@ def main():
         uri = content_uri(a.apk)
         adb(f"am force-stop {APP}")
         out = adb(f"am start {ui.start_flag} -W -a android.intent.action.VIEW -d {uri} "
-                  f"-t application/vnd.android.package-archive -n {APP}/.MainActivity")
+                  f"-t application/vnd.android.package-archive -n {APP}/.AppActivity")
         assert "Error" not in out, out
         ui.tap("Open Package", seconds=60)
         ui.find("About")
@@ -201,10 +201,11 @@ def main():
         ui.tap_tab("About", beside="Components")
         ui.tap("libjni_sample.so", scroll=6)
         ui.tap("Analysis", seconds=60)
-        ui.tap("Security")
+        ui.find("Security radar")
+        ui.tap_tab("Security", beside="Strings")
         ui.find("Entropy of the whole file")
         ui.find(".text", scroll=6)
-        return "a verdict and the entropy per section"
+        return "the tools, a verdict and the entropy per section"
 
     def plugins():
         ui.tap("Plugins")
@@ -230,7 +231,7 @@ def main():
     if ok:
         step("browse from a class to its code and to a use", browse)
         step("show what the package declares and names", declared)
-        step("check its library on the Security tab", security)
+        step("list the tools for its library and check it on the Security tab", security)
     step("the Plugins tab loads plugins from the home folder", plugins)
     step("the Settings dialog shows its tabs and links", settings)
     step("the app is still running", lambda: adb(f"pidof {APP}").strip() or 1 / 0)

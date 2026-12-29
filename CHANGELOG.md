@@ -1,7 +1,32 @@
 # Changelog
 
-## Unreleased
+## 4.4.0
 
+- **A Tools tab.** **Analysis** starts with every tool for the open file, in
+  groups, with a line on what each does and its last result. The menu on the file
+  card keeps what concerns the file, and **Export** holds the library, code,
+  reports and signatures in one list. The security radar's score is now on the
+  **Security** tab.
+- **A start screen.** With nothing open it offers an installed app, a file or the
+  MCP server, lists recent files with their date and notes, and can go on where
+  you were. A library that was just opened gets up to three suggestions.
+- **Back and forward.** One history leads back through code, screens and tabs
+  before the app closes. There is a forward button, and holding the back arrow
+  lists recent places.
+- **Two views of a function.** Disasm, Flowchart and Hex keep your place when you
+  switch. A button beside the tabs shows two views at once, and these three
+  keep to the same place.
+- **Messages and running work.** Messages have a bar of their own with **Open**,
+  **Share** or **Undo**, and errors stay until closed. A line above the
+  navigation shows what is running, with progress and **Cancel**; a notification
+  does the same for long jobs when you leave the app.
+- **Easier to read.** No text is smaller than 11 sp, and every text colour has a
+  contrast of at least 4.5 to 1 in each theme, accent and page tint. TalkBack
+  reads headings, and icon descriptions follow the chosen language.
+- **A look of its own.** A phantom with bat wings and antennas is the new logo,
+  with eight more to choose from under **Appearance**, each with a version for
+  Android's single-colour icons. It flies in over the mountains on the start
+  screen. There is a night-blue **Phantom** theme too.
 - **Packed relocations.** Current build tools store the list of pointers a
   library needs filled in in a compact form (RELR, or Android's APS2). ELFTrace
   now reads both. Before, C++ classes and `RegisterNatives` methods of an APS2

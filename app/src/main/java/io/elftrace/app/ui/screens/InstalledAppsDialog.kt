@@ -46,7 +46,9 @@ import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SelectableChip
+import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.heading
 import io.elftrace.app.ui.theme.tr
 
 /** The apps to open one of; [apps] is null while they are looked up. */
@@ -67,7 +69,7 @@ internal fun InstalledAppsCard(apps: List<InstalledApp>?, onOpen: (InstalledApp)
         modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight(max = 640.dp))
     ) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
-            Text(tr("Installed Apps"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Installed Apps"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
             FilterField(field, "Filter by name or package", Modifier.padding(top = 8.dp))
             if (apps != null) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -124,7 +126,7 @@ internal fun InstalledAppsCard(apps: List<InstalledApp>?, onOpen: (InstalledApp)
                                 app.pkg,
                                 color = colors.textSecondary,
                                 fontFamily = LocalCodeFontFamily.current,
-                                fontSize = 10.5.sp,
+                                fontSize = SmallText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

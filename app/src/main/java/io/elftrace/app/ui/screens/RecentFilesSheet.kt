@@ -422,14 +422,14 @@ private fun counted(kind: NoteKind, count: Int): String = when (kind) {
 }
 
 /** `12 names  ·  1 patch`, or null without any. */
-private fun notesLine(file: RecentFile, separator: String = "  ·  "): String? = listOf(
+internal fun notesLine(file: RecentFile, separator: String = "  ·  "): String? = listOf(
     NoteKind.NAMES to file.notes.renames,
     NoteKind.SCRIPT to if (file.hasScript) 1 else 0,
     NoteKind.BOOKMARKS to file.notes.bookmarks,
     NoteKind.PATCHES to file.notes.patches
 ).filter { it.second > 0 }.joinToString(separator) { counted(it.first, it.second) }.ifEmpty { null }
 
-private fun openedAt(time: Long, now: Long): String =
+internal fun openedAt(time: Long, now: Long): String =
     if (now - time < DateUtils.MINUTE_IN_MILLIS) {
         "Just now"
     } else {

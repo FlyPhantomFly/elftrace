@@ -32,7 +32,7 @@ These work on ELF files such as `.so` libraries.
 
 | Tool | What it does | Arguments |
 |---|---|---|
-| `elf_info` | Processor, sections, segments, the libraries the file needs, and the forms its list of loader-filled pointers (relocations) has. | `path` |
+| `elf_info` | Processor, sections, segments and the libraries the file needs. | `path` |
 | `list_symbols` | The names in the file, with addresses and sizes. | `filter`, `limit`, `offset`, `path` |
 | `binary_facts` | Where the loader looks for libraries and how many startup functions there are. | `path` |
 | `strings` | The text stored in the file. | `filter`, `limit`, `min_length`, `offset`, `path` |
@@ -108,7 +108,7 @@ Changes stay in memory until `save`.
 |---|---|---|
 | `assemble` | Shows the bytes for new instructions without applying them. | **`address`**, **`instruction`**, `path` |
 | `patch_ideas` | Suggests the patches that fit one instruction. | **`address`**, `path` |
-| `patch` ✎ | Replaces instructions or bytes. Warns when the loader will write over them. | **`address`**, `bytes`, `instruction`, `kind`, `path` |
+| `patch` ✎ | Replaces instructions or bytes. | **`address`**, `bytes`, `instruction`, `kind`, `path` |
 | `patch_callers` ✎ | Removes every call to one function. It can list them first. | **`address`**, `dry_run`, `path` |
 | `list_patches` | Lists the changes not yet saved. | `path` |
 | `undo` ✎ | Takes back the latest patches. | `count`, `path` |

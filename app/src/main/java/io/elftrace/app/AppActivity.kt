@@ -1,6 +1,9 @@
 package io.elftrace.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -11,6 +14,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
@@ -18,19 +22,31 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
+import androidx.core.content.edit
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import io.elftrace.app.core.AppLogo
 import io.elftrace.app.core.InputCache
+import io.elftrace.app.core.JobService
 import io.elftrace.app.core.NativeBackend
 import io.elftrace.app.core.UpdateNotification
 import io.elftrace.app.core.UpdateSchedule
+import io.elftrace.app.ui.components.MessageBarHost
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.screens.*
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.viewmodel.ELFTraceViewModel
+import io.elftrace.app.viewmodel.RunningJob
 import io.elftrace.app.viewmodel.Screen
 import io.elftrace.app.viewmodel.Shortcut
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class AppActivity : ComponentActivity() {
 
     private val viewModel: ELFTraceViewModel by viewModels()
 
@@ -44,6 +60,25 @@ class MainActivity : ComponentActivity() {
         // Keeps the update-check job in step with Settings, for instance after
         // a backup brought the setting to a new phone. A matching job is left alone.
         runCatching { UpdateSchedule.apply(this) }
+        lifecycleScope.launch(Dispatchers.Default) { runCatching { AppLogo.apply(applicationContext) } }
+        // Out of sight, a job the user started shows in a notification.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                shownJob = null
+                JobService.show(applicationContext, emptyList())
+                JobService.clearFinished(applicationContext)
+                awaitCancellation()
+            }
+        }
+        lifecycleScope.launch {
+            viewModel.jobs.map { jobs -> jobs.filter { it.lasting } }.collect { jobs ->
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    showJobs(jobs)
+                } else if (jobs.isNotEmpty()) {
+                    askForNotifications()
+                }
+            }
+        }
         // Pin the status-bar icon style to the app's own theme. The default call
         // reads the system night mode, so an app forced dark on a light phone
         // got dark icons on its dark background.
@@ -90,7 +125,6 @@ class MainActivity : ComponentActivity() {
                     val currentScreen by viewModel.currentScreen.collectAsState()
                     val codeTab by viewModel.codeSubTab.collectAsState()
                     val analysisTab by viewModel.analysisSubTab.collectAsState()
-                    val canGoBack by viewModel.canGoBack.collectAsState()
                     val hermes by viewModel.hermesSummary.collectAsState()
                     val hermesActive = hermes != null
                     // A bundle has no plugin surface, so the Plugins tab is not
@@ -101,21 +135,26 @@ class MainActivity : ComponentActivity() {
                             viewModel.navigateTo(Screen.Files)
                         }
                     }
-                    // System back walks the in-session function history before it
-                    // leaves the app, so stepping into a caller is always reversible.
-                    BackHandler(enabled = canGoBack) { viewModel.goBack() }
 
                     val window = rememberWindowLayout()
                     val elfOpen = viewModel.bridge.collectAsState().value != null
                     val beside = window.isWide && (elfOpen || hermesActive)
                     SideEffect { viewModel.codeBeside = beside }
 
+                    // Sheets and the package screen answer Back before this does. On
+                    // Files it is off, so Android shows the way out of the app.
+                    val trail by viewModel.trail.state.collectAsState()
+                    BackHandler(enabled = currentScreen != Screen.Files || (beside && trail.back.isNotEmpty())) {
+                        viewModel.systemBack()
+                    }
+                    val jobs by viewModel.jobs.collectAsState()
                     AppShell(
                         window = window,
                         screen = currentScreen,
                         codeBeside = beside,
-                        onNavigate = viewModel::navigateTo,
+                        onNavigate = viewModel::chooseScreen,
                         hidePlugins = hermesActive,
+                        jobs = jobs,
                         list = { screen ->
                             when (screen) {
                                 Screen.Files, Screen.Code -> HomeScreen(viewModel)
@@ -125,6 +164,8 @@ class MainActivity : ComponentActivity() {
                         },
                         code = { CodePane(viewModel, hermesActive) }
                     )
+                    ToolHost(viewModel)
+                    MessageBarHost()
                 }
             }
         }
@@ -178,6 +219,39 @@ class MainActivity : ComponentActivity() {
         }
         val incoming = InputCache.incomingFromIntent(intent) ?: return
         viewModel.receiveIncomingFile(incoming.uri, incoming.fallbackName)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        viewModel.rememberPlace()
+        showJobs(viewModel.jobs.value.filter { it.lasting })
+    }
+
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    /** Asks once, when the first long job gives a reason to: its notification needs the permission. */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val asked = getSharedPreferences("jobs", MODE_PRIVATE)
+        if (asked.getBoolean("asked", false)) return
+        asked.edit { putBoolean("asked", true) }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private var shownJob: String? = null
+
+    /** The app is out of sight: says what still runs, and what has just ended. */
+    private fun showJobs(jobs: List<RunningJob>) {
+        val job = jobs.firstOrNull()
+        val ended = shownJob?.takeIf { job == null }
+        shownJob = job?.title
+        JobService.show(applicationContext, jobs)
+        if (ended != null) {
+            JobService.finished(applicationContext, "$ended: finished. Open ELFTrace to see the result.")
+        }
     }
 
     // SystemUI can re-apply the system-night-mode icon style when the window
