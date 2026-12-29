@@ -43,6 +43,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.db.KIND_HERMES
+import io.elftrace.app.core.db.KIND_PACKAGE
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.ui.components.PhantomScene
 import io.elftrace.app.ui.components.animationsOn
@@ -228,7 +229,11 @@ private fun RecentRow(file: RecentFile, now: Long, onOpen: () -> Unit) {
             )
             Text(
                 listOfNotNull(
-                    if (session.kind == KIND_HERMES) "Hermes bundle" else "Library",
+                    when (session.kind) {
+                        KIND_HERMES -> "Hermes bundle"
+                        KIND_PACKAGE -> "App"
+                        else -> "Library"
+                    },
                     openedAt(session.lastOpened, now),
                     notesLine(file)
                 ).joinToString("  ·  "),

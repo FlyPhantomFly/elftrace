@@ -96,7 +96,7 @@ pub fn write(
         } else {
             bundle.decompile_or_disasm(id)
         };
-        if crate::request::timed_out() && !crate::request::cancelled() {
+        if crate::request::timed_out() && !crate::request::canceled() {
             summary.stopped = Some("timeout");
             break;
         }

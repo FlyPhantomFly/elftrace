@@ -221,7 +221,7 @@ fun McpServerDialog(
         ActivityResultContracts.RequestPermission()
     ) { allFilesGranted = McpServer.hasAllFilesAccess(context) }
 
-    // Battery optimisation exempts the dataSync foreground service from being
+    // Battery optimization exempts the dataSync foreground service from being
     // frozen when the screen is off, so the MCP server keeps answering while
     // the AI client works. The system dialog is the only way to ask.
     val batteryLauncher = rememberLauncherForActivityResult(
@@ -238,7 +238,7 @@ fun McpServerDialog(
     fun requestBatteryExemption() {
         val power = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         if (power.isIgnoringBatteryOptimizations(context.packageName)) {
-            Messages.show("Battery optimisation is already off for ELFTrace")
+            Messages.show("Battery optimization is already off for ELFTrace")
             batteryExempt = true
             return
         }
@@ -770,7 +770,7 @@ private fun SettingsBody(
         }
         Text(
             if (batteryExempt) {
-                "Battery optimisation is already off for ELFTrace"
+                "Battery optimization is already off for ELFTrace"
             } else {
                 tr("BATTERY EXEMPTION")
             },

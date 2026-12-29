@@ -89,7 +89,7 @@ return an empty array, an empty string or `-1`; they never throw.
 Limits: a script runs at most 200,000 operations. `emulate` runs each call
 for at most 200,000 instructions or 2 seconds, and a script may call it 16
 times. When the MCP client cancels the request (`notifications/cancelled`),
-the script stops with "cancelled by the client".
+the script stops with "canceled by the client".
 
 `find_bytes`, `find_strings`, `find_jni_methods`, `get_xrefs`, `callers` and
 `entropy_of` read through the whole file. A script may do that 64 times; the

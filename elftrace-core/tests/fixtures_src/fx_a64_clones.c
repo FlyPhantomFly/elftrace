@@ -17,7 +17,7 @@
 #define KEEP __attribute__((noinline, used, visibility("default")))
 
 /* Both bodies are identical so their machine code is byte-for-byte equal.
- * `volatile` prevents the store from being optimised away, guaranteeing a
+ * `volatile` prevents the store from being optimized away, guaranteeing a
  * non-trivial (and identical) instruction sequence before the trailing RET. */
 KEEP int clone_a(int *p, int v) {
     volatile int *q = p;

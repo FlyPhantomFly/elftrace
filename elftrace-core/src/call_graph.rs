@@ -85,7 +85,7 @@ pub fn build(ctx: &ElfContext, max_edges: usize) -> Result<CallGraph, String> {
         let mut branches = Vec::new();
         for (base, data) in &regions {
             crate::request::check()?;
-            // The visitor itself stops for a cancelled request.
+            // The visitor itself stops for a canceled request.
             crate::xref::visit_branches(e_machine, *base, data, &mut |from, to, kind, _| {
                 branches.push((from, to, kind == "Call"));
             });

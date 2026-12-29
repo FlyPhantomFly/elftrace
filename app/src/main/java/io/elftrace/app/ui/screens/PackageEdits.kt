@@ -242,7 +242,7 @@ internal fun EditPreviewDialog(draft: EditDraft, onKeep: () -> Unit, onCancel: (
                         Spacer(Modifier.height(8.dp))
                         Lines("After", shown.after, colors.textPrimary)
                         Spacer(Modifier.height(8.dp))
-                        Say("Nothing changes until you rebuild the app. The change is kept until you open another package.")
+                        Say("Nothing changes until you rebuild the app. The change stays until you remove it.")
                     }
                 }
                 DialogFooter {
@@ -264,7 +264,7 @@ private fun Lines(title: String, lines: List<String>, color: androidx.compose.ui
 
 /** The changes kept so far, above the package's pages, and the way to a rebuilt app. */
 @Composable
-internal fun EditsBar(edits: List<DexEdit>, onRemove: (DexEdit) -> Unit, onRebuild: () -> Unit) {
+internal fun EditsBar(edits: List<DexEdit>, onRemove: (DexEdit) -> Unit, onRebuild: () -> Unit, others: Int = 0) {
     val colors = LocalELFTraceColors.current
     var open by rememberSaveable { mutableStateOf(false) }
     Surface(
@@ -273,16 +273,31 @@ internal fun EditsBar(edits: List<DexEdit>, onRemove: (DexEdit) -> Unit, onRebui
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (edits.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (edits.size == 1) "1 change to the code" else "${edits.size} changes to the code",
+                        color = colors.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    DialogTextButton(if (open) "Hide" else "Show", onClick = { open = !open })
+                    DialogTextButton("Rebuild App", tint = colors.primary, onClick = onRebuild)
+                }
+            }
+            if (others > 0) {
                 Text(
-                    if (edits.size == 1) "1 change to the code" else "${edits.size} changes to the code",
-                    color = colors.textPrimary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
+                    if (others == 1) {
+                        "1 change belongs to another version of this app and is not used here."
+                    } else {
+                        "$others changes belong to another version of this app and are not used here."
+                    },
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(vertical = 4.dp)
                 )
-                DialogTextButton(if (open) "Hide" else "Show", onClick = { open = !open })
-                DialogTextButton("Rebuild App", tint = colors.primary, onClick = onRebuild)
             }
             if (open) {
                 edits.forEach { edit ->

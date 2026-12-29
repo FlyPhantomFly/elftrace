@@ -74,7 +74,7 @@ class ElfModelsTest {
     }
 
     @Test
-    fun `isJni recognises jni methods and java entry points`() {
+    fun `isJni recognizes jni methods and java entry points`() {
         assertTrue(SymsDTO(sym = "x", jni_method = "m").isJni)
         assertTrue(SymsDTO(sym = "Java_io_elftrace_app_MainActivity_nativeInit").isJni)
         assertTrue(SymsDTO(sym = "JNI_OnLoad").isJni)

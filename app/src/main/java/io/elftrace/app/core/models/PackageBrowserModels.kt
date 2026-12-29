@@ -19,7 +19,7 @@ data class PackageSigning(
     val error: String? = null
 )
 
-/** A product recognised by the name of a file it ships. */
+/** A product recognized by the name of a file it ships. */
 data class PackageFingerprint(
     val name: String = "",
     val kind: String = "",

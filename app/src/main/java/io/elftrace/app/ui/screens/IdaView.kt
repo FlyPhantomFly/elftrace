@@ -1023,9 +1023,9 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
 }
 
 /**
- * Operands with registers and immediates in their own colours, IDA-style:
+ * Operands with registers and immediates in their own colors, IDA-style:
  * registers take the theme's register tint, `#0x..` immediates the annotation
- * tint, everything else stays the plain operand colour.
+ * tint, everything else stays the plain operand color.
  */
 private fun operandText(
     operands: String,

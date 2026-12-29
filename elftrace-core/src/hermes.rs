@@ -96,7 +96,7 @@ where
 
 /// Every 256 functions of a whole-bundle scan: stop on a cancel and report
 /// how far the scan got. A 50,000-function bundle takes many seconds to scan,
-/// and before this a cancelled `hbc_string_xrefs` ran to the end regardless.
+/// and before this a canceled `hbc_string_xrefs` ran to the end regardless.
 fn scan_checkpoint(index: usize, total: u64, what: &str) -> Result<(), String> {
     if index.is_multiple_of(256) {
         crate::request::check()?;
@@ -318,7 +318,7 @@ pub struct HermesBundle {
     /// Built from `parsed` on the first decompile and reused: constructing it
     /// used to re-parse the whole bundle, which cost more than the function
     /// being decompiled for every function under a few kilobytes.
-    /// Shared so a decompile can run on a detached worker: a cancelled
+    /// Shared so a decompile can run on a detached worker: a canceled
     /// request returns at once and releases the bundle while the abandoned
     /// computation finishes on its own copy.
     decompiler: OnceCell<std::sync::Arc<Decompiler>>,
@@ -786,7 +786,7 @@ impl HermesBundle {
     /// twice at its two offsets.
     ///
     /// The first call scans every function. Inside an MCP request that scan
-    /// reports progress and stops on a cancel; a cancelled scan is not cached,
+    /// reports progress and stops on a cancel; a canceled scan is not cached,
     /// so the next call starts it again.
     pub fn string_xrefs(&self, id: u32) -> Result<Vec<StringXref>, String> {
         if self.parsed.strings.get(id as usize).is_none() {
@@ -896,7 +896,7 @@ impl HermesBundle {
         let mut callers = Vec::new();
         let mut closures = Vec::new();
         if self.closure_edges.get().is_none() {
-            // Not cached when cancelled: the next call scans again.
+            // Not cached when canceled: the next call scans again.
             let built = self.build_closure_edges()?;
             let _ = self.closure_edges.set(built);
         }
@@ -1160,15 +1160,15 @@ mod fallback_tests {
     }
 
     #[test]
-    fn a_cancelled_whole_bundle_scan_stops_and_is_not_cached() {
+    fn a_canceled_whole_bundle_scan_stops_and_is_not_cached() {
         let bundle = sample();
         let state = crate::request::RequestState::new("hbc_string_xrefs");
         state.cancel();
         let string = bundle.strings(0, 1, "").items[0].id;
-        let cancelled = crate::request::with_request(&state, || bundle.string_xrefs(string));
-        assert_eq!(cancelled.unwrap_err(), crate::request::CANCELLED);
+        let canceled = crate::request::with_request(&state, || bundle.string_xrefs(string));
+        assert_eq!(canceled.unwrap_err(), crate::request::CANCELED);
         let calls = crate::request::with_request(&state, || bundle.function_calls(0));
-        assert_eq!(calls.unwrap_err(), crate::request::CANCELLED);
+        assert_eq!(calls.unwrap_err(), crate::request::CANCELED);
         // Nothing half-built was cached: a fresh request scans in full.
         assert!(bundle.string_xrefs.get().is_none());
         assert!(bundle.closure_edges.get().is_none());
@@ -1202,7 +1202,7 @@ mod fallback_tests {
         // The first poll of the worker sees the cancel unless the function
         // finished first; either way the answer is never a fallback.
         match crate::request::with_request(&state, || bundle.decompile_or_disasm(0)) {
-            Err(error) => assert_eq!(error, crate::request::CANCELLED),
+            Err(error) => assert_eq!(error, crate::request::CANCELED),
             Ok(result) => assert!(result.decompiled),
         }
     }

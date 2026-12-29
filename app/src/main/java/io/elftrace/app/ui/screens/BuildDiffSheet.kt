@@ -365,7 +365,7 @@ internal fun summaryLine(report: BuildDiffReport): String = buildString {
     append(" removed")
 }
 
-/** The colour a status badge gets: warm rust for a change, gold for a delta. */
+/** The color a status badge gets: warm rust for a change, gold for a delta. */
 internal fun statusColor(status: String, colors: ELFTraceColors): Color = when (status) {
     "changed" -> colors.fault
     "added", "removed" -> colors.annotation

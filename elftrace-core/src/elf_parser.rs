@@ -1423,7 +1423,7 @@ impl ElfContext {
     ///
     /// Code is decoded in pieces that begin at function starts, so a symbol's
     /// Thumb state applies and padding in one function cannot put the next one
-    /// out of step. Cancellable: a stopped pass is an error, never a short page.
+    /// out of step. Cancelable: a stopped pass is an error, never a short page.
     pub fn full_listing(&self, from: Option<u64>, max_rows: usize) -> Result<FullListing, String> {
         let from = from.unwrap_or(0);
         let max_rows = max_rows.max(1);
@@ -1486,7 +1486,7 @@ impl ElfContext {
     /// region, cut at each function start in `starts` (and at least every
     /// 64 KiB), so a caller that stops early decodes little more than it saw.
     /// `visit` gets each instruction and whether it is Thumb, and returns false
-    /// to stop. Cancellable.
+    /// to stop. Cancelable.
     pub(crate) fn decode_code(
         &self,
         from: u64,

@@ -108,6 +108,9 @@ internal fun RebuildCard(
                                 "Puts the file as it is now" +
                                     (if (state.manifestEdits.isEmpty) "" else " and the manifest switches") +
                                     " into a copy of the app and signs the copy with a key kept on this device."
+                            } else if (state.origin.needsSigning && state.origin.dexEdits.isEmpty() && state.manifestEdits.isEmpty) {
+                                "This package has no signature that holds, so Android does not install it. Rebuild " +
+                                    "makes a copy and signs it with a key kept on this device."
                             } else {
                                 "Puts your changes into a copy of the app and signs the copy with a key kept on this device."
                             }

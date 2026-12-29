@@ -165,6 +165,25 @@ class ApkBuilderTest {
     }
 
     @Test
+    fun `without changes a package is signed as it is`() {
+        val base = apk("base.apk")
+        val split = apk("split.apk", packed = mapOf("lib/arm64-v8a/liba.so" to ByteArray(100)))
+        val bundle = File(temp.root, "app.apks")
+        ZipOutputStream(bundle.outputStream()).use { zip ->
+            listOf(base, split).forEach { part ->
+                zip.putNextEntry(ZipEntry(part.name))
+                zip.write(part.readBytes())
+            }
+        }
+        for ((source, names) in listOf(base to listOf("base.apk"), bundle to listOf("base.apk", "split.apk"))) {
+            val built = ApkBuilder.build(listOf(source), emptyList(), key, out)
+            assertEquals(names, built.files.map { it.name })
+            assertTrue(built.files.all { verify(it).isVerified })
+            assertEquals(members(base), members(built.files.first()))
+        }
+    }
+
+    @Test
     fun `a split bundle is unpacked, and names inside it cannot leave the folder`() {
         val base = apk("b.apk").readBytes()
         val split = apk("s.apk", packed = mapOf("lib/arm64-v8a/liba.so" to ByteArray(100))).readBytes()

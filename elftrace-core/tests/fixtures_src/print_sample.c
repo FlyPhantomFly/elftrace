@@ -1,6 +1,6 @@
 /* Fixture for tests/emulator_tests.rs: the printf family served over guest
  * memory. Built by build-print.sh (arm64 and x86-64); keep the exported names
- * and behaviour in step with the assertions there. */
+ * and behavior in step with the assertions there. */
 extern void *malloc(unsigned long);
 extern int printf(const char *, ...);
 extern int snprintf(char *, unsigned long, const char *, ...);

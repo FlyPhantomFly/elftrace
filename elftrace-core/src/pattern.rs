@@ -89,7 +89,7 @@ pub fn from_text(text: &str) -> Result<Vec<PatternByte>, String> {
 }
 
 /// Where [pattern] occurs in [data], overlapping matches included: the first
-/// [max] offsets, and whether there are more. Cancellable.
+/// [max] offsets, and whether there are more. Cancelable.
 pub fn find(
     data: &[u8],
     pattern: &[PatternByte],

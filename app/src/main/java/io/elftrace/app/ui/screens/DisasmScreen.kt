@@ -329,7 +329,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                 showGotoDialog = true
             }
             // Four pills have to share a 360 dp row: "Calls" keeps its label
-            // whole where "Hierarchy" would ellipsise.
+            // whole where "Hierarchy" would ellipsize.
             ActionPill("Calls", Icons.Default.AccountTree, Modifier) {
                 viewModel.loadHierarchy(currentAddr) { hierarchy ->
                     callHierarchy = hierarchy
@@ -690,7 +690,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                         Spacer(Modifier.height(8.dp))
                         // Only true call sites (bl/blx) are safe to NOP in bulk.
                         // Branch refs (b, b.cond, cbz, tbz) are excluded because
-                        // neutralising them can change control flow.
+                        // neutralizing them can change control flow.
                         val callers = xrefsList.filter { it.kind == "Call" }
                         var confirmPatchAll by remember { mutableStateOf(false) }
                         if (callers.isNotEmpty()) {
@@ -1368,7 +1368,7 @@ internal fun SheetActionGrid(
 
 /**
  * The four patch presets as four separate 9 dp semi-boxes with a 6 dp gutter,
- * so a mis-tap never lands on the neighbour's half of a shared segmented bar.
+ * so a mis-tap never lands on the neighbor's half of a shared segmented bar.
  * Split out of the sheet so the JVM render test can draw the real control.
  */
 @Composable

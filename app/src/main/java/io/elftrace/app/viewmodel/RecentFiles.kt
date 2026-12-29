@@ -4,6 +4,8 @@ import com.google.gson.GsonBuilder
 import io.elftrace.app.core.InputShelf
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.JournalRecord
+import io.elftrace.app.core.db.KIND_ELF
+import io.elftrace.app.core.db.KIND_PACKAGE
 import io.elftrace.app.core.db.RECENT_LIMIT
 import io.elftrace.app.core.db.RenameRecord
 import io.elftrace.app.core.db.SessionNotes
@@ -25,6 +27,7 @@ import kotlinx.coroutines.withContext
 /** A remembered file. Without a copy it opens only from where the user got it. */
 data class RecentFile(
     val notes: SessionNotes,
+    /** For an app: it is installed, so it opens from there. */
     val hasCopy: Boolean,
     val open: Boolean,
     /** A loaded `script.json` is kept for it. */
@@ -75,6 +78,9 @@ class RecentFiles(
     private val inUse: () -> Set<String>,
     /** Opens the open file again, after its notes changed. */
     private val reopen: () -> Unit,
+    /** The bytecode edits of the app with this key changed. */
+    private val packageChanged: (String) -> Unit = {},
+    private val installed: (packageName: String) -> Boolean = { false },
     /** Writes an export where the user finds it, and says where. */
     private val publish: (name: String, bytes: ByteArray) -> String
 ) {
@@ -106,7 +112,11 @@ class RecentFiles(
                 val session = it.session
                 RecentFile(
                     it,
-                    hasCopy = shelf.candidates(session.fileKey, session.path).isNotEmpty(),
+                    hasCopy = if (session.kind == KIND_PACKAGE) {
+                        session.path.isNotEmpty() && installed(session.path)
+                    } else {
+                        shelf.candidates(session.fileKey, session.path).isNotEmpty()
+                    },
                     open = session.fileKey == open,
                     hasScript = session.fileKey in scripts
                 )
@@ -126,7 +136,7 @@ class RecentFiles(
 
     fun togglePin(file: RecentFile) = act {
         val session = file.session
-        if (!session.pinned) {
+        if (!session.pinned && session.kind != KIND_PACKAGE) {
             val copy = locate(session) ?: throw IllegalStateException(
                 "${session.title} has no copy to keep. Open the file again, then pin it."
             )
@@ -153,8 +163,14 @@ class RecentFiles(
             NoteKind.BOOKMARKS -> store.clearBookmarks(key)
             NoteKind.PATCHES -> store.clearJournal(key)
         }
-        if (key == openKey()) reopen()
+        changed(key)
         null
+    }
+
+    /** Whatever shows the notes of [key] reads them again. */
+    private suspend fun changed(key: String) {
+        if (key == openKey()) reopen()
+        if (store.session(key)?.kind == KIND_PACKAGE) packageChanged(key)
     }
 
     fun remove(file: RecentFile) = act {
@@ -162,6 +178,7 @@ class RecentFiles(
         if (key == openKey()) throw IllegalStateException("${file.session.title} is open")
         store.forgetSession(key)
         shelf.remove(key)
+        if (file.session.kind == KIND_PACKAGE) packageChanged(key)
         null
     }
 
@@ -215,7 +232,10 @@ class RecentFiles(
             session = if (plan.known) {
                 null
             } else {
-                SessionRecord(key, "", notes.file.ifEmpty { "Imported notes" }, System.currentTimeMillis())
+                SessionRecord(
+                    key, notes.packageName.orEmpty(), notes.file.ifEmpty { "Imported notes" }, System.currentTimeMillis(),
+                    kind = if (notes.packageName == null) KIND_ELF else KIND_PACKAGE
+                )
             },
             renames = (plan.newNames.map { it.address to it.name } + plan.changedNames.map { it.address to it.after })
                 .map { (address, name) -> RenameRecord(key, address, name) },
@@ -231,11 +251,12 @@ class RecentFiles(
                     )
                     is ImportedPatch.Hermes -> HermesEdits.record(key, patch.edit)
                         ?: null.also { dropped += "a Hermes edit over 1 MB" }
+                    is ImportedPatch.Dex -> DexEdits.record(key, patch.kept)
                 }
             },
             variables = plan.newVariables
         )
-        if (key == openKey()) reopen()
+        changed(key)
         val title = notes.file.ifEmpty { "the file" }
         "Imported into $title" + (if (plan.known) "" else ". Open the file to use them") +
             (if (dropped.isEmpty()) "" else "; left out ${dropped.size} Hermes edit(s) too large to keep")
@@ -247,12 +268,15 @@ class RecentFiles(
 
     private suspend fun notesOf(session: SessionRecord): String {
         val key = session.fileKey
+        val journal = store.journal(key)
+        val app = session.kind == KIND_PACKAGE
         return GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(
-            linkedMapOf(
+            listOfNotNull(
                 "format" to "elftrace-notes",
-                "version" to 1,
+                "version" to if (app) NotesImport.VERSION else 1,
                 "file" to session.displayName,
                 "sha256" to key,
+                if (app) "package" to session.path else null,
                 "names" to store.renames(key).map {
                     linkedMapOf("address" to hex(it.address), "name" to it.name)
                 },
@@ -262,8 +286,8 @@ class RecentFiles(
                 "variables" to store.variables(key).map {
                     linkedMapOf("function" to hex(it.function), "variable" to it.variable, "name" to it.name, "type" to it.type)
                 },
-                "patches" to store.journal(key).map {
-                    HermesEdits.decode(it)?.let { edit ->
+                "patches" to journal.map {
+                    DexEdits.decode(it)?.let(DexEdits::write) ?: HermesEdits.decode(it)?.let { edit ->
                         linkedMapOf("kind" to edit.kind.journal, "id" to edit.id, "text" to edit.text)
                     } ?: linkedMapOf(
                         "address" to hex(it.address),
@@ -271,7 +295,7 @@ class RecentFiles(
                         "patched" to hex(it.patched)
                     )
                 }
-            )
+            ).toMap()
         )
     }
 

@@ -422,6 +422,13 @@ fn every_tool_reply_matches_its_schema_strictly() {
             json!({"path": apk, "class": "io.elftrace.app.ui.WindowLayout", "method": "copy$default"}),
         ),
         (
+            "dex_patch",
+            json!({"path": apk, "class": "io.elftrace.app.ui.WindowLayout",
+                "method": "copy$default", "kind": "return", "value": "null"}),
+        ),
+        ("dex_patches", json!({"path": apk})),
+        ("dex_undo", json!({"path": apk})),
+        (
             "dex_xrefs",
             json!({"path": apk, "kind": "field", "target": "widthDp"}),
         ),

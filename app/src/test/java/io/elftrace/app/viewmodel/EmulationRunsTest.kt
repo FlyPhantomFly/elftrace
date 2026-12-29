@@ -49,10 +49,10 @@ class EmulationRunsTest {
     }
 
     @Test
-    fun `ten runs are kept for a function, a cancelled one is not, and one can be forgotten`() = runBlocking {
+    fun `ten runs are kept for a function, a canceled one is not, and one can be forgotten`() = runBlocking {
         repeat(12) { runs.keep(0x10, EmulationForm(args = "$it"), false, returned) }
         runs.keep(0x20, EmulationForm(), false, returned)
-        runs.keep(0x10, EmulationForm(), false, EmulationReport(error = "cancelled by the client"))
+        runs.keep(0x10, EmulationForm(), false, EmulationReport(error = "canceled by the client"))
         val kept = runs.runs.value
         assertEquals(10, kept.count { it.function == 0x10L })
         assertEquals("11", kept.first { it.function == 0x10L }.form.args)

@@ -493,7 +493,7 @@ type InstructionVisitor<'a> = &'a mut dyn FnMut(u64, &[u8], &str, &str);
 /// Decode x86 code from start to end, calling `visit(address, bytes, mnemonic,
 /// operands)`. Capstone stops at a byte it cannot decode (data between
 /// functions); the sweep goes on one byte later instead of losing the rest.
-/// Stops early when the request is cancelled.
+/// Stops early when the request is canceled.
 pub(crate) fn sweep_x86(e_machine: u32, base: u64, data: &[u8], visit: InstructionVisitor) {
     use capstone::prelude::*;
     let mode = if e_machine == 62 {

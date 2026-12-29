@@ -2,6 +2,7 @@ package io.elftrace.app.viewmodel
 
 import io.elftrace.app.core.DexPage
 import io.elftrace.app.core.DexTarget
+import io.elftrace.app.core.Messages
 import io.elftrace.app.core.PackageEngine
 import io.elftrace.app.core.models.DexClass
 import io.elftrace.app.core.models.DexCode
@@ -26,6 +27,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 enum class PackageTab { Overview, Classes, Strings, Uses, Components, Resources }
@@ -99,8 +102,10 @@ data class PackageUiState(
     /** Named resources by type. */
     val resourceTypes: Map<String, Int> = emptyMap(),
     val resources: PagedRows<PackageResource> = PagedRows(),
-    /** Changes to the bytecode, kept until another package is opened, for Rebuild App. */
+    /** Changes to the bytecode, for Rebuild App. The workspace keeps them. */
     val edits: List<DexEdit> = emptyList(),
+    /** Kept changes that belong to another version of this app, so they are not in [edits]. */
+    val otherEdits: Int = 0,
     val draft: EditDraft? = null
 ) {
     val place: PackagePlace get() = history.last()
@@ -118,6 +123,10 @@ class PackageBrowser(
     private val scope: CoroutineScope,
     private val engine: PackageEngine,
     private val io: CoroutineDispatcher,
+    /** Where edits outlive the screen; null keeps them only as long as the package is open. */
+    private val kept: DexEdits? = null,
+    /** [kept] changed, so a list made from it is out of date. */
+    private val editsSaved: suspend () -> Unit = {},
     /** Real file paths of a package, base first; it may copy, so it runs on [io]. */
     private val paths: (ApkSource) -> List<String>
 ) {
@@ -142,13 +151,22 @@ class PackageBrowser(
 
     private class Session(val opened: Deferred<Result<Long>>, val token: Long)
 
-    private enum class Slot { Overview, Classes, ClassDetail, Code, Strings, Uses, Components, Resources, Edit }
+    private enum class Slot { Overview, Classes, ClassDetail, Code, Strings, Uses, Components, Resources, Edit, Restore }
     private class Running(val job: Job, val token: Long)
+
+    /** What the workspace knows about the package on screen, once an edit needs it. */
+    private var ledger: Ledger? = null
+
+    private class Ledger(val app: EditedApp, val hashes: Map<String, String>, val others: List<KeptDexEdit>)
+
+    /** Edits are written in the order they were made. */
+    private val writing = Mutex()
 
     /** A new package (or none) replaces everything on the screen. */
     fun setSource(next: ApkSource?) {
         if (next?.key == source?.key) return
         reset()
+        ledger = null
         source = next
         _state.value = PackageUiState(label = next?.label.orEmpty())
     }
@@ -157,6 +175,7 @@ class PackageBrowser(
         if (source == null) return
         _state.update { it.copy(open = true) }
         if (_state.value.overview.value == null) loadOverview()
+        restoreEdits()
         loadPlace()
     }
 
@@ -191,6 +210,8 @@ class PackageBrowser(
         start(Slot.Edit, failed = { error -> copy(draft = draft?.copy(preview = Loadable(error = error))) }) { token ->
             val session = session()
             val preview = withContext(io) { engine.previewEdit(session, edit, token) }
+            // Keeping it must not have to wait, or fail, for these.
+            ledger(token)
             _state.update { state ->
                 if (state.draft?.edit == edit) state.copy(draft = EditDraft(edit, Loadable(preview))) else state
             }
@@ -202,15 +223,9 @@ class PackageBrowser(
         val draft = _state.value.draft?.takeIf { it.preview.value != null } ?: return
         val edit = draft.edit
         _state.update { state ->
-            val others = state.edits.filterNot {
-                it.dex == edit.dex &&
-                    it.descriptor == edit.descriptor &&
-                    it.method == edit.method &&
-                    it.signature == edit.signature &&
-                    (it.at == edit.at || it.kind == "return" || edit.kind == "return")
-            }
-            state.copy(edits = others + edit, draft = null)
+            state.copy(edits = state.edits.filterNot { it.sameSpot(edit) } + edit, draft = null)
         }
+        saveEdits()
     }
 
     fun cancelEdit() {
@@ -218,7 +233,91 @@ class PackageBrowser(
         _state.update { it.copy(draft = null) }
     }
 
-    fun removeEdit(edit: DexEdit) = _state.update { it.copy(edits = it.edits - edit) }
+    fun removeEdit(edit: DexEdit) {
+        _state.update { it.copy(edits = it.edits - edit) }
+        saveEdits()
+    }
+
+    /** The workspace's edits for [key] were changed elsewhere, by an import or by clearing them. */
+    fun editsChanged(key: String) {
+        if (ledger?.app?.key?.let { it != key } == true) return
+        stop(Slot.Restore)
+        ledger = null
+        _state.update { it.copy(edits = emptyList(), otherEdits = 0) }
+        if (_state.value.open) restoreEdits()
+    }
+
+    /**
+     * Brings back the edits kept for this package. The code is unpacked only
+     * when there are some: that takes seconds on a large app.
+     */
+    private fun restoreEdits() {
+        val kept = kept ?: return
+        if (ledger != null || source == null) return
+        // An error shows when an edit is previewed; the package reads fine without.
+        start(Slot.Restore, failed = { this }) { token ->
+            val name = packageName()
+            if (name.isEmpty() || withContext(io) { kept.load(DexEdits.keyOf(name)) }.isNotEmpty()) ledger(token)
+        }
+    }
+
+    /** The package name, or nothing for code without one. */
+    private suspend fun packageName(): String {
+        val from = source ?: error("No package is open")
+        from.packageName?.let { return it }
+        val summary = _state.value.overview.value ?: withContext(io) { engine.summary(paths(from).first()) }
+        return summary.packageName.orEmpty()
+    }
+
+    /** Reads the kept edits once and shows those made to the code that is here now. */
+    private suspend fun ledger(token: Long): Ledger? {
+        val kept = kept ?: return null
+        ledger?.let { return it }
+        val from = source ?: error("No package is open")
+        val name = packageName()
+        val session = session()
+        val found = withContext(io) {
+            val hashes = engine.hashes(session, token)
+            val key = if (name.isEmpty()) DexEdits.keyOf(hashes.values) else DexEdits.keyOf(name)
+            hashes to (EditedApp(key, name, from.label) to kept.load(key))
+        }
+        // Another question may have been here first.
+        ledger?.let { return it }
+        val (hashes, stored) = found
+        val (app, rows) = stored
+        val (mine, others) = rows.partition { it.dexSha256 in hashes.values }
+        return Ledger(app, hashes, others).also { fresh ->
+            ledger = fresh
+            _state.update { state ->
+                state.copy(
+                    edits = mine.map { row ->
+                        // A split's file name can differ from one install to the next.
+                        val dex = row.edit.dex.takeIf { hashes[it] == row.dexSha256 }
+                            ?: hashes.entries.first { it.value == row.dexSha256 }.key
+                        row.edit.copy(dex = dex)
+                    },
+                    otherEdits = others.size
+                )
+            }
+        }
+    }
+
+    private fun saveEdits() {
+        val kept = kept ?: return
+        val ledger = ledger ?: return
+        val rows = ledger.others + _state.value.edits.map { KeptDexEdit(it, ledger.hashes.getValue(it.dex)) }
+        // Not in a slot: opening another package must not lose what was just kept.
+        scope.launch {
+            try {
+                writing.withLock { withContext(io) { kept.save(ledger.app, rows) } }
+                editsSaved()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Messages.show("The change could not be saved: ${e.message}")
+            }
+        }
+    }
 
     /** Writes each changed DEX into [dir], DEX name to file, for a rebuild. */
     suspend fun writeEdits(dir: String, edits: List<DexEdit>): Map<String, String> {
@@ -481,7 +580,7 @@ class PackageBrowser(
     /**
      * Runs [work] in [slot], replacing what runs there. The result of replaced
      * work is dropped: the engine stops at its token, and `withContext` does
-     * not hand a cancelled coroutine a value to write.
+     * not hand a canceled coroutine a value to write.
      */
     private fun start(
         slot: Slot,

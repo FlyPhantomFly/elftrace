@@ -155,7 +155,9 @@ internal fun PackageScreen(state: PackageUiState, opening: String?, actions: Pac
             onTabSelected = { actions.selectTab(TABS[it].first) },
             scrollable = true
         )
-        if (state.edits.isNotEmpty()) EditsBar(state.edits, actions.removeEdit, actions.rebuild)
+        if (state.edits.isNotEmpty() || state.otherEdits > 0) {
+            EditsBar(state.edits, actions.removeEdit, actions.rebuild, state.otherEdits)
+        }
         state.draft?.let { EditPreviewDialog(it, actions.keepEdit, actions.cancelEdit) }
         // Each place keeps its scroll position while links are followed from it.
         val places = rememberSaveableStateHolder()

@@ -91,7 +91,7 @@ pub struct FunctionDiff {
     pub status: String,
     pub name: String,
     /// What put this pair together: `name`, `body` or `similarity`, and
-    /// `place` between two paired neighbours in a Hermes bundle.
+    /// `place` between two paired neighbors in a Hermes bundle.
     pub match_reason: String,
     pub similarity: f64,
     pub block_similarity: f64,

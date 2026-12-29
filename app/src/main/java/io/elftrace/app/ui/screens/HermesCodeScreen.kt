@@ -481,7 +481,7 @@ internal fun hasmLineAt(hasm: String, offset: Long): String? =
 /**
  * Replace the instruction at [offset] with [newLine], returning the whole
  * document, or null when no line carries that offset. Every other line is kept
- * byte for byte, so an edit of one instruction cannot disturb its neighbours.
+ * byte for byte, so an edit of one instruction cannot disturb its neighbors.
  */
 internal fun spliceHasmLine(hasm: String, offset: Long, newLine: String): String? {
     val replacement = newLine.trim()
@@ -560,7 +560,7 @@ internal fun HermesPatchEditor(
                 ) {
                     // Name left as the screen title, actions right: the same
                     // "Cancel | Primary" pairing every other dialog ends in,
-                    // with the title taking the slack so a long name ellipsises
+                    // with the title taking the slack so a long name ellipsizes
                     // instead of squeezing the buttons.
                     Box(
                         modifier = Modifier
@@ -1512,8 +1512,8 @@ internal fun hexLines(page: HermesHexPage): List<String> =
 
 /**
  * One hex row in the same three columns as the ELF hex tab: the offset in the
- * address colour, the bytes in the hex colour and the ASCII gutter in the operand
- * colour. [HexRowLayout] sizes the offset and the gutter to eight monospace
+ * address color, the bytes in the hex color and the ASCII gutter in the operand
+ * color. [HexRowLayout] sizes the offset and the gutter to eight monospace
  * characters and gives the bytes the rest, rules separate the columns, and
  * [zebra] tints every other row so a long line is easy to follow. The gutter is
  * padded to eight characters so a short last row keeps the byte column in place.

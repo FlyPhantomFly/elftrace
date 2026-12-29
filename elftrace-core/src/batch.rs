@@ -36,7 +36,7 @@ pub struct Row {
     /// `verified`, `unverified`, `v1-unverified`, `unsupported` or `unsigned`.
     pub signing: String,
     pub schemes: Vec<String>,
-    /// Products recognised by file names (packers, frameworks, ...).
+    /// Products recognized by file names (packers, frameworks, ...).
     pub fingerprints: Vec<String>,
     /// App-level reachability notes (debuggable, allowBackup, cleartext).
     pub surface: Vec<String>,

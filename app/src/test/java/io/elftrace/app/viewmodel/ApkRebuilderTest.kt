@@ -64,6 +64,20 @@ class ApkRebuilderTest {
     }
 
     @Test
+    fun `an unsigned package is rebuilt just to be signed`() {
+        val plain = origin.copy(member = "")
+        rebuilder.show(plain)
+        assertFalse(state.canRebuild)
+        rebuilder.build()
+        assertTrue(asked.isEmpty())
+        rebuilder.show(plain.copy(needsSigning = true))
+        assertTrue(state.canRebuild)
+        asked.clear()
+        rebuilder.build()
+        assertEquals(listOf("build"), asked)
+    }
+
+    @Test
     fun `without a saved copy the original is not touched`() {
         saves = false
         rebuilder.show(origin)
@@ -91,7 +105,7 @@ class ApkRebuilderTest {
         failure = null
         rebuilder.build()
         assertNull(state.error)
-        failure = "The installation was cancelled"
+        failure = "The installation was canceled"
         rebuilder.install()
         assertFalse(state.installed)
         assertEquals(failure, state.error)

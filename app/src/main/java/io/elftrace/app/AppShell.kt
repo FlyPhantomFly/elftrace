@@ -265,7 +265,7 @@ internal fun BottomNavBar(
     hidePlugins: Boolean = false
 ) {
     // With the keyboard up the navigation-bar inset sits under the IME, so
-    // honouring it would leave a dead band between the bar and the keyboard.
+    // honoring it would leave a dead band between the bar and the keyboard.
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     // Flat, edge to edge and on the page background — the same surface as the
     // top strip, so the chrome around the content reads as one frame. No
@@ -320,7 +320,7 @@ private fun NavItem(
     Column(
         modifier = modifier
             // No ripple: the tinted capsule and the label weight change are the
-            // whole feedback, so tapping does not flash a grey box over the bar.
+            // whole feedback, so tapping does not flash a gray box over the bar.
             .selectable(
                 selected = selected,
                 interactionSource = remember { MutableInteractionSource() },
@@ -377,7 +377,7 @@ private val navDestinations = listOf(
  * The top navigation strip: one flat row of tabs on the page background. It has
  * no closing hairline and no indicator bar under the current tab — the strip and
  * the content below it read as one surface, and the selected tab is marked by
- * its colour and weight alone.
+ * its color and weight alone.
  */
 @Composable
 fun ELFTraceTopTabBar(
@@ -398,7 +398,7 @@ fun ELFTraceTopTabBar(
                 val selected = selectedTabIndex == index
                 // Hand-rolled instead of Material's `Tab`, which always draws a
                 // rectangular ripple and its own indicator. A tab is a view switch,
-                // so the label colour is the whole feedback.
+                // so the label color is the whole feedback.
                 Box(
                     modifier = Modifier
                         .keepInView(selected)

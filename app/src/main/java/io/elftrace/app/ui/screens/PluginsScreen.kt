@@ -169,7 +169,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                 }
             }
             Spacer(Modifier.width(8.dp))
-            // One labelled button instead of a bare ▶ icon: the action names
+            // One labeled button instead of a bare ▶ icon: the action names
             // itself, and its tint carries the only accent in the header.
             // Pinned outside the scrolling action row so it is always visible.
             val runEnabled = bridge != null
@@ -621,8 +621,8 @@ internal fun PluginCard(
                         }
                         if (patchable > 0) {
                             Spacer(Modifier.width(8.dp))
-                            // Same fill and on-colour rule as the Patch All button
-                            // in the XREF dialog, so one action has one colour.
+                            // Same fill and on-color rule as the Patch All button
+                            // in the XREF dialog, so one action has one color.
                             val patchAllContent =
                                 colors.onPrimary
                             Surface(

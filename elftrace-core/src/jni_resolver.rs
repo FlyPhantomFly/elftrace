@@ -3,7 +3,7 @@ pub const JNI_ENV_SLOTS: u64 = 234;
 
 /// Resolves JNIEnv vtable indices to their standard method names.
 ///
-/// Only the JNIEnv vtable is modelled here. The JavaVM vtable (Return value of
+/// Only the JNIEnv vtable is modeled here. The JavaVM vtable (Return value of
 /// `env->GetJavaVM`) has a different method at the same index for most slots and is
 /// not needed for annotation in `Java_*` functions, where the first argument is
 /// always a JNIEnv*.

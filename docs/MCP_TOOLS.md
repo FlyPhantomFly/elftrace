@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The 79 tools ELFTrace offers an AI assistant. You do not need to learn
+The 82 tools ELFTrace offers an AI assistant. You do not need to learn
 them: the assistant reads their descriptions and picks. This page is for seeing
 what is possible. To set up a connection, see [AI clients](AI_CLIENTS.md).
 
@@ -88,7 +88,7 @@ Findings from these are leads to verify.
 | `add_plugin` ✎ | Installs a plugin into the home folder. It needs the phone's home folder. | **`plugin`**, `replace` |
 | `load_il2cpp_script` ✎ | Names the C# methods of a Unity game from Il2CppDumper's `script.json`. | **`script`**, `path` |
 | `list_signatures` | Lists the libraries of known functions. | none |
-| `identify_functions` ✎ | Recognises known library functions and can name them. | `apply`, `limit`, `path`, `signatures` |
+| `identify_functions` ✎ | Recognizes known library functions and can name them. | `apply`, `limit`, `path`, `signatures` |
 | `build_signatures` ✎ | Learns a new library of known functions from a file that still has names. | **`reference`**, `append`, `limit`, `out` |
 
 ## Running code
@@ -132,8 +132,8 @@ These work on APKs and split bundles.
 |---|---|---|
 | `apk_info` | Name, version, permissions, libraries, code files and signature. | `libraries`, `path` |
 | `apk_list` | The libraries, code files and bundles inside. | `kind`, `limit`, `offset`, `path` |
-| `apk_extract` ✎ | Takes one library or code file out so that it can be analysed. | `abi`, `entry`, `out`, `path` |
-| `apk_rebuild` ✎ | Writes a copy of an APK with one file replaced. The copy still has to be signed. | **`entry`**, **`source`**, `out`, `path` |
+| `apk_extract` ✎ | Takes one library or code file out so that it can be analyzed. | `abi`, `entry`, `out`, `path` |
+| `apk_rebuild` ✎ | Writes a copy of an app with new files, the `dex_patch` changes and manifest switches. You have to sign the copy. | `entry`, `files`, `manifest`, `out`, `path`, `source` |
 | `apk_components` | The app's activities, services, receivers and providers, and who can reach them. | `exported_only`, `filter`, `kind`, `limit`, `path` |
 | `apk_resources` | The app's resources, such as its text. | `filter`, `id`, `limit`, `path`, `type` |
 | `apk_icon` | The app's icon. | `path` |
@@ -150,6 +150,9 @@ These work on the DEX files of a package, or on one `.dex` file.
 | `dex_strings` | The text constants in the code. | `filter`, `limit`, `offset`, `path` |
 | `dex_disasm` | The bytecode of one method. | **`class`**, **`method`**, `limit`, `offset`, `path`, `signature` |
 | `dex_xrefs` | Where a string, method, field or class is used. | **`kind`**, **`target`**, `exact`, `limit`, `offset`, `path` |
+| `dex_patch` ✎ | Changes what a method returns, a constant or a condition. It can show the effect first. | **`class`**, **`kind`**, **`method`**, `at`, `dry_run`, `path`, `signature`, `value` |
+| `dex_patches` | Lists those changes. | `path` |
+| `dex_undo` ✎ | Takes back the latest of them. | `count`, `path` |
 
 ## Hermes bundles
 

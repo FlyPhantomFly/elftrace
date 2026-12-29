@@ -173,10 +173,10 @@ class UpdateInstallerTest {
 
     @Test
     fun `a declined install can be tried again without downloading`() {
-        val steps = FakeSteps(installAnswer = "The installation was cancelled")
+        val steps = FakeSteps(installAnswer = "The installation was canceled")
         val installer = UpdateInstaller(scope, steps)
         installer.start(release)
-        assertEquals(UpdateInstallState.Failed("4.1.0", "The installation was cancelled"), installer.await())
+        assertEquals(UpdateInstallState.Failed("4.1.0", "The installation was canceled"), installer.await())
         steps.installAnswer = null
         installer.start(release)
         assertEquals(UpdateInstallState.Installed("4.1.0"), installer.await())

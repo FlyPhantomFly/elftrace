@@ -34,7 +34,7 @@ impl Drop for Turn {
     }
 }
 
-/// Wait for the turn. `None` once the current request was cancelled or ran
+/// Wait for the turn. `None` once the current request was canceled or ran
 /// past its deadline.
 pub fn enter() -> Option<Turn> {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);

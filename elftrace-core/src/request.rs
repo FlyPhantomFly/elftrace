@@ -9,7 +9,7 @@
 //!
 //! A tool with a `timeout_ms` argument sets a wall-clock budget with
 //! [`set_timeout_ms`]. Past it [`check`] fails like after a cancel, with a
-//! message of its own; [`cancelled`] and [`timed_out`] tell the two apart.
+//! message of its own; [`canceled`] and [`timed_out`] tell the two apart.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-/// The message a cancelled tool call returns.
-pub const CANCELLED: &str = "cancelled by the client";
+/// The message a canceled tool call returns.
+pub const CANCELED: &str = "canceled by the client";
 /// How the message of a call past its deadline starts.
 const TIMED_OUT: &str = "timed out after";
 /// Tokens used by the app's own JNI calls, which are not MCP requests. The
@@ -87,7 +87,7 @@ pub fn with_token<R>(token: u64, f: impl FnOnce() -> R) -> R {
 
 #[derive(Debug)]
 pub struct RequestState {
-    cancelled: AtomicBool,
+    canceled: AtomicBool,
     done: AtomicU64,
     total: AtomicU64,
     /// Wall-clock budget in milliseconds; 0 means none.
@@ -100,7 +100,7 @@ pub struct RequestState {
 impl RequestState {
     pub fn new(tool: &str) -> Arc<Self> {
         Arc::new(Self {
-            cancelled: AtomicBool::new(false),
+            canceled: AtomicBool::new(false),
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
             timeout_ms: AtomicU64::new(0),
@@ -111,11 +111,11 @@ impl RequestState {
     }
 
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        self.canceled.store(true, Ordering::Relaxed);
     }
 
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
+    pub fn is_canceled(&self) -> bool {
+        self.canceled.load(Ordering::Relaxed)
     }
 
     /// Give this request a wall-clock budget measured from when it started.
@@ -197,9 +197,9 @@ pub fn current() -> Option<Arc<RequestState>> {
     CURRENT.with(|current| current.borrow().clone())
 }
 
-/// True once the client cancelled the current request.
-pub fn cancelled() -> bool {
-    current().is_some_and(|state| state.is_cancelled())
+/// True once the client canceled the current request.
+pub fn canceled() -> bool {
+    current().is_some_and(|state| state.is_canceled())
 }
 
 /// Give the current request a wall-clock budget in milliseconds.
@@ -219,7 +219,7 @@ pub fn timed_out() -> bool {
     current().is_some_and(|state| state.timed_out())
 }
 
-/// True once the work of the current request has no use: it was cancelled or
+/// True once the work of the current request has no use: it was canceled or
 /// ran past its deadline. For code that cannot return an error; whoever called
 /// it asks again and drops what came back.
 pub fn stopped() -> bool {
@@ -227,7 +227,7 @@ pub fn stopped() -> bool {
         current
             .borrow()
             .as_ref()
-            .is_some_and(|state| state.is_cancelled() || state.timed_out())
+            .is_some_and(|state| state.is_canceled() || state.timed_out())
     })
 }
 
@@ -255,11 +255,11 @@ pub fn remaining() -> Option<Duration> {
     current().and_then(|state| state.remaining())
 }
 
-/// `Err` once the current request was cancelled or ran past its deadline:
+/// `Err` once the current request was canceled or ran past its deadline:
 /// `?` it in long loops.
 pub fn check() -> Result<(), String> {
     match current() {
-        Some(state) if state.is_cancelled() => Err(CANCELLED.to_string()),
+        Some(state) if state.is_canceled() => Err(CANCELED.to_string()),
         Some(state) if state.timed_out() => Err(format!(
             "{TIMED_OUT} {} ms, the deadline of this call",
             state.timeout_ms().unwrap_or_default()
@@ -271,7 +271,7 @@ pub fn check() -> Result<(), String> {
 /// True for the errors [`check`] returns: the call was stopped, so no other
 /// way to answer it is worth trying.
 pub fn is_stop(error: &str) -> bool {
-    error == CANCELLED || error.starts_with(TIMED_OUT)
+    error == CANCELED || error.starts_with(TIMED_OUT)
 }
 
 /// Say what the current request is doing or waiting for, without touching its
@@ -470,7 +470,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         assert!(state.timed_out());
         assert_eq!(state.remaining(), Some(Duration::ZERO));
-        assert!(!state.is_cancelled());
+        assert!(!state.is_canceled());
 
         // `check` stops for both, and says which it was.
         with_request(&state, || {
@@ -478,7 +478,7 @@ mod tests {
             assert_eq!(timeout_ms(), Some(20));
             let late = check().unwrap_err();
             assert!(late.contains("20 ms") && is_stop(&late), "{late}");
-            assert_ne!(late, CANCELLED);
+            assert_ne!(late, CANCELED);
             set_timeout_ms(0);
             assert_eq!(timeout_ms(), None);
             assert!(!timed_out());
@@ -486,7 +486,7 @@ mod tests {
         });
 
         state.cancel();
-        with_request(&state, || assert_eq!(check().unwrap_err(), CANCELLED));
+        with_request(&state, || assert_eq!(check().unwrap_err(), CANCELED));
     }
 }
 
@@ -495,15 +495,15 @@ mod token_tests {
     use super::*;
 
     #[test]
-    fn a_token_is_cancellable_while_the_call_is_running() {
+    fn a_token_is_cancelable_while_the_call_is_running() {
         let token = token("app-decompile");
         with_token(token, || {
-            assert!(!cancelled());
+            assert!(!canceled());
             // What the app's cancel button does, on another thread.
             assert!(std::thread::spawn(move || cancel_token(token))
                 .join()
                 .unwrap());
-            assert!(cancelled());
+            assert!(canceled());
         });
         assert!(!cancel_token(token), "gone once the call ended");
     }

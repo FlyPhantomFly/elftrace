@@ -235,10 +235,10 @@ def t_cancel(m, lib):
     started = time.time()
     worker.join(120)
     err, text = out.get("reply", (False, ""))
-    assert err and "cancel" in text.lower(), f"not cancelled: {text[:200]}"
+    assert err and "cancel" in text.lower(), f"not canceled: {text[:200]}"
     status = m.call_json("server_status", {})
     assert not status["running"] or all(r["id"] != str(rid) for r in status["running"]), status
-    return f"cancelled, reply {time.time() - started:.1f}s after the cancel"
+    return f"canceled, reply {time.time() - started:.1f}s after the cancel"
 
 
 def mismatch(value, schema, where="reply"):
@@ -326,6 +326,21 @@ def t_dex(m, lib):
     return f"{row['class']}->{method['name']}: {len(code['instructions'])} instructions"
 
 
+@check("a method is changed, taken back, and rebuilt into an unsigned copy")
+def t_dex_patch(m, lib):
+    apk, out = f"{lib}/sample.apk", f"{lib}/sample_rebuilt.apk"
+    where = {"path": apk, "class": "io.elftrace.app.ui.WindowLayout", "method": "copy$default"}
+    kept = m.call_json("dex_patch", {**where, "kind": "return", "value": "null"})
+    assert kept["edits"] == 1 and kept["before"] != kept["after"], kept
+    assert m.call_json("dex_disasm", where)["edits"] == 1
+    done = m.call_json("apk_rebuild", {"path": apk, "out": out, "manifest": {"debuggable": True}})
+    assert done["dex_edits"] == 1 and done["signed"] is False, done
+    assert m.call_json("apk_info", {"path": out})["signing"]["verdict"] == "unsigned"
+    assert m.call_json("dex_disasm", {**where, "path": out})["instructions"][0]["mnemonic"] == "const/4"
+    assert m.call_json("dex_undo", {"path": apk})["edits"] == 0
+    return ", ".join(done["entries"])
+
+
 @check("Hermes: decompile, and an error for a function that is not there")
 def t_hermes(m, lib):
     path = f"{lib}/sample.hbc"
@@ -406,7 +421,7 @@ def main():
     a = ap.parse_args()
     m = Mcp(a.url, a.token)
     checks = [t_tools, t_token, t_stateless, t_info, t_decompile, t_close, t_signatures, t_plugins, t_schemas,
-              t_status, t_dex, t_hermes, t_home_plugin, t_confined, t_progress]
+              t_status, t_dex, t_dex_patch, t_hermes, t_home_plugin, t_confined, t_progress]
     if a.cancel:
         checks.append(t_cancel)
     for c in checks:

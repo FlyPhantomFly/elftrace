@@ -48,7 +48,7 @@ cd elftrace-core && cargo fmt --check
 | `tests/deadline_tests.rs` | a deeply nested function is decompiled quickly and compactly, and a cancel or a deadline stops the in-house engine and every wait |
 | `tests/symtab_discovery_tests.rs` | function discovery, virtual tables, unwind entries, `RegisterNatives` tables and string references |
 | `tests/diff_tests.rs` | build diffing: identical builds, changed/added/removed functions and paging (fixtures `diff_v1.so` / `diff_v2.so`), and bundles: an edited one and two bytecode versions |
-| `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, cancelled discovery |
+| `tests/transport_session_tests.rs` | HTTP request edge cases (chunked bodies and every rejection status), per-client sessions (`Mcp-Session-Id` issuance, isolated patches/renames/`close_file`, scoped cancels, 404 and `DELETE`, app activity across sessions, eviction), sessions kept across a server restart and by cache eviction, ARM32 quick-patch mode, `input_bytes_text`, canceled discovery |
 | `tests/stateless_mcp_tests.rs` | MCP revision 2026-07-28: discovery, required `_meta` and headers with every refusal, workspaces beside sessions, cancel by hanging up, both revisions on one stdio stream |
 | `tests/code_export_tests.rs` | `export_code`: every function once, JSON form, callees through the PLT, paging, deadline and cancel, session edits included, the app's session API, and bundles with a source map that is decoded and checked |
 | `tests/output_schema_tests.rs` | every tool's reply against its `outputSchema` (strict: an undeclared key fails), `structuredContent`, and the keys descriptions name |
@@ -66,12 +66,13 @@ cd elftrace-core && cargo fmt --check
 | `tests/hermes_tests.rs`, `tests/mapped_image_tests.rs`, `tests/plugin_manifest_check.rs` | the Hermes session, the copy-on-write ELF mapping, and that every bundled plugin runs without a script error |
 | `tests/hermes_tables_tests.rs` | a generated bundle of every bytecode version, and the opcode and builtin numbers of v98 and v99; `tools/check_hermes_version.py` (needs the network, nightly in CI) compares the tables with the released compilers |
 | `tests/hermes_worker_tests.rs` | the process hermes-decomp runs in: same answers as in-process, one worker per open bundle, killed by a cancel or a deadline, a crash costs one function, and the helper running it from the engine library |
-| `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a cancelled whole-bundle scan is not cached |
+| `src/hermes.rs` (`fallback_tests`) | the HASM fallback when hermes-decomp panics (a test-only hook forces the panic), inside and outside an MCP request, that a cancel stays an error, and that a canceled whole-bundle scan is not cached |
 | `src/il2cpp.rs` | the method names of a `script.json`, plain and gzipped, and its size limit |
 | `src/request.rs` | the cancellation tokens the app passes to JNI and how `with_token` runs a call under them |
 | `tests/plugin_limit_tests.rs` | how much a plugin may scan, that its mistakes are reported, and that a cancel stops it |
 | `tests/analysis_tests.rs` | the whole-library analyses against `fixtures_src/analysis.c` (`build-analysis.sh`): listing pages, call graph, clones, string heatmap, radar, Thumb string references, stub overrides and signature export |
 | `tests/deobf_tests.rs` | the deobfuscation scan against `fixtures_src/deobf.c` (`build-deobf.sh`) on AArch64, Thumb and x86-64: planted patterns, stack strings, the key a string is decoded with, a decryptor run in the emulator, and patching only what is safe to skip |
+| `tests/package_edit_tests.rs` | `dex_patch`, `dex_patches` and `dex_undo` per session and workspace, and what `apk_rebuild` writes with them, with manifest switches and into a split bundle |
 | `tests/feature_tools_tests.rs` | what `apk_rebuild`, `patch_callers`, the decryptor, Il2Cpp names and `validate_plugin` do, beyond the shape of their replies |
 
 `./gradlew testDebugUnitTest` runs the Robolectric and Compose tests under
@@ -91,7 +92,7 @@ the string editor; `ui/NewScreensTest.kt` renders the start screen, the Tools
 tab, exports, jobs and messages, `ui/PaletteContrastTest.kt` checks that text is
 readable in every theme, accent and page tint, and `viewmodel/TrailTest.kt` walks
 back and forward; `core/AppLogoTest.kt` checks that the launcher has one entry and
-that every logo fits a round icon and keeps its face in one colour. The Compose tests
+that every logo fits a round icon and keeps its face in one color. The Compose tests
 also cover the cancel/elapsed UI in the decompile, emulate and Hermes screens.
 
 `tests/fixtures/sample.apk` is built by `tests/fixtures_src/build-apk.sh`
@@ -166,7 +167,7 @@ The script installs the APK and starts the service from a root shell, which
 also reads the server's token from the app's settings. It
 copies the app's own libraries and three fixtures into `<home>/ci-smoke`, the
 scratch folder the tests read from, and a plugin into `<home>/plugins`. Then
-`tools/device_smoke.py` checks the server (16 checks with `--cancel`) and
+`tools/device_smoke.py` checks the server (17 checks with `--cancel`) and
 `tools/device_ui.py` drives the app: an APK opened from another app, the
 package screen with its tabs, the Security tab of its library, the Plugins
 tab and the Settings dialog. `UI_DISPLAY=none` skips the screens, and

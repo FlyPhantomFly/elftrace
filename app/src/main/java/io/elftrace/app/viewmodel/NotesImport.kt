@@ -16,7 +16,9 @@ data class ImportedNotes(
     val bookmarks: List<ImportedBookmark>,
     val patches: List<ImportedPatch>,
     /** Names and types of variables in decompiled code; absent before 4.1. */
-    val variables: List<VariableRecord> = emptyList()
+    val variables: List<VariableRecord> = emptyList(),
+    /** The app the notes are about, when they are bytecode edits and not notes on one file. */
+    val packageName: String? = null
 )
 
 data class ImportedName(val address: Long, val name: String)
@@ -36,6 +38,9 @@ sealed interface ImportedPatch {
 
     /** A string or function of a Hermes bundle. */
     data class Hermes(val edit: HermesEdit) : ImportedPatch
+
+    /** A change to an app's bytecode. */
+    data class Dex(val kept: KeptDexEdit) : ImportedPatch
 }
 
 /** A change the import would make to a name or note the user already has. */
@@ -75,6 +80,9 @@ data class NotesPlan(
 object NotesImport {
     /** Larger than any export: a file this big is not a notes file. */
     const val MAX_BYTES = 32 * 1024 * 1024
+
+    /** Written for notes with bytecode edits, which 4.4 cannot read; everything else is still version 1. */
+    const val VERSION = 2
     private val SHA256 = Regex("^[0-9a-f]{64}$")
 
     /** Parses an export; the message of the exception says what is wrong with it. */
@@ -90,7 +98,7 @@ object NotesImport {
             throw IllegalArgumentException("This is not a notes file from ELFTrace")
         }
         val version = obj.get("version")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
-        if (version != 1) throw IllegalArgumentException("This notes file is from a newer ELFTrace (version $version)")
+        if (version != 1 && version != VERSION) throw IllegalArgumentException("This notes file is from a newer ELFTrace (version $version)")
         val sha = obj.string("sha256")?.lowercase()
             ?.takeIf { SHA256.matches(it) }
             ?: throw IllegalArgumentException("The notes file does not say which file it belongs to")
@@ -105,7 +113,9 @@ object NotesImport {
         val patches = obj.array("patches").mapIndexed { i, it ->
             val o = it.objectOr("patch $i")
             val kind = HermesEdit.Kind.entries.firstOrNull { k -> k.journal == o.string("kind") }
-            if (kind != null) {
+            if (o.has("dex_sha256")) {
+                ImportedPatch.Dex(DexEdits.read(o) ?: bad("patch $i"))
+            } else if (kind != null) {
                 val id = o.get("id")?.takeIf { j -> j.isJsonPrimitive && j.asJsonPrimitive.isNumber }?.asInt
                     ?: bad("patch $i")
                 ImportedPatch.Hermes(HermesEdit(kind, id, o.string("text") ?: bad("patch $i")))
@@ -127,7 +137,7 @@ object NotesImport {
                 o.string("type").orEmpty()
             )
         }
-        return ImportedNotes(obj.string("file").orEmpty(), sha, names, bookmarks, patches, variables)
+        return ImportedNotes(obj.string("file").orEmpty(), sha, names, bookmarks, patches, variables, obj.string("package"))
     }
 
     /** Compares [notes] with what the workspace holds for its file. */
@@ -163,7 +173,8 @@ object NotesImport {
             }
         }
         val hermes = journal.mapNotNull { HermesEdits.decode(it) }.toMutableSet()
-        val bytes = journal.filter { HermesEdits.decode(it) == null }
+        val dex = journal.mapNotNull { DexEdits.decode(it) }.toMutableList()
+        val bytes = journal.filter { it.kind != DexEdits.JOURNAL && HermesEdits.decode(it) == null }
             .map { ImportedPatch.Bytes(it.address, it.original, it.patched) }
             .toMutableList()
         val newPatches = mutableListOf<ImportedPatch>()
@@ -175,6 +186,14 @@ object NotesImport {
                 } else {
                     newPatches += p
                     hermes += p.edit
+                }
+                is ImportedPatch.Dex -> when {
+                    p.kept in dex -> unchanged++
+                    dex.any { it.clashesWith(p.kept) } -> skipped += p
+                    else -> {
+                        newPatches += p
+                        dex += p.kept
+                    }
                 }
                 is ImportedPatch.Bytes -> when {
                     bytes.any { it == p } -> unchanged++

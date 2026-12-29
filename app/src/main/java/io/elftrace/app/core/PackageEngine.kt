@@ -44,6 +44,9 @@ interface PackageEngine {
     /** What [edit] would change; the engine's reason when it cannot. */
     fun previewEdit(session: Long, edit: DexEdit, token: Long): DexEditPreview
 
+    /** The SHA-256 of each DEX, by its name. */
+    fun hashes(session: Long, token: Long): Map<String, String>
+
     /** Writes each DEX the [edits] change into [dir]: DEX name to file. */
     fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): Map<String, String>
 
@@ -120,6 +123,9 @@ object NativePackageEngine : PackageEngine {
         return parse(JNIBridge.dexQuery(session, query.toString(), token))
     }
 
+    override fun hashes(session: Long, token: Long): Map<String, String> =
+        ask<Hashes>(session, token, "hashes") {}.dexes.associate { it.dex to it.sha256 }
+
     override fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): Map<String, String> =
         parse<Written>(JNIBridge.dexWritePatched(session, gson.toJson(edits), dir, token)).files.associate { it.dex to it.path }
 
@@ -189,6 +195,10 @@ object NativePackageEngine : PackageEngine {
 private class Written(val files: List<WrittenDex> = emptyList())
 
 private class WrittenDex(val dex: String = "", val path: String = "")
+
+private class Hashes(@SerializedName("dexes") val dexes: List<HashedDex> = emptyList())
+
+private class HashedDex(@SerializedName("dex") val dex: String = "", @SerializedName("sha256") val sha256: String = "")
 
 /** `0x7f010000`, as code and logs name a resource. */
 private val RESOURCE_ID = Regex("0[xX][0-9a-fA-F]{8}")

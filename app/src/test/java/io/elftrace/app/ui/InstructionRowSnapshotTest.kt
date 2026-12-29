@@ -71,7 +71,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Renders the decoded-instruction row on the JVM at phone and wide widths.
  *
- * The row is where the annotation colour rule is visible: the note under an
+ * The row is where the annotation color rule is visible: the note under an
  * instruction must wrap inside the screen instead of pushing the payload wide,
  * and it must come from the theme so light mode gets the bronze variant. This
  * box has no KVM, so these renders plus their saved PNGs are the only layout
@@ -203,7 +203,7 @@ class InstructionRowSnapshotTest {
     /**
      * The four patch presets are four separate 9 dp semi-boxes with a 6 dp
      * gutter, not segments of one joined bar: each must keep its own 38 dp
-     * height and never share an edge with its neighbour.
+     * height and never share an edge with its neighbor.
      */
     @Test
     @Config(qualifiers = "w360dp-h800dp-xhdpi")

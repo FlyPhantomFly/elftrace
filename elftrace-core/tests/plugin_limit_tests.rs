@@ -60,7 +60,7 @@ fn a_bad_pattern_in_a_script_is_an_error() {
 }
 
 #[test]
-fn a_cancelled_request_stops_rules_and_scripts() {
+fn a_canceled_request_stops_rules_and_scripts() {
     let state = RequestState::new("run_plugin");
     state.cancel();
     let report = with_request(&state, || {
@@ -69,5 +69,5 @@ fn a_cancelled_request_stops_rules_and_scripts() {
             "script": "report(\"r\", 0, \"INFO\", \"ran\");"}))
     });
     assert!(report.findings.is_empty());
-    assert!(report.error.unwrap_or_default().contains("cancelled"));
+    assert!(report.error.unwrap_or_default().contains("canceled"));
 }

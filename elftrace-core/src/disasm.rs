@@ -158,7 +158,7 @@ pub fn disassemble_with_cs(
     // Tracking registers for in-line string annotations & syscall resolution
     let mut adrp_regs: HashMap<String, u64> = HashMap::new();
     // Index of the ADRP item that loaded each page register, so it can be
-    // retroactively labelled `#sym@PAGE` once ADD/LDR resolves the page.
+    // retroactively labeled `#sym@PAGE` once ADD/LDR resolves the page.
     let mut adrp_items: HashMap<String, usize> = HashMap::new();
     let mut last_w8_val: Option<u64> = None;
     // x86-64 syscall number: `mov eax, <num>` immediately before `syscall`.
@@ -811,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn java_vm_get_env_is_not_labelled_find_class() {
+    fn java_vm_get_env_is_not_labeled_find_class() {
         // JNI_OnLoad: ldr x8, [x20] ; ldr x8, [x8, #0x30] ; mov x1, sp ;
         // mov x0, x20 ; mov w2, #6 ; movk w2, #1, lsl #16 ; blr x8
         let code = a64(&[
@@ -848,7 +848,7 @@ mod tests {
     }
 
     #[test]
-    fn arm32_get_env_is_not_labelled_find_class() {
+    fn arm32_get_env_is_not_labeled_find_class() {
         // ldr r8, [r0, #0x18] ; mov r2, #6 ; movt r2, #1 ; blx r8
         let code = a64(&[0xe590_8018, 0xe3a0_2006, 0xe340_2001, 0xe12f_ff38]);
         let out =

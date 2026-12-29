@@ -18,7 +18,7 @@ class SecurityCheckTest {
         SecurityReport(SecurityScan(listOf(SecurityFinding(name = "ptrace() API Call"))))
     }
     private var checks = 0
-    private val cancelled = mutableListOf<Long>()
+    private val canceled = mutableListOf<Long>()
     private val held = ArrayDeque<Runnable>()
     private val check = SecurityCheck(
         CoroutineScope(Dispatchers.Unconfined),
@@ -26,7 +26,7 @@ class SecurityCheckTest {
             private var tokens = 0L
             override fun check(token: Long) = reply().also { checks++ }
             override fun newToken() = ++tokens
-            override fun cancel(token: Long) { cancelled += token }
+            override fun cancel(token: Long) { canceled += token }
         },
         object : CoroutineDispatcher() {
             override fun dispatch(context: CoroutineContext, block: Runnable) { held += block }
@@ -73,7 +73,7 @@ class SecurityCheckTest {
     fun `an answer about the previous library is dropped`() {
         check.show()
         check.clear()
-        assertEquals(listOf(1L), cancelled)
+        assertEquals(listOf(1L), canceled)
         release()
         assertEquals(Loadable<SecurityReport>(), state)
     }

@@ -111,4 +111,11 @@ class PackageEditsTest {
         assertEquals(listOf(edit), removed)
         assertEquals(1, rebuilt)
     }
+
+    @Test
+    fun `changes of another version are mentioned without a rebuild`() {
+        compose.show { EditsBar(emptyList(), onRemove = {}, onRebuild = {}, others = 2) }
+        compose.onNodeWithText("2 changes belong to another version of this app and are not used here.").assertExists()
+        compose.onNodeWithText("Rebuild App").assertDoesNotExist()
+    }
 }

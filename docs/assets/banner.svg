@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labeledby="title desc">
   <title id="title">ELFTrace</title>
   <desc id="desc">ELFTrace banner: a winged phantom with antennas, the E and its trace arrow on its chest, on a night-blue tile, next to the name ELFTrace and the tagline ELF and Hermes bytecode analysis.</desc>
 

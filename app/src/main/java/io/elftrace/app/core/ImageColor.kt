@@ -5,12 +5,12 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import java.io.InputStream
 
-/** The colour a picture reads as, for "accent from an image". */
+/** The color a picture reads as, for "accent from an image". */
 object ImageColor {
     private const val SIDE = 128
 
     /**
-     * The average colour of the image [open] reads, or null if it is not an
+     * The average color of the image [open] reads, or null if it is not an
      * image or is fully transparent. The picture is decoded small: a photo at
      * full size would not fit in memory.
      */

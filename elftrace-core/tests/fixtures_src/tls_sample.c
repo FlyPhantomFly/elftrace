@@ -1,7 +1,7 @@
 /* Fixture for tests/emulator_tests.rs: a read through the thread pointer, the
  * way a stack protector's prologue reaches its canary (tpidr_el0+40 on arm64,
  * %fs:0x28 on x86-64). Built by build-tls.sh; keep the exported names and
- * behaviour in step with the assertions there. The emulator maps a zeroed
+ * behavior in step with the assertions there. The emulator maps a zeroed
  * thread-local block, so both functions return 0 when the read lands. */
 long emu_tls_canary(void) {
 #if defined(__aarch64__)

@@ -94,7 +94,7 @@ fun Modifier.heading(): Modifier = semantics { this.heading() }
 
 /**
  * Small label that names a group of controls or a block of metadata.
- * Quiet on purpose: uppercase, tracked, secondary colour.
+ * Quiet on purpose: uppercase, tracked, secondary color.
  */
 @Composable
 fun Eyebrow(
@@ -190,7 +190,7 @@ enum class MetaTone { Annotation, Muted, Action }
 /**
  * One inline annotation: a string, JNI call or syscall note beside an
  * instruction. Normal weight and mono so it reads as commentary under the
- * payload; the colour comes from [ELFTraceColors.annotation] so light theme
+ * payload; the color comes from [ELFTraceColors.annotation] so light theme
  * gets its darker bronze variant instead of unreadable gold.
  */
 @Composable
@@ -270,7 +270,7 @@ fun DialogTextButton(
  * Material's `FilterChip` defaults to a purple selected tint; every filter chip
  * in a dialog goes through here instead. Selected and unselected chips share the
  * same `colors.card` fill — in dark mode a transparent selected fill reads as a
- * sunken black hole beside its neighbours — so selection is carried only by the
+ * sunken black hole beside its neighbors — so selection is carried only by the
  * `colors.primary` border and label on a flat, zero-elevation chip.
  */
 @Composable
@@ -517,7 +517,7 @@ fun SegmentedTabs(
     minTabHeight: Dp = 0.dp
 ) {
     val colors = LocalELFTraceColors.current
-    // White on the dark-theme teal sits at ~2.7:1; the page colour on it is ~7:1.
+    // White on the dark-theme teal sits at ~2.7:1; the page color on it is ~7:1.
     // The light-theme sky blue is dark enough that white stays the readable choice.
     val onActive = colors.onPrimary
     // Names that do not fit side by side (large text) go onto a second row.
@@ -635,7 +635,7 @@ fun SheetActionTile(
 
 /**
  * A quieter switch than the Material default: an outlined pill with no filled
- * track, one theme-coloured thumb, and 36×20dp instead of 52×32dp so it sits
+ * track, one theme-colored thumb, and 36×20dp instead of 52×32dp so it sits
  * level with the label text instead of shouting.
  */
 @Composable
@@ -659,7 +659,7 @@ fun ThemedSwitch(
     Box(
         // 44×32dp tap target around the 36×20dp pill, flush with the row's
         // right edge like the M3 switch it replaces. No indication: the
-        // ripple/state layer was the grey block the pill sat inside on tap.
+        // ripple/state layer was the gray block the pill sat inside on tap.
         // A null callback is for a visual switch inside a toggleable row.
         modifier = modifier
             .size(width = 44.dp, height = 32.dp)

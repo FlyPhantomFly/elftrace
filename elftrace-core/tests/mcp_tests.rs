@@ -115,6 +115,8 @@ fn tools_list_is_well_formed_and_read_only() {
             "hbc_patch_string",
             "hbc_save",
             "apk_rebuild",
+            "dex_patch",
+            "dex_undo",
             "load_il2cpp_script",
             "deobf_patch",
             "patch_callers",
@@ -184,7 +186,7 @@ fn protocol_errors_are_reported_not_ignored() {
 }
 
 #[test]
-fn analyses_a_real_elf_end_to_end() {
+fn analyzes_a_real_elf_end_to_end() {
     let path = self_exe();
     let host = Host::new();
 
@@ -352,7 +354,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        79
+        82
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -553,6 +555,8 @@ fn every_advertised_tool_dispatches_and_declares_annotations() {
         "hbc_patch_string",
         "hbc_save",
         "apk_rebuild",
+        "dex_patch",
+        "dex_undo",
         "load_il2cpp_script",
         "deobf_patch",
         "patch_callers",
@@ -756,7 +760,7 @@ fn list_patches_reports_the_session_and_empties_after_undo() {
 }
 
 #[test]
-fn find_pattern_locates_bytes_we_wrote_and_honours_wildcards() {
+fn find_pattern_locates_bytes_we_wrote_and_honors_wildcards() {
     let elf = std::env::current_exe().expect("test binary path");
     let path = elf.to_string_lossy().into_owned();
     let host = Host::new();

@@ -64,7 +64,7 @@ class HermesStringEditor(
 
     /**
      * The first question about a bundle scans all of it. A question that is
-     * replaced is therefore not cancelled in the engine, only its answer is
+     * replaced is therefore not canceled in the engine, only its answer is
      * dropped: the scan is what the next one needs too.
      */
     private fun check(wait: Long) {

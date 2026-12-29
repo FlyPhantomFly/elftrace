@@ -175,7 +175,7 @@ class FlatRowSnapshotTest {
     /**
      * The bar has to size its own row, pad for the system navigation inset and
      * sit flat on the page background — no elevated tint, no hairline above it.
-     * The parent here is deliberately a different colour ([DarkThemeColors.card])
+     * The parent here is deliberately a different color ([DarkThemeColors.card])
      * so "the bar paints bg" and "no divider line across it" are both real
      * assertions rather than comparisons with the window behind it.
      */
@@ -217,7 +217,7 @@ class FlatRowSnapshotTest {
         val bottomPx = (window.bottom.value * density).toInt()
         assertEquals("bar paints the page background", DarkThemeColors.bg, Color(bitmap.getPixel(x, bottomPx - 2)))
         assertEquals("bar paints the page background", DarkThemeColors.bg, Color(bitmap.getPixel(x, bottomPx - 40)))
-        // Above the bar is the parent's card colour, with no hairline in between.
+        // Above the bar is the parent's card color, with no hairline in between.
         val cardPx = (barTop.value * density).toInt() - 2
         assertEquals("nothing separates the bar from the content", DarkThemeColors.card, Color(bitmap.getPixel(x, cardPx)))
         snapshot("bottom-nav-labels")
@@ -228,7 +228,7 @@ class FlatRowSnapshotTest {
     fun top_tabs_phone() {
         compose.setContent {
             ELFTraceTheme {
-                // The parent is a different colour so "the strip paints bg" and
+                // The parent is a different color so "the strip paints bg" and
                 // "no hairline closes it" are checked against something real.
                 Surface(color = DarkThemeColors.card) {
                     Column(Modifier.fillMaxWidth()) {
@@ -269,7 +269,7 @@ class FlatRowSnapshotTest {
                 )
             )
         )
-        // The selected tab is marked by its colour alone: no accent bar under it.
+        // The selected tab is marked by its color alone: no accent bar under it.
         val stripTopPx = maxOf(0, (bar.top.value * density).toInt() - 8)
         (stripTopPx..barBottomPx).forEach { y ->
             assertTrue(

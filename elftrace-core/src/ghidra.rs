@@ -652,7 +652,7 @@ pub fn decompile(ctx: &ElfContext, address: u64, name: &str) -> Option<String> {
     // libdecomp makes no thread-safety promise: two threads inside it at once
     // corrupt the symbol table and segfault. The Android app and the test
     // harness both call in from several threads, so the whole backend call —
-    // load, context, signature, decompile — is serialised here. A cache hit
+    // load, context, signature, decompile — is serialized here. A cache hit
     // above never waits for this lock.
     let _turn = crate::decompile_queue::enter()?;
     // Another request may have filled the cache while this one waited.

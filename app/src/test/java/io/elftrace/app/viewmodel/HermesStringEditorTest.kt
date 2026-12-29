@@ -22,7 +22,7 @@ import org.junit.Test
 /** The string editor against an engine that records what it is asked. */
 class HermesStringEditorTest {
     private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    private val cancelled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
+    private val canceled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
 
     @Volatile private var hold: CountDownLatch? = null
 
@@ -39,7 +39,7 @@ class HermesStringEditorTest {
         }
 
         override fun newToken() = ++tokens
-        override fun cancel(token: Long) { cancelled += token }
+        override fun cancel(token: Long) { canceled += token }
     }
 
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
@@ -94,7 +94,7 @@ class HermesStringEditorTest {
         act { open(title) }
         await("the scan") { asked.size == 1 }
         act { edit("Get") }
-        assertTrue(cancelled.isEmpty())
+        assertTrue(canceled.isEmpty())
         latch.countDown()
         await("the preview") { !state.checking }
         assertEquals("Get", state.preview?.to)
@@ -106,7 +106,7 @@ class HermesStringEditorTest {
         act { open(title) }
         await("the scan") { asked.size == 1 }
         act { close() }
-        assertEquals(setOf(1L), cancelled)
+        assertEquals(setOf(1L), canceled)
         latch.countDown()
         Thread.sleep(50)
         assertEquals(HermesStringEditState(), state)

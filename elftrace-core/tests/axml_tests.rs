@@ -542,7 +542,7 @@ fn a_wrong_document_type_is_read_like_android_does() {
     bytes[0] = 0x00;
     let facts = manifest::parse(&bytes).expect("Android does not check the type");
     assert_eq!(facts.package.as_deref(), Some("com.example.app"));
-    // Not a licence to read anything: a resource table is still refused.
+    // Not a license to read anything: a resource table is still refused.
     bytes[0] = 0x02;
     assert!(manifest::parse(&bytes).is_err());
 }

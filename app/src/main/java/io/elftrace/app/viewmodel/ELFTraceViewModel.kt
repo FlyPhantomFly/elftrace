@@ -37,6 +37,7 @@ import io.elftrace.app.core.SearchKind
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.KIND_ELF
 import io.elftrace.app.core.db.KIND_HERMES
+import io.elftrace.app.core.db.KIND_PACKAGE
 import io.elftrace.app.core.db.SessionRecord
 import io.elftrace.app.core.db.WorkspaceStore
 import io.elftrace.app.core.installedPaths
@@ -132,10 +133,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Teardown runs on [nativeDispatcher], not the main thread. `viewModelScope`
-     * is cancelled before `onCleared`, but a JNI call already executing is not
+     * is canceled before `onCleared`, but a JNI call already executing is not
      * interrupted — closing the handle on the main thread would free the
      * `ElfContext` under it. Queueing the close on the same single-threaded
-     * dispatcher serialises it behind whatever native call is in flight.
+     * dispatcher serializes it behind whatever native call is in flight.
      */
     private val teardownScope = CoroutineScope(SupervisorJob() + nativeDispatcher)
 
@@ -160,7 +161,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /** The files the app remembers and the sheet that manages them. */
-    val recentFiles = RecentFiles(
+    val recentFiles: RecentFiles = RecentFiles(
         scope = viewModelScope,
         store = store,
         shelf = shelf,
@@ -171,6 +172,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             _bridge.value?.path?.let { loadElf(it, currentFileName.value, knownKey = sessionKey, origin = _origin.value) }
                 ?: hermesPath?.let { loadHermes(it, currentFileName.value, knownKey = hermesKey, origin = _origin.value) }
         },
+        packageChanged = { key -> viewModelScope.launch { packageBrowser.editsChanged(key) } },
+        installed = { name -> installedPaths(app.packageManager, name) != null },
         publish = { name, bytes -> BinaryExport.toDownloads(app, name, bytes) }
     )
 
@@ -267,7 +270,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _flowchartNavHistory = MutableStateFlow<List<FlowchartNavPoint>>(emptyList())
 
     /**
-     * Function and block the Flowchart must centre and select after
+     * Function and block the Flowchart must center and select after
      * [flowchartBack]: the one the jump left, so a return lands where the reader
      * was rather than on Block 0. [address] identifies the caller's own graph,
      * since block ids repeat across functions. The screen clears it once it has
@@ -605,7 +608,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { FontImport.keepOnly(appContext.filesDir, null) }
     }
 
-    /** Takes the accent colour from a picture. */
+    /** Takes the accent color from a picture. */
     fun pickAccentFromImage(context: Context, uri: Uri, onError: (String) -> Unit) {
         viewModelScope.launch {
             val color = withContext(Dispatchers.IO) {
@@ -935,7 +938,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (_currentAddress.value != addr) return@launch
             decompileBuiltFor = want
-            // If the Ghidra run was cancelled, keep the in-house preview rather
+            // If the Ghidra run was canceled, keep the in-house preview rather
             // than replacing it with a failure message.
             if (text.isNullOrBlank()) {
                 if (_decompileText.value.isBlank()) {
@@ -1120,7 +1123,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         // Release the native ElfContext deterministically instead of waiting
         // for the GC. This is queued on the native dispatcher so it cannot free
-        // the context underneath a JNI call that is still running (cancelling
+        // the context underneath a JNI call that is still running (canceling
         // viewModelScope does not interrupt one already executing).
         val bridge = _bridge.value
         _bridge.value = null
@@ -1224,7 +1227,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     val token = JNIBridge.createToken("manifest")
                     val workDir = File(app.cacheDir, "manifest-apply-$token")
                     val unpackDir = File(app.cacheDir, "manifest-unpack-$token")
-                    // Stops the native planner too if the build coroutine is cancelled.
+                    // Stops the native planner too if the build coroutine is canceled.
                     val cancellation = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion {
                         JNIBridge.cancelToken(token)
                     }
@@ -1240,7 +1243,9 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                         unpackDir.deleteRecursively()
                     }
                 }
-                if (changes.isEmpty() && manifestAdditions.isEmpty()) throw IOException("There are no changes to rebuild")
+                if (changes.isEmpty() && manifestAdditions.isEmpty() && !origin.needsSigning) {
+                    throw IOException("There are no changes to rebuild")
+                }
                 return ApkBuilder.build(apks, changes, RebuildKey.get(), folder, progress, check, manifestAdditions)
             }
 
@@ -1277,8 +1282,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens Rebuild App for the package on screen with its code and manifest changes. */
     fun rebuildPackage() {
         val source = _apkSource.value ?: return
-        val edits = packageBrowser.state.value.edits
-        rebuilder.show(PackageOrigin(source, apk = null, member = "", dexEdits = edits))
+        val shown = packageBrowser.state.value
+        val verdict = shown.overview.value?.signing?.verdict
+        rebuilder.show(
+            PackageOrigin(
+                source, apk = null, member = "", dexEdits = shown.edits,
+                needsSigning = verdict == "unsigned" || verdict == "unverified"
+            )
+        )
     }
 
     /** The file behind the open document, for sharing it with another app. */
@@ -1456,7 +1467,10 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The package screen: its overview, classes, strings and references. */
-    val packageBrowser = PackageBrowser(viewModelScope, NativePackageEngine, Dispatchers.IO, ::materializeApk)
+    val packageBrowser: PackageBrowser = PackageBrowser(
+        viewModelScope, NativePackageEngine, Dispatchers.IO,
+        kept = DexEdits(store), editsSaved = { recentFiles.refresh() }, paths = ::materializeApk
+    )
 
     /** The export sheet of the Code tab. */
     val codeExporter = CodeExporter(
@@ -1832,7 +1846,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val input = appContext.contentResolver.openInputStream(uri.toUri())
                 ?: throw java.io.IOException("the package can no longer be opened")
             // Copy beside the target and rename, so a failed read never leaves
-            // a truncated package for the next tap to analyse.
+            // a truncated package for the next tap to analyze.
             val part = File(out.absolutePath + ".part")
             try {
                 input.use { bytes -> FileOutputStream(part).use { bytes.copyTo(it) } }
@@ -2758,9 +2772,23 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Re-open a remembered file from its copy, checked by content. Without one
      * the record stays: its names, bookmarks and patches belong to the content,
-     * so they come back when the user opens the file from where it is.
+     * so they come back when the user opens the file from where it is. An app
+     * opens from where it is installed.
      */
     fun openRecent(session: SessionRecord, onComplete: (Boolean) -> Unit = {}) {
+        if (session.kind == KIND_PACKAGE) {
+            viewModelScope.launch {
+                val paths = withContext(Dispatchers.IO) { installedPaths(appContext.packageManager, session.path) }
+                if (paths != null) {
+                    setApkSource(ApkSource(label = session.displayName, paths = paths, packageName = session.path))
+                    packageBrowser.open()
+                } else {
+                    recentFiles.refresh()
+                }
+                onComplete(paths != null)
+            }
+            return
+        }
         viewModelScope.launch(nativeDispatcher) {
             val file = recentFiles.locate(session)
             when {
@@ -2899,7 +2927,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Neutralise every caller in [addresses] by NOP-ing the branch instruction
+     * Neutralize every caller in [addresses] by NOP-ing the branch instruction
      * at each site. Sequential on the single native thread; each write goes
      * through the validated quick-patch path and is recorded for undo.
      */
@@ -3201,7 +3229,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
 
     @Volatile private var pluginsStopped = false
 
-    private fun runCancellable(bridge: JNIBridge, json: String): PluginReport {
+    private fun runCancelable(bridge: JNIBridge, json: String): PluginReport {
         val token = JNIBridge.createToken("run_plugin")
         pluginToken = token
         return try {
@@ -3225,7 +3253,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val target = _plugins.value.firstOrNull { it.manifest.id == id } ?: return@launch
             pluginsStopped = false
             _isRunningPlugins.value = true
-            val report = runCancellable(b, target.rawJson)
+            val report = runCancelable(b, target.rawJson)
             _plugins.value = _plugins.value.map {
                 if (it.manifest.id == id) it.copy(lastReport = report) else it
             }
@@ -3373,7 +3401,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             val seen = HashSet<String>()
             val updated = _plugins.value.map { plugin ->
                 if (plugin.enabled && !pluginsStopped) {
-                    val report = runCancellable(b, plugin.rawJson)
+                    val report = runCancelable(b, plugin.rawJson)
                     // Cross-plugin dedupe: keep only the first report of an
                     // identical (address, rule, severity, patch) finding when
                     // several plugins surface the same thing.

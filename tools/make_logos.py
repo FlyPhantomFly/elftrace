@@ -2,20 +2,21 @@
 """Draws the app's logos (app/src/main/res), the picture of the start screen
 (Phantom.kt) and the icon on the README's banner. Run it after changing a shape
 here; the files it writes are checked in, so a build does not need it. Needs
-Shapely (`pip install shapely`), which cuts the faces out of the single-colour
+Shapely (`pip install shapely`), which cuts the faces out of the single-color
 versions."""
 import math
 import pathlib
 import re
 
 from shapely import affinity
-from shapely.geometry import LineString, MultiPolygon, Polygon
+from shapely.geometry import LineString, MultiPolygon, Polygon, box
 from shapely.ops import unary_union
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "app/src/main"
 RES = ROOT / "res"
 NIGHT, DEEP, STEEL, SIGNAL = "#081831", "#050F22", "#1D5180", "#2F789F"
 PALE, CYAN, WHITE, VIOLET = "#9FD4F0", "#4CC3E6", "#EAF6FD", "#B981FF"
+AMBER, INK = "#E8A33D", "#14202F"
 
 
 # Shapes. A drawing is a list of fills and strokes on the launcher's square of 108,
@@ -59,7 +60,7 @@ def eyes(y, dx, size):
                 f"Q{dx + 1.6 * s:.2f},{y + 3 * s:.2f} {dx - 3.3 * s:.2f},{y + 1.4 * s:.2f} Z")
 
 
-# The ghost: a torn sheet, two bat wings behind it and two antennas.
+# The phantom: a torn sheet, two bat wings behind it and two antennas.
 BODY = both("M0,26 C12,26 19,34.5 19,47 L21.5,79 L15.5,73.5 L10,82 L5,75.5 L0,83.5 Z")
 WINGS = both("M13,51 C18,46 22,37 24,24.5 L26.6,22 L29.2,26 C34,34 36.8,45 37,57 C33.5,52.5 30,53.5 28.3,58.5 "
              "C27.2,62.5 27.3,66 26.8,71 C24,65.5 20.5,63 13,65 Z")
@@ -78,14 +79,15 @@ FLYER_WING_EDGE = both("M7,45 C13,41 17,34 20,25 L23,23.5 L25,27 C30,34 33,44 34
                        "C23.5,61 23.5,64 23,69 C20,61.5 17,59.5 13,60")
 FLYER_RIBS = both("M21.5,27 C22.5,37 23.5,46 24.2,55 M20.5,29 C18.5,40 15.5,49 13,58")
 FLYER_FACE = both("M0,31.5 C5,31.5 8.3,34.5 8.3,39 C8.3,43 5,45.5 0,46.5 Z")
+FLYER_BOLT = "M57,51 L48.5,63.5 L53.6,63.5 L50.6,74.5 L60.5,60.5 L55.3,60.5 L58.6,51 Z"
 FLYER_ANTENNAS = both("M5.8,29.5 L10,20.5")
 
 
-def ghost(body, wings, ribs, antennas=None):
+def phantom(body, wings, ribs, antennas=None):
     return [fill(WINGS, wings), stroke(RIBS, ribs, 1.3), stroke(ANTENNAS, antennas or body, 3), fill(BODY, body)]
 
 
-# Faces, each given its colours so that the single-colour version can cut them out.
+# Faces, each given its colors so that the single-color version can cut them out.
 def face_e(frame, arrow):
     return [stroke("M60.5,40 L45.5,40 L45.5,65 L60.5,65", frame, 5), stroke("M45.5,52.5 L57,52.5", arrow, 4.6),
             fill("M56,46.3 L66.5,52.5 L56,58.7 Z", arrow)]
@@ -116,8 +118,8 @@ def lights(points, r):
             (fill(ellipse(x, y, r * 1.7), VIOLET, .3), fill(ellipse(x, y, r), VIOLET), fill(ellipse(x, y, r * .5), "#F6E9FF"))]
 
 
-# Single-colour versions. Android uses only their outline and fills it with one
-# colour, so a face has to be a hole.
+# Single-color versions. Android uses only their outline and fills it with one
+# color, so a face has to be a hole.
 
 def points(data):
     """The path as lists of points, curves in small steps."""
@@ -193,19 +195,37 @@ def cut_out(body, wings, ribs, antennas, face, inside=()):
     return [middle.difference(area(*face)), area(antennas), outer, *([area(*inside)] if inside else [])]
 
 
-def ghost_mono(face):
+def phantom_mono(face):
     return cut_out(fill(BODY, WHITE), fill(WINGS, WHITE), stroke(RIBS, WHITE, 1.5), stroke(ANTENNAS, WHITE, 3), face)
 
 
 # Where a drawing goes on the square: scale, turn, the point both keep still, and a move.
-GHOST_PLACE = (.87, 0, 54, 49.5, 0, 5.1)
+PHANTOM_PLACE = (.87, 0, 54, 49.5, 0, 5.1)
 CAPED_PLACE = (.87, -6, 54, 49.5, 0, 5.1)
 FLYER_PLACE = (.83, 0, 0, 0, 9.18, 7)
 FLYER_ALONE = (.9, 0, 54, 54, 0, 2)
+FLYER_ON_MOON = (.68, 0, 54, 54, 0, 1)
+LINES_PLACE = (.85, 0, 54, 49.5, 0, 5.1)
+WHOLE = (1, 0, 54, 54, 0, 0)
+
+
+def placed(part, place):
+    """A part moved and scaled within a drawing that has other parts in other places."""
+    scale, _, px, py, dx, dy = place
+    out, i = [], 0
+    for token in re.findall(r"[A-Zz]|-?[\d.]+", part["data"]):
+        if token.isalpha():
+            out.append(token)
+            i = 0
+        else:
+            pivot, move = ((px, dx), (py, dy))[i % 2]
+            out.append(f"{pivot + scale * (float(token) - pivot) + move:.2f}")
+            i += 1
+    return part | {"data": " ".join(out), "width": part["width"] and round(part["width"] * scale, 2)}
 
 
 def logos():
-    """name: (background, place, drawing, place of the single colour, its shape)"""
+    """name: (background, place, drawing, place of the single color, its shape)"""
     violet_cursor = "#C99BFF"
     hood = [stroke(ANTENNAS, CYAN, 3.2), fill(HOOD, CYAN), fill(HOOD_GAP, DEEP), fill(eyes(53, 7.2, 1.55), VIOLET)]
     hood_mono = [area(hood[1]).difference(area(hood[2])), area(hood[0]), area(hood[3])]
@@ -215,23 +235,44 @@ def logos():
     flyer_mono = cut_out(fill(FLYER, WHITE), fill(FLYER_WINGS, WHITE), stroke(FLYER_RIBS, WHITE, 1.4),
                          stroke(FLYER_ANTENNAS, WHITE, 2.6), [fill(FLYER_FACE, WHITE)], [fill(eyes(39, 4.9, 1), WHITE)])
     dark = NIGHT
+    flyer_eyes = fill(eyes(39, 4.9, 1.15), VIOLET)
+    # The moon is part of the drawing, so the phantom stays on it when a launcher moves the layers.
+    across = [placed(part, FLYER_ON_MOON) for part in
+              (fill(FLYER_WINGS, NIGHT), stroke(FLYER_ANTENNAS, NIGHT, 2.6), fill(FLYER, NIGHT), flyer_eyes)]
+    disc = fill(ellipse(54, 54, 31), PALE)
+    craters = [fill(ellipse(x, y, r), "#86BFE0") for x, y, r in [(41, 40, 4), (72, 70, 4.5), (69, 34, 2.5), (38, 70, 2.5)]]
+    # In halves that overlap a little: one path would be too long for a round edge.
+    lit = area(disc).difference(area(*across[:3]))
+    moon_mono = [lit.intersection(box(0, 0, 54.1, 108)), lit.intersection(box(53.9, 0, 108, 108)), area(across[3])]
+    lines = [stroke(WINGS.replace(" Z", ""), SIGNAL, 2.4), stroke(ANTENNAS, CYAN, 2.7), fill(BODY, DEEP),
+             stroke(BODY.replace(" Z", ""), CYAN, 2.7)]
+    sheet = area(lines[2], lines[3])
+    lines_mono = [area(lines[0]).difference(sheet.buffer(1.2)), area(lines[1]).difference(sheet), area(lines[3]),
+                  area(*face_prompt(dark, dark))]
+    amber = [fill(FLYER_WINGS, INK), stroke(FLYER_RIBS, AMBER, 1.3), stroke(FLYER_ANTENNAS, INK, 2.6), fill(FLYER, INK),
+             fill(eyes(39, 4.9, 1.15), AMBER), fill(FLYER_BOLT, AMBER)]
+    amber_mono = cut_out(fill(FLYER, WHITE), fill(FLYER_WINGS, WHITE), stroke(FLYER_RIBS, WHITE, 1.4),
+                         stroke(FLYER_ANTENNAS, WHITE, 2.6), amber[4:])
     return {
-        "e_ghost": ("night", GHOST_PLACE, ghost(CYAN, SIGNAL, dark) + face_e(dark, WHITE), GHOST_PLACE,
-                    ghost_mono(face_e(dark, dark))),
-        "night_shell": ("stars", GHOST_PLACE,
-                        ghost(("#3587C4", 26, "#123B6C", 84), STEEL, dark, PALE) + [stroke(RIM, PALE, 1.5)]
-                        + face_prompt(WHITE, violet_cursor), GHOST_PLACE, ghost_mono(face_prompt(dark, dark))),
+        "e_phantom": ("night", PHANTOM_PLACE, phantom(CYAN, SIGNAL, dark) + face_e(dark, WHITE), PHANTOM_PLACE,
+                    phantom_mono(face_e(dark, dark))),
+        "night_shell": ("stars", PHANTOM_PLACE,
+                        phantom(("#3587C4", 26, "#123B6C", 84), STEEL, dark, PALE) + [stroke(RIM, PALE, 1.5)]
+                        + face_prompt(WHITE, violet_cursor), PHANTOM_PLACE, phantom_mono(face_prompt(dark, dark))),
         "caped": ("dusk", CAPED_PLACE,
-                  ghost(NIGHT, "#0B2548", SIGNAL) + cape("#1D4F82", "#3E86AE") + lights(CAPED_EYES, 4), CAPED_PLACE,
-                  ghost_mono(cape(dark, dark) + [fill(ellipse(x, y, 4.3), dark) for x, y in CAPED_EYES])),
-        "hex_ghost": ("night", GHOST_PLACE, ghost(VIOLET, "#6A35B0", dark) + face_hex(dark), GHOST_PLACE,
-                      ghost_mono(face_hex(dark))),
-        "hood": ("night", GHOST_PLACE, hood, GHOST_PLACE, hood_mono),
+                  phantom(NIGHT, "#0B2548", SIGNAL) + cape("#1D4F82", "#3E86AE") + lights(CAPED_EYES, 4), CAPED_PLACE,
+                  phantom_mono(cape(dark, dark) + [fill(ellipse(x, y, 4.3), dark) for x, y in CAPED_EYES])),
+        "hex_phantom": ("night", PHANTOM_PLACE, phantom(VIOLET, "#6A35B0", dark) + face_hex(dark), PHANTOM_PLACE,
+                      phantom_mono(face_hex(dark))),
+        "hood": ("night", PHANTOM_PLACE, hood, PHANTOM_PLACE, hood_mono),
         "night_flight": ("peaks", FLYER_PLACE, flyer, FLYER_ALONE, flyer_mono),
-        "trace_ghost": ("night", GHOST_PLACE, ghost(PALE, SIGNAL, dark) + face_trace(dark), GHOST_PLACE,
-                        ghost_mono(face_trace(dark))),
-        "prompt_phantom": ("night", GHOST_PLACE, ghost(CYAN, SIGNAL, dark) + face_prompt(dark, "#6B21C8"), GHOST_PLACE,
-                           ghost_mono(face_prompt(dark, dark))),
+        "trace_phantom": ("night", PHANTOM_PLACE, phantom(PALE, SIGNAL, dark) + face_trace(dark), PHANTOM_PLACE,
+                        phantom_mono(face_trace(dark))),
+        "prompt_phantom": ("night", PHANTOM_PLACE, phantom(CYAN, SIGNAL, dark) + face_prompt(dark, "#6B21C8"), PHANTOM_PLACE,
+                           phantom_mono(face_prompt(dark, dark))),
+        "moon": ("stars", WHOLE, [disc, *craters, *across], WHOLE, moon_mono),
+        "outline": ("deep", LINES_PLACE, lines + face_prompt(WHITE, VIOLET), LINES_PLACE, lines_mono),
+        "amber": ("amber", FLYER_ALONE, amber, FLYER_ALONE, amber_mono),
     }
 
 
@@ -243,7 +284,7 @@ def backgrounds():
              fill("M34,54 L39,59 L35,61 L31,58 Z M74,50 L80,56 L75,58 L69,53 Z", PALE),
              fill("M0,86 L14,82 L32,72 L50,82 L70,71 L94,84 L108,80 L108,108 L0,108 Z", SIGNAL),
              fill("M32,72 L38,75.4 L32,77 L27,75 Z M70,71 L77,75 L70,77 L64,74.4 Z", WHITE)]
-    return {"night": [fill(page, NIGHT)], "stars": [fill(page, NIGHT)] + stars,
+    return {"night": [fill(page, NIGHT)], "deep": [fill(page, DEEP)], "amber": [fill(page, AMBER)], "stars": [fill(page, NIGHT)] + stars,
             "peaks": [fill(page, NIGHT)] + stars + peaks, "dusk": [fill(page, ("#3D97C6", 0, "#0D3058", 108))]}
 
 
@@ -298,7 +339,7 @@ def reach(shapes, place):
 
 # The start screen's phantom, traced from the picture of the owner's crackme in that
 # picture's own pixels (512 x 768), so its proportions are the picture's.
-# (path, colour at the top, colour at the bottom, stroke width or 0)
+# (path, color at the top, color at the bottom, stroke width or 0)
 FIGURE = [
     ("M190,332 C168,314 152,284 141,246 Q135,232 122,237 L102,279 L107,291 L119,268 C102,318 74,392 40,459 "
      "C58,441 82,430 103,428 C114,446 116,488 107,525 C124,501 146,486 170,481 L196,400 Z "
@@ -353,18 +394,18 @@ def kotlin():
     scenery = ",\n".join(part(*p) for p in SCENERY)
     lamps = ", ".join(f"{x}f, {y}f" for x, y in FIGURE_EYES)
     return ("package io.elftrace.app.ui.theme\n\n// Written by `tools/make_logos.py`.\n\n"
-            "/** A shape with its colour at the top and at the bottom; a [stroke] of 0 means filled. */\n"
+            "/** A shape with its color at the top and at the bottom; a [stroke] of 0 means filled. */\n"
             "internal class PicturePart(val data: String, val top: Long, val bottom: Long, val stroke: Float = 0f)\n\n"
             f"/** The phantom of the start screen, back to front, in the pixels of the picture it was traced from. */\n"
             f"internal val PhantomFigure = listOf(\n{figure}\n)\n\n/** The middle of each eye, in the same pixels. */\n"
             f"internal val PhantomEyes = floatArrayOf({lamps})\n\n/** The mountains behind it, on 360 by 280. */\n"
-            f"internal val PhantomScenery = listOf(\n{scenery}\n)\n\n/** The page's own colour, rising to the slope. */\n"
+            f"internal val PhantomScenery = listOf(\n{scenery}\n)\n\n/** The page's own color, rising to the slope. */\n"
             f"internal const val PHANTOM_GROUND =\n    \"{GROUND}\"\n")
 
 
 def banner(text):
     """The README's banner with the default logo on its tile."""
-    _, (scale, _, px, py, dx, dy), parts, _, _ = logos()["e_ghost"]
+    _, (scale, _, px, py, dx, dy), parts, _, _ = logos()["e_phantom"]
     shapes = "\n".join(
         f'      <path d="{p["data"]}" ' + (f'fill="none" stroke="{p["color"]}" stroke-width="{p["width"]}" '
                                          'stroke-linecap="round" stroke-linejoin="round"/>' if p["width"]
@@ -395,7 +436,7 @@ def main():
         icons[name] = (f"logo_back_{back}", f"logo_{name}", f"logo_{name}_mono")
     icons["classic"] = ("ic_launcher_background", "ic_launcher_foreground", "ic_launcher_foreground")
     for name, (back, front, mono) in icons.items():
-        file = "ic_launcher.xml" if name == "e_ghost" else f"ic_launcher_{name}.xml"
+        file = "ic_launcher.xml" if name == "e_phantom" else f"ic_launcher_{name}.xml"
         write(RES / "mipmap-anydpi-v26" / file,
               '<?xml version="1.0" encoding="utf-8"?>\n'
               '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'

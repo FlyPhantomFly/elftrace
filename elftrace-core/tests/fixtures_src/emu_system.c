@@ -87,7 +87,7 @@ API long any_syscall(long number, long a, long b, long c, long d, long e, long f
     return result;
 }
 
-/* A static local is initialised once, by the first caller. */
+/* A static local is initialized once, by the first caller. */
 static word guard[2];
 static int guarded;
 API int static_local(void) {

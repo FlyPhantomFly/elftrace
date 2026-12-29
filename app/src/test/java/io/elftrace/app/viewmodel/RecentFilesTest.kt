@@ -299,7 +299,7 @@ class RecentFilesTest {
         val patch = store.journal(key).single()
         assertEquals(0x30L, patch.address)
         assertTrue(patch.patched.contentEquals(byteArrayOf(2, 3)))
-        assertEquals("the path is learnt when the file is opened", "", store.session(key)!!.path)
+        assertEquals("the path is learned when the file is opened", "", store.session(key)!!.path)
 
         // The same file again finds nothing new.
         open = key

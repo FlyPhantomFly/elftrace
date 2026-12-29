@@ -14,7 +14,7 @@ internal const val CODE_FONT_SCALE_CAP = 1.15f
  *
  * Those rows split the width into fixed address, opcode and operand columns. An
  * enlarged system font widens the text without widening the dp column it sits
- * in, so opcodes ellipsise and short operands wrap mid-line. Capping the scale
+ * in, so opcodes ellipsize and short operands wrap mid-line. Capping the scale
  * keeps the columns aligned; everything outside the list still scales normally.
  */
 @Composable

@@ -345,12 +345,12 @@ fn request_ids_are_scoped_to_their_session() {
     .to_string();
     assert!(mcp::handle_message(&host_b, &cancel).is_none());
     assert!(
-        !state_a.is_cancelled(),
+        !state_a.is_canceled(),
         "a cancel in session B stopped session A's request with the same id"
     );
-    assert!(state_b.is_cancelled());
+    assert!(state_b.is_canceled());
     assert!(mcp::handle_message(&host_a, &cancel).is_none());
-    assert!(state_a.is_cancelled());
+    assert!(state_a.is_canceled());
 
     // server_status reports the calling session's running requests only.
     drop(guard_b);
@@ -385,7 +385,7 @@ fn request_ids_are_scoped_to_their_session() {
     let _guard_c = request::register_in(&id_b, &json!(12), &state_c);
     assert!(sessions.remove(&id_b));
     assert!(
-        state_c.is_cancelled(),
+        state_c.is_canceled(),
         "deleting a session must cancel its running calls"
     );
     assert!(sessions.get(&id_b).is_none());
@@ -799,9 +799,9 @@ fn input_bytes_text_works_on_its_own() {
     assert_eq!(report["output_text"], "hello", "{text}");
 }
 
-/// A cancelled discovery sweep returns the cancel instead of a partial list.
+/// A canceled discovery sweep returns the cancel instead of a partial list.
 #[test]
-fn a_cancelled_discovery_returns_the_cancel() {
+fn a_canceled_discovery_returns_the_cancel() {
     let host = Host::new();
     let state = elftrace::request::RequestState::new("discover_functions");
     state.cancel();
@@ -813,7 +813,7 @@ fn a_cancelled_discovery_returns_the_cancel() {
         )
     });
     assert!(is_error, "{text}");
-    assert_eq!(text, elftrace::request::CANCELLED);
+    assert_eq!(text, elftrace::request::CANCELED);
     // Without the cancel the same call answers.
     let (text, is_error) = call_tool(
         &host,

@@ -462,7 +462,7 @@ fn same_code(old: &[Function], new: &[Function]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Functions left over between the same two neighbours on both sides.
+/// Functions left over between the same two neighbors on both sides.
 fn same_place(old: &[Function], new: &[Function], matching: &Matching) -> Vec<(usize, usize)> {
     let mut partner: Vec<Option<usize>> = vec![None; old.len()];
     for &(old_index, new_index, _) in &matching.pairs {

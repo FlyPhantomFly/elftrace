@@ -120,7 +120,7 @@ fn stop_scan(at: usize) -> bool {
 
 /// What refers to `target_vaddr`. A library calls its own exported functions
 /// through an import stub, so for one of those the calls to its stubs count
-/// too; such an item keeps the stub as its `to_address`. Cancellable: a stopped
+/// too; such an item keeps the stub as its `to_address`. Cancelable: a stopped
 /// scan is an error, never a short list.
 pub fn find_callers_to(ctx: &ElfContext, target_vaddr: u64) -> Result<Vec<XRefItem>, String> {
     let mut refs = refs_to(ctx, target_vaddr);
@@ -501,7 +501,7 @@ pub(crate) fn visit_branches(
 }
 
 /// Collect every reference to a data address (`target`) in `data_regions`:
-/// instruction sites that materialise the address, and pointer-sized words
+/// instruction sites that materialize the address, and pointer-sized words
 /// that store it (including slots filled in by a RELATIVE relocation).
 fn collect_data_refs(
     obj_file: &object::File<'_>,
@@ -634,7 +634,7 @@ pub(crate) fn code_regions<'a>(obj: &object::File<'a>) -> Vec<(u64, &'a [u8])> {
     regions
 }
 
-/// One instruction (or pool word) that materialises a data address:
+/// One instruction (or pool word) that materializes a data address:
 /// `(site, address, kind, text)`.
 type DataRef = (u64, u64, &'static str, String);
 
@@ -659,7 +659,7 @@ fn code_data_refs(
 }
 
 /// The sites in the code that address any of the wanted data, as
-/// `(site, address)`, in one pass over the executable regions. Cancellable.
+/// `(site, address)`, in one pass over the executable regions. Cancelable.
 pub(crate) fn data_refs_in_code(
     ctx: &ElfContext,
     wanted: &dyn Fn(u64) -> bool,
@@ -1938,7 +1938,7 @@ mod tests {
     }
 
     /// Minimal ELF32 ARM image with one `.text` holding the ARMv7/Thumb-2 ways
-    /// a compiler materialises a `.rodata` string address, plus a `.rodata`
+    /// a compiler materializes a `.rodata` string address, plus a `.rodata`
     /// holding `"VIP_REQUIRED"`:
     ///
     /// * `0x1000 thumb_movw_movt`  — Thumb-2 `movw r0, #lo` + `movt r0, #hi`

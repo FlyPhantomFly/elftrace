@@ -16,7 +16,7 @@ import java.io.File
 /** Theme choice; Auto follows the system's day/night setting. */
 enum class ThemeMode { Dark, Light, Amoled, Auto, Phantom }
 
-/** Accent choices; the colour itself comes from [AccentPreset.color]. */
+/** Accent choices; the color itself comes from [AccentPreset.color]. */
 enum class AccentPreset(val label: String, val color: Color) {
     Teal("Teal", Color(0xFF2CA1B6)),
     Blue("Blue", Color(0xFF3B82F6)),
@@ -27,8 +27,8 @@ enum class AccentPreset(val label: String, val color: Color) {
     Red("Red", Color(0xFFEF4444));
 
     companion object {
-        fun of(name: String?): AccentPreset =
-            entries.firstOrNull { it.name == name } ?: Teal
+        /** The accent until the user picks one. Phantom has an accent of its own, which Teal stands for. */
+        fun startingFor(mode: ThemeMode): AccentPreset = if (mode == ThemeMode.Phantom) Teal else Green
     }
 }
 
@@ -76,10 +76,12 @@ enum class CodeFont(val label: String, val family: FontFamily) {
 class AppearanceState internal constructor(private val prefs: SharedPreferences) {
     var mode: ThemeMode by mutableStateOf(themeMode(prefs.getString(KEY_MODE, null)))
         private set
-    var accent: AccentPreset by mutableStateOf(
-        AccentPreset.of(prefs.getString(KEY_ACCENT, null))
+    private var chosenAccent: AccentPreset? by mutableStateOf(
+        prefs.getString(KEY_ACCENT, null)?.let { name -> AccentPreset.entries.firstOrNull { it.name == name } }
     )
-        private set
+
+    /** The user's accent, else the one the theme starts with. */
+    val accent: AccentPreset get() = chosenAccent ?: AccentPreset.startingFor(mode)
 
     /** Multiplier over the system font scale, clamped to a readable range. */
     var textScale: Float by mutableStateOf(
@@ -103,7 +105,7 @@ class AppearanceState internal constructor(private val prefs: SharedPreferences)
     }
 
     fun updateAccent(value: AccentPreset) {
-        accent = value
+        chosenAccent = value
         persist(KEY_ACCENT, value.name)
     }
 

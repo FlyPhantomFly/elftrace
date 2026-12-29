@@ -192,10 +192,10 @@ internal fun flowchartCalleeTargets(block: CfgBlock): List<Long> =
         .mapNotNull { flowchartJumpTarget(it.mnemonic, it.operands) }
         .distinct()
 
-// / Pan that puts a block's centre on the point the tab opens at (a third of
-// / the way in from the side the flow starts, centred the other way) at [scale].
+// / Pan that puts a block's center on the point the tab opens at (a third of
+// / the way in from the side the flow starts, centered the other way) at [scale].
 // / Used both when the canvas draws itself for the first time and when a block
-// / is centred on demand, so an untouched view and a reset one land in the same
+// / is centered on demand, so an untouched view and a reset one land in the same
 // / place.
 internal fun flowchartPanFor(
     x: Float,
@@ -417,7 +417,7 @@ internal enum class CfgOrientation(val vertical: Boolean, val reversed: Boolean)
 
 // / Places every block. Each block is as wide as its own longest instruction line
 // / ([widthPx]), so short blocks stay narrow and long ones fit their operands; a
-// / row is centred on the graph origin using those individual widths.
+// / row is centered on the graph origin using those individual widths.
 // /
 // / [orientation] turns the same layered layout: vertical modes stack layers on
 // / y and spread a layer on x (the historical shape), horizontal modes swap the
@@ -522,7 +522,7 @@ internal fun cfgEdgeRoute(
     kind: CfgEdgeKind,
     orientation: CfgOrientation
 ): CfgRoute {
-    // Worked out with the flow going towards larger values, then turned.
+    // Worked out with the flow going toward larger values, then turned.
     val vertical = orientation.vertical
     val sign = if (orientation.reversed) -1f else 1f
     fun acrossStart(n: NodeLayout) = if (vertical) n.x else n.y
@@ -534,26 +534,26 @@ internal fun cfgEdgeRoute(
     fun point(across: Float, flow: Float) =
         if (vertical) Offset(across, flow * sign) else Offset(flow * sign, across)
 
-    val fromCentre = acrossStart(from) + acrossSize(from) / 2f
-    val toCentre = acrossStart(to) + acrossSize(to) / 2f
+    val fromCenter = acrossStart(from) + acrossSize(from) / 2f
+    val toCenter = acrossStart(to) + acrossSize(to) / 2f
     // The two branches of a condition leave from different points.
     val branch = kind == CfgEdgeKind.TRUE || kind == CfgEdgeKind.FALSE
     val startAcross = when {
-        branch && toCentre < fromCentre -> acrossStart(from) + acrossSize(from) * 0.3f
-        branch && toCentre > fromCentre -> acrossStart(from) + acrossSize(from) * 0.7f
-        else -> fromCentre
+        branch && toCenter < fromCenter -> acrossStart(from) + acrossSize(from) * 0.3f
+        branch && toCenter > fromCenter -> acrossStart(from) + acrossSize(from) * 0.7f
+        else -> fromCenter
     }
     val startFlow = exitSide(from)
     val endFlow = entrySide(to)
     val start = point(startAcross, startFlow)
-    val end = point(toCentre, endFlow)
+    val end = point(toCenter, endFlow)
 
     return if (to.layer <= from.layer) {
         val side = maxOf(acrossStart(from) + acrossSize(from), acrossStart(to) + acrossSize(to)) + 48f
         CfgRoute(start, point(side, startFlow + 40f), point(side, endFlow - 40f), end, back = true)
     } else {
         val middle = (startFlow + endFlow) / 2f
-        CfgRoute(start, point(startAcross, middle), point(toCentre, middle), end, back = false)
+        CfgRoute(start, point(startAcross, middle), point(toCenter, middle), end, back = false)
     }
 }
 
@@ -657,8 +657,8 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
     var scale by remember(currentAddr) { mutableFloatStateOf(0.85f) }
     // null until the view is moved by hand: the canvas then draws itself on the
     // entry block (see the graphics layer below), so its very first frame is
-    // already centred. Seeding this to Offset.Zero painted the top-left corner
-    // first — a slice of the block cards — and the centring effect moved it one
+    // already centered. Seeding this to Offset.Zero painted the top-left corner
+    // first — a slice of the block cards — and the centering effect moved it one
     // frame later, which read as a blink from text to graph.
     var pan by remember(currentAddr) { mutableStateOf<Offset?>(null) }
     var selectedBlockId by remember(currentAddr) { mutableStateOf<Int?>(null) }
@@ -757,7 +757,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
         if (block == null || block.key == selectedBlockId || (first && block.key == entryId)) return@LaunchedEffect
         centerOnBlock(block.key, smooth = !first)
     }
-    // Back from a callee: centre and select the block the jump left, instead of
+    // Back from a callee: center and select the block the jump left, instead of
     // leaving the reader at the top of the caller. Only once the caller's own
     // graph is on screen (block ids repeat across functions), then consumed.
     val targetBlock by viewModel.flowchartTargetBlock.collectAsState()
@@ -845,7 +845,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                             (CfgOrientation.entries.indexOf(orientation) + 1) %
                                 CfgOrientation.entries.size
                         ]
-                        // A new orientation invalidates the pan; re-centre on the
+                        // A new orientation invalidates the pan; re-center on the
                         // entry block once the new layout is in.
                         scale = 0.85f
                         pan = null
@@ -1239,7 +1239,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                                 CfgEdgeKind.FALLTHROUGH -> Triple("B${e.toId}", colors.textSecondary, true)
                                             }
                                             // A bordered chip, so the label reads as a
-                                            // control: tap to centre the block it names.
+                                            // control: tap to center the block it names.
                                             Surface(
                                                 shape = RoundedCornerShape(4.dp),
                                                 color = colors.card,

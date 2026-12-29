@@ -47,7 +47,7 @@ fn probe_arguments() -> Vec<Vec<u64>> {
     ]
 }
 
-/// Run `address` once per probe argument set and summarise what changed.
+/// Run `address` once per probe argument set and summarize what changed.
 pub fn probe(
     raw: &[u8],
     address: u64,

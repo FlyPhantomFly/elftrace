@@ -232,3 +232,9 @@ fn an_open_package_previews_an_edit_and_writes_the_changed_dex() {
     elftrace::dex_query::close(session);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_constructor_cannot_return_before_its_parent_ran() {
+    let refused = plan(&gate(), &edit("<init>", "()V", ret(""))).unwrap_err();
+    assert!(refused.contains("constructor"), "{refused}");
+}

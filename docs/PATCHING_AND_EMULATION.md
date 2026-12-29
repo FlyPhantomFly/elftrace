@@ -156,7 +156,9 @@ manifest switches back into an app. For a library or bundle, the file has to
 have been opened from that app or package, through **Apps** or **Open**;
 changes to code go back from the bar on the package screen. To rebuild for
 code or manifest changes alone, choose **Rebuild App** in the package screen's
-menu (or on the package bar on **Files**).
+menu (or on the package bar on **Files**). That also signs a package that has no
+valid signature, such as a copy an AI assistant made, without changing anything
+else.
 
 1. Make your patch, code changes or manifest switches.
 2. Open **Rebuild App** (from the file card menu on **Files**, or from the
@@ -183,7 +185,8 @@ menu (or on the package bar on **Files**).
    that still require a permission, domain configs that set their own
    `cleartextTrafficPermitted`, or a launcher activity that would stop being
    exported). **Rebuild** stays off until that difference has loaded cleanly,
-   and stays off when nothing would change.
+   and stays off when nothing would change, unless the package still needs a
+   signature.
 4. Tap **Rebuild**. ELFTrace makes a copy of the app with your changes in it and
    signs it with a key that it keeps on your phone. Split apps are rebuilt with
    all their parts; `android:exported` changes apply to split manifests too.

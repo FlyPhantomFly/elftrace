@@ -233,7 +233,7 @@ pub(crate) fn for_image(
     // Built outside the lock: another library's questions need not wait.
     let built = build().map(Arc::new);
     if built.is_none() && crate::request::stopped() {
-        // A cancelled build says nothing about the library: try again later.
+        // A canceled build says nothing about the library: try again later.
         return None;
     }
     let mut kept = cache();

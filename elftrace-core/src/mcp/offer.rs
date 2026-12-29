@@ -25,7 +25,8 @@ pub fn list_resources() -> Value {
         json!({
             "uri": PATCHES, "name": "patches", "title": "Unsaved patches", "mimeType": JSON,
             "description": "The files this session has open and what is patched in each, \
-                            the newest first. Nothing is written until save or hbc_save.",
+                            the newest first. Nothing is written until save, hbc_save or \
+                            apk_rebuild.",
         }),
     ];
     for (id, text) in plugins() {
@@ -132,6 +133,14 @@ fn patches(host: &Host) -> String {
         };
         files.push(row);
     }
+    for slot in host.dexes.snapshot() {
+        let row = match slot.value.try_lock() {
+            Some(kept) => json!({"kind": "dex", "path": slot.key, "busy": false,
+                                 "count": kept.len(), "patches": kept.rows()}),
+            None => json!({"kind": "dex", "path": slot.key, "busy": true}),
+        };
+        files.push(row);
+    }
     json!({ "files": files }).to_string()
 }
 
@@ -234,7 +243,7 @@ tampering, and what to read next.",
 3. `hbc_string_xrefs` on each telling string, then `hbc_decompile` on the functions that use \
 it.\n\
 4. `hbc_function_calls` to follow a function to its callers.\n\n\
-Report: the servers and endpoints, how requests are authorised, values that should not be in a \
+Report: the servers and endpoints, how requests are authorized, values that should not be in a \
 client, and the function ids to read next.",
     },
     Prompt {
@@ -265,7 +274,7 @@ a name. Mark what you did not verify.",
         text: "Compare {old} (older) with {new} (newer).\n\n\
 Start with `diff_builds`. Read the changed and added functions, the largest first, with \
 `decompile`, or `hbc_decompile` for a bundle, in both builds.\n\n\
-Report the changes in behaviour, not in code: fixed bugs, new checks, new endpoints, removed \
+Report the changes in behavior, not in code: fixed bugs, new checks, new endpoints, removed \
 features. Leave out what only moved or was compiled differently, and say how many functions \
 you did not read.",
     },

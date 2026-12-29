@@ -69,7 +69,7 @@ pub fn x86_cc(suffix: &str) -> Option<Cc> {
     })
 }
 
-/// The condition of flags no modelled instruction set. It shows as an unset
+/// The condition of flags no modeled instruction set. It shows as an unset
 /// local, so a reader sees that the test is missing.
 pub fn unknown() -> IrExpr {
     IrExpr::reg("flags_cond", IrType::Int32)

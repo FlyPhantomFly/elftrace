@@ -128,8 +128,8 @@
             android:name=".LogoHexGhost"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_hex_ghost"
-            android:roundIcon="@mipmap/ic_launcher_hex_ghost"
+            android:icon="@mipmap/ic_launcher_hex_phantom"
+            android:roundIcon="@mipmap/ic_launcher_hex_phantom"
             android:targetActivity=".LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -167,8 +167,8 @@
             android:name=".LogoTraceGhost"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_trace_ghost"
-            android:roundIcon="@mipmap/ic_launcher_trace_ghost"
+            android:icon="@mipmap/ic_launcher_trace_phantom"
+            android:roundIcon="@mipmap/ic_launcher_trace_phantom"
             android:targetActivity=".LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -182,6 +182,45 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_prompt_phantom"
             android:roundIcon="@mipmap/ic_launcher_prompt_phantom"
+            android:targetActivity=".LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LogoMoon"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_moon"
+            android:roundIcon="@mipmap/ic_launcher_moon"
+            android:targetActivity=".LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LogoOutline"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_outline"
+            android:roundIcon="@mipmap/ic_launcher_outline"
+            android:targetActivity=".LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LogoAmber"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_amber"
+            android:roundIcon="@mipmap/ic_launcher_amber"
             android:targetActivity=".LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

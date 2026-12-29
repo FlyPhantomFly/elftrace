@@ -14,7 +14,7 @@ fn number(args: &Value, key: &str, fallback: u64) -> u64 {
 }
 
 /// Run analysis `kind`. Only `decode` works without an open library. A
-/// cancelled request is an error, never a partial reply.
+/// canceled request is an error, never a partial reply.
 pub fn run(ctx: Option<&ElfContext>, kind: &str, args: &Value) -> Result<String, String> {
     if kind == "decode" {
         return crate::deobf::decode_tool(args).map(|value| value.to_string());

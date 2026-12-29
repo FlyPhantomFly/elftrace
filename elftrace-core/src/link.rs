@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{apk, elf_parser::ElfContext};
 
-/// Libraries one report analyses; what is left out is named in `errors`.
+/// Libraries one report analyzes; what is left out is named in `errors`.
 const MAX_LIBRARIES: usize = 64;
 
 /// One place a declared method was found implemented.

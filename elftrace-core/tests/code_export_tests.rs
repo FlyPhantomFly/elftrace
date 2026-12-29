@@ -296,7 +296,7 @@ fn a_bundle_exports_as_javascript_with_a_map_for_stack_traces() {
         );
     }
 
-    // What an export of a part leaves out is not mapped to a neighbour.
+    // What an export of a part leaves out is not mapped to a neighbor.
     let (_, _, part) = run(&Options {
         offset: 1,
         limit: 1,

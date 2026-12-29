@@ -1211,7 +1211,7 @@ impl<'a> CodeGenerator<'a> {
                         || l_str.starts_with("(uint16_t)")
                         || l_str.starts_with("(uint8_t)");
                     // Shifting a narrower value by its own width or more is undefined
-                    // behaviour in C. The sign/zero-extension lifts (sxtw/sxtb/sxth)
+                    // behavior in C. The sign/zero-extension lifts (sxtw/sxtb/sxth)
                     // shift a 32-bit sub-register by 32 or more, so evaluate them at
                     // 64 bits instead of letting the (uint32_t) cast shrink the shift.
                     let mut widened = false;
@@ -1539,7 +1539,7 @@ fn is_unencoded_branch(asm: &str) -> bool {
     let mnem = parts.next().unwrap_or("").to_lowercase();
     let ops = parts.next().unwrap_or("").trim();
 
-    // Recognise branch mnemonics: b, bl, blx, b.<cond>, cbz, cbnz, tbz, tbnz.
+    // Recognize branch mnemonics: b, bl, blx, b.<cond>, cbz, cbnz, tbz, tbnz.
     let is_branch_mnem = mnem == "b"
         || mnem == "bl"
         || mnem == "blx"

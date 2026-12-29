@@ -76,9 +76,9 @@ class FlowchartJumpTargetTest {
     }
 
     @Test
-    fun `each block is as wide as its own line and rows stay centred`() {
+    fun `each block is as wide as its own line and rows stay centered`() {
         // Per-block widths: a two-row block no longer inherits the width of the
-        // graph's longest instruction, and the row is centred on their sum.
+        // graph's longest instruction, and the row is centered on their sum.
         val graph = parseCfgText(tallBranchingFunction())
         val layout = layoutCfgGraph(graph, cardMetrics) { b -> if (b.id == 1) 300f else 200f }
 
@@ -90,7 +90,7 @@ class FlowchartJumpTargetTest {
             "side-by-side blocks must not overlap",
             left.x + left.width <= right.x
         )
-        assertEquals("the row must be centred on the graph origin", 0f, left.x + right.x + right.width, 0.01f)
+        assertEquals("the row must be centered on the graph origin", 0f, left.x + right.x + right.width, 0.01f)
     }
 
     @Test

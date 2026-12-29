@@ -17,17 +17,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Manifest switches in [ApkRebuilder]: preview first, stale previews dropped, tokens cancelled. */
+/** Manifest switches in [ApkRebuilder]: preview first, stale previews dropped, tokens canceled. */
 class ManifestRebuildStateTest {
     private class FakeEngine : RebuildEngine {
         val builtWith = mutableListOf<ManifestEdits>()
         val previewTokens = mutableListOf<Long>()
-        val cancelledTokens = mutableListOf<Long>()
+        val canceledTokens = mutableListOf<Long>()
         var previewFailure: String? = null
         var blockToken: Long? = 1L
         var previewLines: List<String>? = null
 
-        /** Tokens whose preview blocks in a non-cancellable native call until resumed by hand. */
+        /** Tokens whose preview blocks in a non-cancelable native call until resumed by hand. */
         val blocked = mutableMapOf<Long, Continuation<ManifestDiff>>()
         val built = RebuiltPackage("com.example", listOf(File("a.apk")))
 
@@ -49,7 +49,7 @@ class ManifestRebuildStateTest {
         }
 
         override fun newManifestToken(): Long = ++nextToken
-        override fun cancelManifestToken(token: Long) { cancelledTokens += token }
+        override fun cancelManifestToken(token: Long) { canceledTokens += token }
         override fun existing(rebuilt: RebuiltPackage) = Existing.None
         override fun save(rebuilt: RebuiltPackage, label: String) = "/Download/$label.apk"
         override suspend fun install(rebuilt: RebuiltPackage): String? = null
@@ -99,7 +99,7 @@ class ManifestRebuildStateTest {
 
         // Second switch cancels the first token and starts a fast preview.
         rebuilder.setManifestEdits(ManifestEdits(debuggable = true, trustUserCerts = true))
-        assertTrue(engine.cancelledTokens.contains(firstToken))
+        assertTrue(engine.canceledTokens.contains(firstToken))
         assertFalse(state.manifestDiff.loading)
         val latestDiff = state.manifestDiff.value
         assertEquals(ManifestEdits(debuggable = true, trustUserCerts = true), state.manifestEdits)
@@ -152,7 +152,7 @@ class ManifestRebuildStateTest {
         r.setManifestEdits(ManifestEdits(debuggable = true))
         assertTrue(localEngine.blocked.containsKey(1L))
         r.close()
-        assertTrue(localEngine.cancelledTokens.contains(1L))
+        assertTrue(localEngine.canceledTokens.contains(1L))
         assertNull(r.state.value)
         // Late native return after close changes nothing (state stays null).
         localEngine.blocked.remove(1L)?.resume(ManifestDiff(lines = listOf("late")))

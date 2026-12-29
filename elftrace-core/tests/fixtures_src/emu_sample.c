@@ -1,5 +1,5 @@
 /* Fixture for tests/emulator_tests.rs: a tiny arm64-v8a shared object with no
- * libc dependency, built by build.sh. Keep the exported names and behaviour in
+ * libc dependency, built by build.sh. Keep the exported names and behavior in
  * step with the assertions there. */
 extern int emu_import_add(int a, int b);
 extern unsigned long emu_import_len(const char *s);

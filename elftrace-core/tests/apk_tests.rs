@@ -979,7 +979,7 @@ fn lists_hermes_bundles_beside_dex_files() {
     let bytes = builder.finish();
     let package = apk::open("rn.apk", &bytes).expect("zip parses");
     assert_eq!(package.hermes_files, 1);
-    let summary = apk::summarize("rn.apk", &bytes).expect("summarises");
+    let summary = apk::summarize("rn.apk", &bytes).expect("summarizes");
     assert_eq!(summary.dex_files, vec!["classes.dex".to_string()]);
     assert_eq!(
         summary.hermes_files,

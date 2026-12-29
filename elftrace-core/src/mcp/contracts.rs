@@ -75,6 +75,9 @@ const TITLES: &[(&str, &str)] = &[
     ("dex_strings", "Java strings"),
     ("dex_disasm", "Disassemble a Java method"),
     ("dex_xrefs", "References in Java code"),
+    ("dex_patch", "Change a Java method"),
+    ("dex_patches", "Kept bytecode edits"),
+    ("dex_undo", "Undo a bytecode edit"),
     ("triage_constant", "Does it return a constant?"),
     ("build_signatures", "Learn a signature library"),
     ("identify_functions", "Name known library functions"),
@@ -120,6 +123,7 @@ const VALUES: &[(&str, &str, &[&str])] = &[
     ("export_code", "engine", &["best", "in_house"]),
     ("emulate_function", "jni", &["env", "vm"]),
     ("dex_xrefs", "kind", &["string", "method", "field", "type"]),
+    ("dex_patch", "kind", &["return", "constant", "branch"]),
     (
         "decode_string",
         "mode",
@@ -185,6 +189,19 @@ const EXAMPLES: &[(&str, &[&str])] = &[
         &[
             r#"{"kind": "method", "target": "Cipher->getInstance"}"#,
             r#"{"kind": "string", "target": "https://"}"#,
+        ],
+    ),
+    (
+        "dex_patch",
+        &[
+            r#"{"path": "app.apk", "class": "com.example.Foo", "method": "isValid", "kind": "return", "value": "true", "dry_run": true}"#,
+            r#"{"path": "app.apk", "class": "com.example.Foo", "method": "limit", "kind": "constant", "at": 4, "value": 100}"#,
+        ],
+    ),
+    (
+        "apk_rebuild",
+        &[
+            r#"{"path": "app.apk", "files": [{"entry": "lib/arm64-v8a/libfoo.so", "source": "libfoo_patched.so"}], "manifest": {"debuggable": true}}"#,
         ],
     ),
     (

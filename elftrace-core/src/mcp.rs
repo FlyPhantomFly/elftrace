@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 
 mod contracts;
 mod offer;
+mod packages;
 mod stateless;
 
 pub use contracts::strict_tools;
@@ -200,7 +201,7 @@ impl<T> Drop for Locked<T> {
 }
 
 /// A most-recently-used list of parsed files. The list lock is held only to
-/// find or insert an entry, never while a file is parsed or analysed.
+/// find or insert an entry, never while a file is parsed or analyzed.
 struct Cache<T> {
     slots: Mutex<Vec<Slot<T>>>,
 }
@@ -452,6 +453,8 @@ pub struct Host {
     /// Parsed Hermes bundles. They carry their own patch session, so a second
     /// `hbc_*` call must find this value rather than re-parse the file.
     bundles: Cache<HermesBundle>,
+    /// Bytecode edits by package (`dex_patch`).
+    dexes: Cache<packages::DexEdits>,
     /// Shared parse source, when this is a client session.
     base: Option<Arc<BaseCache>>,
     /// Client session id; empty for the default (stdio) session.
@@ -573,6 +576,7 @@ impl Host {
         }
         any_dirty(&self.files, ElfContext::has_unsaved_edits)
             || any_dirty(&self.bundles, HermesBundle::has_unsaved_edits)
+            || any_dirty(&self.dexes, packages::DexEdits::is_edited)
     }
 
     /// The cached files, most recent first: `(kind, path, busy tool, seconds)`.
@@ -594,14 +598,17 @@ impl Host {
         }
         let mut out = rows(&self.files, "elf");
         out.extend(rows(&self.bundles, "hermes"));
+        out.extend(rows(&self.dexes, "dex"));
         out
     }
 
     /// Forget this session's parsed copy of `path` (ELF and Hermes), with
-    /// every unsaved patch and rename made through it. Other client sessions
+    /// every unsaved patch, bytecode edit and rename made through it. Other client sessions
     /// keep their copies; the next request in this session opens it afresh.
     pub fn close(&self, path: &str) -> Result<Value, String> {
-        let key = cache_key(path, |key| self.files.holds(key) || self.bundles.holds(key))?;
+        let key = cache_key(path, |key| {
+            self.files.holds(key) || self.bundles.holds(key) || self.dexes.holds(key)
+        })?;
         let mut closed = Vec::new();
         if let Some(slot) = self.files.remove(&key) {
             closed.push(describe_closed(&slot, "elf", |ctx: &ElfContext| {
@@ -612,6 +619,9 @@ impl Host {
             closed.push(describe_closed(&slot, "hermes", |bundle: &HermesBundle| {
                 bundle.summary().patches as usize
             }));
+        }
+        if let Some(slot) = self.dexes.remove(&key) {
+            closed.push(describe_closed(&slot, "dex", packages::DexEdits::len));
         }
         // Drop the shared parse too, so the next open in any session reads the
         // file as it is now (other sessions keep their own copies unchanged).
@@ -712,7 +722,7 @@ impl SessionManager {
         if sessions.len() >= MAX_SESSIONS {
             // Drop the oldest idle session that holds no unsaved edits. Past
             // the hard cap even an edited or busy session goes, with its
-            // running calls cancelled first.
+            // running calls canceled first.
             let idle = |entry: &SessionEntry| {
                 !entry.id.is_empty()
                     && crate::request::running_in(&entry.id).is_empty()
@@ -928,11 +938,11 @@ pub fn handle_message(host: &Host, raw: &str) -> Option<String> {
 
 /// `caller` is the namespace of the request id: who may cancel this call.
 fn handle_one(host: &Host, caller: &str, msg: &Value) -> Option<Value> {
-    // A message without an id is a notification (initialized, cancelled,
+    // A message without an id is a notification (initialized, canceled,
     // progress): JSON-RPC forbids replying to it. "id": null is still a request.
     let Some(id) = msg.get("id").cloned() else {
         // `notifications/cancelled` {requestId}: stop that call if it is still
-        // running (it then returns "cancelled by the client").
+        // running (it then returns "canceled by the client").
         if msg.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
             if let Some(request) = msg.pointer("/params/requestId") {
                 crate::request::cancel_in(caller, request);
@@ -1053,10 +1063,11 @@ const INSTRUCTIONS: &str =
      apk_native_links and apk_extract for its libraries. Tools marked readOnlyHint false \
      in tools/list change a session or write files: patch, undo and hbc_patch_* edit \
      the in-memory image (an HBC patch is reassembled and re-parsed before it is \
-     accepted), rename_function and identify_functions(apply) rename functions, \
+     accepted), dex_patch and dex_undo keep edits to Java code that apk_rebuild writes \
+     into an unsigned copy of the app, which only the user can sign, rename_function and identify_functions(apply) rename functions, \
      rename_variable names a variable in the decompiled code, \
      close_file discards a cached session, open_workspace and close_workspace manage \
-     separate sets of edits, save / hbc_save / apk_extract / \
+     separate sets of edits, save / hbc_save / apk_extract / apk_rebuild / \
      export_code / build_signatures / emulate_function(output_out) write a file. The input file \
      is never overwritten. Before editing over a connection that others may share, call \
      open_workspace and pass the 'workspace' it returns to every later call.";
@@ -1316,6 +1327,9 @@ pub const TOOL_NAMES: &[&str] = &[
     "dex_strings",
     "dex_disasm",
     "dex_xrefs",
+    "dex_patch",
+    "dex_patches",
+    "dex_undo",
     "hbc_info",
     "hbc_functions",
     "hbc_strings",
@@ -1336,7 +1350,7 @@ pub const TOOL_NAMES: &[&str] = &[
 /// Tools that change a session or write files: memory edits, renames,
 /// discarding a cached file, and tools that write an output file. Everything
 /// else is read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 21] = [
+pub const WRITE_TOOLS: [&str; 23] = [
     "export_code",
     "open_workspace",
     "close_workspace",
@@ -1353,6 +1367,8 @@ pub const WRITE_TOOLS: [&str; 21] = [
     "hbc_patch_function",
     "hbc_patch_string",
     "hbc_save",
+    "dex_patch",
+    "dex_undo",
     "apk_rebuild",
     "load_il2cpp_script",
     "deobf_patch",
@@ -1361,12 +1377,12 @@ pub const WRITE_TOOLS: [&str; 21] = [
 ];
 
 /// Whether this call changes a session or writes a file: every write tool,
-/// but for the three that only do so when asked to (or not).
+/// but for the four that only do so when asked to (or not).
 fn writes(name: &str, args: &Value) -> bool {
     match name {
         "emulate_function" => optional_string(args, "output_out").is_some(),
         "identify_functions" => optional_bool(args, "apply", false),
-        "patch_callers" => !optional_bool(args, "dry_run", false),
+        "patch_callers" | "dex_patch" => !optional_bool(args, "dry_run", false),
         _ => WRITE_TOOLS.contains(&name),
     }
 }
@@ -1428,7 +1444,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "export_code",
-            "description": "Decompile many functions of a library or a Hermes bundle into one file, much faster than one decompile call each, and return {output, bytes, functions, decompiled, in_house, failed, errors, stopped, next_offset}. 'functions' is how many the scope selects, 'in_house' how many of the decompiled ones Ghidra could not do, 'errors' the first failures as {name, address, error}. When the time or size limit ends it early, 'stopped' says which, the file holds the functions so far, and 'next_offset' is the 'offset' to go on from. A cancelled export writes nothing. Reports progress per function. A bundle gives JavaScript; functions that cannot be decompiled, or are over 512 KB, are written as HASM and counted in 'failed'. With source_map a map is written beside it ('source_map' in the reply): metro-symbolicate and similar tools then turn 'address at index.android.bundle:1:48213' in a crash report into a line of the exported file.",
+            "description": "Decompile many functions of a library or a Hermes bundle into one file, much faster than one decompile call each, and return {output, bytes, functions, decompiled, in_house, failed, errors, stopped, next_offset}. 'functions' is how many the scope selects, 'in_house' how many of the decompiled ones Ghidra could not do, 'errors' the first failures as {name, address, error}. When the time or size limit ends it early, 'stopped' says which, the file holds the functions so far, and 'next_offset' is the 'offset' to go on from. A canceled export writes nothing. Reports progress per function. A bundle gives JavaScript; functions that cannot be decompiled, or are over 512 KB, are written as HASM and counted in 'failed'. With source_map a map is written beside it ('source_map' in the reply): metro-symbolicate and similar tools then turn 'address at index.android.bundle:1:48213' in a crash report into a line of the exported file.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file or Hermes bundle"),
                 "scope": string_prop("named (functions with a symbol, default), all (also those discovery finds; for stripped files) or callees (the function at 'address' and what it calls; default when 'address' is given)"),
@@ -1529,13 +1545,32 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_rebuild",
-            "description": "Replace one member (native library or bundle) in an APK and write a copy into the MCP home folder. Every other member keeps its compressed bytes, stored libraries stay page aligned, and the old signature files are left out ('removed'). The copy is unsigned: it has to be signed before Android installs it. Split bundles are not handled.",
+            "description": "Write a copy of an app with changes into the MCP home folder: the 'files' you pass, every dex_patch edit of this session ('dex_edits' counts them) and the 'manifest' switches ('manifest' in the reply lists what they changed, 'manifest_notes' what to know about it). Takes an APK or a bundle of split APKs (of a .dex file it writes a copy with the edits). 'entries' names the changed members; every other member keeps its compressed bytes, stored libraries stay page aligned, and the old signature files are left out ('removed'). The copy is unsigned and there is no tool to sign it: the user opens it in ELFTrace and taps Rebuild App.",
             "inputSchema": object_schema(json!({
-                "path": string_prop("Path to the APK"),
-                "entry": string_prop("Entry name inside the APK to replace, e.g. lib/arm64-v8a/libx.so"),
-                "source": string_prop("Path to the replacement file (inside the home folder)"),
-                "out": string_prop("Optional output APK name/path inside the home folder")
-            }), &["path", "entry", "source"])
+                "path": string_prop("Path to the .apk, or a bundle of split APKs (.apks, .xapk, .apkm)"),
+                "files": {
+                    "type": "array",
+                    "description": "Members to replace, each with its new file",
+                    "items": object_schema(json!({
+                        "entry": string_prop("Entry name as apk_list shows it, e.g. lib/arm64-v8a/libx.so, or base.apk!/lib/arm64-v8a/libx.so in a bundle"),
+                        "source": string_prop("Path to the new file (inside the home folder)")
+                    }), &["entry", "source"])
+                },
+                "entry": string_prop("The same for a single file: the entry name; needs 'source'"),
+                "source": string_prop("Path to the new file for 'entry' (inside the home folder)"),
+                "manifest": {
+                    "type": "object",
+                    "description": "Manifest switches; one that is left out stays as the app has it",
+                    "properties": {
+                        "debuggable": bool_prop("Let debuggers attach"),
+                        "cleartext": bool_prop("Allow plain HTTP"),
+                        "exported": bool_prop("Export every component (true) or none (false)"),
+                        "trust_user_certs": bool_prop("Trust the CA certificates the user installed")
+                    },
+                    "additionalProperties": false
+                },
+                "out": string_prop("Optional output name/path inside the home folder; default <name>_rebuilt.apk")
+            }), &["path"])
         },
         {
             "name": "load_il2cpp_script",
@@ -1741,7 +1776,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "close_file",
-            "description": "Forget the server's parsed copy of a file (ELF or Hermes bundle), discarding every unsaved patch, rename and HBC patch made to it. Patched sessions otherwise last for the whole server process and every client sees them. The file on disk is not touched; the next call opens it afresh. Returns how many patches were discarded.",
+            "description": "Forget the server's parsed copy of a file (ELF, Hermes bundle or edited package), discarding every unsaved patch, rename, HBC patch and bytecode edit made to it. Patched sessions otherwise last for the whole server process and every client sees them. The file on disk is not touched; the next call opens it afresh. Returns how many patches were discarded.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the file; defaults to the file open in the app")
             }), &[])
@@ -1796,10 +1831,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "save",
-            "description": "Write the current, patched image to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder, the only folder the AI may write: a bare name picks the name there, and a full path is honoured only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.so'.",
+            "description": "Write the current, patched image to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder, the only folder the AI may write: a bare name picks the name there, and a full path is honored only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.so'.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
-                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'libfoo_patched.so'); a full path is honoured only inside the home folder")
+                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'libfoo_patched.so'); a full path is honored only inside the home folder")
             }), &["path"])
         },
         {
@@ -1901,7 +1936,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_list",
-            "description": "List the members of an APK worth analysing: native libraries (lib/<abi>/*.so, with ABI folders), classes*.dex and Hermes bundles. In a bundle of split APKs ('splits') the members of every split are listed as '<split>.apk!/<member>'. 'anomalies' reports zip tricks used against analysis tools (duplicate names, unknown compression methods). Returns {path, libraries, dex_files, abis, splits, anomalies, total, offset, returned, truncated, entries:[{name, size, compressed_size, method, kind}]}.",
+            "description": "List the members of an APK worth analyzing: native libraries (lib/<abi>/*.so, with ABI folders), classes*.dex and Hermes bundles. In a bundle of split APKs ('splits') the members of every split are listed as '<split>.apk!/<member>'. 'anomalies' reports zip tricks used against analysis tools (duplicate names, unknown compression methods). Returns {path, libraries, dex_files, abis, splits, anomalies, total, offset, returned, truncated, entries:[{name, size, compressed_size, method, kind}]}.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "kind": string_prop("Only this kind: 'native', 'dex', 'hermes' or 'other' (default all)"),
@@ -1921,7 +1956,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_info",
-            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex with class/method/string counts, and the signing schemes with the signer certificate SHA-256; after a proven key rotation 'signing.lineage' lists every certificate, oldest first, with the 'capabilities' Android still grants it. Each DEX row says whether its own checksum and SHA-1 fit ('checksum_ok', 'signature_ok'). 'fingerprints' names packers, protections, frameworks and hooking libraries recognised by shipped file names (a lead, with the file as 'evidence'), 'splits' the APKs of a bundle and 'anomalies' zip tricks used against analysis tools. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
+            "description": "Read the APK as a package: manifest identity (package, versionName/Code, min/targetSdk, launcher, permissions, components, debuggable/allowBackup/extractNativeLibs), native libraries per ABI, classes*.dex with class/method/string counts, and the signing schemes with the signer certificate SHA-256; after a proven key rotation 'signing.lineage' lists every certificate, oldest first, with the 'capabilities' Android still grants it. Each DEX row says whether its own checksum and SHA-1 fit ('checksum_ok', 'signature_ok'). 'fingerprints' names packers, protections, frameworks and hooking libraries recognized by shipped file names (a lead, with the file as 'evidence'), 'splits' the APKs of a bundle and 'anomalies' zip tricks used against analysis tools. A missing or unreadable manifest is reported in 'manifest_error', not fatal.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "libraries": bool_prop("Include the full native library list (default true)")
@@ -1939,7 +1974,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_resources",
-            "description": "Query an APK's compiled resource table (resources.arsc) by name instead of by id: list its named resources with the resolved default value, filtered by 'filter' (case-insensitive substring of type/entry) and 'type' (e.g. string, drawable, layout), or look one up with 'id' (0x7f010000 or decimal). Also returns how many resources of each type the table names. In a table without name pools the list is empty and the counts stay zero, but 'id' still resolves the value (package, type and name are then null). A style, array, plural or attribute definition has 'kind' bag: its 'value' holds the 'parent' style and the 'items', each with a name (attribute, position or quantity) and a value. Colours, dimensions and fractions are text (#ff112233, 16dp, 50%), and 'kind' attribute is a theme attribute id. 'truncated' says 'limit' cut the list.",
+            "description": "Query an APK's compiled resource table (resources.arsc) by name instead of by id: list its named resources with the resolved default value, filtered by 'filter' (case-insensitive substring of type/entry) and 'type' (e.g. string, drawable, layout), or look one up with 'id' (0x7f010000 or decimal). Also returns how many resources of each type the table names. In a table without name pools the list is empty and the counts stay zero, but 'id' still resolves the value (package, type and name are then null). A style, array, plural or attribute definition has 'kind' bag: its 'value' holds the 'parent' style and the 'items', each with a name (attribute, position or quantity) and a value. Colors, dimensions and fractions are text (#ff112233, 16dp, 50%), and 'kind' attribute is a theme attribute id. 'truncated' says 'limit' cut the list.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, or to a bundle of split APKs (.apks, .xapk, .apkm)"),
                 "filter": string_prop("Case-insensitive substring of 'type/entry'"),
@@ -1968,7 +2003,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apk_batch",
-            "description": "Triage a whole folder of APKs and split bundles in one call: one compact row per package with its file, size, package name, label, version, min/target SDK, ABIs, DEX file and class counts, native library count, signing verdict and schemes, fingerprints (packers and frameworks recognised by file names), app-level reachability notes and how many components carry concerns. A file that fails to parse becomes a row with 'error' instead of failing the batch; files above 512 MiB go to 'skipped'. 'scanned' counts matching APKs, 'truncated' says 'limit' cut the rows.",
+            "description": "Triage a whole folder of APKs and split bundles in one call: one compact row per package with its file, size, package name, label, version, min/target SDK, ABIs, DEX file and class counts, native library count, signing verdict and schemes, fingerprints (packers and frameworks recognized by file names), app-level reachability notes and how many components carry concerns. A file that fails to parse becomes a row with 'error' instead of failing the batch; files above 512 MiB go to 'skipped'. 'scanned' counts matching APKs, 'truncated' says 'limit' cut the rows.",
             "inputSchema": object_schema(json!({
                 "directory": string_prop("Folder to scan for .apk, .apks, .xapk and .apkm files"),
                 "recursive": bool_prop("Walk sub-folders too (default false, depth 8)"),
@@ -1999,7 +2034,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "dex_disasm",
-            "description": "Disassemble one Java/Kotlin method to Dalvik bytecode: 'instructions' with offset (in 16-bit code units), mnemonic and operands (strings, types, fields and methods by name; parameter registers as p0, p1, ..., others as v0, v1, ...), register and parameter counts, and the try/catch 'handlers'. 'error' says where a damaged body stopped decoding. An overloaded method needs 'signature'. A native method has no bytecode; use apk_native_links.",
+            "description": "Disassemble one Java/Kotlin method to Dalvik bytecode: 'instructions' with offset (in 16-bit code units), mnemonic and operands (strings, types, fields and methods by name; parameter registers as p0, p1, ..., others as v0, v1, ...), register and parameter counts, and the try/catch 'handlers'. dex_patch edits of this session are in the code shown ('edits' counts those of the method). 'error' says where a damaged body stopped decoding. An overloaded method needs 'signature'. A native method has no bytecode; use apk_native_links.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file"),
                 "class": string_prop("Class in full: com.example.Foo or Lcom/example/Foo;"),
@@ -2020,6 +2055,35 @@ fn tool_definitions() -> Value {
                 "offset": int_prop("References to skip (default 0)"),
                 "limit": int_prop("References to return (default 200, max 5000)")
             }), &["path", "kind", "target"])
+        },
+        {
+            "name": "dex_patch",
+            "description": "Change what one Java/Kotlin method does, without moving any code. 'kind' return: the method returns 'value' at once (true, false, a number, null for an object, nothing for void). constant: the instruction at 'at' loads 'value' instead (a number that fits the instruction, or a string the DEX already holds). branch: the if at 'at' takes the opposite way. Offsets are those of dex_disasm. The reply shows the instructions 'before' and 'after'. The edit is kept for this session (a workspace keeps its own) and replaces an earlier one of the same instruction ('replaced'); 'edits' counts what is kept. dex_disasm shows it, dex_undo takes it back, apk_rebuild writes it into a copy of the app. With 'dry_run' nothing is kept.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file"),
+                "class": string_prop("Class in full: com.example.Foo or Lcom/example/Foo;"),
+                "method": string_prop("Method name, e.g. isPremium"),
+                "signature": string_prop("JNI signature of the overload, e.g. (Ljava/lang/String;)Z"),
+                "kind": string_prop("return, constant or branch"),
+                "at": address_prop("Offset of the instruction as dex_disasm gives it, for constant and branch"),
+                "value": {"type": ["string", "integer", "number", "boolean"], "description": "What to return or load"},
+                "dry_run": bool_prop("Only show what would change (default false)")
+            }), &["path", "class", "method", "kind"])
+        },
+        {
+            "name": "dex_patches",
+            "description": "The bytecode edits this session keeps for a package, in the order they were made: 'patches' with dex, class, method, signature, kind, at and value. These are what apk_rebuild puts into the copy. 'undo_depth' is how many steps dex_undo can take back.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file")
+            }), &["path"])
+        },
+        {
+            "name": "dex_undo",
+            "description": "Take back the most recent dex_patch edits, the newest first ('undone'). An edit that one of them replaced is back afterwards. 'edits' says how many are left.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file"),
+                "count": int_prop("How many edits to take back (default 1)")
+            }), &["path"])
         },
         {
             "name": "triage_constant",
@@ -2149,10 +2213,10 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_save",
-            "description": "Write the current, patched bundle to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder: a bare name picks the name there, and a full path is honoured only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
+            "description": "Write the current, patched bundle to a new file. Never overwrites the input. Inside the app the file lands in the MCP home folder: a bare name picks the name there, and a full path is honored only when it already lies inside the home folder. A desktop build with no home folder writes an absolute path as given. Omit output for '<name>_patched.hbc'.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
-                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'index.android_patched.bundle'); a full path is honoured only inside the home folder")
+                "output": string_prop("Optional file name saved into the MCP home folder (e.g. 'index.android_patched.bundle'); a full path is honored only inside the home folder")
             }), &[])
         }
     ]);
@@ -2544,7 +2608,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "strings" => tool_strings(host, args),
         "deobf_scan" => tool_deobf_scan(host, args),
         "decode_string" => tool_decode_string(args),
-        "apk_rebuild" => tool_apk_rebuild(args),
+        "apk_rebuild" => packages::tool_apk_rebuild(host, args),
         "load_il2cpp_script" => tool_load_il2cpp_script(host, args),
         "find_clones" => tool_find_clones(host, args),
         "string_heatmap" => tool_string_heatmap(host, args),
@@ -2641,8 +2705,11 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "apk_batch" => tool_apk_batch(host, args),
         "dex_classes" => tool_dex_classes(args),
         "dex_strings" => tool_dex_strings(args),
-        "dex_disasm" => tool_dex_disasm(args),
+        "dex_disasm" => packages::tool_dex_disasm(host, args),
         "dex_xrefs" => tool_dex_xrefs(args),
+        "dex_patch" => packages::tool_dex_patch(host, args),
+        "dex_patches" => packages::tool_dex_patches(host, args),
+        "dex_undo" => packages::tool_dex_undo(host, args),
         "hbc_info" => tool_hbc_info(host, args),
         "hbc_functions" => tool_hbc_functions(host, args),
         "hbc_strings" => tool_hbc_strings(host, args),
@@ -3212,7 +3279,7 @@ fn tool_save(host: &Host, args: &Value) -> Result<String, String> {
 
 /// Write `bytes` (the patched image of the file at `path`) to a new file. Shared
 /// by `save` and `hbc_save` so both follow the same rule: inside the app the
-/// file lands in the MCP home folder and a full path is honoured only there; a
+/// file lands in the MCP home folder and a full path is honored only there; a
 /// desktop build with no home folder writes the path as given. Neither can
 /// overwrite the input.
 fn save_output(path: &str, bytes: &[u8], output: &str) -> Result<String, String> {
@@ -4666,50 +4733,6 @@ fn tool_decode_string(args: &Value) -> Result<String, String> {
 // Hermes diff, workspace, deobf automation, patch helpers, plugins, APK info
 // ---------------------------------------------------------------------------
 
-fn tool_apk_rebuild(args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let entry_name = string_arg(args, "entry")?;
-    let source = string_arg(args, "source")?;
-    let source_path = resolve_path(&source, "source")?;
-    let length = std::fs::metadata(&source_path)
-        .map_err(|e| format!("cannot read '{source_path}': {e}"))?
-        .len();
-    if length > crate::apk::MAX_ENTRY {
-        return Err(format!(
-            "'{source_path}' is {length} bytes; over the {} byte limit",
-            crate::apk::MAX_ENTRY
-        ));
-    }
-    let new_bytes =
-        std::fs::read(&source_path).map_err(|e| format!("cannot read '{source_path}': {e}"))?;
-    let (package, bytes) = read_package(&path)?;
-    if !package.parts.is_empty() {
-        return Err(
-            "apk_rebuild takes one APK, not a split bundle; use the app's Rebuild App".to_string(),
-        );
-    }
-    let stem = std::path::Path::new(&path)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "app".to_string());
-    let out = optional_string(args, "out").unwrap_or_default();
-    let target = output_target(Some(&path), &out, &format!("{stem}_rebuilt.apk"))?;
-    let rebuilt = write_file_with(&target, |file| {
-        crate::apk::rewrite::replace_member(&bytes, &entry_name, &new_bytes, file)
-    })?;
-    Ok(json!({
-        "output": target.to_string_lossy(),
-        "entry": entry_name,
-        "bytes": rebuilt.bytes,
-        "removed": rebuilt.removed,
-        "signed": false,
-        "note": "The APK is unsigned: sign it (apksigner or any APK signer) before installing. \
-                 A copy signed with another key than the installed app only installs after that \
-                 app is uninstalled.",
-    })
-    .to_string())
-}
-
 fn tool_load_il2cpp_script(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let script = string_arg(args, "script")?;
@@ -5660,16 +5683,6 @@ fn tool_dex_strings(args: &Value) -> Result<String, String> {
     crate::dex_query::strings(&path, filter.as_deref(), page).map(|value| value.to_string())
 }
 
-fn tool_dex_disasm(args: &Value) -> Result<String, String> {
-    let path = file_arg(args)?;
-    let class = string_arg(args, "class")?;
-    let method = string_arg(args, "method")?;
-    let signature = optional_string(args, "signature").filter(|text| !text.is_empty());
-    let page = dex_page(args, 1000, 20_000)?;
-    crate::dex_query::disasm(&path, &class, &method, signature.as_deref(), page)
-        .map(|value| value.to_string())
-}
-
 fn tool_dex_xrefs(args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
     let kind = string_arg(args, "kind")?;
@@ -5976,7 +5989,7 @@ pub fn serve_lines(
     let sessions = SessionManager::for_one_client();
     let host = sessions.default_host();
     let (sender, lines) = std::sync::mpsc::channel::<std::io::Result<String>>();
-    // Requests cancelled before their turn came.
+    // Requests canceled before their turn came.
     let dropped: Arc<Mutex<Vec<Value>>> = Arc::default();
     let reader_host = Arc::clone(&host);
     let reader_dropped = Arc::clone(&dropped);
@@ -5993,7 +6006,7 @@ pub fn serve_lines(
                 }
             }
             let text = String::from_utf8_lossy(&line).into_owned();
-            if let Some(id) = cancelled_id(&text) {
+            if let Some(id) = canceled_id(&text) {
                 if crate::request::cancel_in(reader_host.session(), &id) == 0 {
                     let mut dropped = reader_dropped.lock().unwrap_or_else(|p| p.into_inner());
                     // An id that already finished never comes back; keep only
@@ -6034,7 +6047,7 @@ pub fn serve_lines(
 }
 
 /// The request id in a `notifications/cancelled` line.
-fn cancelled_id(line: &str) -> Option<Value> {
+fn canceled_id(line: &str) -> Option<Value> {
     if !line.contains("notifications/cancelled") {
         return None;
     }
@@ -6572,7 +6585,7 @@ fn default_output_name(path: &str) -> String {
     }
 }
 
-/// A path the caller wrote out in full. It is honoured only inside the home
+/// A path the caller wrote out in full. It is honored only inside the home
 /// folder, which is the one tree the AI may write.
 fn is_absolute_output(output: &str) -> bool {
     output.starts_with('/')
@@ -6749,7 +6762,7 @@ fn handle_connection(
     }
 
     // The token before the body: the in-app server may listen on Wi-Fi, where
-    // a neighbour must neither read the user's binaries nor make the server
+    // a neighbor must neither read the user's binaries nor make the server
     // hold 16 MiB for each connection.
     if let Some(expected) = token {
         if !request_has_token(&request, expected) {
@@ -6846,7 +6859,7 @@ fn handle_connection(
                 None => write_response(&mut stream, 503, "too many open event streams"),
             }
         }
-        // DELETE ends the client session (cancelling its running calls).
+        // DELETE ends the client session (canceling its running calls).
         ("DELETE", "/mcp") => {
             if let Some((id, _)) = existing {
                 sessions.remove(&id);
@@ -7345,7 +7358,7 @@ fn progress_request(request: &HttpRequest) -> Option<(Value, String)> {
 /// second while the tool runs (work done and total when the tool reports
 /// them, else seconds elapsed), then the response. Clients that reset their
 /// timeout on progress therefore keep waiting for a long decompile instead of
-/// giving up. If the client hangs up, the request is cancelled. Without a
+/// giving up. If the client hangs up, the request is canceled. Without a
 /// `token` the stream carries only comments, which still notice that. With
 /// `quick`, an answer that is ready within a second is sent as plain JSON.
 fn serve_with_progress(
@@ -7761,7 +7774,7 @@ mod tests {
             Some("libexample.so")
         );
         // Naming another file must not borrow the open file's name, or a saved
-        // copy would be mislabelled after whichever binary happens to be open.
+        // copy would be mislabeled after whichever binary happens to be open.
         assert_eq!(
             name_for_open("/cache/other.so", Some(open), Some("libexample.so")),
             None

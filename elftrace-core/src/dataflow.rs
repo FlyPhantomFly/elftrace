@@ -6,7 +6,7 @@
 //! Capstone operand detail supplies the register reads/writes and the memory
 //! operands; the slicing itself is pure so it can be tested on decoded words.
 //!
-//! Scope: AArch64, ARM32/Thumb, x86-64 and x86, the targets the app analyses.
+//! Scope: AArch64, ARM32/Thumb, x86-64 and x86, the targets the app analyzes.
 //! Any other machine reports a single clean "unsupported" message instead of a
 //! half-resolved timeline.
 

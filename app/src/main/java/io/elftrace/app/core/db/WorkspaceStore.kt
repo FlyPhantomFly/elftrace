@@ -38,7 +38,7 @@ data class SessionRecord(
     @ColumnInfo(defaultValue = "0") val pinned: Boolean = false,
     /** The user's own name for it, empty for none. */
     @ColumnInfo(defaultValue = "") val label: String = "",
-    /** [KIND_ELF] or [KIND_HERMES]: which way it opens. */
+    /** [KIND_ELF], [KIND_HERMES] or [KIND_PACKAGE]: which way it opens. */
     @ColumnInfo(defaultValue = KIND_ELF) val kind: String = KIND_ELF,
     /** Bytes, 0 when it was last opened by a version that did not note it. */
     @ColumnInfo(defaultValue = "0") val size: Long = 0L
@@ -48,6 +48,12 @@ data class SessionRecord(
 
 const val KIND_ELF = "elf"
 const val KIND_HERMES = "hermes"
+
+/**
+ * An app whose bytecode was edited. Its [SessionRecord.fileKey] comes from the
+ * package name, not from content, and [SessionRecord.path] is that name.
+ */
+const val KIND_PACKAGE = "package"
 
 /** A remembered file and how much of the user's work hangs on it. */
 data class SessionNotes(
@@ -456,6 +462,28 @@ class WorkspaceStore internal constructor(private val db: WorkspaceDatabase) {
     suspend fun journal(fileKey: String): List<JournalRecord> = db.dao().journal(fileKey)
 
     suspend fun clearJournal(fileKey: String) = db.dao().clearJournal(fileKey)
+
+    /**
+     * Makes [rows] the whole journal of [fileKey], with a session for it. With
+     * no rows the session goes too, unless the user pinned or named it.
+     */
+    suspend fun replaceJournal(
+        fileKey: String, path: String, displayName: String, kind: String, rows: List<JournalRecord>
+    ) = db.withTransaction {
+        val dao = db.dao()
+        val known = dao.session(fileKey)
+        dao.clearJournal(fileKey)
+        if (rows.isEmpty() && known?.pinned != true && known?.label.isNullOrEmpty()) {
+            dao.forgetSession(fileKey)
+        } else {
+            dao.upsertSession(
+                (known ?: SessionRecord(fileKey, path, displayName, 0L)).copy(
+                    path = path, displayName = displayName, lastOpened = System.currentTimeMillis(), kind = kind
+                )
+            )
+            rows.forEach { dao.appendJournal(it) }
+        }
+    }
 
     /**
      * Merges imported notes in one transaction. [session] is added when the

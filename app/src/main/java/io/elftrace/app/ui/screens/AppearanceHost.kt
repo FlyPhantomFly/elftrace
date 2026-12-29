@@ -39,7 +39,7 @@ internal fun AppearanceHost(viewModel: ELFTraceViewModel, visible: Boolean, onDi
             mode = appearance.mode,
             accent = appearance.accent,
             customAccent = custom.accentColor,
-            wallpaper = custom.wallpaperColor,
+            wallpaper = custom.wallpaperFor(appearance.mode),
             textScale = appearance.textScale,
             codeFont = appearance.codeFont,
             fontName = custom.fontPath?.let { custom.fontName ?: "font" },

@@ -719,7 +719,7 @@ pub struct Summary {
     pub dex: Vec<DexInfo>,
     pub libraries: Vec<NativeLibrary>,
     pub signing: Signing,
-    /// Packers, protections, frameworks and hooking libraries recognised by
+    /// Packers, protections, frameworks and hooking libraries recognized by
     /// the names of the files the package ships.
     pub fingerprints: Vec<crate::fingerprints::Fingerprint>,
     /// The APKs of a split bundle, base first; empty for a plain APK.
@@ -931,7 +931,7 @@ pub fn icon(package: &Package, bytes: &[u8]) -> Result<Icon, String> {
     })
 }
 
-/// Summarise an APK: identity and SDK range, native libraries, DEX list and
+/// Summarize an APK: identity and SDK range, native libraries, DEX list and
 /// signing. A missing or unreadable manifest is reported, not fatal.
 pub fn summarize(path: &str, bytes: &[u8]) -> Result<Summary, String> {
     let package = open(path, bytes)?;

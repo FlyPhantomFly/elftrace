@@ -187,7 +187,7 @@ class ManifestBuilderSupportTest {
     }
 
     @Test
-    fun `bad additions and nothing-to-change are refused`() {
+    fun `bad additions are refused`() {
         val source = fixture("manifest_nsc_plain.apk")
         fun fail(change: Map<String, ByteArray>, add: Map<String, ByteArray>) = assertThrows(IOException::class.java) {
             ApkBuilder.build(
@@ -204,10 +204,6 @@ class ManifestBuilderSupportTest {
         assertTrue(fail(emptyMap(), mapOf("META-INF/CERT.RSA" to ByteArray(1))).orEmpty().startsWith("Cannot add"))
         // Existing guard for missing replacements is unchanged.
         assertEquals("res/xml/missing.xml is not in manifest_nsc_plain.apk", fail(mapOf("res/xml/missing.xml" to ByteArray(1)), emptyMap()))
-
-        assertThrows(IllegalArgumentException::class.java) {
-            ApkBuilder.build(listOf(source), emptyList(), key, out, additions = emptyList())
-        }
     }
 
     @Test

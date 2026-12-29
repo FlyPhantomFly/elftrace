@@ -1,6 +1,6 @@
 /* Fixture for tests/emulator_tests.rs: allocator imports that the emulator
  * services from its own bump heap. Built for arm64 and x86-64 by build-heap.sh;
- * keep the exported names and behaviour in step with the assertions there. */
+ * keep the exported names and behavior in step with the assertions there. */
 extern void *malloc(unsigned long n);
 extern void *calloc(unsigned long n, unsigned long size);
 extern void *realloc(void *p, unsigned long n);

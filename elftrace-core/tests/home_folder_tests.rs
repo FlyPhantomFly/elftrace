@@ -376,7 +376,7 @@ fn save_writes_into_the_home_folder_and_never_outside_it() {
         Some(format!("{home}/{name}").as_str())
     );
 
-    // A full path inside the home folder is honoured as written.
+    // A full path inside the home folder is honored as written.
     let nested = format!("{home}/libx_nested.so");
     let (saved, is_error) = call_tool(&host, "save", json!({"path": path, "output": nested}));
     assert!(!is_error, "save inside the home folder refused: {saved}");
@@ -555,6 +555,12 @@ fn the_analysis_patch_and_plugin_tools_confine_their_paths() {
             "apk_rebuild",
             json!({"entry": "classes.dex", "source": "new.bin"}),
         ),
+        (
+            "dex_patch",
+            json!({"class": "A", "method": "a", "kind": "return"}),
+        ),
+        ("dex_patches", json!({})),
+        ("dex_undo", json!({})),
     ] {
         arguments["path"] = json!(outside);
         refused(tool, arguments);
@@ -568,6 +574,12 @@ fn the_analysis_patch_and_plugin_tools_confine_their_paths() {
     refused(
         "apk_rebuild",
         json!({"path": "app.apk", "entry": "classes.dex", "source": "/etc/hostname"}),
+    );
+    refused(
+        "apk_rebuild",
+        json!({"path": "app.apk", "files": [
+            {"entry": "resources.arsc", "source": "new.bin"},
+            {"entry": "classes.dex", "source": "/etc/hostname"}]}),
     );
     let escaped = format!(
         "{}/elftrace-outside-{}.apk",

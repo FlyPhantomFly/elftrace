@@ -211,7 +211,7 @@ fn strings_pages_with_offset_and_limit() {
 /// A call waiting on a busy file stops as soon as the client cancels it,
 /// instead of sitting out the 30 s wait.
 #[test]
-fn cancelled_request_stops_waiting() {
+fn canceled_request_stops_waiting() {
     let _guard = lock();
     mcp::set_home_dir(None);
     let host = std::sync::Arc::new(Host::new());
@@ -262,7 +262,7 @@ fn cancelled_request_stops_waiting() {
 
     let (reply, elapsed) = waiter.join().unwrap();
     let (text, is_error) = result_of(&reply);
-    assert!(is_error && text.contains("cancelled"), "{text}");
+    assert!(is_error && text.contains("canceled"), "{text}");
     assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
     assert!(elftrace::request::running().is_empty());
     release_tx.send(()).unwrap();

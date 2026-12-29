@@ -47,7 +47,7 @@ class UpdateChecker(
     suspend fun checkForUpdate() {
         if (!checking.compareAndSet(false, true)) return
         _state.value = UpdateCheckState.Checking
-        var cancelled = false
+        var canceled = false
         try {
             val release = fetchRelease()
             currentCoroutineContext().ensureActive()
@@ -57,7 +57,7 @@ class UpdateChecker(
                 UpdateCheckState.UpToDate(currentVersion, release.version)
             }
         } catch (e: CancellationException) {
-            cancelled = true
+            canceled = true
             throw e
         } catch (e: UpdateCheckException) {
             _state.value = UpdateCheckState.Failed(e.message ?: "Could not check for updates")
@@ -65,13 +65,13 @@ class UpdateChecker(
             _state.value = UpdateCheckState.Failed("Could not check for updates")
         } finally {
             checking.set(false)
-            if (cancelled) _state.value = UpdateCheckState.Idle
+            if (canceled) _state.value = UpdateCheckState.Idle
         }
     }
 
     /**
      * Runs the blocking HTTP request on the IO dispatcher while a watcher
-     * closes the socket if the caller goes away, so cancelling a check does
+     * closes the socket if the caller goes away, so canceling a check does
      * not leave the connection waiting out its 10 second read timeout.
      */
     private suspend fun fetchRelease(): ReleaseInfo {

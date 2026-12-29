@@ -209,6 +209,13 @@ pub fn plan(image: &[u8], edit: &DexEdit) -> Result<Planned, String> {
     };
     match &edit.change {
         Change::Return { value } => {
+            // The verifier rejects the whole class otherwise.
+            if edit.method == "<init>" {
+                return Err(
+                    "a constructor has to call its parent's constructor before it returns"
+                        .to_string(),
+                );
+            }
             let ret = signature.rsplit(')').next().unwrap_or("V");
             let (code, registers) = early_return(ret, value)?;
             if layout.registers < registers {

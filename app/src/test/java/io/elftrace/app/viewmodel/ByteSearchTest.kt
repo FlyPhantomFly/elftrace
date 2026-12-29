@@ -16,7 +16,7 @@ class ByteSearchTest {
     private var reply = ByteMatches(matches = listOf(0x10, 0x900, 0x5000))
     private val asked = mutableListOf<Pair<String, Boolean>>()
     private val shown = mutableListOf<Long>()
-    private val cancelled = mutableListOf<Long>()
+    private val canceled = mutableListOf<Long>()
     private val engine = object : ByteSearchEngine {
         private var tokens = 0L
         override fun find(query: String, text: Boolean, limit: Int, token: Long): ByteMatches {
@@ -25,7 +25,7 @@ class ByteSearchTest {
         }
 
         override fun newToken() = ++tokens
-        override fun cancel(token: Long) { cancelled += token }
+        override fun cancel(token: Long) { canceled += token }
         override fun show(address: Long) { shown += address }
     }
 
@@ -79,10 +79,10 @@ class ByteSearchTest {
     }
 
     @Test
-    fun `a replaced search is cancelled and its answer dropped`() {
+    fun `a replaced search is canceled and its answer dropped`() {
         search.start("first", true, 0)
         search.start("second", true, 0)
-        assertEquals(listOf(1L), cancelled)
+        assertEquals(listOf(1L), canceled)
         release()
         assertEquals("second", state.query)
         assertEquals(1, shown.size)

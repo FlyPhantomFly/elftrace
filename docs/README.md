@@ -26,7 +26,7 @@ These pages describe **ELFTrace 4.4.0**.
 | [APK and DEX](APK_AND_DEX.md) | Packages, signatures, components, resources, Java and Kotlin bytecode |
 | [Hermes bundles](HERMES.md) | The compiled JavaScript inside React Native apps |
 | [AI clients](AI_CLIENTS.md) | Connecting an assistant through MCP |
-| [MCP tool reference](MCP_TOOLS.md) | All 79 tools an assistant can call |
+| [MCP tool reference](MCP_TOOLS.md) | All 82 tools an assistant can call |
 | [Desktop server](DESKTOP.md) | The same engine on Linux and macOS, without a phone |
 | [Writing plugins](PLUGINS.md) | Your own search rules and scripts |
 | [Troubleshooting](TROUBLESHOOTING.md) | Common problems and what to do about them |
@@ -38,5 +38,5 @@ These pages describe **ELFTrace 4.4.0**.
 
 ## Please use it responsibly
 
-Only analyse and modify software that you own or have permission to examine.
-Changing an app can break its licence terms or the law where you live.
+Only analyze and modify software that you own or have permission to examine.
+Changing an app can break its license terms or the law where you live.

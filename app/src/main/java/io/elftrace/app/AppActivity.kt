@@ -117,7 +117,7 @@ class AppActivity : ComponentActivity() {
                     codeFont = appearance.codeFont,
                     systemDark = systemDark,
                     customAccent = viewModel.customAppearance.accentColor,
-                    wallpaper = viewModel.customAppearance.wallpaperColor,
+                    wallpaper = viewModel.customAppearance.wallpaperFor(appearance.mode),
                     customCodeFont = viewModel.customCodeFontFamily(),
                     language = viewModel.language
                 ) {

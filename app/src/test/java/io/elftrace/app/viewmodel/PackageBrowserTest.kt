@@ -37,7 +37,7 @@ import org.junit.Test
 class PackageBrowserTest {
     private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val opened: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
-    private val cancelled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
+    private val canceled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
 
     @Volatile private var holdOpen: CountDownLatch? = null
 
@@ -110,6 +110,11 @@ class PackageBrowserTest {
             return edits.associate { it.dex to "$dir/patched.dex" }
         }
 
+        override fun hashes(session: Long, token: Long): Map<String, String> {
+            note("hashes")
+            return mapOf("classes.dex" to "aa", "classes2.dex" to "bb")
+        }
+
         override fun components(path: String): List<PackageComponent> {
             note("components $path")
             if ("split" in path) throw PackageEngineException("the package has no AndroidManifest.xml at its root")
@@ -123,7 +128,7 @@ class PackageBrowserTest {
 
         override fun newToken(): Long = ++tokens
         override fun cancel(token: Long) {
-            cancelled += token
+            canceled += token
         }
     }
 
@@ -131,7 +136,7 @@ class PackageBrowserTest {
     private val main: ExecutorCoroutineDispatcher =
         java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + main)
-    private val browser = PackageBrowser(scope, engine, Dispatchers.IO) { it.paths }
+    private val browser = PackageBrowser(scope, engine, Dispatchers.IO, paths = { it.paths })
     private val state get() = browser.state.value
 
     @After
@@ -220,7 +225,7 @@ class PackageBrowserTest {
         on { close() }
         assertFalse("no spinner is left behind", state.classes.loading)
         holdOpen!!.countDown()
-        waitFor("session") { cancelled.isNotEmpty() }
+        waitFor("session") { canceled.isNotEmpty() }
         waitFor("late close") { opened.isEmpty() }
         assertTrue(state.classes.rows.isEmpty())
     }

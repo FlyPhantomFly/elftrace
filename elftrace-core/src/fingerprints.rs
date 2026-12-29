@@ -4,7 +4,7 @@
 //! libraries, and an app can ship a file with a famous name. Each hit carries
 //! the member it was read from so the caller can check it.
 
-/// One recognised product.
+/// One recognized product.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Fingerprint {
     pub name: String,

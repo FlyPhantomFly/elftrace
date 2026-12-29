@@ -1,4 +1,4 @@
-//! A copy of an APK with one member replaced.
+//! A copy of an APK with some members replaced or added.
 //!
 //! Every other member keeps its name, its method and its compressed bytes, so
 //! nothing the app checks about its own files changes by accident. Stored
@@ -6,6 +6,8 @@
 //! 16 KiB), because Android maps them straight from the APK. The old signature
 //! is left out: it no longer holds, so the result has to be signed again.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
 use super::{central_directory, read_u16, read_u32, zip64_fields};
@@ -18,7 +20,7 @@ const ALIGNMENT: u64 = 4;
 /// The extra field `apksig` pads a local header with.
 const ALIGNMENT_EXTRA: u16 = 0xD935;
 
-/// What [`replace_member`] wrote.
+/// What [`rewrite`] wrote.
 #[derive(Debug, Clone)]
 pub struct Rewritten {
     pub bytes: u64,
@@ -157,24 +159,79 @@ fn padding(name: &[u8], method: u16, header_end: u64) -> Vec<u8> {
     extra
 }
 
-/// Write `apk` to `out` with every member called `member` holding `bytes`, and
-/// without its signature files. Cancellable.
+/// New content by member name. A replaced member has to exist, an added one must not.
+#[derive(Debug, Clone, Default)]
+pub struct Changes<'a> {
+    pub replace: BTreeMap<String, Cow<'a, [u8]>>,
+    pub add: BTreeMap<String, Cow<'a, [u8]>>,
+}
+
+impl Changes<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.replace.is_empty() && self.add.is_empty()
+    }
+}
+
+/// [`rewrite`] with one member replaced.
 pub fn replace_member(
     apk: &[u8],
     member: &str,
     bytes: &[u8],
     out: &mut dyn Write,
 ) -> Result<Rewritten, String> {
-    let members = members(apk)?;
-    let named = |raw: &[u8]| String::from_utf8_lossy(raw) == member;
-    if !members.iter().any(|m| named(m.name)) {
-        return Err(format!("no entry named '{member}' in the APK"));
+    let changes = Changes {
+        replace: BTreeMap::from([(member.to_string(), Cow::Borrowed(bytes))]),
+        ..Changes::default()
+    };
+    rewrite(apk, &changes, out)
+}
+
+fn deflate(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut packed = Vec::new();
+    flate2::read::DeflateEncoder::new(bytes, flate2::Compression::default())
+        .read_to_end(&mut packed)?;
+    Ok(packed)
+}
+
+/// Write `apk` to `out` with `changes` made and without its signature files.
+/// Every member with a replaced name gets the new bytes. Cancelable.
+pub fn rewrite(apk: &[u8], changes: &Changes, out: &mut dyn Write) -> Result<Rewritten, String> {
+    let mut members = members(apk)?;
+    let names: std::collections::HashSet<String> = members
+        .iter()
+        .map(|m| String::from_utf8_lossy(m.name).into_owned())
+        .collect();
+    for name in changes.replace.keys() {
+        if !names.contains(name) {
+            return Err(format!("no entry named '{name}' in the APK"));
+        }
     }
-    if is_signature(member) {
+    for name in changes.add.keys() {
+        if names.contains(name) {
+            return Err(format!("the APK already has an entry named '{name}'"));
+        }
+    }
+    if let Some(name) = changes
+        .replace
+        .keys()
+        .chain(changes.add.keys())
+        .find(|name| is_signature(name))
+    {
         return Err(format!(
-            "'{member}' is part of the signature, which the rebuilt copy does not carry"
+            "'{name}' is part of the signature, which the rebuilt copy does not carry"
         ));
     }
+    let stamp = members.first().map(|m| m.stamp).unwrap_or(0);
+    // The loop below packs their bytes, as it does for a replaced member.
+    members.extend(changes.add.keys().map(|name| Member {
+        name: name.as_bytes(),
+        flags: if name.is_ascii() { 0 } else { UTF8 },
+        method: DEFLATED,
+        stamp,
+        crc: 0,
+        size: 0,
+        data: &[],
+    }));
 
     let fail = |e: std::io::Error| format!("cannot write the rebuilt APK: {e}");
     let mut position: u64 = 0;
@@ -198,17 +255,17 @@ pub fn replace_member(
         }
 
         let replaced;
-        let (data, crc, size): (&[u8], u32, u64) = if named(old.name) {
+        let new = changes
+            .replace
+            .get(&*shown)
+            .or_else(|| changes.add.get(&*shown));
+        let (data, crc, size): (&[u8], u32, u64) = if let Some(bytes) = new {
             let mut crc = flate2::Crc::new();
             crc.update(bytes);
             replaced = if old.method == STORED {
                 bytes.to_vec()
             } else {
-                let mut packed = Vec::new();
-                flate2::read::DeflateEncoder::new(bytes, flate2::Compression::default())
-                    .read_to_end(&mut packed)
-                    .map_err(fail)?;
-                packed
+                deflate(bytes).map_err(fail)?
             };
             (&replaced, crc.sum(), bytes.len() as u64)
         } else {

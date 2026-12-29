@@ -67,7 +67,7 @@ val LightThemeColors = ELFTraceColors(
     textPrimary = Color(0xFF1E293B), // Charcoal text.
     textSecondary = Color(0xFF5E6E85), // 4.7:1 on the slate card; #64748B was 4.3:1 there.
     address = Color(0xFF15803D), // Forest green, 4.6:1 on the slate card.
-    hexBytes = Color(0xFF5E6E85), // Muted slate grey
+    hexBytes = Color(0xFF5E6E85), // Muted slate gray
     mnemonic = Color(0xFF0270AB), // Keyword blue, 4.9:1 on card.
     operands = Color(0xFF1E293B), // Charcoal operands.
     register = Color(0xFFA65A04), // Deep amber, 4.7:1 on card.
@@ -115,7 +115,7 @@ val PhantomThemeColors = DarkThemeColors.copy(
     alive = Color(0xFFC79BFB) // The eyes' violet (#A855F7), light enough to read.
 )
 
-/** Accent applied over the palette; code colours stay as designed. */
+/** Accent applied over the palette; code colors stay as designed. */
 fun ELFTraceColors.withAccent(accent: Color): ELFTraceColors =
     copy(primary = accent, alive = if (alive == primary) accent else alive)
 
