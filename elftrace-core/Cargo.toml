@@ -49,7 +49,7 @@ hbc-decomp = { git = "https://github.com/FlyPhantomFly/hermes-decomp.git", rev =
 rayon = "1"
 # Owned (Arc) mutex guards: the MCP host locks each cached file on its own, so
 # a long call on one file no longer blocks requests on any other.
-parking_lot = { version = "0.12", features = ["arc_lock"] }
+parking_lot = { version = "0.13", features = ["arc_lock"] }
 
 [dev-dependencies]
 # Sign a synthetic APK in the signature tests, so they need no binary fixture.
