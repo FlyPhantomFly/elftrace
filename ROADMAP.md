@@ -12,8 +12,21 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
 
 ## Known limits
 
+- **Flattened code.** Dispatch through a table and computed branches are not
+  followed, and a next step that depends on data, or that may have been chosen
+  elsewhere in the function, is left as it is. Protectors that nest several
+  dispatchers in one function are mostly left unresolved. A function whose
+  compare tree is entered at several points can be recovered but scores too low
+  to be listed or patched. The comparison before a patch does not enter called
+  functions and runs the whole function with a few sets of arguments, so it is
+  evidence, not a proof. A scan emulates candidates up to a fixed budget and
+  counts the rest as not confirmed.
+- **No section headers.** A library whose section headers are removed loads
+  without its exported names.
 - **In-process Hermes.** An embedder without the helper or `elftrace-mcp` runs
   hermes-decomp on a thread, which a cancel abandons but cannot stop.
+- **Hermes bytecode 100.** Versions 40 to 99 are read; a version 100 bundle is
+  refused with a message saying so (item 114).
 - **Very large Hermes functions.** `export_code` writes a function over 512 KB
   as HASM: hermes-decomp needs many minutes for one.
 - **Hermes code that still reads wrong.** Small programs compiled with the
@@ -44,23 +57,24 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
   from: open the library from its package, not from Recent Files.
 - **Update notifications.** Android decides when the background check runs:
   at most once per interval, when the phone is online, and later in battery
-  saving. A notification can come a day or more after a release.
+  saving. A notification can come a day or more after a release (item 108).
 - **Variable types.** A type the user gives a variable is written into its
   declaration only. Neither decompiler takes it as input (the Ghidra library is
   a committed build without an entry point for it), so the casts in the body
-  stay as they were.
+  stay as they were (item 86).
 - **Bytecode edits.** Only three kinds, all the size of the code they replace:
   an object method can return only `null`, a new constant must fit its
   instruction, and a new string must already be in the DEX.
   They belong to one version of the code: after an update of the app they are
-  kept, but not used.
+  kept, but not used (item 79).
 - **Code search.** A text search decompiles every function, which takes minutes
   on a large library even with the in-house decompiler; it lists at most 20
   places a function and 2000 in all. Hermes bundles are not searched.
 - **Data references.** Only calls and jumps are indexed: who uses a string
-  or a global is still found by a pass over the code, each time.
+  or a global is still found by a pass over the code, each time (item 83).
 - **Deobfuscation scan.** It goes by patterns, so what it reports are leads. It
-  reads at most 1.5 million instructions and says when there was more.
+  reads at most 1.5 million instructions and says when there was more
+  (items 96, 109 and 110).
 - **Clone functions.** At most 40000 functions are compared.
 - **APK rebuild over MCP.** `apk_rebuild` replaces members but adds none of the
   client's own, and leaves the copy unsigned: the user signs it in the app.
@@ -68,28 +82,31 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
   explanations and messages are in English, and no native speaker has checked
   the wording.
 - **HTTP transport.** Every response closes the connection (no keep-alive),
-  and compressed request bodies are refused (`415`) rather than decoded.
+  and compressed request bodies are refused (`415`) rather than decoded
+  (item 92).
 
 ## The plan
 
-Three things stand out after 4.4.0:
+4.5.0 shipped bytecode edits that last, for the app and for AI clients (78), and
+a Hermes decompiler that does what the bytecode does (107). Next:
 
-- **The ELF side is mature.** It reads the packed pointer lists that current build
-  tools write (77). What is left there is better names and types (85, 86), not
-  more views.
-- **Changing apps is the best way to grow.** Small bytecode edits now
-  last and AI clients can make them (78). A real DEX writer (79) and a manifest
-  editor (80) follow.
+- **Protected code.** Flattened and bogus control flow hide the logic from both
+  decompilers, and emulation can bring it back. Flattening with a dispatcher loop
+  is built and waits for a release; table dispatch is left (96), then 109 and 110.
+- **Changing apps is still the best way to grow.** A real DEX writer (79) and a
+  manifest editor (80).
 - **Dart no longer needs Blutter.** Newer tools read a Flutter app's code
   without compiling a Dart runtime for each version (81).
+- **Installing is changing.** Developer verification goes global in 2027 (90).
 
-The app's layout and look were renewed in 4.4.0; 103, 105 and 106 hold what is
-left of that.
+The ELF side is otherwise mature: what is left there is better names and types
+(85, 86). The app's layout and look were renewed in 4.4.0; 103, 105 and 106
+hold what is left of that.
 
 | Release | Items | Theme |
 |---|---|---|
-| 4.5 | 78 (done), first step of 81, the trial of 79, 90, 103 | Bytecode edits that last, installing, comfort |
-| 4.6 | 85, 106, second step of 79 | Names |
+| 4.6 | 96, 90, 103, first step of 81, the trial of 79 | Protected code, installing, comfort |
+| 4.7 | 85, 106, 108, 109, 110, second step of 79 | Names and data |
 | 5.0 | Rest of 79, 81 if its trial passes, 105 | DEX surgery and Dart |
 | Later | The rest, by demand | |
 
@@ -109,7 +126,98 @@ Rules for every item:
 
 ## Open, highest priority first
 
+Every open item, in order. The details follow in the same order.
+
+| Item | What | Priority | Size | Next step |
+|---|---|---|---|---|
+| 96 | See through flattened control flow | High | M | Built, unreleased; table dispatch is left |
+| 90 | Installing under developer verification | High | M | Say why an install was blocked |
+| 79 | DEX surgery: edits of any size | High | L | Trial: write a DEX back unchanged |
+| 81 | The Dart code of Flutter apps | High | L | Show the snapshot hash and features |
+| 108 | Hear about an update the same day | Medium | S | Check every 6 hours |
+| 109 | Fold bogus control flow | Medium | M | Evaluate each condition once |
+| 110 | Run constructors, read what they decrypt | Medium | M | Emulate `.init_array` |
+| 103 | Readable and usable for everyone | Medium | S | A TalkBack walk-through |
+| 106 | The new look: small touches | Medium | S | The chosen logo on the About page |
+| 105 | Decompiled code follows the other views | Medium | M | Ghidra's markup output |
+| 85 | Names from debug data | Medium | M | `.gnu_debugdata` |
+| 86 | Structures in decompiled code | Medium | L | Define structures |
+| 82 | Readable names for shrunk Java code | Medium | M | Load `mapping.txt` |
+| 80 | Edit manifests, resources and files | Medium | L | Any manifest element or attribute |
+| 88 | One search for everything | Medium | M | One engine search over every layer |
+| 83 | Index who uses data | Medium | M | Measure the memory it needs |
+| 84 | Compare two versions of an app | Medium | L | Manifest and signer differences |
+| 112 | Names shared by the app and AI clients | Medium | M | One store by content hash |
+| 94 | Java for one method | Medium | M | Trial of dexdec |
+| 95 | Unity names without a computer | Medium | M | Metadata versions 29 and 31 |
+| 87 | Patches that do not fit | Medium | M | Find free space |
+| 89 | Plugins for packages and bundles | Medium | M | A package context for scripts |
+| 91 | Ready for Android 17 | Medium | S | Ask for LAN access at API 37 |
+| 114 | Hermes bytecode 100 | Low | M | Raise when a compiler release builds it |
+| 97 | .NET MAUI apps | Low | S | List the assemblies |
+| 98 | DEX version 041 | Low | S | Detect it and warn |
+| 99 | Split the largest files | Low | M | As other items touch them |
+| 92 | HTTP keep-alive and compressed requests | Low | S | Measure the gain |
+| 111 | Hermes bundle checks | Low | S | Direct `eval` and the footer hash |
+| 113 | Small package checks | Low | S | DEX files hidden in assets |
+| 49 | macOS builds that do not depend on luck | Low | S | A runner that is there when needed |
+
 ### High
+
+#### 96. See through flattened control flow (M left)
+
+Some protectors turn a function into one big loop: a dispatcher reads a state
+variable and jumps to one block after another, so both decompilers show a state
+machine instead of the logic. Others replace jumps with computed ones.
+
+**Built (unreleased):** the engine (`src/cff/`), the tools `cff_scan`,
+`cff_recover` and `cff_deflatten`, and the **Flattening** tab of
+**Deobfuscation**, on AArch64, ARM, Thumb, x86-64 and i386. The method follows
+[ghidra-deobfuscation-lab](https://github.com/XiaoTong6666/ghidra-deobfuscation-lab)
+(MIT), rewritten in Rust so that it needs no Ghidra, Java or Python. Its notice
+is in `src/cff/mod.rs`.
+
+- **Find** dispatchers by shape, then confirm the few that compare constants by a
+  short emulation. Read-only.
+- **Recover** each block's successors by emulating it, both outcomes of each
+  condition. What depends on data is reported, never guessed.
+- **Patch**, after the user confirms, only proven edges, and only when the
+  patched copy does what the original does in the emulator.
+
+**Measured (2026-12-30):** our samples (`tests/fixtures_src/flatten.c`) recover
+the edges of the source at `-O0` on every architecture; at `-O2` some ways stay
+unresolved and are said so. Two public functions flattened by O-LLVM (ARM and
+x86-64) recover all 16 blocks, and the patched copies behave like the
+unobfuscated builds on 8 inputs. On twelve AArch64 libraries flattened by others
+(not committed), 1,445 of 1,629 flattened functions get 12,341 patches. Each
+patched function was emulated beside its original on 16 inputs, 23,120 runs:
+what it returns, writes and calls is the same, except that three runs which
+crash in both differ in a register that is overwritten two instructions later.
+180 runs that reached the instruction limit are not compared, and many runs stop
+early, where a real pointer is needed, so this is a limited check. A scan of
+eight ordinary libraries with 48,000 functions, our 20 MB engine among them,
+lists nothing. On the phone the three tools answer for all 20 functions of our
+samples exactly as the desktop build does, the patched functions emulate like
+the originals, undo restores them, and the tab's find, apply and take back work.
+The twelve libraries also plan the same there, function for function.
+
+**Left:**
+
+1. Protectors that nest dispatchers, and compare trees entered at several
+   points (Known limits). One public sample of each is mostly left as it is.
+2. Dispatch through a table of pointers and indirect branches, written from the
+   public description of the method (the sketch the lab followed has no
+   license). Nothing of it is built.
+3. Show the recovered successors as comments in **Disasm**. Today only the tab
+   and the tool replies list them.
+4. Fewer unresolved ways in optimized code, where the compiler moves the choice
+   of the next state above the dispatcher.
+5. Try more protectors than O-LLVM; we have no sample of another one.
+6. Keep fewer jumps back for `x8` (AArch64) and `rax` (x86-64). A call to a
+   function of unknown shape is taken to read them; looking into the callee
+   would tell.
+
+- **Touch:** `src/cff/`, `src/disasm.rs`, `ui/screens/FlatteningTab.kt`.
 
 #### 90. Installing under developer verification (M, before 2027)
 
@@ -196,14 +304,15 @@ missed.
 **Blutter is the wrong base.** It compiles a Dart runtime for each Dart version,
 which cannot happen on a phone, and support for the newest ones is in
 [open pull requests and issues](https://github.com/worawit/blutter/issues/236).
-Two newer projects read the snapshot directly:
+Newer projects read the snapshot directly:
 
 | Project | Language, license | Notes (reported by the projects) |
 |---|---|---|
 | [dae](https://github.com/ejfkdev/dae) | Rust, MIT | Dart 3.0 to 3.14, older ones in part; a library as well as a program; also decompiles; one author, four months old |
 | [AOTopsy](https://github.com/BroNils/aotopsy) | Go, BSD-3-Clause | Dart 2.10 to 3.13; published accuracy tests, good to compare against |
+| [r2flutter](https://github.com/radareorg/r2flutter) | C, MIT | A radare2 plugin: version profiles for Dart 2.10 to 3.14, the object pool, obfuscation maps; a reference for our own reader |
 
-1. **Say what it is (S, in 4.4).** Recognize old and new symbol names, fix the
+1. **Say what it is (S).** Recognize old and new symbol names, fix the
    plugin, and show the snapshot hash and features in `elf_info` and the app.
 2. **Trial (S).** Run both on five Flutter apps of different ages. Go on only if
    function names agree at 95% or better, damaged files give errors instead of
@@ -225,6 +334,52 @@ as unknown instead of guessing. If the trial fails, keep step 1 and stop.
   `ui/screens/HomeScreen.kt`, `viewmodel/ELFTraceViewModel.kt`, `tools/`.
 
 ### Medium
+
+#### 108. Hear about an update the same day (S)
+
+With **Daily**, Android runs the check once in each 24-hour period, at a moment
+it picks. Two checks can be almost 48 hours apart, so a notification can come
+nearly two days after a release.
+
+1. Check about every 6 hours when **Daily** is chosen; **Weekly** stays as it is.
+   An unchanged release costs little: GitHub answers `304`, which does not count
+   against its limit. Each release is still announced once.
+2. Say in **Settings** when the last check ran and that Android picks the moment.
+   Correct `docs/GETTING_STARTED.md` and the known limit with it.
+3. An app updated from an older version must replace its 24-hour job by itself.
+   Test that, and measure the time between two checks on the phone.
+
+- **Checked:** measured. Turned on in 4.3.0, the check ran at once; Android then
+  planned the next one for 24 to 48 hours later.
+- **Touch:** `core/UpdateNotifications.kt` (`UpdateSchedule`, `UpdateInterval`),
+  `ui/components/SettingsDialog.kt`.
+
+#### 109. Fold bogus control flow (M)
+
+Obfuscator passes add branches whose outcome is fixed when the library is built,
+such as a test of `x * (x - 1) % 2` on globals that nothing writes. Both arms
+look real. Evaluate each such condition once by emulation and offer to turn the
+branch into a jump or a `NOP`, verified as in 96. Only conditions made of
+constants and data that is never written; runtime values stay. The lab of 96 has
+a script for this (`BcfClean`), and [r2SMT](https://github.com/seifreed/r2SMT)
+(MIT) shows how to prove a predicate with a solver where emulation cannot.
+
+- **Checked:** read.
+- **Touch:** `src/cff/`, `src/dataflow.rs`, `src/patcher.rs`, `src/mcp.rs`,
+  `ui/screens/DeobfToolkit.kt`.
+
+#### 110. Run constructors and read what they decrypt (M)
+
+Obfuscated libraries often decrypt their strings and fill their tables in
+`.init_array`, before any function runs. The emulator does not run those
+constructors, so the listing, the strings and emulated functions see ciphertext.
+Run them under the emulator with a step limit, and list what changed in the
+data: strings and pointer tables. Show that as a view over the file; never write
+it into the file unasked.
+
+- **Checked:** read.
+- **Touch:** `src/emulator.rs`, `src/elf_parser.rs`, `src/deobf.rs`,
+  `src/mcp.rs`, `src/jni_bridge.rs`, `ui/screens/DeobfToolkit.kt`.
 
 #### 103. Readable and usable for everyone: what is left (S)
 
@@ -300,6 +455,8 @@ desktop tools.
    from the offsets a function uses, for the user to confirm.
 
 - **Checked:** measured on a small library with DWARF.
+- **Reference:** [r2ghidra](https://github.com/radareorg/r2ghidra) takes only
+  types it can read back. It is LGPL-3.0: read it, do not copy it.
 - **Touch:** `src/decompiler/variables.rs`, `src/decompiler/codegen.rs`,
   `src/ghidra.rs`, `src/bin/elftrace_decomp.rs`, `tools/ghidra-decompiler/`,
   `src/jni_bridge.rs`, `src/mcp.rs`, `core/db/WorkspaceStore.kt`,
@@ -413,6 +570,16 @@ worth covering.
   `src/jni_bridge.rs`, `core/PackageEngine.kt`, `core/models/BuildDiffModels.kt`,
   `ui/screens/BuildDiffSheet.kt`, `viewmodel/PackageBrowser.kt`.
 
+#### 112. Names shared by the app and AI clients (M)
+
+A function an AI client renames keeps the name for its session only and never
+reaches the app, and the names given in the app never reach a client. Keep one
+store by the file's content, so that a person and an assistant can work on the
+same library.
+
+- **Checked:** read.
+- **Touch:** `src/mcp.rs`, `core/McpServer.kt`, `core/db/WorkspaceStore.kt`.
+
 #### 94. Java for one method (M, reopened by the owner on 2026-12-28)
 
 A Java decompiler was left out because jadx does it well. What changed: people
@@ -437,7 +604,9 @@ metadata here was left out because its layout changes with Unity. In practice
 [six versions are reported to cover shipping games](https://github.com/zboralski/disunity)
 (24, 27, 29, 31, 39 and 106), and an MIT-licensed
 [Rust implementation](https://github.com/blender1337/il2cpp-dumper-rs), a month
-old, can be compared against.
+old, can be compared against, as can
+[r2unity](https://github.com/radareorg/r2unity) (MIT, versions 24.1 to 39,
+also method pointers and P/Invoke).
 
 1. Read `global-metadata.dat` with `libil2cpp.so` for versions 29 and 31 and name
    the methods.
@@ -504,24 +673,24 @@ nothing a user can add to.
 - **Touch:** `AndroidManifest.xml`, `core/McpServer.kt`,
   `ui/components/McpServerDialog.kt`, `src/signing.rs`.
 
-#### 96. See through flattened control flow (L)
-
-Some protectors replace jumps with computed ones or turn a function into one big
-loop, and both decompilers then show little. Other tools
-[solve this by emulating](https://deepwiki.com/mrack/deobfbr), and ELFTrace has an
-emulator, an assembler and a dataflow engine.
-
-1. Build a set of samples ourselves.
-2. Resolve computed branches and show the targets as comments.
-3. Offer patches that the user confirms. Never change code on a guess.
-
-- **Checked:** reported.
-- **Touch:** `src/deobf.rs`, `src/emulator.rs`, `src/decompiler/structuring/`,
-  `ui/screens/DeobfToolkit.kt`.
-
 ### Low
 
 The Android app comes first; the desktop server is kept working, not extended.
+
+#### 114. Hermes bytecode 100 (M, when a compiler release builds it)
+
+The development branch of Hermes (`static_h`) already has
+[bytecode version 100](https://github.com/facebook/hermes/blob/static_h/include/hermes/BCGen/HBC/BytecodeVersion.h);
+the newest published compiler seen on npm, and React Native's nightly, build
+99, and so do two large current apps (2026-12-29). Add the
+opcode table, and whatever changed in the file layout, to our fork. Then prove
+it like the other versions: compile the expression programs with a version 100
+compiler, decompile, compile again and compare the runs. Raise the priority as
+soon as React Native ships it.
+
+- **Checked:** measured: a bundle marked as version 100 is refused.
+- **Touch:** `FlyPhantomFly/hermes-decomp` (`maintained`), the `rev` in
+  `elftrace-core/Cargo.toml`, `src/hermes.rs`.
 
 #### 97. .NET MAUI apps (S)
 
@@ -540,7 +709,7 @@ DexFile (79) reads and writes it, should that change.
 
 #### 99. Split the largest files (M)
 
-`src/mcp.rs` has 7,800 lines, `ELFTraceViewModel.kt` 3,672 and `HomeScreen.kt`
+`src/mcp.rs` has 7,800 lines, `ELFTraceViewModel.kt` 3,700 and `HomeScreen.kt`
 2,327. Move a part out whenever an item above touches it, as 4.4.0 did with the
 export sheet, the tools and the history. No separate rewrite.
 
@@ -552,13 +721,34 @@ gzip and deflate within the 16 MiB cap. Measure first whether any client gains
 from it. **Touch:** `src/mcp.rs`, `tests/transport_session_tests.rs`,
 `docs/DESKTOP.md`.
 
+#### 111. Hermes bundle checks (S)
+
+List the direct `eval` calls of a bundle, check the SHA-1 at the end of the file
+when it is opened and say when it does not match, and say which Metro module a
+function belongs to. [r2hermes](https://github.com/radareorg/r2hermes)
+(BSD-3-Clause) does all three.
+
+- **Checked:** read.
+- **Touch:** `src/hermes.rs`, `src/mcp.rs`, `ui/screens/`.
+
+#### 113. Small package checks (S)
+
+List DEX files hidden under `assets/` or `res/raw/`, name calls through the
+`JavaVM` table as well as `JNIEnv`, and write a Frida hook for a Java method
+from its DEX page, as the app already does for native functions.
+
+- **Checked:** read.
+- **Touch:** `src/apk.rs`, `src/package_report.rs`, `src/jni_resolver.rs`,
+  `ui/screens/PackageScreen.kt`.
+
 #### 49. macOS builds that do not depend on luck
 
 GitHub often has no free `macos-15` runner and cancels the job before it starts,
 so `macos.yml` is apart from `build.yml` and a release can go out without the
-macOS archive. The macOS server was last built and tested for 3.6.3. Find a
-runner that is there when needed (another image, a self-hosted Mac), make the
-archive part of the release again, and list it in `SHA256SUMS`. **Touch:**
+macOS archive: 4.1.0 and 4.5.0 have none, and for 4.5.0 no runner took the job.
+Find a runner that is there when needed (another image, a self-hosted Mac),
+make the archive part of the release again, and list it in `SHA256SUMS`.
+**Touch:**
 `.github/workflows/macos.yml`, `.github/workflows/build.yml`.
 
 ## Not planned

@@ -34,6 +34,10 @@ const PIECES: &[(&str, &str)] = &[
           severity: str, description: str}",
     ),
     (
+        "$CFFNODE",
+        "{address: str, kind: str, next: [str], condition?: str, at?: str, why?: str}",
+    ),
+    (
         "$DECODED",
         "{address: str, original: str, text: str, label: str, source: str}",
     ),
@@ -131,6 +135,27 @@ const SHAPES: &[(&str, &str)] = &[
     (
         "deobf_patch",
         "{path: str, patched: [str], skipped: [str], undo_entries: int}",
+    ),
+    (
+        "cff_scan",
+        "{path: str, scanned: int, not_scanned: int, not_confirmed: int, flattened_count: int, \
+          candidates: int, \
+          offset: int, returned: int, \
+          functions: [{name: str, address: str, size: int, score: num, cases: int, \
+          dispatcher: str, state: str, flattened: bool}]}",
+    ),
+    (
+        "cff_recover",
+        "{path: str, function: str, address: str, size: int, score: num, dispatcher: str, \
+          predispatcher: str, state: str, patchable: bool, doubts: [str], entry: $CFFNODE, \
+          cases: [$CFFNODE], unreached: [str]}",
+    ),
+    (
+        "cff_deflatten",
+        "{path: str, function: str, address: str, applied: bool, \
+          patches: [{address: str, case: str, targets: [str], original: str, patched: str, \
+          before: [str], after: [str]}], left: [{case: str, at: str?, why: str}], \
+          paths_compared: int, runs_compared: int, undo_entries: int}",
     ),
     (
         "find_clones",

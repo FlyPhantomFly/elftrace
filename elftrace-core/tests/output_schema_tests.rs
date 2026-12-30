@@ -234,6 +234,18 @@ fn every_tool_reply_matches_its_schema_strictly() {
         .expect("emu_printf_line calls an import")
         .to_string();
 
+    // One flattened build the scan finds, and one with ways left unresolved.
+    let flat = fixture("flatten_x86_64_O0.so");
+    let optimized = fixture("flatten_aarch64_O2.so");
+    let flattened = |path: &str| {
+        call(&host, "cff_scan", json!({"path": path}))["structuredContent"]["functions"][0]
+            ["address"]
+            .as_str()
+            .expect("a flattened function")
+            .to_string()
+    };
+    let (flat_at, optimized_at) = (flattened(&flat), flattened(&optimized));
+
     let hasm = call(
         &host,
         "hbc_disasm",
@@ -304,6 +316,20 @@ fn every_tool_reply_matches_its_schema_strictly() {
             json!({"path": deobf, "address": decryptor, "dry_run": true}),
         ),
         ("deobf_patch", json!({"path": deobf})),
+        ("cff_scan", json!({"path": flat, "all": true})),
+        ("cff_recover", json!({"path": flat, "address": flat_at})),
+        (
+            "cff_recover",
+            json!({"path": optimized, "address": optimized_at}),
+        ),
+        (
+            "cff_deflatten",
+            json!({"path": optimized, "address": optimized_at}),
+        ),
+        (
+            "cff_deflatten",
+            json!({"path": flat, "address": flat_at, "apply": true}),
+        ),
         ("find_clones", json!({"path": fixture("clones_aarch64.so")})),
         ("string_heatmap", json!({"path": print})),
         ("call_graph", json!({"path": print, "max_edges": 50})),

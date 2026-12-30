@@ -31,6 +31,31 @@ pub fn run(ctx: Option<&ElfContext>, kind: &str, args: &Value) -> Result<String,
         }
         "radar" => json(&crate::scanner::scan_security(ctx)),
         "clones" => json(&crate::clones::detect(ctx)?),
+        "cff_scan" => {
+            let found = crate::cff::scan(ctx, crate::cff::MAX_SCANNED)?;
+            json(&crate::cff::report::scan(&found, false, 0, 500))
+        }
+        // What emulation recovers, and the patches that prove out, or why
+        // there are none.
+        "cff_function" => {
+            let address = args
+                .get("address")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "bad analysis arguments: no address".to_string())?;
+            let plan = crate::cff::patch::plan(ctx, address);
+            crate::request::check()?;
+            let reply = match plan {
+                Ok(plan) => serde_json::json!({
+                    "recovery": crate::cff::report::recovery(&plan.analysis),
+                    "plan": crate::cff::report::plan(&plan, false),
+                }),
+                Err(refused) => serde_json::json!({
+                    "recovery": crate::cff::report::recovery(&crate::cff::analyze(ctx, address)?),
+                    "refused": refused,
+                }),
+            };
+            json(&reply)
+        }
         "heatmap" => json(&crate::string_heatmap::build(ctx)?),
         "signatures" => crate::signatures::build(ctx, crate::signatures::MAX_SIGNATURES)
             .and_then(|file| crate::signatures::to_json(&file)),

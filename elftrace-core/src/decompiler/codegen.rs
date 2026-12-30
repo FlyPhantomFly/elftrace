@@ -1978,6 +1978,19 @@ pub(crate) fn declare_calls<'a>(
 
 /// Names that gcc treats as built-ins: declaring them variadically would
 /// conflict, so they get their real libc prototypes instead.
+/// How many arguments the C library function `name` takes, when the table has
+/// it and it is not variadic.
+pub(crate) fn libc_arity(name: &str) -> Option<usize> {
+    let (_, prototype) = LIBC_PROTO.iter().find(|(known, _)| *known == name)?;
+    let from = prototype.find('(')? + 1;
+    let inside = prototype.get(from..prototype.rfind(')')?)?.trim();
+    match inside {
+        "void" | "" => Some(0),
+        _ if inside.contains("...") || inside.contains('(') => None,
+        _ => Some(inside.split(',').count()),
+    }
+}
+
 const LIBC_PROTO: &[(&str, &str)] = &[
     (
         "memcpy",

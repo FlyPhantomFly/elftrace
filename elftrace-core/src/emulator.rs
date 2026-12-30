@@ -114,7 +114,11 @@ pub const MAX_INSTRUCTION_TRACE: usize = 2_000;
 /// single instruction, which used to surface as a phantom `instruction_limit`
 /// whenever two emulations ran on different threads. Runs are serialized here
 /// instead of trusting per-instance isolation.
-static EMULATION_LOCK: Mutex<()> = Mutex::new(());
+///
+/// Creating an engine needs the lock too: its initialization briefly resets a
+/// global clock flag in Unicorn, and a run on another thread that reads the
+/// clock at that moment ends with a `timeout` that never happened.
+pub(crate) static EMULATION_LOCK: Mutex<()> = Mutex::new(());
 
 // ELF relocation types (AArch64) this loader understands.
 const R_AARCH64_ABS64: u32 = 257;
@@ -1017,7 +1021,7 @@ const MAX_STUB_XFER: u64 = 0x10_0000;
 
 /// Imports that never return: the function they name ends the process. Running
 /// their stub as a normal call would execute code written as unreachable.
-fn is_terminating_import(name: &str) -> bool {
+pub(crate) fn is_terminating_import(name: &str) -> bool {
     matches!(
         name,
         "abort"

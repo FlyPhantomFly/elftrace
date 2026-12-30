@@ -121,6 +121,7 @@ fn tools_list_is_well_formed_and_read_only() {
             "deobf_patch",
             "patch_callers",
             "add_plugin",
+            "cff_deflatten",
         ]
         .contains(&name)
         {
@@ -354,7 +355,7 @@ fn binary_serves_a_stdio_session() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "elftrace-mcp");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        82
+        85
     );
     let info_text = responses[2]["result"]["content"][0]["text"]
         .as_str()
@@ -561,6 +562,7 @@ fn every_advertised_tool_dispatches_and_declares_annotations() {
         "deobf_patch",
         "patch_callers",
         "add_plugin",
+        "cff_deflatten",
     ];
 
     for tool in tools {

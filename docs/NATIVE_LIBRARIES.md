@@ -169,7 +169,7 @@ These are leads to check, not proof.
 
 Some libraries keep their text scrambled, or check whether someone is watching
 them run. Go to **Analysis**, then **Tools**, and tap **Deobfuscation**. It has
-four tabs.
+five tabs.
 
 - **Auto** shows what a scan of the whole library found: text it could
   unscramble, and functions that look like they do the unscrambling
@@ -188,6 +188,43 @@ anything else the program does. Patches can be undone, and the file is not
 written until you save.
 
 The scan goes by patterns, so treat its results as leads to verify.
+
+### Flattened functions
+
+The fifth tab, **Flattening**, is for one particular disguise. Some protectors
+cut a function into steps and put them all inside one loop. A number, the
+*state*, says which step comes next, and a *dispatcher* at the top of the loop
+jumps there. The decompiled code then shows a long loop full of comparisons, and
+you cannot see which step follows which.
+
+1. Tap **Find flattened functions**. Or, with a function open, tap **Check this
+   function**.
+2. Tap a function. ELFTrace runs it in the emulator and lists **Where each step
+   goes**. A step with a condition shows both ways. Tap a line to open it in
+   **Disasm**.
+3. If it can, it offers **Apply patches**. The patches replace the trip through
+   the dispatcher with a direct jump, so the decompiler shows more of the real
+   shape of the function. **Take back** undoes them.
+
+Often a few jumps are left alone. Then part of the loop and some of its
+comparisons stay in the decompiled code; **Where each step goes** still gives
+the whole order.
+
+Patches are offered only when the patched copy did the same things as the
+original in the emulator: the same calls, the same writes to memory and the same
+results. The emulator does not go into the functions this one calls, so this is
+good evidence but not a proof. Keep the original file.
+
+Ways it cannot follow are listed under **Left as they are**, with the reason.
+A common one is that the next step depends on data, such as what you typed.
+Another is that the next step may have been chosen earlier in the function, so
+one jump would not fit every case. ELFTrace says so and does not guess. Nothing is patched in a function
+whose dispatcher turns out to act on data, because then it is not flattening but
+the program's own logic. Dispatch through a table of addresses is not handled
+yet.
+
+An empty list means no flattening of this kind was recognized. It does not mean
+the code is not protected in another way.
 
 ## Views of the whole library
 

@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The 82 tools ELFTrace offers an AI assistant. You do not need to learn
+The 85 tools ELFTrace offers an AI assistant. You do not need to learn
 them: the assistant reads their descriptions and picks. This page is for seeing
 what is possible. To set up a connection, see [AI clients](AI_CLIENTS.md).
 
@@ -72,6 +72,18 @@ These tools look for both. What they report are leads to verify.
 | `deobf_stack_strings` | Rebuilds text that the code writes into memory piece by piece. | `path` |
 | `deobf_emulate_decryptor` | Runs one unscrambling function on your input and reads back the result. | **`address`**, `input`, `input_hex`, `max_instructions`, `mode`, `path` |
 | `deobf_patch` ✎ | Replaces anti-debugging instructions that the scan found with do-nothing ones. | `addresses`, `all`, `path` |
+
+## Flattened code
+
+Some protectors turn a function into one loop that picks the next step from a
+number, so the order of the steps is hidden. These tools run the function in the
+emulator to find the real order.
+
+| Tool | What it does | Arguments |
+|---|---|---|
+| `cff_scan` | Lists the functions that look flattened. | `all`, `limit`, `offset`, `path` |
+| `cff_recover` | Shows where each step of one function really goes, and what it could not work out. | **`address`**, `path` |
+| `cff_deflatten` ✎ | Puts direct jumps back. It only shows the plan unless `apply` is true, and offers nothing that behaves differently in the emulator. | **`address`**, `apply`, `path` |
 
 ## Checks and recognition
 

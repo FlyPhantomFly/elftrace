@@ -561,6 +561,10 @@ fn the_analysis_patch_and_plugin_tools_confine_their_paths() {
         ),
         ("dex_patches", json!({})),
         ("dex_undo", json!({})),
+        ("cff_scan", json!({})),
+        ("cff_recover", json!({"address": "0x1000"})),
+        ("cff_deflatten", json!({"address": "0x1000"})),
+        ("cff_deflatten", json!({"address": "0x1000", "apply": true})),
     ] {
         arguments["path"] = json!(outside);
         refused(tool, arguments);
