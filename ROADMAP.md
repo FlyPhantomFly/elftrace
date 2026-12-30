@@ -87,12 +87,12 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
 
 ## The plan
 
-4.5.0 shipped bytecode edits that last, for the app and for AI clients (78), and
-a Hermes decompiler that does what the bytecode does (107). Next:
+4.6.0 shipped a way through flattened control flow where one dispatcher loop
+hides it (96, first part). Next:
 
 - **Protected code.** Flattened and bogus control flow hide the logic from both
-  decompilers, and emulation can bring it back. Flattening with a dispatcher loop
-  is built and waits for a release; table dispatch is left (96), then 109 and 110.
+  decompilers, and emulation can bring it back. Table dispatch is left (96), then
+  109 and 110.
 - **Changing apps is still the best way to grow.** A real DEX writer (79) and a
   manifest editor (80).
 - **Dart no longer needs Blutter.** Newer tools read a Flutter app's code
@@ -105,8 +105,8 @@ hold what is left of that.
 
 | Release | Items | Theme |
 |---|---|---|
-| 4.6 | 96, 90, 103, first step of 81, the trial of 79 | Protected code, installing, comfort |
-| 4.7 | 85, 106, 108, 109, 110, second step of 79 | Names and data |
+| 4.7 | 90, 103, first step of 81, the trial of 79 | Installing, comfort |
+| 4.8 | 85, 106, 108, 109, 110, second step of 79 | Names and data |
 | 5.0 | Rest of 79, 81 if its trial passes, 105 | DEX surgery and Dart |
 | Later | The rest, by demand | |
 
@@ -130,7 +130,7 @@ Every open item, in order. The details follow in the same order.
 
 | Item | What | Priority | Size | Next step |
 |---|---|---|---|---|
-| 96 | See through flattened control flow | High | M | Built, unreleased; table dispatch is left |
+| 96 | See through flattened control flow | High | M | Dispatcher loops shipped in 4.6.0; table dispatch is left |
 | 90 | Installing under developer verification | High | M | Say why an install was blocked |
 | 79 | DEX surgery: edits of any size | High | L | Trial: write a DEX back unchanged |
 | 81 | The Dart code of Flutter apps | High | L | Show the snapshot hash and features |
@@ -170,7 +170,7 @@ Some protectors turn a function into one big loop: a dispatcher reads a state
 variable and jumps to one block after another, so both decompilers show a state
 machine instead of the logic. Others replace jumps with computed ones.
 
-**Built (unreleased):** the engine (`src/cff/`), the tools `cff_scan`,
+**Shipped in 4.6.0:** the engine (`src/cff/`), the tools `cff_scan`,
 `cff_recover` and `cff_deflatten`, and the **Flattening** tab of
 **Deobfuscation**, on AArch64, ARM, Thumb, x86-64 and i386. The method follows
 [ghidra-deobfuscation-lab](https://github.com/XiaoTong6666/ghidra-deobfuscation-lab)
@@ -773,6 +773,15 @@ Considered and left out, so they are not proposed again without a new reason:
   Hindi and Russian labels stay as they are.
 
 ## Done
+
+### 4.6.0
+
+96. **Flattened code with a dispatcher loop, first part.** `cff_scan`,
+    `cff_recover`, `cff_deflatten` and the **Flattening** tab find such functions,
+    work out where each step goes by emulating it, and patch the direct jumps back
+    in where the patched copy behaves like the original in the emulator
+    (`src/cff/`). Libraries without section headers have their unwind data read
+    too. What is left is under item 96.
 
 ### 4.5.0
 
