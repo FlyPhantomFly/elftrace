@@ -28,6 +28,7 @@
 
 pub mod code;
 mod effect;
+pub mod opaque;
 pub mod patch;
 pub mod recover;
 pub mod report;

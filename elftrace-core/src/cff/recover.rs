@@ -141,6 +141,7 @@ impl Walk<'_> {
             self.shape,
             from,
             Limits {
+                pinned: &BTreeMap::new(),
                 forced,
                 stop_at_cases: true,
                 trace: self.trace,

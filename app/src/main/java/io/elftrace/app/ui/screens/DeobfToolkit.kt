@@ -81,7 +81,7 @@ internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Un
                             fontWeight = FontWeight.Bold, modifier = Modifier.heading()
                         )
                         Text(
-                            "String decoder · stack strings · anti-debug, obfuscation and flattening",
+                            "String decoder · stack strings · anti-debug, obfuscation, flattening and fake branches",
                             color = colors.textSecondary,
                             fontSize = SmallText
                         )
@@ -97,9 +97,10 @@ internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Un
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("Auto", "Decoder", "Stack strings", "Patterns", "Flattening").forEachIndexed { index, label ->
-                        ChoiceChip(label = label, selected = tab == index, onClick = { tab = index })
-                    }
+                    listOf("Auto", "Decoder", "Stack strings", "Patterns", "Flattening", "Fake branches")
+                        .forEachIndexed { index, label ->
+                            ChoiceChip(label = label, selected = tab == index, onClick = { tab = index })
+                        }
                 }
                 Spacer(Modifier.height(8.dp))
                 when (tab) {
@@ -109,9 +110,14 @@ internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Un
                     3 -> ScanResults(viewModel) { report -> PatternList(viewModel, report, onDismiss) }
                     else -> {
                         val current by viewModel.currentAddress.collectAsState()
-                        FlatteningTab(viewModel.flattening, current) {
+                        val open: (Long) -> Unit = {
                             openInDisasm(viewModel, it)
                             onDismiss()
+                        }
+                        if (tab == 4) {
+                            FlatteningTab(viewModel.flattening, current, open)
+                        } else {
+                            FoldingTab(viewModel.folding, current, open)
                         }
                     }
                 }

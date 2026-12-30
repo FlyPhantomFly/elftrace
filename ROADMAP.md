@@ -21,6 +21,13 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
   functions and runs the whole function with a few sets of arguments, so it is
   evidence, not a proof. A scan emulates candidates up to a fixed budget and
   counts the rest as not confirmed.
+- **Fake branches.** Only a test of constants and of data that nothing in the
+  library writes is folded. A write by another library through an address it was
+  never handed is not seen. If one piece of code cannot be read through, nothing
+  in that library is folded. Code that picks a value by condition codes instead
+  of branching (some optimized 32-bit ARM) and branches inside a Thumb `it`
+  block are left. The comparison before a patch does not enter called functions.
+  Scanning takes time: about 16 seconds for a 3 MB library on a recent phone.
 - **No section headers.** A library whose section headers are removed loads
   without its exported names.
 - **In-process Hermes.** An embedder without the helper or `elftrace-mcp` runs
@@ -55,9 +62,10 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
   development machine), `tools/host_test.sh` provides NDK-clang shims.
 - **Rebuild App.** It is offered while the app knows the package a file came
   from: open the library from its package, not from Recent Files.
-- **Update notifications.** Android decides when the background check runs:
-  at most once per interval, when the phone is online, and later in battery
-  saving. A notification can come a day or more after a release (item 108).
+- **Update notifications.** Android decides when the background check runs.
+  With **Daily** it is asked for every 6 hours; in battery saving, or for an app
+  that is rarely opened, Android runs it later, so a notification can still come
+  a day or more after a release.
 - **Variable types.** A type the user gives a variable is written into its
   declaration only. Neither decompiler takes it as input (the Ghidra library is
   a committed build without an entry point for it), so the casts in the body
@@ -74,7 +82,7 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
   or a global is still found by a pass over the code, each time (item 83).
 - **Deobfuscation scan.** It goes by patterns, so what it reports are leads. It
   reads at most 1.5 million instructions and says when there was more
-  (items 96, 109 and 110).
+  (items 96 and 110).
 - **Clone functions.** At most 40000 functions are compared.
 - **APK rebuild over MCP.** `apk_rebuild` replaces members but adds none of the
   client's own, and leaves the copy unsigned: the user signs it in the app.
@@ -91,13 +99,14 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
 hides it (96, first part). Next:
 
 - **Protected code.** Flattened and bogus control flow hide the logic from both
-  decompilers, and emulation can bring it back. Table dispatch is left (96), then
-  109 and 110.
+  decompilers, and emulation can bring it back. Fake branches are folded (109).
+  Table dispatch is left (96), then 110.
 - **Changing apps is still the best way to grow.** A real DEX writer (79) and a
   manifest editor (80).
 - **Dart no longer needs Blutter.** Newer tools read a Flutter app's code
-  without compiling a Dart runtime for each version (81).
-- **Installing is changing.** Developer verification goes global in 2027 (90).
+  without compiling a Dart runtime for each version (81, which waits).
+- **Installing is changing.** Developer verification goes global in 2027 (90,
+  which waits).
 
 The ELF side is otherwise mature: what is left there is better names and types
 (85, 86). The app's layout and look were renewed in 4.4.0; 103, 105 and 106
@@ -105,10 +114,10 @@ hold what is left of that.
 
 | Release | Items | Theme |
 |---|---|---|
-| 4.7 | 90, 103, first step of 81, the trial of 79 | Installing, comfort |
-| 4.8 | 85, 106, 108, 109, 110, second step of 79 | Names and data |
-| 5.0 | Rest of 79, 81 if its trial passes, 105 | DEX surgery and Dart |
-| Later | The rest, by demand | |
+| 4.7 | 108, 109, 103, the trial of 79 | Updates, protected code, comfort |
+| 4.8 | 85, 106, 110, second step of 79 | Names and data |
+| 5.0 | Rest of 79, 105 | DEX surgery |
+| Later | 90 and 81, which wait, and the rest by demand | |
 
 **Size** is about scope: **S** touches one area, **M** crosses the engine, MCP
 and the app, **L** needs several releases or a new subsystem. **Checked** says
@@ -131,11 +140,9 @@ Every open item, in order. The details follow in the same order.
 | Item | What | Priority | Size | Next step |
 |---|---|---|---|---|
 | 96 | See through flattened control flow | High | M | Dispatcher loops shipped in 4.6.0; table dispatch is left |
-| 90 | Installing under developer verification | High | M | Say why an install was blocked |
+| 90 | Installing under developer verification | High | M | Waiting (owner, 2026-12-30) |
 | 79 | DEX surgery: edits of any size | High | L | Trial: write a DEX back unchanged |
-| 81 | The Dart code of Flutter apps | High | L | Show the snapshot hash and features |
-| 108 | Hear about an update the same day | Medium | S | Check every 6 hours |
-| 109 | Fold bogus control flow | Medium | M | Evaluate each condition once |
+| 81 | The Dart code of Flutter apps | High | L | Waiting (owner, 2026-12-30) |
 | 110 | Run constructors, read what they decrypt | Medium | M | Emulate `.init_array` |
 | 103 | Readable and usable for everyone | Medium | S | A TalkBack walk-through |
 | 106 | The new look: small touches | Medium | S | The chosen logo on the About page |
@@ -221,6 +228,9 @@ The twelve libraries also plan the same there, function for function.
 
 #### 90. Installing under developer verification (M, before 2027)
 
+**Waiting** (owner, 2026-12-30): not started, since we do not want to begin what
+we cannot finish.
+
 Google now requires Android apps to come from a registered developer.
 [Enforcement began on 2026-09-30](https://developer.android.com/developer-verification)
 for participating stores in Brazil, Indonesia, Singapore and Thailand and goes
@@ -295,6 +305,10 @@ Steps, each useful alone:
 
 #### 81. Flutter apps: read the Dart code (L, in stages)
 
+**Waiting** (owner, 2026-12-30): not started. Past step 1 it rests on a trial
+whose targets we cannot promise to meet. Blutter cannot run in the app: it
+compiles Dart from source for each version.
+
 A Flutter app keeps its logic in `libapp.so`. ELFTrace opens a current example
 and finds 15,671 functions, none with a real name. The bundled Flutter plugin
 finds nothing in it, because newer Dart renamed the symbols it looks for. Dart
@@ -334,39 +348,6 @@ as unknown instead of guessing. If the trial fails, keep step 1 and stop.
   `ui/screens/HomeScreen.kt`, `viewmodel/ELFTraceViewModel.kt`, `tools/`.
 
 ### Medium
-
-#### 108. Hear about an update the same day (S)
-
-With **Daily**, Android runs the check once in each 24-hour period, at a moment
-it picks. Two checks can be almost 48 hours apart, so a notification can come
-nearly two days after a release.
-
-1. Check about every 6 hours when **Daily** is chosen; **Weekly** stays as it is.
-   An unchanged release costs little: GitHub answers `304`, which does not count
-   against its limit. Each release is still announced once.
-2. Say in **Settings** when the last check ran and that Android picks the moment.
-   Correct `docs/GETTING_STARTED.md` and the known limit with it.
-3. An app updated from an older version must replace its 24-hour job by itself.
-   Test that, and measure the time between two checks on the phone.
-
-- **Checked:** measured. Turned on in 4.3.0, the check ran at once; Android then
-  planned the next one for 24 to 48 hours later.
-- **Touch:** `core/UpdateNotifications.kt` (`UpdateSchedule`, `UpdateInterval`),
-  `ui/components/SettingsDialog.kt`.
-
-#### 109. Fold bogus control flow (M)
-
-Obfuscator passes add branches whose outcome is fixed when the library is built,
-such as a test of `x * (x - 1) % 2` on globals that nothing writes. Both arms
-look real. Evaluate each such condition once by emulation and offer to turn the
-branch into a jump or a `NOP`, verified as in 96. Only conditions made of
-constants and data that is never written; runtime values stay. The lab of 96 has
-a script for this (`BcfClean`), and [r2SMT](https://github.com/seifreed/r2SMT)
-(MIT) shows how to prove a predicate with a solver where emulation cannot.
-
-- **Checked:** read.
-- **Touch:** `src/cff/`, `src/dataflow.rs`, `src/patcher.rs`, `src/mcp.rs`,
-  `ui/screens/DeobfToolkit.kt`.
 
 #### 110. Run constructors and read what they decrypt (M)
 
@@ -773,6 +754,17 @@ Considered and left out, so they are not proposed again without a new reason:
   Hindi and Russian labels stay as they are.
 
 ## Done
+
+### Unreleased
+
+108. **Hear about an update the same day.** **Daily** asks Android for a check
+    every 6 hours instead of every 24, an update of the app replaces the old job
+    by itself, and **Updates** says when the last check ran.
+
+109. **Fold bogus control flow.** `bcf_fold` and the **Fake branches** tab find
+    branches that data nothing writes decides, and make each a jump or a `NOP`
+    once a copy behaves the same in the emulator. No solver: each condition is
+    evaluated by emulating one instruction at a time.
 
 ### 4.6.0
 

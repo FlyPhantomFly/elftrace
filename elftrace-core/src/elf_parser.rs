@@ -2362,9 +2362,8 @@ pub fn register_native_rows(syms: &[SymsDTO]) -> Vec<(u64, String, String)> {
 /// Fill in the pointers the loader would write into these sections. In a
 /// 64-bit library they are zero in the file and only the relocations hold them.
 pub(crate) fn relocate(obj: &object::File, data: &mut [(u64, Vec<u8>)]) {
-    use object::ObjectSymbolTable;
     let width = if obj.is_64() { 8 } else { 4 };
-    let symbols = obj.dynamic_symbol_table();
+    let symbol_address = crate::relocs::symbol_addresses(obj);
     data.sort_by_key(|(start, _)| *start);
     for relocation in crate::relocs::read(obj).entries {
         let at = relocation.at;
@@ -2375,13 +2374,9 @@ pub(crate) fn relocate(obj: &object::File, data: &mut [(u64, Vec<u8>)]) {
             }
             0
         } else {
-            let index = object::SymbolIndex(relocation.symbol as usize);
-            match symbols
-                .as_ref()
-                .and_then(|table| table.symbol_by_index(index).ok())
-            {
-                Some(symbol) if symbol.address() != 0 => symbol.address(),
-                _ => continue,
+            match symbol_address(relocation.symbol) {
+                Some(address) => address,
+                None => continue,
             }
         };
         let index = data.partition_point(|(start, _)| *start <= at);

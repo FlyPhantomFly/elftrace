@@ -6,9 +6,10 @@
 //! are for certain: an `APS2` table keeps the section name `.rela.dyn`, so
 //! reading that section by its name gives nonsense.
 
-use object::{Object, ObjectSymbolTable, RelocationFlags, RelocationTarget};
+use object::{Object, ObjectSymbol, ObjectSymbolTable, RelocationFlags, RelocationTarget};
 
 const DT_PLTRELSZ: u64 = 2;
+const DT_SYMTAB: u64 = 6;
 const DT_RELA: u64 = 7;
 const DT_RELASZ: u64 = 8;
 const DT_REL: u64 = 17;
@@ -124,6 +125,34 @@ impl Dynamic {
             loads,
             length: raw.len(),
         })
+    }
+
+    /// Where dynamic symbol `index` is defined, read through `DT_SYMTAB` for
+    /// a file without section headers. `None` for one defined elsewhere.
+    pub(crate) fn symbol_value(&self, raw: &[u8], index: u32) -> Option<u64> {
+        // `Elf64_Sym` and `Elf32_Sym`: entry size, then `st_value` and `st_shndx`.
+        let (size, value, section) = if self.is64 { (24, 8, 6) } else { (16, 4, 14) };
+        let table = self.offset(self.get(DT_SYMTAB)?)?;
+        let at = table.checked_add(usize::try_from(index).ok()?.checked_mul(size)?)?;
+        if half_at(raw, at.checked_add(section)?)? == 0 {
+            return None;
+        }
+        word_at(raw, at.checked_add(value)?, self.is64).filter(|&v| v != 0)
+    }
+
+    /// The data symbol `index` defined in this file, as `(address, size)`, for
+    /// a file without section headers.
+    pub(crate) fn data_symbol(&self, raw: &[u8], index: u32) -> Option<(u64, u64)> {
+        // `st_info`, whose low half is the type, and `st_size`.
+        let (size, info, length) = if self.is64 { (24, 4, 16) } else { (16, 12, 8) };
+        let table = self.offset(self.get(DT_SYMTAB)?)?;
+        let at = table.checked_add(usize::try_from(index).ok()?.checked_mul(size)?)?;
+        if raw.get(at.checked_add(info)?)? & 0xf != 1 {
+            return None;
+        }
+        let address = self.symbol_value(raw, index)?;
+        let length = word_at(raw, at.checked_add(length)?, self.is64).filter(|&v| v != 0)?;
+        Some((address, length))
     }
 
     /// The value of a tag; the last one counts, as in the loader.
@@ -434,6 +463,26 @@ pub fn read(obj: &object::File) -> Relocations {
         }
     }
     out
+}
+
+/// Where the symbol of a relocation is defined in this file, by its index in
+/// `.dynsym`, with section headers or without. `None` for an import.
+pub(crate) fn symbol_addresses<'a>(obj: &'a object::File<'a>) -> impl Fn(u32) -> Option<u64> + 'a {
+    let table = obj.dynamic_symbol_table();
+    let raw = raw_of(obj);
+    let dynamic = if table.is_none() {
+        Dynamic::parse(raw)
+    } else {
+        None
+    };
+    move |index| match &table {
+        Some(table) => table
+            .symbol_by_index(object::SymbolIndex(index as usize))
+            .ok()
+            .map(|symbol| symbol.address())
+            .filter(|&address| address != 0),
+        None => dynamic.as_ref()?.symbol_value(raw, index),
+    }
 }
 
 /// What the loader does to a patch of `length` bytes at `address`, when it

@@ -56,6 +56,19 @@ pub fn run(ctx: Option<&ElfContext>, kind: &str, args: &Value) -> Result<String,
             };
             json(&reply)
         }
+        "bcf_scan" => {
+            let found = crate::cff::opaque::scan(ctx, crate::cff::opaque::MAX_SCANNED)?;
+            json(&crate::cff::report::folding_scan(&found, 0, 500))
+        }
+        // The branches of one function that go one way, with their patches.
+        "bcf_function" => {
+            let address = args
+                .get("address")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "bad analysis arguments: no address".to_string())?;
+            let found = crate::cff::opaque::plan(ctx, address)?;
+            json(&crate::cff::report::folding(&found, false))
+        }
         "heatmap" => json(&crate::string_heatmap::build(ctx)?),
         "signatures" => crate::signatures::build(ctx, crate::signatures::MAX_SIGNATURES)
             .and_then(|file| crate::signatures::to_json(&file)),

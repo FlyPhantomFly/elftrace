@@ -77,7 +77,7 @@ Write tools ({}): patch, undo and hbc_patch_* edit the in-memory session,
 dex_patch / dex_undo keep edits to Java code for apk_rebuild,
 rename_function / identify_functions can rename symbols, rename_variable names
 a variable in the decompiled code, cff_deflatten(apply) patches a flattened
-function, close_file discards a cached session, open_workspace / close_workspace manage separate sets of edits,
+function, bcf_fold(apply) folds branches that always go one way, close_file discards a cached session, open_workspace / close_workspace manage separate sets of edits,
 and save / hbc_save / apk_extract / apk_rebuild / export_code /
 build_signatures / emulate_function(output_out) write a file. Read-only tools never change a
 session or write files; tools/list marks every write tool with

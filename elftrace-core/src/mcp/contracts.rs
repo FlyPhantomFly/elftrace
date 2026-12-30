@@ -36,6 +36,7 @@ const TITLES: &[(&str, &str)] = &[
     ("cff_scan", "Find flattened functions"),
     ("cff_recover", "Recover flattened branches"),
     ("cff_deflatten", "Undo control flow flattening"),
+    ("bcf_fold", "Fold bogus control flow"),
     ("deobf_emulate_decryptor", "Emulate decryptor"),
     ("deobf_stack_strings", "Stack strings"),
     ("patch_ideas", "Patch ideas"),

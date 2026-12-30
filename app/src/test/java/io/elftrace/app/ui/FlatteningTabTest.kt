@@ -15,13 +15,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.elftrace.app.core.models.CffNode
-import io.elftrace.app.core.models.CffPatch
+import io.elftrace.app.core.models.PlanPatch
 import io.elftrace.app.ui.screens.FlatteningTab
 import io.elftrace.app.ui.screens.cffStep
 import io.elftrace.app.ui.theme.ELFTraceTheme
 import io.elftrace.app.viewmodel.AnalysisEngine
 import io.elftrace.app.viewmodel.Flattening
-import io.elftrace.app.viewmodel.FlatteningPatcher
+import io.elftrace.app.viewmodel.PlanPatcher
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,13 +73,13 @@ class FlatteningTabTest {
         override fun cancel(token: Long) = Unit
     }
 
-    private val patcher = object : FlatteningPatcher {
-        override suspend fun apply(patches: List<CffPatch>): Int {
+    private val patcher = object : PlanPatcher {
+        override suspend fun apply(patches: List<PlanPatch>): Int {
             written += patches.size
             return patches.size
         }
 
-        override suspend fun takeBack(patches: List<CffPatch>, depth: Int) = true
+        override suspend fun takeBack(patches: List<PlanPatch>, depth: Int) = true
     }
 
     private fun show(current: Long = 0): Flattening {

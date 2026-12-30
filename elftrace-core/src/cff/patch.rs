@@ -129,6 +129,7 @@ impl Original {
             (&mut checker, &after),
             &self.shape,
             &self.quiet,
+            &BTreeMap::new(),
             self.loaded.start,
         )?;
         Ok((paths, runs))
@@ -267,11 +268,12 @@ fn same_paths(before: &Recovery, after: &Recovery) -> Result<usize, String> {
 }
 
 /// The function run from its start, with several sets of arguments.
-fn same_runs(
+pub(super) fn same_runs(
     before: (&mut Machine, &Function),
     after: (&mut Machine, &Function),
     shape: &Shape,
     quiet: &HashSet<u64>,
+    pinned: &BTreeMap<u64, bool>,
     start: u64,
 ) -> Result<usize, String> {
     let run = |machine: &mut Machine, function: &Function, seed: u64| {
@@ -282,6 +284,7 @@ fn same_runs(
             start,
             Limits {
                 forced: &[],
+                pinned,
                 stop_at_cases: false,
                 trace: true,
                 max_steps: WHOLE_STEPS,
@@ -865,7 +868,13 @@ fn overlaps(patch: &Patch, address: u64, length: usize) -> bool {
 }
 
 /// A jump from `from` to `to` in at most `room` bytes.
-fn jump(arch: Arch, cond: Option<Cond>, from: u64, to: u64, room: usize) -> Option<Vec<u8>> {
+pub(super) fn jump(
+    arch: Arch,
+    cond: Option<Cond>,
+    from: u64,
+    to: u64,
+    room: usize,
+) -> Option<Vec<u8>> {
     let name = cond.map(|c| c.name(arch));
     let texts: Vec<String> = match (arch, name) {
         (Arch::A64, None) => vec![format!("b {to:#x}")],
@@ -893,7 +902,7 @@ fn jump(arch: Arch, cond: Option<Cond>, from: u64, to: u64, room: usize) -> Opti
 
 /// Whether an instruction reads the register, and whether it gives it a new
 /// value. Where the text does not say, it reads.
-fn access(arch: Arch, ins: &Ins, name: &str) -> (bool, bool) {
+pub(super) fn access(arch: Arch, ins: &Ins, name: &str) -> (bool, bool) {
     let parts = ins.parts();
     let mentions = |operand: &str| {
         operand

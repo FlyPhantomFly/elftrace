@@ -22,11 +22,14 @@ These pages describe **ELFTrace 4.6.0**.
 | Guide | What it covers |
 |---|---|
 | [Native libraries](NATIVE_LIBRARIES.md) | Finding functions, reading code, following references, security checks, comparing builds |
+| [How an ELF library is put together](ELF_FILES.md) | The parts of a `.so` file, with a worked example and where ELFTrace shows each |
 | [Running and patching code](PATCHING_AND_EMULATION.md) | The emulator, changing instructions, saving your changes, rebuilding an app |
 | [APK and DEX](APK_AND_DEX.md) | Packages, signatures, components, resources, Java and Kotlin bytecode |
 | [Hermes bundles](HERMES.md) | The compiled JavaScript inside React Native apps |
+| [How Hermes bytecode works](HERMES_BYTECODE.md) | What is in a bundle, how to read the instructions and how patching works, with a worked example |
+| [Sample files](examples/README.md) | The small library and bundle the guides use, with their source |
 | [AI clients](AI_CLIENTS.md) | Connecting an assistant through MCP |
-| [MCP tool reference](MCP_TOOLS.md) | All 85 tools an assistant can call |
+| [MCP tool reference](MCP_TOOLS.md) | All 86 tools an assistant can call |
 | [Desktop server](DESKTOP.md) | The same engine on Linux and macOS, without a phone |
 | [Writing plugins](PLUGINS.md) | Your own search rules and scripts |
 | [Troubleshooting](TROUBLESHOOTING.md) | Common problems and what to do about them |

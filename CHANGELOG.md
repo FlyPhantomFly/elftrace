@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Fold fake branches.** Protectors add branches that always go one way, such
+  as a test of `x * (x - 1) % 2` on globals nothing writes, so that dead code
+  looks real. **Deobfuscation** has a **Fake branches** tab, and AI clients have
+  `bcf_fold` (86 tools): each such branch becomes a plain jump or a `NOP`. A
+  branch is offered only when no instruction of the library stores into what it
+  tests, that address goes nowhere it cannot be followed, and the patched copy
+  behaves like the original in the emulator. Works on AArch64, ARM, Thumb,
+  x86-64 and i386. On one protected AArch64 library, 38 branches in 11 functions
+  are folded.
+- **Libraries without section headers** now have the relocations that name a
+  symbol applied, so pointers to the library's own data and functions are read
+  as the loader would write them.
+- **Hear of an update the same day.** With **Daily**, ELFTrace now looks for a
+  new version about every 6 hours. Before, two checks could be almost 48 hours
+  apart. Android still picks the moment. After an update the app changes its own
+  schedule, without being opened, and **Updates** says when the last check ran.
+- **Two new guide pages.** *How an ELF library is put together* and *How Hermes
+  bytecode works*, each with a sample file and its source, show the parts of a
+  file, how to read it and how a patch changes it.
+
 ## 4.6.0
 
 - **See through flattened control flow.** **Deobfuscation** has a

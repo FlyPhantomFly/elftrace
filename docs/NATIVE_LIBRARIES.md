@@ -2,7 +2,8 @@
 
 A native library is a file of compiled code, usually ending in `.so`. Android
 apps use them for speed, to reuse C and C++ code, and sometimes to make their
-logic harder to read. The file format is called ELF.
+logic harder to read. The file format is called ELF;
+[how an ELF library is put together](ELF_FILES.md) walks through one.
 
 If you are new, try [Your first exercise](FIRST_EXERCISE.md) first. To see these
 tools used together on one library, follow the
@@ -225,6 +226,40 @@ yet.
 
 An empty list means no flattening of this kind was recognized. It does not mean
 the code is not protected in another way.
+
+### Fake branches
+
+The sixth tab, **Fake branches**, is for another disguise, often found next to
+flattening. A protector adds an `if` whose answer is always the same, and puts
+code that never runs on the other side. A typical test is whether
+`x * (x - 1)` is even, which it always is. You cannot tell from the listing that
+one side is dead.
+
+1. Tap **Find fake branches**. Or, with a function open, tap **Check this
+   function**.
+2. Tap a function. Under **Always the same way**, each line says where the
+   branch always goes and which stored values decide it. Tap a line to open it
+   in **Disasm**.
+3. Tap **Apply patches**. A branch that always jumps becomes a plain jump, and
+   one that never jumps becomes `NOP`, so the decompiler stops showing the dead
+   side. **Take back** undoes it.
+
+ELFTrace offers a branch only when nothing in the library can change what it
+tests: no instruction writes the value, and its address is never handed to code
+that could. If it cannot read part of the library, it offers nothing. A test
+that depends on what you typed, or on anything read while the program runs, is
+left alone. Under **Left as they are** you can see which tests of stored values
+were kept, and why.
+
+The patched copy must do the same as the original in the emulator before it is
+offered. It is good evidence, not a proof, because two things are outside what
+ELFTrace looks at: other libraries that write into this one without being given
+an address, and called functions, which the comparison does not enter. Keep the
+original file.
+
+A few kinds are not folded. Some optimized 32-bit ARM code tests the value
+without a branch, so there is nothing to fold. A branch inside a Thumb `it`
+block is left as it is.
 
 ## Views of the whole library
 

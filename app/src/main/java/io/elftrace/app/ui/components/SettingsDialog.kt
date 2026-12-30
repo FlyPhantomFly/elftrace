@@ -588,23 +588,28 @@ private fun UpdateNotifications(notify: UpdateNotifyUi, actions: UpdateActions) 
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Android runs the check when the phone is online, so it can come a little later.",
+                if (notify.interval == UpdateInterval.Daily) {
+                    "Daily looks about every ${UpdateInterval.Daily.periodHours} hours, so you hear of a " +
+                        "release the same day. Android picks the moment, and can put it off to save battery."
+                } else {
+                    "Android picks the moment, when the phone is online, and can put it off to save battery."
+                },
                 color = colors.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp
             )
-            notify.lastCheck?.let { last ->
-                Spacer(Modifier.height(4.dp))
-                Text(
+            Spacer(Modifier.height(4.dp))
+            Text(
+                notify.lastCheck?.let { last ->
                     "Last background check: ${
                         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
                             .format(Date(last.atMillis))
-                    } — ${last.outcome}",
-                    color = colors.textSecondary,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                )
-            }
+                    } — ${last.outcome}"
+                } ?: "No background check has run yet.",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
+            )
             if (notify.blocked) {
                 Spacer(Modifier.height(6.dp))
                 Text(

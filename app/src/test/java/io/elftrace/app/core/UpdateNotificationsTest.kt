@@ -3,8 +3,11 @@ package io.elftrace.app.core
 import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
+import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,13 +66,55 @@ class UpdateNotificationsTest {
         UpdateSchedule.apply(context, settings)
         assertEquals(1, scheduler.allPendingJobs.size)
 
+        // Daily asks for every 6 hours: one run in 24 could leave two almost 48 hours apart.
         settings.interval = UpdateInterval.Daily
         UpdateSchedule.apply(context, settings)
-        assertEquals(24L * 60 * 60 * 1000, scheduler.getPendingJob(UpdateSchedule.JOB_ID)!!.intervalMillis)
+        assertEquals(6L * 60 * 60 * 1000, scheduler.getPendingJob(UpdateSchedule.JOB_ID)!!.intervalMillis)
 
         settings.notify = false
         UpdateSchedule.apply(context, settings)
         assertNull(scheduler.getPendingJob(UpdateSchedule.JOB_ID))
+    }
+
+    /** The job 4.6.0 and earlier left for Daily: once in 24 hours. */
+    private fun scheduleTheOldDailyJob() {
+        val job = JobInfo.Builder(UpdateSchedule.JOB_ID, ComponentName(context, UpdateCheckJob::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setPersisted(true)
+            .setPeriodic(24L * 60 * 60 * 1000)
+            .build()
+        context.getSystemService(JobScheduler::class.java).schedule(job)
+    }
+
+    @Test
+    fun `an update replaces the job of the version before without the app being opened`() {
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        settings.notify = true
+        settings.interval = UpdateInterval.Daily
+        scheduleTheOldDailyJob()
+
+        UpdateScheduleReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals(24L * 60 * 60 * 1000, scheduler.getPendingJob(UpdateSchedule.JOB_ID)!!.intervalMillis)
+
+        UpdateScheduleReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertEquals(6L * 60 * 60 * 1000, scheduler.getPendingJob(UpdateSchedule.JOB_ID)!!.intervalMillis)
+        assertEquals(1, scheduler.allPendingJobs.size)
+    }
+
+    @Test
+    fun `an update schedules nothing when notifications are off`() {
+        UpdateScheduleReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertNull(context.getSystemService(JobScheduler::class.java).getPendingJob(UpdateSchedule.JOB_ID))
+    }
+
+    @Test
+    fun `Android is told to send the app its own updates`() {
+        val update = Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setPackage(context.packageName)
+        val receivers = context.packageManager.queryBroadcastReceivers(update, 0)
+        assertEquals(
+            listOf(UpdateScheduleReceiver::class.java.name),
+            receivers.map { it.activityInfo.name }.filter { it.startsWith("io.elftrace") }
+        )
     }
 
     @Test

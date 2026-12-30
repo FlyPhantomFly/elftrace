@@ -474,6 +474,20 @@ pub struct Shape {
 }
 
 impl Shape {
+    /// No dispatcher at all, for running a function that is not flattened.
+    pub(crate) fn none() -> Shape {
+        Shape {
+            score: 0.0,
+            dispatcher: 0,
+            predispatcher: 0,
+            state: String::new(),
+            cases: Vec::new(),
+            dispatch: BTreeSet::new(),
+            fan_in: 0,
+            busy: false,
+        }
+    }
+
     /// Enough of the shape to call the function flattened, not only suspect.
     pub fn is_flattened(&self) -> bool {
         self.score >= 0.80 && self.cases.len() >= 3 && self.fan_in >= 3

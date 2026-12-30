@@ -1,6 +1,7 @@
 //! The replies of the flattening tools, one shape for AI clients and the app.
 
 use super::code::Arch;
+use super::opaque;
 use super::patch::Plan;
 use super::recover::{Edge, Node, Target};
 use super::{Analysis, Scan};
@@ -80,6 +81,81 @@ fn node(arch: Arch, node: &Node) -> Value {
         }
     }
     row
+}
+
+/// The functions with branches to fold.
+pub fn folding_scan(found: &opaque::Listing, offset: usize, limit: usize) -> Value {
+    let listed: Vec<Value> = found
+        .hits
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|h| {
+            json!({
+                "name": h.name,
+                "address": hex(h.address),
+                "size": h.size,
+                "branches": h.branches,
+            })
+        })
+        .collect();
+    json!({
+        "scanned": found.scanned,
+        "not_scanned": found.left,
+        "foldable_count": found.hits.len(),
+        "offset": offset,
+        "returned": listed.len(),
+        "functions": listed,
+    })
+}
+
+/// The branches of one function that go one way, and the ones left alone.
+pub fn folding(found: &opaque::Folding, applied: bool) -> Value {
+    let branches: Vec<Value> = found
+        .branches
+        .iter()
+        .map(|b| {
+            let reads: Vec<Value> = b
+                .reads
+                .iter()
+                .map(|g| {
+                    json!({
+                        "address": hex(g.address),
+                        "name": g.name,
+                        "value": hex(g.value),
+                    })
+                })
+                .collect();
+            json!({
+                "address": hex(b.address),
+                "instruction": b.instruction,
+                "taken": b.taken,
+                "target": hex(b.target),
+                "original": bytes(&b.original),
+                "patched": bytes(&b.patched),
+                "reads": reads,
+            })
+        })
+        .collect();
+    let left: Vec<Value> = found
+        .left
+        .iter()
+        .map(|l| {
+            json!({
+                "address": hex(l.address),
+                "instruction": l.instruction,
+                "why": l.why,
+            })
+        })
+        .collect();
+    json!({
+        "function": found.name,
+        "address": hex(found.start),
+        "applied": applied,
+        "branches": branches,
+        "left": left,
+        "runs_compared": found.runs_compared,
+    })
 }
 
 /// The graph emulation recovered for one function.

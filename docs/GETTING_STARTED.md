@@ -97,11 +97,13 @@ have no tint until you choose one, and Phantom has its own accent.
 
 On the **Updates** tab, **Check for updates** asks GitHub whether a newer
 version is out. ELFTrace contacts GitHub only when you tap it, unless you turn
-on **Notify me about new versions**: then it checks by itself, daily or weekly,
-and posts a notification once when a new version appears. Android picks the
-moment, so a notification can come a day or so after a release. On Android 13
-and later, ELFTrace asks for permission to show notifications when you turn
-the switch on.
+on **Notify me about new versions**: then it checks by itself and posts a
+notification once when a new version appears. With **Daily** it looks about
+every 6 hours, so you hear of a release the same day; with **Weekly**, once a
+week. Android picks the moment and can put a check off to save battery,
+especially for an app you rarely open. The same tab shows when the last check
+ran. On Android 13 and later, ELFTrace asks for permission to show
+notifications when you turn the switch on.
 
 When a newer version is found, **Download and install** fetches it from GitHub
 and checks it before anything is installed:

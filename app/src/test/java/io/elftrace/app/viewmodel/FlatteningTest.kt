@@ -1,6 +1,6 @@
 package io.elftrace.app.viewmodel
 
-import io.elftrace.app.core.models.CffPatch
+import io.elftrace.app.core.models.PlanPatch
 import io.elftrace.app.core.models.cffAddress
 import java.util.Collections
 import java.util.concurrent.Executors
@@ -18,7 +18,7 @@ import org.junit.Test
 /** The flattening state against an engine and a patcher that record what they are asked. */
 class FlatteningTest {
     private val asked: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
-    private val written: MutableList<List<CffPatch>> = Collections.synchronizedList(mutableListOf())
+    private val written: MutableList<List<PlanPatch>> = Collections.synchronizedList(mutableListOf())
     private val said: MutableList<Pair<String, Boolean>> = Collections.synchronizedList(mutableListOf())
 
     @Volatile private var failure: String? = null
@@ -49,14 +49,14 @@ class FlatteningTest {
         override fun cancel(token: Long) = Unit
     }
 
-    private val patcher = object : FlatteningPatcher {
-        override suspend fun apply(patches: List<CffPatch>): Int {
+    private val patcher = object : PlanPatcher {
+        override suspend fun apply(patches: List<PlanPatch>): Int {
             failure?.let { error(it) }
             written += patches
             return patches.size
         }
 
-        override suspend fun takeBack(patches: List<CffPatch>, depth: Int): Boolean = !newer
+        override suspend fun takeBack(patches: List<PlanPatch>, depth: Int): Boolean = !newer
     }
 
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
