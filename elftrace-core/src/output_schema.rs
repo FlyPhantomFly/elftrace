@@ -158,6 +158,16 @@ const SHAPES: &[(&str, &str)] = &[
           paths_compared: int, runs_compared: int, undo_entries: int}",
     ),
     (
+        "bcf_fold",
+        "{path: str, scanned?: int, not_scanned?: int, foldable_count?: int, offset?: int, \
+          returned?: int, functions?: [{name: str, address: str, size: int, branches: int}], \
+          function?: str, address?: str, applied?: bool, \
+          branches?: [{address: str, instruction: str, taken: bool, target: str, \
+          original: str, patched: str, reads: [{address: str, name: str?, value: str}]}], \
+          left?: [{address: str, instruction: str, why: str}], runs_compared?: int, \
+          undo_entries?: int}",
+    ),
+    (
         "find_clones",
         "{path: str, count: int, \
           clones: [{fingerprint: str, size: int, members: [str], names: [str]}]}",

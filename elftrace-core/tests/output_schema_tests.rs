@@ -245,6 +245,24 @@ fn every_tool_reply_matches_its_schema_strictly() {
             .to_string()
     };
     let (flat_at, optimized_at) = (flattened(&flat), flattened(&optimized));
+    // One build with branches to fold, and one with a branch left alone.
+    let bogus = fixture("bogus_aarch64_O2.so");
+    let bogus_thumb = fixture("bogus_thumb_O0.so");
+    let folds = |path: &str| {
+        call(&host, "bcf_fold", json!({"path": path}))["structuredContent"]["functions"][0]
+            ["address"]
+            .as_str()
+            .expect("a function with branches to fold")
+            .to_string()
+    };
+    let (bogus_at, thumb_at) = (folds(&bogus), folds(&bogus_thumb));
+    let kept_at = elftrace::elf_parser::ElfContext::open(&bogus)
+        .unwrap()
+        .syms_map
+        .values()
+        .find(|s| s.sym == "reads_kept")
+        .map(|s| format!("{:#x}", s.value))
+        .unwrap();
 
     let hasm = call(
         &host,
@@ -329,6 +347,13 @@ fn every_tool_reply_matches_its_schema_strictly() {
         (
             "cff_deflatten",
             json!({"path": flat, "address": flat_at, "apply": true}),
+        ),
+        ("bcf_fold", json!({"path": bogus})),
+        ("bcf_fold", json!({"path": bogus, "address": bogus_at})),
+        ("bcf_fold", json!({"path": bogus, "address": kept_at})),
+        (
+            "bcf_fold",
+            json!({"path": bogus_thumb, "address": thumb_at, "apply": true}),
         ),
         ("find_clones", json!({"path": fixture("clones_aarch64.so")})),
         ("string_heatmap", json!({"path": print})),

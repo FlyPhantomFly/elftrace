@@ -86,6 +86,8 @@ struct Memory {
     pristine: HashMap<u64, Vec<u8>>,
     /// `(address, size, value)` of the writes of the current step.
     writes: Vec<(u64, usize, u64)>,
+    /// `(address, size)` of the reads, where they are watched.
+    reads: Vec<(u64, usize)>,
     /// Pages mapped on first use.
     loose: usize,
     /// The current step reached for the last page.
@@ -197,6 +199,9 @@ pub struct Trail {
 pub struct Limits<'a> {
     /// What the first conditions of the path are to be, in the order met.
     pub forced: &'a [bool],
+    /// Branches said to go one way every time, and which way. They are never
+    /// turned, and a run that finds one going the other way fails.
+    pub pinned: &'a BTreeMap<u64, bool>,
     /// Stop on reaching a case block; otherwise run to the end.
     pub stop_at_cases: bool,
     /// Record what the run does.
@@ -207,6 +212,16 @@ pub struct Limits<'a> {
     pub quiet: &'a HashSet<u64>,
     /// Makes the values the outside world gives differ between runs.
     pub seed: u64,
+}
+
+/// What one instruction did when run on its own.
+pub(super) struct Alone {
+    /// Where execution went.
+    pub pc: u64,
+    /// `(address, size)` of what it read.
+    pub reads: Vec<(u64, usize)>,
+    /// `(address, size, value)` of what it wrote.
+    pub writes: Vec<(u64, usize, u64)>,
 }
 
 pub struct Machine {
@@ -453,7 +468,7 @@ impl Machine {
     }
 
     /// A write of the runner's own, kept undoable like the code's.
-    fn poke(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
+    pub(super) fn poke(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
         let page = address & !(PAGE - 1);
         if !self.uc.get_data().pristine.contains_key(&page) {
             let mut before = vec![0; PAGE as usize];
@@ -532,6 +547,62 @@ impl Machine {
         found
     }
 
+    /// Watch reads too, for running single instructions.
+    pub(super) fn watch_reads(&mut self) -> Result<(), String> {
+        self.uc
+            .add_mem_hook(HookType::MEM_READ, 1, 0, |uc, _access, address, size, _| {
+                uc.get_data_mut().reads.push((address, size));
+                true
+            })
+            .map(|_| ())
+            .map_err(|e| fail("watch reads", e))
+    }
+
+    /// Where the emulated stack pointer starts.
+    pub(super) fn stack_top(&self) -> u64 {
+        self.stack_top
+    }
+
+    pub(super) fn set_register(&mut self, register: i32, value: u64) -> Result<(), String> {
+        self.write(register, value)
+    }
+
+    pub(super) fn get_register(&self, register: i32) -> u64 {
+        self.register(register)
+    }
+
+    /// Run the one instruction at `address` with the registers as they are,
+    /// report what it did, and put memory back. `None` if it cannot run.
+    /// `next` is where it goes on to, when it is not a jump: stopping there
+    /// spares the emulator from translating what follows, which costs many
+    /// times more than the instruction.
+    pub(super) fn alone(&mut self, address: u64, next: Option<u64>) -> Option<Alone> {
+        let data = self.uc.get_data_mut();
+        data.reads.clear();
+        data.writes.clear();
+        let run = match next {
+            Some(next) => {
+                let begin = address | u64::from(self.arch == Arch::Thumb);
+                self.uc
+                    .emu_start(begin, next, 0, 0)
+                    .map(|()| next)
+                    .map_err(|e| format!("{e} at {address:#x}"))
+            }
+            None => self.step(address),
+        };
+        let data = self.uc.get_data_mut();
+        let reads = std::mem::take(&mut data.reads);
+        let writes = std::mem::take(&mut data.writes);
+        self.restore_pages(&HashMap::new()).ok()?;
+        // Memory is as it was, so there is nothing to put back next time.
+        self.uc.get_data_mut().pristine.clear();
+        Some(Alone {
+            pc: run.ok()?,
+            reads,
+            writes,
+        })
+    }
+
     fn named(&self, name: &str) -> Option<i32> {
         use RegisterARM as R;
         use RegisterARM64 as A;
@@ -607,7 +678,7 @@ impl Machine {
         }
     }
 
-    fn flags(&self) -> u64 {
+    pub(super) fn flags(&self) -> u64 {
         self.register(match self.arch {
             Arch::A64 => RegisterARM64::NZCV.into(),
             Arch::A32 | Arch::Thumb => RegisterARM::CPSR.into(),
@@ -615,7 +686,7 @@ impl Machine {
         })
     }
 
-    fn set_flags(&mut self, flags: u64) -> Result<(), String> {
+    pub(super) fn set_flags(&mut self, flags: u64) -> Result<(), String> {
         match self.arch {
             Arch::A64 => self.write(RegisterARM64::NZCV, flags),
             Arch::A32 | Arch::Thumb => self.write(RegisterARM::CPSR, flags),
@@ -848,7 +919,11 @@ impl Machine {
             if let Some(cond) = ins.predicate.or(select) {
                 let natural = cond.holds(arch, self.flags());
                 let bit = 1u16 << (cond.0 >> 1);
-                taken = if dispatch || settled & bit != 0 {
+                let pinned = limits.pinned.get(&pc);
+                if pinned.is_some_and(|&way| way != natural) {
+                    return Err(wrong_way(pc));
+                }
+                taken = if dispatch || settled & bit != 0 || pinned.is_some() {
                     natural
                 } else {
                     settled |= bit;
@@ -954,7 +1029,11 @@ impl Machine {
                         Err(why) => break End::Stuck(why),
                     };
                     let natural = after == target && target != next;
-                    let taken = if dispatch {
+                    let pinned = limits.pinned.get(&pc);
+                    if pinned.is_some_and(|&way| way != natural) {
+                        return Err(wrong_way(pc));
+                    }
+                    let taken = if dispatch || pinned.is_some() {
                         natural
                     } else {
                         decide(&mut trail, &mut visits, limits.forced, pc, None, natural)
@@ -1004,6 +1083,10 @@ impl Machine {
         };
         Ok(trail)
     }
+}
+
+fn wrong_way(address: u64) -> String {
+    format!("the branch at {address:#x} went the other way in a run; nothing was changed")
 }
 
 fn mix(mut x: u64) -> u64 {

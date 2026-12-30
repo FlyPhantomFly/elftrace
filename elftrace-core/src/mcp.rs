@@ -1067,6 +1067,7 @@ const INSTRUCTIONS: &str =
      into an unsigned copy of the app, which only the user can sign, rename_function and identify_functions(apply) rename functions, \
      rename_variable names a variable in the decompiled code, \
      cff_deflatten(apply) turns a flattened dispatch back into branches in the image, \
+     bcf_fold(apply) turns branches that always go one way into jumps or NOPs there, \
      close_file discards a cached session, open_workspace and close_workspace manage \
      separate sets of edits, save / hbc_save / apk_extract / apk_rebuild / \
      export_code / build_signatures / emulate_function(output_out) write a file. The input file \
@@ -1292,6 +1293,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "cff_scan",
     "cff_recover",
     "cff_deflatten",
+    "bcf_fold",
     "patch_ideas",
     "patch_callers",
     "validate_plugin",
@@ -1354,7 +1356,7 @@ pub const TOOL_NAMES: &[&str] = &[
 /// Tools that change a session or write files: memory edits, renames,
 /// discarding a cached file, and tools that write an output file. Everything
 /// else is read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 24] = [
+pub const WRITE_TOOLS: [&str; 25] = [
     "export_code",
     "open_workspace",
     "close_workspace",
@@ -1379,6 +1381,7 @@ pub const WRITE_TOOLS: [&str; 24] = [
     "patch_callers",
     "add_plugin",
     "cff_deflatten",
+    "bcf_fold",
 ];
 
 /// Whether this call changes a session or writes a file: every write tool,
@@ -1386,7 +1389,7 @@ pub const WRITE_TOOLS: [&str; 24] = [
 fn writes(name: &str, args: &Value) -> bool {
     match name {
         "emulate_function" => optional_string(args, "output_out").is_some(),
-        "identify_functions" | "cff_deflatten" => optional_bool(args, "apply", false),
+        "identify_functions" | "cff_deflatten" | "bcf_fold" => optional_bool(args, "apply", false),
         "patch_callers" | "dex_patch" => !optional_bool(args, "dry_run", false),
         _ => WRITE_TOOLS.contains(&name),
     }
@@ -1669,6 +1672,17 @@ fn tool_definitions() -> Value {
                 "address": address_prop("An address in the function"),
                 "apply": bool_prop("Patch the in-memory image with the plan (default false)")
             }), &["path", "address"])
+        },
+        {
+            "name": "bcf_fold",
+            "description": "Find and fold bogus control flow: conditional branches that go the same way on every run because their condition is made of constants and of globals that nothing writes, such as the x * (x - 1) % 2 tests obfuscator passes add. A global counts as never written only if no instruction of the library stores into it and its address goes nowhere it cannot be followed; a test of a value the function is given or reads at run time is not touched. Without 'address' it lists the functions that have such branches and changes nothing: {path, scanned, not_scanned, foldable_count, offset, returned, functions}, each function {name, address, size, branches}. With 'address' it plans that function: each branch becomes a jump (always taken) or a NOP (never taken), and the patched copy must make the same calls, memory writes and results as the original on several runs, or nothing is offered. Reply: {path, function, address, applied, branches, left, runs_compared, undo_entries}; each branch is {address, instruction, taken, target, original, patched, reads} with 'reads' the globals that decide it as {address, name, value}, and 'left' lists branches kept as {address, instruction, why}. With 'apply' the patches go to the in-memory image, one undo entry each, and save writes a file. Called functions are not entered while comparing.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("An address in the function to fold; without it, the whole file is listed"),
+                "apply": bool_prop("Patch the in-memory image; needs 'address' (default false)"),
+                "offset": int_prop("First function of the list (default 0)"),
+                "limit": int_prop("Most functions to list (default 100, at most 1000)")
+            }), &["path"])
         },
         {
             "name": "patch_ideas",
@@ -2650,6 +2664,7 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "cff_scan" => tool_cff_scan(host, args),
         "cff_recover" => tool_cff_recover(host, args),
         "cff_deflatten" => tool_cff_deflatten(host, args),
+        "bcf_fold" => tool_bcf_fold(host, args),
         "deobf_emulate_decryptor" => tool_deobf_emulate_decryptor(host, args),
         "deobf_stack_strings" => tool_deobf_stack_strings(host, args),
         "patch_ideas" => tool_patch_ideas(host, args),
@@ -4956,6 +4971,45 @@ fn tool_cff_deflatten(host: &Host, args: &Value) -> Result<String, String> {
         reject_undefined_import(&ctx_guard, address)?;
         let plan = crate::cff::patch::plan(&ctx_guard, address)?;
         (crate::cff::report::plan(&plan, false), ctx_guard.undo_len())
+    };
+    reply["path"] = json!(path);
+    reply["undo_entries"] = json!(undo_entries);
+    Ok(reply.to_string())
+}
+
+fn tool_bcf_fold(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let apply = optional_bool(args, "apply", false);
+    if args.get("address").is_none_or(Value::is_null) {
+        if apply {
+            return Err("'apply' needs the 'address' of the function to fold".to_string());
+        }
+        let offset = optional_usize(args, "offset", 0)?;
+        let limit = optional_usize(args, "limit", 100)?.clamp(1, 1000);
+        let ctx_guard = host.context(&path)?;
+        let found = crate::cff::opaque::scan(&ctx_guard, crate::cff::opaque::MAX_SCANNED)?;
+        let mut reply = crate::cff::report::folding_scan(&found, offset, limit);
+        reply["path"] = json!(path);
+        return Ok(reply.to_string());
+    }
+    let address = address_arg(args, "address")?;
+    let (mut reply, undo_entries) = if apply {
+        // One lock from the plan to the patch: they speak of the same bytes.
+        let mut ctx_guard = host.context_mut(&path)?;
+        let ctx = &mut *ctx_guard;
+        reject_undefined_import(ctx, address)?;
+        let found = crate::cff::opaque::plan(ctx, address)?;
+        crate::cff::opaque::apply(ctx, &found)?;
+        let applied = !found.branches.is_empty();
+        (crate::cff::report::folding(&found, applied), ctx.undo_len())
+    } else {
+        let ctx_guard = host.context(&path)?;
+        reject_undefined_import(&ctx_guard, address)?;
+        let found = crate::cff::opaque::plan(&ctx_guard, address)?;
+        (
+            crate::cff::report::folding(&found, false),
+            ctx_guard.undo_len(),
+        )
     };
     reply["path"] = json!(path);
     reply["undo_entries"] = json!(undo_entries);
@@ -7621,7 +7675,7 @@ mod tests {
         for name in WRITE_TOOLS {
             let conditional = matches!(
                 name,
-                "emulate_function" | "identify_functions" | "cff_deflatten"
+                "emulate_function" | "identify_functions" | "cff_deflatten" | "bcf_fold"
             );
             assert_eq!(writes(name, &none), !conditional, "{name}");
         }
@@ -7636,6 +7690,8 @@ mod tests {
         assert!(!writes("identify_functions", &json!({"apply": false})));
         assert!(writes("cff_deflatten", &json!({"apply": true})));
         assert!(!writes("cff_deflatten", &json!({"apply": false})));
+        assert!(writes("bcf_fold", &json!({"apply": true})));
+        assert!(!writes("bcf_fold", &json!({})));
         assert!(!writes("decompile", &none));
     }
 

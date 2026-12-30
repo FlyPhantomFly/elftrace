@@ -7,6 +7,9 @@ called `index.android.bundle` inside the APK.
 
 If you search an APK's Java code and find very little, look for this file.
 
+To learn what is inside one and how to read the instructions, see
+[How Hermes bytecode works](HERMES_BYTECODE.md).
+
 ## Open a bundle
 
 Open the `.hbc` or bundle file directly, or open the APK and choose the bundle

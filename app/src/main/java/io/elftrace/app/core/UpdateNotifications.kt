@@ -8,6 +8,7 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -27,10 +28,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/** How often the background check runs. */
-enum class UpdateInterval(val days: Int, val label: String) {
-    Daily(1, "Daily"),
-    Weekly(7, "Weekly");
+/**
+ * How often the user wants to hear, and how often the check asks Android to run
+ * for that. Android runs a periodic job once in each period, at a moment it
+ * picks, so a 24-hour period let two checks be almost 48 hours apart: Daily
+ * asks for every 6 hours, and a release is heard of the same day.
+ */
+enum class UpdateInterval(val days: Int, val periodHours: Int, val label: String) {
+    Daily(1, 6, "Daily"),
+    Weekly(7, 7 * 24, "Weekly");
 
     companion object {
         fun ofDays(days: Int): UpdateInterval = entries.firstOrNull { it.days == days } ?: Weekly
@@ -129,7 +135,7 @@ object UpdateSchedule {
             scheduler.cancel(JOB_ID)
             return
         }
-        val period = settings.interval.days * DAY_MILLIS
+        val period = settings.interval.periodHours * HOUR_MILLIS
         val pending = scheduler.getPendingJob(JOB_ID)
         if (pending != null && pending.intervalMillis == period) return
         val job = JobInfo.Builder(JOB_ID, ComponentName(context, UpdateCheckJob::class.java))
@@ -140,7 +146,18 @@ object UpdateSchedule {
         scheduler.schedule(job)
     }
 
-    private const val DAY_MILLIS = 24L * 60 * 60 * 1000
+    private const val HOUR_MILLIS = 60L * 60 * 1000
+}
+
+/**
+ * Runs after an update of the app: the job that the version before scheduled
+ * stays with Android, so it is matched to this version without waiting for the
+ * user to open the app.
+ */
+class UpdateScheduleReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) UpdateSchedule.apply(context)
+    }
 }
 
 /** The background check itself, without Android in the way so it can be tested. */

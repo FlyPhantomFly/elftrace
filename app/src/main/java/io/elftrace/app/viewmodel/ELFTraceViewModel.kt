@@ -348,12 +348,23 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     val flattening = Flattening(
         scope = viewModelScope,
         engine = analysisEngine,
-        patcher = object : FlatteningPatcher {
-            override suspend fun apply(patches: List<CffPatch>) = applyFlattening(patches)
-            override suspend fun takeBack(patches: List<CffPatch>, depth: Int) = takeBackFlattening(patches, depth)
-        },
+        patcher = planPatcher("flatten"),
         io = nativeDispatcher
     )
+
+    /** Branches that always go one way: finding them and folding them. */
+    val folding = BranchFolding(
+        scope = viewModelScope,
+        engine = analysisEngine,
+        patcher = planPatcher("fold"),
+        io = nativeDispatcher
+    )
+
+    /** Writes a plan's patches, journaled as [kind]. */
+    private fun planPatcher(kind: String) = object : PlanPatcher {
+        override suspend fun apply(patches: List<PlanPatch>) = applyPlan(patches, kind)
+        override suspend fun takeBack(patches: List<PlanPatch>, depth: Int) = takeBackPlan(patches, depth)
+    }
 
     /** One durable journal row, for the patch-history sheet. */
     data class JournalRow(
@@ -501,8 +512,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         done
     }
 
-    /** All of a flattening plan or nothing, each patch undone on its own. */
-    private suspend fun applyFlattening(patches: List<CffPatch>): Int = withContext(nativeDispatcher) {
+    /** All of a plan or nothing, each patch undone on its own. */
+    private suspend fun applyPlan(patches: List<PlanPatch>, kind: String): Int = withContext(nativeDispatcher) {
         val b = checkNotNull(_bridge.value) { "No library is open" }
         val changes = patches.map {
             val before = checkNotNull(parseHexBytes(it.original)) { "The plan could not be read" }
@@ -518,7 +529,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 repeat(written) { undoOne(b) }
                 error("0x${at.toString(16)} could not be written; nothing was changed")
             }
-            recordJournal(at, "flatten", before, after)
+            recordJournal(at, kind, before, after)
         }
         val depth = b.undoLen()
         _undoDepth.value = depth
@@ -527,7 +538,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         depth
     }
 
-    private suspend fun takeBackFlattening(patches: List<CffPatch>, depth: Int): Boolean =
+    private suspend fun takeBackPlan(patches: List<PlanPatch>, depth: Int): Boolean =
         withContext(nativeDispatcher) {
             val b = _bridge.value ?: return@withContext false
             val newest = b.undoLen() == depth &&
@@ -1195,6 +1206,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         functionIdentifier.close()
         insights.close()
         flattening.close()
+        folding.close()
         tools.clear()
         byteSearch.close()
         securityCheck.clear()
@@ -1363,6 +1375,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         functionIdentifier.close()
         insights.close()
         flattening.close()
+        folding.close()
         tools.clear()
         byteSearch.close()
         securityCheck.clear()
@@ -2583,6 +2596,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         functionIdentifier.close()
         insights.close()
         flattening.close()
+        folding.close()
         tools.clear()
         clearBuildDiff()
         _hermesError.value = null
@@ -3416,6 +3430,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 insightJob(insights.deobf, Tool.Deobfuscation),
                 insightJob(flattening.scan, Tool.Deobfuscation),
                 insightJob(flattening.function, Tool.Deobfuscation),
+                insightJob(folding.scan, Tool.Deobfuscation),
+                insightJob(folding.function, Tool.Deobfuscation),
                 securityCheck.state.map { state ->
                     RunningJob("Security radar", open = { tools.open(Tool.Security) }).takeIf { state.loading }
                 },

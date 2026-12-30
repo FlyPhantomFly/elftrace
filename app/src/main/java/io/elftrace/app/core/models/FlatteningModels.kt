@@ -43,8 +43,8 @@ data class CffRecovery(
     val cases: List<CffNode> = emptyList()
 )
 
-/** One change of the plan: `original` and `patched` are hex bytes. */
-data class CffPatch(
+/** One change of a plan: `original` and `patched` are hex bytes. */
+data class PlanPatch(
     val address: String = "",
     val original: String = "",
     val patched: String = "",
@@ -56,7 +56,7 @@ data class CffPatch(
 data class CffLeft(val case: String = "", val at: String? = null, val why: String = "")
 
 data class CffPlan(
-    val patches: List<CffPatch> = emptyList(),
+    val patches: List<PlanPatch> = emptyList(),
     val left: List<CffLeft> = emptyList(),
     val paths_compared: Int = 0,
     val runs_compared: Int = 0

@@ -28,8 +28,9 @@ newer).
   names in the operands, strings and pointer slots between the functions, and
   the line's actions (references, assemble, rename, Frida hook) a hold away.
 - **Deobfuscation** — encoded and stack-built strings, decryptors run in the
-  emulator, anti-debugging instructions that can be replaced with NOPs, and
-  flattened control flow turned back into direct jumps.
+  emulator, anti-debugging instructions that can be replaced with NOPs,
+  flattened control flow turned back into direct jumps, and fake branches that
+  always go one way folded away.
 - **Whole-library views** — a security radar, the call graph, a string heatmap,
   clone functions, and an analysis report as Markdown or HTML.
 - **Hermes / HBC** — bundle info, functions, strings, HASM disassembly,
@@ -87,7 +88,7 @@ newer).
 - **Plugins** — bundled and user plugins: declarative symbol/string/byte
   rules plus Rhai scripts, shared through the clipboard. See
   [docs/PLUGINS.md](docs/PLUGINS.md).
-- **MCP server** — 85 tools over the Streamable HTTP endpoint `/mcp`
+- **MCP server** — 86 tools over the Streamable HTTP endpoint `/mcp`
   (default `http://127.0.0.1:8765/mcp`), with per-client sessions
   (`Mcp-Session-Id`, or a `workspace` handle under the session-less protocol
   revision 2026-07-28), cancellation, progress notifications, paged replies and
