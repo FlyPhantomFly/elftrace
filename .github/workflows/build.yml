@@ -49,13 +49,30 @@ jobs:
           java-version: '21'
 
       - name: Setup Gradle
-        # v5, not v6: v6 moved its caching into a proprietary component with its
-        # own terms of use. v5 is MIT and runs on Node.js 24.
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           # The default provider is not open source and has terms of its own.
           cache-provider: basic
-          cache-read-only: false
+          # The next step does the caching. This action's cache has no fallback,
+          # so any change to a build file, every version bump included, started
+          # from nothing.
+          cache-disabled: true
+
+      # What the build and the app tests download: Gradle, the libraries it
+      # resolves, and the Android runtime Robolectric fetches by itself. Maven
+      # Central can refuse a runner that asks for all of it at once, so a changed
+      # key starts from the last cache and fetches only what is new.
+      - name: Cache downloaded libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/modules-2.lock
+            !~/.gradle/caches/modules-2/gc.properties
+            ~/.m2/repository/org/robolectric
+          key: libraries-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: libraries-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
