@@ -316,7 +316,7 @@ fn extract_dynamic_tables<'a>(raw: &'a [u8], is_64: bool) -> DynamicTables<'a> {
     out
 }
 
-fn extract_elf_segments(raw: &[u8], is_64: bool) -> Vec<ElfSegmentDTO> {
+pub(crate) fn extract_elf_segments(raw: &[u8], is_64: bool) -> Vec<ElfSegmentDTO> {
     let mut out = Vec::new();
     let (phoff, phentsize, phnum) = if is_64 {
         if raw.len() < 64 {
@@ -2135,6 +2135,15 @@ impl ElfContext {
         self.got_imports
             .get(&slot)
             .map(|(name, stub)| (name.as_str(), *stub))
+    }
+
+    /// Every decoded PLT stub with the symbol it jumps to, for a pass that
+    /// would otherwise ask [`Self::stub_import`] for each call it meets.
+    pub(crate) fn stub_names(&self) -> HashMap<u64, &str> {
+        self.got_imports
+            .values()
+            .filter_map(|(name, stub)| Some(((*stub)?, name.as_str())))
+            .collect()
     }
 
     /// Imported symbol whose PLT stub is `stub`, when the stub was decoded.

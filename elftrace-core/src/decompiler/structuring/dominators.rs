@@ -135,6 +135,11 @@ fn tree(succ: &[Vec<usize>], pred: &[Vec<usize>], roots: &[usize], cover: bool) 
     }
 }
 
+/// Dominators of a plain graph given by its edges in both directions.
+pub(crate) fn of_edges(succ: &[Vec<usize>], pred: &[Vec<usize>], entry: usize) -> DomTree {
+    tree(succ, pred, &[entry], true)
+}
+
 /// Dominators from the entry. Unreachable code has roots of its own, so a loop
 /// in it is still seen as one.
 pub fn dominators(g: &CfGraph) -> DomTree {

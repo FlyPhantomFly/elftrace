@@ -81,7 +81,7 @@ internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Un
                             fontWeight = FontWeight.Bold, modifier = Modifier.heading()
                         )
                         Text(
-                            "String decoder · stack strings · anti-debug and obfuscation patterns",
+                            "String decoder · stack strings · anti-debug, obfuscation and flattening",
                             color = colors.textSecondary,
                             fontSize = SmallText
                         )
@@ -91,11 +91,13 @@ internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Un
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Wraps, so that no tab hides past the edge of a narrow screen.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("Auto", "Decoder", "Stack strings", "Patterns").forEachIndexed { index, label ->
+                    listOf("Auto", "Decoder", "Stack strings", "Patterns", "Flattening").forEachIndexed { index, label ->
                         ChoiceChip(label = label, selected = tab == index, onClick = { tab = index })
                     }
                 }
@@ -104,7 +106,14 @@ internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Un
                     0 -> AutoScanTab(viewModel, onDismiss)
                     1 -> StringDecoderTab(viewModel)
                     2 -> ScanResults(viewModel) { report -> StackStringList(viewModel, report, onDismiss) }
-                    else -> ScanResults(viewModel) { report -> PatternList(viewModel, report, onDismiss) }
+                    3 -> ScanResults(viewModel) { report -> PatternList(viewModel, report, onDismiss) }
+                    else -> {
+                        val current by viewModel.currentAddress.collectAsState()
+                        FlatteningTab(viewModel.flattening, current) {
+                            openInDisasm(viewModel, it)
+                            onDismiss()
+                        }
+                    }
                 }
             }
         }
@@ -586,7 +595,7 @@ private fun DecryptorResultCard(res: DecryptorRun, context: Context) {
 }
 
 @Composable
-private fun AutoSectionHeader(text: String) {
+internal fun AutoSectionHeader(text: String) {
     Text(
         text,
         color = LocalELFTraceColors.current.primary,
@@ -780,7 +789,7 @@ private fun ColumnScope.StringDecoderTab(viewModel: ELFTraceViewModel) {
 }
 
 @Composable
-private fun SmallAction(label: String, tint: Color, onClick: () -> Unit) {
+internal fun SmallAction(label: String, tint: Color, onClick: () -> Unit) {
     Text(
         tr(label),
         color = tint,

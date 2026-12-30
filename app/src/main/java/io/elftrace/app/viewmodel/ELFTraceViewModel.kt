@@ -324,24 +324,33 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     private val _bridge = MutableStateFlow<JNIBridge?>(null)
     val bridge: StateFlow<JNIBridge?> = _bridge.asStateFlow()
 
-    /** Listing, call graph, radar, clones, heatmap, deobfuscation and decoding. */
-    val insights = Insights(
-        scope = viewModelScope,
-        engine = object : AnalysisEngine {
-            override fun analyze(kind: String, args: String, token: Long): String {
-                val bridge = _bridge.value
-                return when {
-                    bridge != null -> bridge.analyze(kind, args, token)
-                    kind == "decode" -> JNIBridge.decodeText(args, token)
-                    else -> """{"error":"No library is open"}"""
-                }
+    private val analysisEngine = object : AnalysisEngine {
+        override fun analyze(kind: String, args: String, token: Long): String {
+            val bridge = _bridge.value
+            return when {
+                bridge != null -> bridge.analyze(kind, args, token)
+                kind == "decode" -> JNIBridge.decodeText(args, token)
+                else -> """{"error":"No library is open"}"""
             }
+        }
 
-            override suspend fun nop(addresses: List<Long>): List<Long> = nopFindings(addresses)
-            override fun newToken(kind: String) = JNIBridge.createToken(kind)
-            override fun cancel(token: Long) {
-                JNIBridge.cancelToken(token)
-            }
+        override suspend fun nop(addresses: List<Long>): List<Long> = nopFindings(addresses)
+        override fun newToken(kind: String) = JNIBridge.createToken(kind)
+        override fun cancel(token: Long) {
+            JNIBridge.cancelToken(token)
+        }
+    }
+
+    /** Listing, call graph, radar, clones, heatmap, deobfuscation and decoding. */
+    val insights = Insights(scope = viewModelScope, engine = analysisEngine, io = nativeDispatcher)
+
+    /** Flattened functions: finding them and making their jumps direct again. */
+    val flattening = Flattening(
+        scope = viewModelScope,
+        engine = analysisEngine,
+        patcher = object : FlatteningPatcher {
+            override suspend fun apply(patches: List<CffPatch>) = applyFlattening(patches)
+            override suspend fun takeBack(patches: List<CffPatch>, depth: Int) = takeBackFlattening(patches, depth)
         },
         io = nativeDispatcher
     )
@@ -490,6 +499,54 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             refreshAfterPatch(touched)
         }
         done
+    }
+
+    /** All of a flattening plan or nothing, each patch undone on its own. */
+    private suspend fun applyFlattening(patches: List<CffPatch>): Int = withContext(nativeDispatcher) {
+        val b = checkNotNull(_bridge.value) { "No library is open" }
+        val changes = patches.map {
+            val before = checkNotNull(parseHexBytes(it.original)) { "The plan could not be read" }
+            val after = checkNotNull(parseHexBytes(it.patched)) { "The plan could not be read" }
+            Triple(cffAddress(it.address), before, after)
+        }
+        // The plan speaks of the bytes it saw.
+        check(changes.all { (at, before, _) -> b.readBytes(at, before.size).contentEquals(before) }) {
+            "The code changed since it was checked. Check the function again."
+        }
+        changes.forEachIndexed { written, (at, before, after) ->
+            if (!b.patchBytes(at, after)) {
+                repeat(written) { undoOne(b) }
+                error("0x${at.toString(16)} could not be written; nothing was changed")
+            }
+            recordJournal(at, "flatten", before, after)
+        }
+        val depth = b.undoLen()
+        _undoDepth.value = depth
+        _hexBytes.value = b.readBytes(_hexStartAddress.value, 2048)
+        refreshAfterPatch(changes.map { (at, _, after) -> at until at + after.size })
+        depth
+    }
+
+    private suspend fun takeBackFlattening(patches: List<CffPatch>, depth: Int): Boolean =
+        withContext(nativeDispatcher) {
+            val b = _bridge.value ?: return@withContext false
+            val newest = b.undoLen() == depth &&
+                patches.all {
+                    val after = parseHexBytes(it.patched) ?: return@withContext false
+                    b.readBytes(cffAddress(it.address), after.size).contentEquals(after)
+                }
+            if (!newest) return@withContext false
+            repeat(patches.size) { undoOne(b) }
+            refreshJournal()
+            _undoDepth.value = b.undoLen()
+            _hexBytes.value = b.readBytes(_hexStartAddress.value, 2048)
+            refreshAfterPatch(null)
+            true
+        }
+
+    private suspend fun undoOne(b: JNIBridge) {
+        val address = b.undoLast()
+        if (address >= 0 && sessionKey.isNotEmpty()) store.removeLatestJournalAt(sessionKey, address)
     }
 
     /** Reload the durable patch journal of the open binary. */
@@ -1137,6 +1194,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         stringEditor.close()
         functionIdentifier.close()
         insights.close()
+        flattening.close()
         tools.clear()
         byteSearch.close()
         securityCheck.clear()
@@ -1304,6 +1362,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         stringEditor.close()
         functionIdentifier.close()
         insights.close()
+        flattening.close()
         tools.clear()
         byteSearch.close()
         securityCheck.clear()
@@ -2523,6 +2582,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         stringEditor.close()
         functionIdentifier.close()
         insights.close()
+        flattening.close()
         tools.clear()
         clearBuildDiff()
         _hermesError.value = null
@@ -3354,6 +3414,8 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                 insightJob(insights.heatmap, Tool.StringHeat),
                 insightJob(insights.clones, Tool.Clones),
                 insightJob(insights.deobf, Tool.Deobfuscation),
+                insightJob(flattening.scan, Tool.Deobfuscation),
+                insightJob(flattening.function, Tool.Deobfuscation),
                 securityCheck.state.map { state ->
                     RunningJob("Security radar", open = { tools.open(Tool.Security) }).takeIf { state.loading }
                 },

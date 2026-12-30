@@ -688,6 +688,31 @@ pub struct UnwindRow {
     pub reach: u64,
 }
 
+/// `.eh_frame` by way of `PT_GNU_EH_FRAME`, which points at it: the address it
+/// is loaded at and its bytes, up to the end of its segment.
+fn eh_frame_by_segment(raw: &[u8], is_64: bool) -> Option<(u64, &[u8])> {
+    let segments = crate::elf_parser::extract_elf_segments(raw, is_64);
+    let header = segments.iter().find(|s| s.p_type == "GNU_EH_FRAME")?;
+    let at = usize::try_from(header.offset).ok()?;
+    let bytes = raw.get(at..at.checked_add(8)?)?;
+    // Version 1, and a pointer of four signed bytes counted from itself, as
+    // the GNU and LLVM linkers write it.
+    if bytes[0] != 1 || bytes[1] != 0x1b {
+        return None;
+    }
+    let relative = i64::from(i32::from_le_bytes(bytes[4..8].try_into().ok()?));
+    let mut address = header.vaddr.wrapping_add(4).wrapping_add(relative as u64);
+    if !is_64 {
+        address &= 0xffff_ffff;
+    }
+    let load = segments
+        .iter()
+        .find(|s| s.p_type == "PT_LOAD" && address >= s.vaddr && address - s.vaddr < s.filesz)?;
+    let start = usize::try_from(load.offset.checked_add(address - load.vaddr)?).ok()?;
+    let end = usize::try_from(load.offset.checked_add(load.filesz)?).ok()?;
+    Some((address, raw.get(start..end.min(raw.len()))?))
+}
+
 /// Every `.eh_frame` entry of `raw`, by start address.
 pub fn read_unwind_table(raw: &[u8]) -> Vec<UnwindRow> {
     use object::{Object, ObjectSection};
@@ -695,14 +720,16 @@ pub fn read_unwind_table(raw: &[u8]) -> Vec<UnwindRow> {
     let Ok(obj_file) = object::File::parse(raw) else {
         return Vec::new();
     };
-    let Some(section) = obj_file.section_by_name(".eh_frame") else {
-        return Vec::new();
+    let found = match obj_file.section_by_name(".eh_frame") {
+        Some(section) => section.data().ok().map(|data| (section.address(), data)),
+        // The section headers are gone or damaged; the program headers stay.
+        None => eh_frame_by_segment(raw, obj_file.is_64()),
     };
-    let Ok(data) = section.data() else {
+    let Some((address, data)) = found else {
         return Vec::new();
     };
     let width = if obj_file.is_64() { 8 } else { 4 };
-    let mut entries = scan_eh_frame(section.address(), data, width);
+    let mut entries = scan_eh_frame(address, data, width);
     entries.sort_unstable();
     let mut reach = 0;
     entries

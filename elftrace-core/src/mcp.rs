@@ -1066,6 +1066,7 @@ const INSTRUCTIONS: &str =
      accepted), dex_patch and dex_undo keep edits to Java code that apk_rebuild writes \
      into an unsigned copy of the app, which only the user can sign, rename_function and identify_functions(apply) rename functions, \
      rename_variable names a variable in the decompiled code, \
+     cff_deflatten(apply) turns a flattened dispatch back into branches in the image, \
      close_file discards a cached session, open_workspace and close_workspace manage \
      separate sets of edits, save / hbc_save / apk_extract / apk_rebuild / \
      export_code / build_signatures / emulate_function(output_out) write a file. The input file \
@@ -1288,6 +1289,9 @@ pub const TOOL_NAMES: &[&str] = &[
     "deobf_patch",
     "deobf_emulate_decryptor",
     "deobf_stack_strings",
+    "cff_scan",
+    "cff_recover",
+    "cff_deflatten",
     "patch_ideas",
     "patch_callers",
     "validate_plugin",
@@ -1350,7 +1354,7 @@ pub const TOOL_NAMES: &[&str] = &[
 /// Tools that change a session or write files: memory edits, renames,
 /// discarding a cached file, and tools that write an output file. Everything
 /// else is read-only, and `tools/list` says so through `annotations`.
-pub const WRITE_TOOLS: [&str; 23] = [
+pub const WRITE_TOOLS: [&str; 24] = [
     "export_code",
     "open_workspace",
     "close_workspace",
@@ -1374,14 +1378,15 @@ pub const WRITE_TOOLS: [&str; 23] = [
     "deobf_patch",
     "patch_callers",
     "add_plugin",
+    "cff_deflatten",
 ];
 
 /// Whether this call changes a session or writes a file: every write tool,
-/// but for the four that only do so when asked to (or not).
+/// but for the five that only do so when asked to (or not).
 fn writes(name: &str, args: &Value) -> bool {
     match name {
         "emulate_function" => optional_string(args, "output_out").is_some(),
-        "identify_functions" => optional_bool(args, "apply", false),
+        "identify_functions" | "cff_deflatten" => optional_bool(args, "apply", false),
         "patch_callers" | "dex_patch" => !optional_bool(args, "dry_run", false),
         _ => WRITE_TOOLS.contains(&name),
     }
@@ -1637,6 +1642,33 @@ fn tool_definitions() -> Value {
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file")
             }), &["path"])
+        },
+        {
+            "name": "cff_scan",
+            "description": "Find functions whose control flow looks flattened: a loop around one dispatcher that compares a state value and leads to case blocks, as obfuscator passes produce. Looks at every function with a symbol or an unwind entry and emulates only the few with that shape; changes nothing. 'functions' lists {name, address, size, score, cases, dispatcher, state, flattened}; with 'all' also weaker leads, such as a program's own switch or state machine ('flattened' false). Reply: {path, scanned, not_scanned, not_confirmed, flattened_count, candidates, offset, returned, functions}; 'not_confirmed' counts functions with the shape that the emulation budget did not reach (list them with 'all', then try cff_recover). An empty list means none was recognized, not that the code is not obfuscated.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "all": bool_prop("Also list the leads that did not pass (default false)"),
+                "offset": int_prop("First function of the list (default 0)"),
+                "limit": int_prop("Most functions to list (default 100, at most 1000)")
+            }), &["path"])
+        },
+        {
+            "name": "cff_recover",
+            "description": "Emulate a flattened function to find where each case block really goes, both sides of every condition included. Changes nothing. Reply: {path, function, address, size, score, dispatcher, predispatcher, state, patchable, doubts, entry, cases, unreached}. 'entry' is the way in and 'cases' are the case blocks, each {address, kind, next, condition, at, why}: kind 'one' has one successor; 'two' is decided by 'condition' as read at 'at', and 'next' holds where it goes when the condition holds, then when not; 'several' has no single condition; 'unresolved' says 'why', such as a way that depends on data. 'next' holds addresses, 'return' or 'exit'. 'doubts' lists reasons this may not be flattening; nothing is patched while there is one.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("An address in the function")
+            }), &["path", "address"])
+        },
+        {
+            "name": "cff_deflatten",
+            "description": "Turn the dispatch of a flattened function back into direct branches. Patches come only from edges that emulation proved, and the patched copy must then behave like the original on every path through each case block and on several runs of the whole function (calls and their arguments, memory writes and results are compared), or nothing is offered. Without 'apply' this only shows the plan. With 'apply' the patches go to the in-memory image, one undo entry each (undo with 'count' takes them back), and save writes a file. Reply: {path, function, address, applied, patches, left, paths_compared, runs_compared, undo_entries}; each patch is {address, case, targets, original, patched, before, after}, and 'left' lists the ways that still go through the dispatcher as {case, at, why}. Called functions are not entered while comparing, so this is strong evidence, not a proof.",
+            "inputSchema": object_schema(json!({
+                "path": string_prop("Path to the ELF file"),
+                "address": address_prop("An address in the function"),
+                "apply": bool_prop("Patch the in-memory image with the plan (default false)")
+            }), &["path", "address"])
         },
         {
             "name": "patch_ideas",
@@ -2615,6 +2647,9 @@ fn call_tool(host: &Host, name: &str, args: &Value) -> Result<String, String> {
         "call_graph" => tool_call_graph(host, args),
         "security_radar" => tool_security_radar(host, args),
         "deobf_patch" => tool_deobf_patch(host, args),
+        "cff_scan" => tool_cff_scan(host, args),
+        "cff_recover" => tool_cff_recover(host, args),
+        "cff_deflatten" => tool_cff_deflatten(host, args),
         "deobf_emulate_decryptor" => tool_deobf_emulate_decryptor(host, args),
         "deobf_stack_strings" => tool_deobf_stack_strings(host, args),
         "patch_ideas" => tool_patch_ideas(host, args),
@@ -4880,6 +4915,51 @@ fn tool_deobf_patch(host: &Host, args: &Value) -> Result<String, String> {
         "undo_entries": ctx.undo_len(),
     })
     .to_string())
+}
+
+fn tool_cff_scan(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let all = optional_bool(args, "all", false);
+    let offset = optional_usize(args, "offset", 0)?;
+    let limit = optional_usize(args, "limit", 100)?.clamp(1, 1000);
+    let ctx_guard = host.context(&path)?;
+    let found = crate::cff::scan(&ctx_guard, crate::cff::MAX_SCANNED)?;
+    let mut reply = crate::cff::report::scan(&found, all, offset, limit);
+    reply["path"] = json!(path);
+    Ok(reply.to_string())
+}
+
+fn tool_cff_recover(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let ctx_guard = host.context(&path)?;
+    reject_undefined_import(&ctx_guard, address)?;
+    let analysis = crate::cff::analyze(&ctx_guard, address)?;
+    let mut reply = crate::cff::report::recovery(&analysis);
+    reply["path"] = json!(path);
+    Ok(reply.to_string())
+}
+
+fn tool_cff_deflatten(host: &Host, args: &Value) -> Result<String, String> {
+    let path = file_arg(args)?;
+    let address = address_arg(args, "address")?;
+    let (mut reply, undo_entries) = if optional_bool(args, "apply", false) {
+        // One lock from the plan to the patch: they speak of the same bytes.
+        let mut ctx_guard = host.context_mut(&path)?;
+        let ctx = &mut *ctx_guard;
+        reject_undefined_import(ctx, address)?;
+        let plan = crate::cff::patch::plan(ctx, address)?;
+        crate::cff::patch::apply(ctx, &plan)?;
+        (crate::cff::report::plan(&plan, true), ctx.undo_len())
+    } else {
+        let ctx_guard = host.context(&path)?;
+        reject_undefined_import(&ctx_guard, address)?;
+        let plan = crate::cff::patch::plan(&ctx_guard, address)?;
+        (crate::cff::report::plan(&plan, false), ctx_guard.undo_len())
+    };
+    reply["path"] = json!(path);
+    reply["undo_entries"] = json!(undo_entries);
+    Ok(reply.to_string())
 }
 
 fn parse_hex_u64(text: &str) -> Result<u64, String> {
@@ -7539,7 +7619,10 @@ mod tests {
     fn read_only_refuses_the_calls_that_write_and_no_others() {
         let none = json!({});
         for name in WRITE_TOOLS {
-            let conditional = matches!(name, "emulate_function" | "identify_functions");
+            let conditional = matches!(
+                name,
+                "emulate_function" | "identify_functions" | "cff_deflatten"
+            );
             assert_eq!(writes(name, &none), !conditional, "{name}");
         }
         assert!(!writes("patch_callers", &json!({"dry_run": true})));
@@ -7551,6 +7634,8 @@ mod tests {
         assert!(writes("identify_functions", &json!({"apply": true})));
         assert!(writes("identify_functions", &json!({"apply": "TRUE"})));
         assert!(!writes("identify_functions", &json!({"apply": false})));
+        assert!(writes("cff_deflatten", &json!({"apply": true})));
+        assert!(!writes("cff_deflatten", &json!({"apply": false})));
         assert!(!writes("decompile", &none));
     }
 

@@ -14,6 +14,7 @@ pub mod assembler;
 pub mod axml;
 pub mod batch;
 pub mod call_graph;
+pub mod cff;
 pub mod clones;
 pub mod code_export;
 pub mod crash;
