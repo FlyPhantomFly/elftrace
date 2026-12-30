@@ -1,5 +1,6 @@
 //! Every bytecode version hermes-decomp has a table for, on a generated bundle,
-//! and the numbers of the two versions current React Native uses.
+//! the numbers of the two versions current React Native uses, and those of the
+//! one Hermes is developing.
 
 use elftrace::hermes::HermesBundle;
 use hbc_decomp::opcode::available_versions;
@@ -19,7 +20,7 @@ fn bundle(version: u32, body: &[u8]) -> Result<HermesBundle, String> {
 #[test]
 fn every_version_opens_disassembles_and_decompiles() {
     let versions = available_versions();
-    assert_eq!(versions.last(), Some(&99));
+    assert_eq!(versions.last(), Some(&100));
     for &version in versions {
         let bundle = bundle(version, &[]).unwrap_or_else(|e| panic!("v{version}: {e}"));
         assert_eq!(bundle.summary().version, version);
@@ -35,8 +36,8 @@ fn every_version_opens_disassembles_and_decompiles() {
 
 #[test]
 fn a_newer_version_is_refused_by_number() {
-    let error = bundle(100, &[]).err().expect("v100 has no table");
-    assert!(error.contains("v100") && error.contains("v99"), "{error}");
+    let error = bundle(101, &[]).err().expect("v101 has no table");
+    assert!(error.contains("v101") && error.contains("v100"), "{error}");
 }
 
 /// The released v99 compiler has no number-only greater-than jumps. A table with
@@ -62,4 +63,29 @@ fn v98_and_v99_number_opcodes_like_the_released_compilers() {
         assert_eq!(builtins[spawn_async], "HermesBuiltin.spawnAsync");
         assert_eq!(builtins[2], "Array.isArray");
     }
+}
+
+/// No released compiler builds v100. The table is that of static_h
+/// 64d47e223980; later builds differ under the same number.
+#[test]
+fn v100_tables_are_those_of_the_build_they_were_made_from() {
+    let format = BytecodeFormat::for_version(100).unwrap();
+    assert_eq!(format.definitions.len(), 221);
+    let definition = |name: &str| {
+        let found = format.definitions.iter().find(|d| d.name == name);
+        found.unwrap_or_else(|| panic!("v100 lacks {name}"))
+    };
+    assert_eq!(definition("Imul").opcode, 45);
+    for (name, operands) in [
+        ("NewObjectWithParent", 3),
+        ("NewFastArray", 3),
+        ("CreateThisForNew", 4),
+        ("CreateThisForSuper", 5),
+        ("IteratorClose", 2),
+    ] {
+        assert_eq!(definition(name).operand_types.len(), operands, "{name}");
+    }
+    let builtins = hbc_decomp::opcode::builtins_for_version(100);
+    assert_eq!(builtins.len(), 85);
+    assert_eq!(builtins[82], "HermesBuiltin.spawnAsync");
 }
