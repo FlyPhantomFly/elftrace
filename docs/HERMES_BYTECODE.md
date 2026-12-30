@@ -62,7 +62,9 @@ four (`60 00 00 00`) are the version, read backwards as usual: `0x60`, which is
 from.
 
 The version matters. It changes as React Native moves on, and instructions
-change with it. ELFTrace reads versions 40 to 99.
+change with it. ELFTrace reads versions 40 to 100. No released compiler writes
+100 yet, and ELFTrace reads it as one development build of Hermes writes it
+(`64d47e223980`).
 
 ### The functions
 

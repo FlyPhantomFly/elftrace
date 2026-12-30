@@ -1,5 +1,6 @@
 // Source of paths_v96.hbc, paths_v98.hbc and paths_v99.hbc:
 // hermesc -O -emit-binary -out paths_v99.hbc paths.js
+// paths_v100.hbc: the same command with a hermesc of static_h 64d47e223980.
 function literals() { return { a: 1, b: undefined, c: "x", d: null, e: true }; }
 function sharedTail(m) {
   const log = [];

@@ -1,9 +1,10 @@
 //! What the decompiler shows must do what the bytecode does. Each test is a
-//! mistake older versions made in bundles of the released compilers.
+//! mistake older versions made in bundles of the released compilers. v100 has
+//! no released compiler; its fixture is from a build of static_h 64d47e223980.
 
 use elftrace::hermes::HermesBundle;
 
-const VERSIONS: [u32; 3] = [96, 98, 99];
+const VERSIONS: [u32; 4] = [96, 98, 99, 100];
 
 fn bundle(version: u32) -> HermesBundle {
     let path = format!(

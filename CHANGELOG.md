@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Hermes bytecode 100.** Such a bundle now opens, disassembles and
+  decompiles. No released compiler writes this version yet, and Hermes still
+  changes it: ELFTrace reads it as the development build `64d47e223980` writes
+  it, and a bundle of a later build can read wrong. In bytecode 98 and newer, a
+  test for `null` or `undefined` is no longer shown as a test for `undefined`
+  alone.
+
 ## 4.7.0
 
 - **Fold fake branches.** Protectors add branches that always go one way, such

@@ -547,7 +547,7 @@ dependencies = [
 [[package]]
 name = "hbc-decomp"
 version = "0.2.4"
-source = "git+https://github.com/FlyPhantomFly/hermes-decomp.git?rev=59ad5380ff2f117e6bc3afe4eba9f0234d630fdf#59ad5380ff2f117e6bc3afe4eba9f0234d630fdf"
+source = "git+https://github.com/FlyPhantomFly/hermes-decomp.git?rev=1bd4ec9c38af94453f8211d58b608f3143db8e90#1bd4ec9c38af94453f8211d58b608f3143db8e90"
 dependencies = [
  "colored",
  "log",

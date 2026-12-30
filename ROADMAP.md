@@ -32,8 +32,10 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
   without its exported names.
 - **In-process Hermes.** An embedder without the helper or `elftrace-mcp` runs
   hermes-decomp on a thread, which a cancel abandons but cannot stop.
-- **Hermes bytecode 100.** Versions 40 to 99 are read; a version 100 bundle is
-  refused with a message saying so (item 114).
+- **Hermes bytecode 100.** No released compiler writes it. It is read as the
+  Hermes build `64d47e223980` writes it; later builds changed an instruction
+  and the builtin list under the same number, and such a bundle can read wrong
+  (item 114).
 - **Very large Hermes functions.** `export_code` writes a function over 512 KB
   as HASM: hermes-decomp needs many minutes for one.
 - **Hermes code that still reads wrong.** Small programs compiled with the
@@ -160,7 +162,7 @@ Every open item, in order. The details follow in the same order.
 | 87 | Patches that do not fit | Medium | M | Find free space |
 | 89 | Plugins for packages and bundles | Medium | M | A package context for scripts |
 | 91 | Ready for Android 17 | Medium | S | Ask for LAN access at API 37 |
-| 114 | Hermes bytecode 100 | Low | M | Raise when a compiler release builds it |
+| 114 | Hermes bytecode 100 | Low | S | Check the tables when a compiler release builds it |
 | 97 | .NET MAUI apps | Low | S | List the assemblies |
 | 98 | DEX version 041 | Low | S | Detect it and warn |
 | 99 | Split the largest files | Low | M | As other items touch them |
@@ -658,20 +660,20 @@ nothing a user can add to.
 
 The Android app comes first; the desktop server is kept working, not extended.
 
-#### 114. Hermes bytecode 100 (M, when a compiler release builds it)
+#### 114. Hermes bytecode 100 (S, when a compiler release builds it)
 
-The development branch of Hermes (`static_h`) already has
-[bytecode version 100](https://github.com/facebook/hermes/blob/static_h/include/hermes/BCGen/HBC/BytecodeVersion.h);
-the newest published compiler seen on npm, and React Native's nightly, build
-99, and so do two large current apps (2026-12-29). Add the
-opcode table, and whatever changed in the file layout, to our fork. Then prove
-it like the other versions: compile the expression programs with a version 100
-compiler, decompile, compile again and compare the runs. Raise the priority as
-soon as React Native ships it.
+Version 100 is read as the development build `64d47e223980` of Hermes
+(`static_h`) writes it; the expression programs compiled with that build run the
+same after decompiling as those of version 99. No released compiler builds it,
+and Hermes has since changed it without
+[changing the number](https://github.com/facebook/hermes/blob/static_h/include/hermes/BCGen/HBC/BytecodeVersion.h).
+When a release does, compare the tables with it
+(`tools/check_hermes_version.py`), update our fork and prove it again. Raise the
+priority as soon as React Native ships it.
 
-- **Checked:** measured: a bundle marked as version 100 is refused.
+- **Checked:** measured: bundles of that build open, disassemble and decompile.
 - **Touch:** `FlyPhantomFly/hermes-decomp` (`maintained`), the `rev` in
-  `elftrace-core/Cargo.toml`, `src/hermes.rs`.
+  `elftrace-core/Cargo.toml`.
 
 #### 97. .NET MAUI apps (S)
 
