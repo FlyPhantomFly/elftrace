@@ -755,11 +755,11 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
-### Unreleased
+### 4.7.0
 
 108. **Hear about an update the same day.** **Daily** asks Android for a check
     every 6 hours instead of every 24, an update of the app replaces the old job
-    by itself, and **Updates** says when the last check ran.
+    by itself, and **Updates** says when the last check ran, or that none has.
 
 109. **Fold bogus control flow.** `bcf_fold` and the **Fake branches** tab find
     branches that data nothing writes decides, and make each a jump or a `NOP`
