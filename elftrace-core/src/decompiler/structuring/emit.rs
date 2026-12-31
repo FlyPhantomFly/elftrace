@@ -53,10 +53,10 @@ pub fn emit_structured_c(
             let reg = arg_regs[idx];
             param_reg_map.insert(reg.to_lowercase(), p.name.clone());
             match codegen.arch {
-                crate::decompiler::arch::ArchKind::AArch64 => {
-                    if reg.starts_with('x') && !p.is_ptr && !p.is_fn_ptr {
-                        param_reg_map.insert(format!("w{}", &reg[1..]), p.name.clone());
-                    }
+                crate::decompiler::arch::ArchKind::AArch64
+                    if reg.starts_with('x') && !p.is_ptr && !p.is_fn_ptr =>
+                {
+                    param_reg_map.insert(format!("w{}", &reg[1..]), p.name.clone());
                 }
                 crate::decompiler::arch::ArchKind::X86_64 if !p.is_ptr && !p.is_fn_ptr => match reg
                 {

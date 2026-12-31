@@ -92,10 +92,8 @@ fn collect(directory: &Path, recursive: bool) -> Vec<PathBuf> {
                 continue;
             }
             match entry.file_type() {
-                Ok(kind) if kind.is_dir() => {
-                    if recursive && depth < MAX_DEPTH {
-                        pending.push((path, depth + 1));
-                    }
+                Ok(kind) if kind.is_dir() && recursive && depth < MAX_DEPTH => {
+                    pending.push((path, depth + 1));
                 }
                 Ok(kind) if kind.is_file() && is_package(&path) => found.push(path),
                 _ => {}

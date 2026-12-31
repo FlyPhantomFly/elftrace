@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Dependencies.** The engine now uses `jni` 0.22 and `parking_lot` 0.13, and
+  is built with Rust 1.95.0 (was 1.93.1). The release job uses
+  `action-gh-release` 3.1.1. A fault inside a call from the app into the engine
+  that was not already caught is now logged and returns an empty value.
 - **Hermes bytecode 100.** Such a bundle now opens, disassembles and
   decompiles. No released compiler writes this version yet, and Hermes still
   changes it: ELFTrace reads it as the development build `64d47e223980` writes
