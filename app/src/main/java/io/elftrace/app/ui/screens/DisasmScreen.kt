@@ -583,6 +583,8 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                 viewModel.undoLastPatch { addr ->
                                     Messages.show(if (addr >= 0) "Undid patch at 0x${addr.toString(16)}" else "Nothing to undo")
                                 }
+                                // The sheet shows the instruction as it was before.
+                                selectedInsn = null
                             },
                             SheetAction("Export", Icons.Default.SaveAlt, colors.primary) {
                                 viewModel.savePatchedBinary(context) { outcome ->

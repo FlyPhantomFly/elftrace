@@ -505,8 +505,9 @@ impl HermesBundle {
             .ok_or_else(|| format!("no function {id} in this bundle"))?;
         let options = DisasmOptions {
             show_offsets: true,
-            // Labels would replace instruction lines and break the row mapping.
-            show_labels: false,
+            // A label on its own line marks each place a jump, a switch or a try
+            // goes to, so an edit can move it. The rows skip those lines.
+            show_labels: true,
             resolve_strings: true,
             enable_color: false,
         };

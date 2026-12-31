@@ -45,7 +45,7 @@ unicorn-engine = { version = "2.1.5", default-features = false, features = ["arc
 # JS decompilation and HASM/string patch write-back. Not on crates.io, so pinned
 # to a rev for reproducible builds: the `maintained` branch of our fork, which
 # carries the fixes nobody has merged in the original (SymbioticSec/hermes-decomp).
-hbc-decomp = { git = "https://github.com/FlyPhantomFly/hermes-decomp.git", rev = "1bd4ec9c38af94453f8211d58b608f3143db8e90" }
+hbc-decomp = { git = "https://github.com/FlyPhantomFly/hermes-decomp.git", rev = "191d8986967ba18eab4ed5bde5548e7c9bcb2bdd" }
 # hbc-decomp builds its global pool itself with 64 MB worker stacks; declaring
 # rayon here lets hermes.rs pre-build that pool with a phone-sized thread count
 # and stack so the dep's build_global() becomes a no-op.

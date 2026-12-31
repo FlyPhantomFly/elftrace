@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- **Hermes instruction edits are checked, and jumps follow them** (item 115).
+  In **Edit HASM**, the one-instruction editor and `hbc_patch_function`, jumps,
+  `switch` cases and `try` blocks now stay with the `L<n>:` labels that the
+  listing shows, so lines can be added and removed on every bytecode version. A
+  number, register, string or jump that does not fit its place is refused with a
+  message; before, it was cut down or left pointing elsewhere without a word. A
+  function that shares its bytes with an identical one now gets its own copy,
+  where both changed before. A function too big for its short header, also after
+  a text change shifts it past 32 MB, gets the long header. A large function in
+  bytecode 96 and older no longer loses its `try` blocks when read. Checked by
+  running patched bundles in the Hermes engines for 60 to 100.
+- **ARM patches stay inside their instruction** (item 117). In a Thumb `it`
+  block, **NOP** over a 4-byte instruction writes `nop.w`, **Assemble** keeps
+  each place's size and condition, and a patch that would break the block is
+  refused. **True**, **False** and **Void** are refused where they would write
+  over the next function. The AArch64 assembler accepts the negative
+  post-index as the listing prints it, and now also `ccmp`, `ccmn`, `adc`,
+  `sbc`, `extr`, `hint`, the long multiply-and-add forms, the exclusive and
+  ordered loads and stores, and Thumb `rbit`.
+- **Screens show the change** (item 118). After **Patch String**, the open
+  function's **Disasm** and **Decompile** are reloaded. **Jump** on the ELF
+  **Hex** tab goes to the address. The instruction sheet closes on **Undo**.
+- **Guides: reading and patching.** The ELF page now says how to read ARM
+  instructions and how a patch changes the file, with three patches of the
+  sample library. The Hermes page explains the bytes, closures, common
+  instructions, large apps and what an instruction edit may do. The pages say
+  where versions up to 4.7.0 behave differently.
 - **Decompiled `JNI_OnLoad` always compiles.** When more argument registers were
   inferred than `jni.h` passes, the C named them without declaring them.
 - **Dependencies.** The engine now uses `parking_lot` 0.13 and is built with

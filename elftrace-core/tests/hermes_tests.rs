@@ -635,3 +635,96 @@ fn a_stack_trace_place_finds_its_function() {
         1
     );
 }
+
+/// The listing of function `name`, and its id.
+fn listing(bundle: &HermesBundle, name: &str) -> (u32, String) {
+    let id = bundle.functions(0, 1, name).items.remove(0).id;
+    (id, bundle.disasm(id).unwrap().hasm)
+}
+
+/// `hasm` with a `Mov r0, r0` at the very top, above any label there.
+fn one_line_longer(hasm: &str) -> String {
+    format!("Mov r0, r0\n{hasm}")
+}
+
+/// The instruction under each label that another line names, in the order the
+/// lines name them. It stays the same when a jump, a switch case or a `try`
+/// moves along with the instruction it leads to.
+fn destinations(hasm: &str) -> Vec<String> {
+    let lines: Vec<&str> = hasm.lines().collect();
+    let under = |label: &str| {
+        let at = lines.iter().position(|line| *line == format!("{label}:"));
+        let at = at.unwrap_or_else(|| panic!("no {label} in {hasm}"));
+        let next = lines[at + 1..].iter().find(|line| !line.ends_with(':'));
+        // Without the offset in front, and without the labels it names itself.
+        let text = next.expect("an instruction").split_once("  ").unwrap().1;
+        text.split([' ', ',']).next().unwrap().to_string()
+    };
+    hasm.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| {
+            word.starts_with('L') && word.len() > 1 && word[1..].bytes().all(|c| c.is_ascii_digit())
+        })
+        .map(under)
+        .collect()
+}
+
+#[test]
+fn patching_one_of_two_identical_functions_leaves_the_other() {
+    for name in ["patch_v96.hbc", "patch_v99.hbc"] {
+        let mut bundle = bundle(name);
+        let (member, before) = listing(&bundle, "isMember");
+        let (admin, other) = listing(&bundle, "isAdmin");
+        let offset = |b: &HermesBundle, id| b.disasm(id).unwrap().base_offset;
+        assert_eq!(offset(&bundle, member), offset(&bundle, admin), "{name}");
+
+        let edited = before.replace("100", "1");
+        assert_ne!(edited, before);
+        bundle.patch_function(member, &edited).unwrap();
+
+        let reopened = HermesBundle::open(bundle.export().to_vec(), name).unwrap();
+        assert_eq!(listing(&reopened, "isMember").1, edited, "{name}");
+        assert_eq!(listing(&reopened, "isAdmin").1, other, "{name}");
+        assert_ne!(
+            offset(&reopened, member),
+            offset(&reopened, admin),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_added_line_moves_jumps_switch_cases_and_try_blocks() {
+    for name in ["patch_v96.hbc", "patch_v99.hbc"] {
+        for function in ["guard", "color"] {
+            let mut bundle = bundle(name);
+            let (id, before) = listing(&bundle, function);
+            let rows = bundle.disasm(id).unwrap().rows.len();
+            bundle
+                .patch_function(id, &one_line_longer(&before))
+                .unwrap();
+
+            let reopened = HermesBundle::open(bundle.export().to_vec(), name).unwrap();
+            let (_, after) = listing(&reopened, function);
+            assert_eq!(reopened.disasm(id).unwrap().rows.len(), rows + 1);
+            assert!(!destinations(&before).is_empty(), "{name} {function}");
+            assert_eq!(
+                destinations(&after),
+                destinations(&before),
+                "{name} {function}\n{after}"
+            );
+            let code = reopened.decompile(id).unwrap();
+            assert_eq!(code.contains("catch"), function == "guard", "{code}");
+        }
+    }
+}
+
+#[test]
+fn a_number_that_does_not_fit_is_refused() {
+    let mut bundle = bundle("patch_v96.hbc");
+    let (id, before) = listing(&bundle, "isMember");
+    let error = bundle
+        .patch_function(id, &before.replace("100", "300"))
+        .unwrap_err();
+    assert!(error.contains("takes 0 to 255, not 300"), "{error}");
+    assert_eq!(bundle.summary().patches, 0);
+}
