@@ -374,6 +374,11 @@ impl<'a> CodeGenerator<'a> {
                  int64_t reserved_ = (int64_t)(uintptr_t)reserved;\n    \
                  (void)vm_;\n    (void)reserved_;\n\n",
             );
+            // More argument registers can be inferred than `jni.h` passes; the
+            // body still names them, so they become ordinary locals.
+            for p in func.inferred_params.iter().skip(2) {
+                out.push_str(&format!("    int64_t {} = 0;\n", p.name));
+            }
         }
 
         // Local variable declarations grouped by type (all referenced registers
