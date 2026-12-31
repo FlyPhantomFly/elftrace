@@ -45,6 +45,9 @@ All inputs are optional.
 Read the notes. If the emulator had to guess a value, the result may not match a
 real device.
 
+The line above the results says how the run ended. If it is not **Returned
+normally**, the function did not finish, so do not trust **Return**.
+
 A function that needs files, a network connection or a running Android app may
 stop early. That is a limit of emulation, not necessarily a fault in the file.
 
@@ -91,7 +94,10 @@ crashed.
 ## Patch a function
 
 A *patch* replaces instructions with different ones. ELFTrace applies patches to
-its copy in memory, so you can experiment freely.
+its copy in memory, so you can experiment freely. A patch overwrites bytes in
+place: nothing moves and the file does not grow. For a worked example with the
+bytes before and after, see
+[how patching works](ELF_FILES.md#how-patching-works).
 
 Tap an instruction in **Disasm**.
 
@@ -106,15 +112,62 @@ Under **PATCH**:
 | **True** | Return true (1) from the function |
 | **Void** | Return without setting a value |
 
+**True** and **False** are two instructions on ARM and x86: on 64-bit ARM they
+replace the instruction you tapped and the one after it. **NOP** and **Void**
+replace one. So check that a function has at least two instructions: on one that
+is only a `ret` or `bx lr` there is no room for them. ELFTrace then refuses, and
+names the function that would be written over. Versions up to 4.7.0 write over
+the start of that function without a warning.
+
 To force a whole function's answer, apply **True** or **False** to its *first*
 instruction. Returning from the middle of a function can leave the processor's
 stack in a bad state and crash the program, so only do that if you know the code
 allows it.
 
+Some newer libraries begin each function with `bti c` or `paciasp`. Besides
+their other work, these mark the function as a legal target for a call through a
+pointer, and a phone that enforces this stops the app when the mark is gone. If
+a function starts with `bti c`, apply **True** or **False** to the *second*
+instruction. If it starts with `paciasp`, first tap it, **Assemble** `bti c`
+over it, then apply the patch to the second instruction.
+
 On a conditional branch you are also offered **Always**, **Never** and
-**Invert**, which decide which way the program goes. On a call you are offered
-**Skip**, **Skip, return 0** and **Skip, return 1**, which leave the call out and
-pretend it gave that answer.
+**Invert**, which decide which way the program goes. Think about what the branch
+is for. One that ends a loop may then loop forever, and the check in front of a
+`switch` (`cmp` and `bhi`) keeps the program inside its table of cases.
+
+On a call you are offered **Skip**, **Skip, return 0** and **Skip, return 1**.
+**Skip** leaves the call out and keeps whatever was in the result register, often
+the first argument. The other two put 0 or 1 there. A function that ends by
+jumping to another one with a plain `b` is not offered **Skip**.
+
+### 32-bit code with `it` blocks
+
+Much 32-bit ARM code is Thumb, where an `it` instruction (`it ne`, `itt eq`,
+`ite gt`) makes the next one to four instructions conditional, one for each
+letter after the `i`. Each place in the block holds one instruction, 2 or 4
+bytes long. A 4-byte instruction is the one whose listing shows four bytes.
+
+ELFTrace keeps a block in step:
+
+- **NOP** over a 4-byte instruction writes one 4-byte `nop.w`, so the conditions
+  stay where they were.
+- **Assemble** replaces an instruction with one of the same size and the same
+  condition. You may type the mnemonic with or without the condition (`mov` or
+  `moveq` in a place that runs when `eq`). It refuses what cannot go there, such
+  as two instructions in the place of one, or a conditional branch.
+- To change the `it` itself, replace the whole block with it.
+- **True** and **False** are refused inside a block, where the return would
+  happen only under the block's condition.
+- A branch inside a block is offered **Never**, and not **Always** or
+  **Invert**.
+
+**Versions up to 4.7.0 do not do this.** **NOP** over a 4-byte instruction
+writes two 2-byte ones there, and the block's conditions fall on the wrong
+instructions without a warning. In those versions, **Assemble** `nop.w` to
+remove a 4-byte instruction, replace it only with another 4-byte one (such as
+`mov.w r0, #1`), and do not type a conditional branch: the processor rejects the
+result. A branch inside a block is offered none of the three buttons.
 
 ### Write your own instructions
 
@@ -126,11 +179,21 @@ mov w0, #1; ret
 
 You see the old code, the new code and the bytes before you apply anything. If
 the new code is shorter than the instruction it replaces, the gap is filled with
-`nop`.
+`nop`. If it is longer, it goes over the instructions that follow, so check the
+old code shown to see what you are losing.
 
 ELFTrace assembles the common integer, memory, branch and call instructions for
 ARM (32 and 64-bit) and x86. It does not assemble floating point or vector
-instructions. For those you can type the raw bytes in hex.
+instructions, nor some rare integer ones. For those you can type the raw bytes
+in hex. Versions up to 4.7.0 also lack `ccmp`, `adc`, `ldxr` and a few like them.
+
+An arm64 listing shows a negative step after a load or store as
+`#0xfffffffffffffff8`. You can type it as it is shown, or as `#-8`; versions up
+to 4.7.0 take only `#-8`.
+
+**Run** works on the patched code, so try a patch there before you export. In
+our tests on patched arm64, ARM and Thumb functions it gave the same results as
+a real processor.
 
 ### Several places at once
 

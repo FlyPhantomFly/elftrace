@@ -23,6 +23,9 @@ DEX and Hermes files contain bytecode.
 
 **Call.** An instruction that runs another function and then returns.
 
+**Closure.** A function together with the variables of the function it was made
+in.
+
 **Component.** One of the parts an Android app is made of: an activity,
 service, receiver or provider.
 
@@ -71,11 +74,18 @@ and parts.
 
 **Obfuscation.** Deliberately making code hard to read.
 
+**Opcode.** The byte or bits of an instruction that say which instruction it is.
+
+**Operand.** What an instruction works on: a register, a number, an address.
+
 **Packer.** A tool that hides or encrypts a program's code until it runs.
 
 **Patch.** A change made to compiled code.
 
 **Register.** A small, fast storage slot inside the processor, such as `x0`.
+
+**Relocation.** A place in a library that the phone fills in with a real
+address while loading it.
 
 **Section.** A named part of an ELF file, such as `.text` for code.
 

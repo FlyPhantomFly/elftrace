@@ -47,12 +47,21 @@ Open any function, then use the buttons on the **Disasm** tab.
 **Patch a string.** Tap **Patch String**, find the string, type the new value and
 tap **Patch String** again. Before you apply it, ELFTrace shows how many places
 use it. A string marked *property name* may be shared by many unrelated objects,
-so take care.
+so take care. In versions up to 4.7.0, open the function again from **Files** to
+see the new text; the screen you patched from still shows the old one.
 
 **Edit instructions.** **Edit HASM** opens the function as *HASM*, the text form
-of Hermes bytecode. Change it and tap **Apply Patch**. If the text cannot be
-assembled, you get an error and nothing changes. Very large functions cannot be
-edited as a whole; tap a single instruction in **Disasm** instead.
+of Hermes bytecode. Change it and tap **Apply Patch**. You can add and remove
+lines: jumps, `switch` cases and `try` blocks follow their `L25:` labels. If the
+text cannot be written as you meant it, you get an error that says why, and
+nothing changes. Functions whose HASM is over
+64 KB or 1,500 lines cannot be edited as a whole; tap a single instruction in
+**Disasm** instead.
+
+> **Read the [rules for editing instructions](HERMES_BYTECODE.md#rules-for-editing-instructions)
+> first.** ELFTrace checks that a function can be written, not that it does what
+> you want. In versions up to 4.7.0 an edit can also be accepted and still break
+> the function, for example by moving a jump's target or a `try` block.
 
 ## Keep and save your work
 

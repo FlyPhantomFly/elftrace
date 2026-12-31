@@ -52,8 +52,40 @@ Read the **Notes** in the result. The function may need files, the network or a
 running app, which the emulator does not have.
 
 **Assemble refuses my instruction.**
-Floating point and vector instructions are not supported. Enter the bytes in hex
-instead.
+Floating point, vector and a few integer instructions (such as `ccmp`, `adc` or
+`ldxr`) are not supported: enter the bytes in hex instead. A negative amount
+shown as `#0xfffffffffffffff8` must be typed as `#-8`.
+
+**The app crashes or behaves oddly after I patched a library.**
+The usual causes:
+
+- **True** or **False** was applied in the middle of a function, over a `bti c`
+  or `paciasp` at its start, or on a function only one instruction long.
+- The new code was longer than what it replaced and went over the next
+  instructions.
+- In 32-bit code, a shorter patch went over a 4-byte instruction
+  [inside an `it` block](PATCHING_AND_EMULATION.md#32-bit-code-with-it-blocks).
+- A branch you removed was a safety check, such as the one before a `switch`.
+
+**Undo**, and see [Patch a function](PATCHING_AND_EMULATION.md#patch-a-function).
+Some apps also check their own files.
+
+**My library patch has no effect.**
+Check that the app on the phone is the rebuilt one. A change to a pointer that
+the phone fills in while loading is
+[overwritten](ELF_FILES.md#before-you-rely-on-a-patch).
+
+**A Hermes function behaves wrongly after I edited it.**
+**Undo**, then check the
+[rules for editing instructions](HERMES_BYTECODE.md#rules-for-editing-instructions).
+In versions up to 4.7.0 a jump may point to the wrong place, a `try` or `switch`
+may be shifted, or a number or string may not have fit, all without a warning.
+Newer versions move or refuse those; what they cannot check is what your
+instructions mean.
+
+**Edit HASM says "string not in table".**
+HASM can only name text that is already in the bundle. Change an existing string
+with **Patch String** first.
 
 **Crash Report finds no frames in the library.**
 The report was written by another build of it, or by a different library. Open
