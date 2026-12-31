@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -43,7 +46,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toDrawable
@@ -57,6 +59,7 @@ import io.elftrace.app.core.Messages
 import io.elftrace.app.core.SavedFile
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.ui.theme.tr
 import kotlinx.coroutines.delay
 
@@ -146,10 +149,10 @@ internal fun MessageBar(message: Message, onDismiss: () -> Unit) {
                     color = if (message.error) colors.fault else colors.textPrimary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(max = dialogMaxHeight(0.4f, 320.dp))
+                        .verticalScroll(rememberScrollState())
                         .padding(vertical = 6.dp)
                         .semantics {
                             liveRegion = if (message.error) LiveRegionMode.Assertive else LiveRegionMode.Polite

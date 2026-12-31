@@ -628,7 +628,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text(tr("Go to Address"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                         Spacer(Modifier.height(4.dp))
                         Text("Enter virtual address to disassemble:", color = colors.textSecondary, fontSize = 11.sp)
@@ -1154,7 +1154,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                     border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(max = dialogMaxHeight())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)) {
                         Text(tr("Rename Function"), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.heading())
                         Spacer(Modifier.height(4.dp))
                         Text(tr("Enter new name for %s:", "0x" + "%08X".format(functionAddr)), color = colors.textSecondary, fontSize = 11.sp)

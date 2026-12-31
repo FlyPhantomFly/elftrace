@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -88,6 +89,7 @@ class SettingsSheetTest {
     private val installs = mutableListOf<String>()
     private var cancels = 0
     private var allows = 0
+    private var asks = 0
     private var notificationSettings = 0
     private val actions = UpdateActions(
         onSetNotify = { notifySwitches += it },
@@ -95,7 +97,8 @@ class SettingsSheetTest {
         onOpenNotificationSettings = { notificationSettings++ },
         onInstall = { installs += it.version },
         onCancelInstall = { cancels++ },
-        onAllowInstalls = { allows++ }
+        onAllowInstalls = { allows++ },
+        onAskAgain = { asks++ }
     )
 
     private fun show(
@@ -431,12 +434,22 @@ class SettingsSheetTest {
         compose.waitForIdle()
         compose.onNodeWithText("Allow").performScrollTo().performClick()
         assertEquals(1, allows)
+        compose.onNodeWithText("Install").assertDoesNotExist()
+
+        installState.value = UpdateInstallState.NeedsPermission("4.0.0", allowed = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Allow").assertDoesNotExist()
         compose.onNodeWithText("Install").performScrollTo().performClick()
         assertEquals(listOf("4.0.0", "4.0.0"), installs)
 
         installState.value = UpdateInstallState.Installing("4.0.0")
         compose.waitForIdle()
         compose.onNodeWithText("Android is asking you", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Ask again").performScrollTo().performClick()
+        assertEquals(1, asks)
+        compose.onNodeWithText("Cancel").performScrollTo().performClick()
+        assertEquals(2, cancels)
+        compose.onNodeWithText("Check for updates").performScrollTo().assertIsEnabled()
 
         installState.value = UpdateInstallState.Failed("4.0.0", "The download does not match SHA256SUMS")
         compose.waitForIdle()

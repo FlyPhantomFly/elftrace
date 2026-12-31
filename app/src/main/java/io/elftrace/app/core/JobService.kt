@@ -81,7 +81,14 @@ class JobService : Service() {
         /** Says how a job ended that the user did not see end. */
         fun finished(context: Context, text: String) {
             channel(context)
-            notify(context, DONE_ID, base(context).setContentTitle(text).setAutoCancel(true).build())
+            // A title is one line and cuts off; the expanded text shows it all.
+            val notification = base(context)
+                .setContentTitle("ELFTrace")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .build()
+            notify(context, DONE_ID, notification)
         }
 
         fun clearFinished(context: Context) = NotificationManagerCompat.from(context).cancel(DONE_ID)
@@ -90,6 +97,7 @@ class JobService : Service() {
             base(context)
                 .setContentTitle(title)
                 .setContentText(detail)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 // Android otherwise holds it back for ten seconds.

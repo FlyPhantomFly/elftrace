@@ -33,6 +33,7 @@ import io.elftrace.app.core.JobService
 import io.elftrace.app.core.NativeBackend
 import io.elftrace.app.core.UpdateNotification
 import io.elftrace.app.core.UpdateSchedule
+import io.elftrace.app.ui.components.LeaveOnSecondBack
 import io.elftrace.app.ui.components.MessageBarHost
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.screens.*
@@ -141,12 +142,12 @@ class AppActivity : ComponentActivity() {
                     val beside = window.isWide && (elfOpen || hermesActive)
                     SideEffect { viewModel.codeBeside = beside }
 
-                    // Sheets and the package screen answer Back before this does. On
-                    // Files it is off, so Android shows the way out of the app.
+                    // Sheets and the package screen answer Back before these do. With
+                    // nothing left to step back to, leaving the app takes two presses.
                     val trail by viewModel.trail.state.collectAsState()
-                    BackHandler(enabled = currentScreen != Screen.Files || (beside && trail.back.isNotEmpty())) {
-                        viewModel.systemBack()
-                    }
+                    val canStepBack = currentScreen != Screen.Files || (beside && trail.back.isNotEmpty())
+                    LeaveOnSecondBack(atStart = !canStepBack)
+                    BackHandler(enabled = canStepBack) { viewModel.systemBack() }
                     val jobs by viewModel.jobs.collectAsState()
                     AppShell(
                         window = window,
@@ -221,8 +222,14 @@ class AppActivity : ComponentActivity() {
         viewModel.receiveIncomingFile(incoming.uri, incoming.fallbackName)
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.appOnScreen.value = true
+    }
+
     override fun onStop() {
         super.onStop()
+        viewModel.appOnScreen.value = false
         if (isChangingConfigurations) return
         viewModel.rememberPlace()
         showJobs(viewModel.jobs.value.filter { it.lasting })

@@ -21,6 +21,7 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.util.Date
 import javax.security.auth.x500.X500Principal
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 
@@ -138,6 +139,7 @@ class PackageInstall(private val context: Context) {
         params.setAppPackageName(packageName)
         val id = installer.createSession(params)
         var committed = false
+        var canceled = false
         try {
             return installer.openSession(id).use { session ->
                 files.forEach { file ->
@@ -154,7 +156,13 @@ class PackageInstall(private val context: Context) {
                                     val question = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
                                     // Without its question the answer would never come.
                                     val asked = runCatching {
-                                        context.startActivity(question!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        // Android would otherwise bring back an earlier, withdrawn
+                                        // question and drop this one, whose answer we wait for.
+                                        context.startActivity(
+                                            question!!.addFlags(
+                                                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                            )
+                                        )
                                     }
                                     if (asked.isFailure) finish("Android could not open its question")
                                 }
@@ -182,8 +190,12 @@ class PackageInstall(private val context: Context) {
                     committed = true
                 }
             }
+        } catch (e: CancellationException) {
+            canceled = true
+            throw e
         } finally {
-            if (!committed) runCatching { installer.abandonSession(id) }
+            // A canceled wait also withdraws the session, so Android stops asking about it.
+            if (!committed || canceled) runCatching { installer.abandonSession(id) }
         }
     }
 }
