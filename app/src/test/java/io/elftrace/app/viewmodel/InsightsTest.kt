@@ -1,6 +1,7 @@
 package io.elftrace.app.viewmodel
 
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -18,7 +19,8 @@ import org.junit.Test
 
 /** The analyses' state against an engine that records what it is asked. */
 class InsightsTest {
-    private val asked: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
+    // Copied on write: the engine's threads add to it while a wait counts it.
+    private val asked: MutableList<Pair<String, String>> = CopyOnWriteArrayList()
     private val canceled: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
     private val nopped: MutableList<List<Long>> = Collections.synchronizedList(mutableListOf())
     private val refused = mutableSetOf<Long>()
