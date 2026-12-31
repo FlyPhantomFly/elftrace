@@ -7,6 +7,9 @@ updates:
     schedule: { interval: weekly }
     ignore:
       - dependency-name: hbc-decomp
+      # 0.22 fails under ARM translation (see elftrace-core/Cargo.toml).
+      - dependency-name: jni
+        versions: [">=0.22"]
     groups:
       # These share traits and only build when all of them move together.
       signatures:

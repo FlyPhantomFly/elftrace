@@ -11,7 +11,10 @@ crate-type = ["cdylib", "rlib"]
 object = { version = "0.41", default-features = false, features = ["read_core", "elf", "std"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
-jni = "0.22"
+# Not 0.22: it takes Java's one-byte boolean as a Rust bool, and under ARM
+# translation (x86_64 emulators) the register's upper bytes are not zero, so
+# every JNI call that checks for an exception fails.
+jni = "0.21"
 # "full" keeps CAPSTONE_DIET off (diet mode drops mnemonic/op strings); the
 # default `support_all_archs` would compile all 18 disassemblers into the .so,
 # so enable only the architectures disasm.rs can reach.
