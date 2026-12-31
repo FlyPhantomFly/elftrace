@@ -8,6 +8,21 @@
   it, and a bundle of a later build can read wrong. In bytecode 98 and newer, a
   test for `null` or `undefined` is no longer shown as a test for `undefined`
   alone.
+- **Back twice to leave.** On the start screen, one press of Back closed
+  ELFTrace. It now says *Press back again to leave ELFTrace*, and the next press
+  leaves.
+- **Pop-ups are no longer cut off.** A long message at the bottom of the screen
+  stopped after six lines; it now scrolls. Several small dialogs (going to an
+  address, editing bytes or an instruction, renaming, confirming) scroll when
+  large text or a short screen leaves no room for their buttons. The
+  notification of a finished job shows its whole sentence.
+- **An update no longer gets stuck.** If Android's question to install never
+  appeared, or went away unanswered, **Updates** waited for good and **Check for
+  updates** stayed off. You can now ask again or cancel. ELFTrace asks only
+  while it is on screen, and a download goes on when you change tabs.
+- **Allow looks like the button to press.** Before ELFTrace may install an
+  update, only **Allow** shows, filled. It looked switched off next to
+  **Install**, which could not work yet.
 
 ## 4.7.0
 

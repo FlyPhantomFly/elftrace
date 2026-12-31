@@ -121,6 +121,7 @@ internal val TRANSLATIONS: List<Row> = listOf(
     // Common actions
     row("Add", "जोड़ें", "Добавить"),
     row("Allow", "अनुमति दें", "Разрешить"),
+    row("Ask again", "फिर पूछें", "Спросить снова"),
     row("Apply", "लागू करें", "Применить"),
     row("Back", "वापस", "Назад"),
     row("Cancel", "रद्द करें", "Отмена"),

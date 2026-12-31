@@ -7,9 +7,11 @@ import java.net.HttpURLConnection
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -49,6 +51,7 @@ class UpdateInstallerTest {
         var verdict: String? = null,
         var allowed: Boolean = true,
         var installAnswer: String? = null,
+        var unanswered: Int = 0,
         val holdDownload: CountDownLatch? = null
     ) : UpdateSteps {
         var downloads = 0
@@ -92,6 +95,8 @@ class UpdateInstallerTest {
 
         override suspend fun install(apk: File): String? {
             installs += apk
+            // A question Android lost: no answer ever comes.
+            if (unanswered-- > 0) awaitCancellation()
             return installAnswer
         }
     }
@@ -202,5 +207,56 @@ class UpdateInstallerTest {
         assertEquals(1, steps.downloads)
         assertTrue(steps.installs.isEmpty())
         assertFalse(File(steps.directory, "ELFTrace_4.1.0.apk").exists())
+    }
+
+    private fun UpdateInstaller.waitFor(found: (UpdateInstallState) -> Boolean) = runBlocking {
+        withTimeout(10_000) { state.first(found) }
+    }
+
+    @Test
+    fun `a question that never comes back can be asked again without downloading`() {
+        val steps = FakeSteps(unanswered = 1)
+        val installer = UpdateInstaller(scope, steps)
+        installer.start(release)
+        installer.waitFor { it is UpdateInstallState.Installing }
+        installer.askAgain(release)
+        assertEquals(UpdateInstallState.Installed("4.1.0"), installer.await())
+        assertEquals(1, steps.downloads)
+        assertEquals(2, steps.installs.size)
+    }
+
+    @Test
+    fun `waiting for Android's answer can be canceled and keeps the download`() {
+        val steps = FakeSteps(unanswered = 1)
+        val installer = UpdateInstaller(scope, steps)
+        installer.start(release)
+        installer.waitFor { it is UpdateInstallState.Installing }
+        installer.cancel()
+        assertEquals(UpdateInstallState.Idle, installer.await())
+        assertTrue(File(steps.directory, "ELFTrace_4.1.0.apk").isFile)
+    }
+
+    @Test
+    fun `Android is asked only once the app is on screen`() {
+        val steps = FakeSteps()
+        val onScreen = CompletableDeferred<Unit>()
+        val installer = UpdateInstaller(scope, steps) { onScreen.await() }
+        installer.start(release)
+        installer.waitFor { it is UpdateInstallState.Verifying }
+        Thread.sleep(200)
+        assertTrue(steps.installs.isEmpty())
+        onScreen.complete(Unit)
+        assertEquals(UpdateInstallState.Installed("4.1.0"), installer.await())
+    }
+
+    @Test
+    fun `the permission given in Android's settings shows on return`() {
+        val steps = FakeSteps(allowed = false)
+        val installer = UpdateInstaller(scope, steps)
+        installer.start(release)
+        assertEquals(UpdateInstallState.NeedsPermission("4.1.0"), installer.await())
+        steps.allowed = true
+        installer.refreshPermission()
+        assertEquals(UpdateInstallState.NeedsPermission("4.1.0", allowed = true), installer.state.value)
     }
 }

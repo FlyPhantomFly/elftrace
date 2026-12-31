@@ -55,13 +55,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import io.elftrace.app.BuildConfig
-import io.elftrace.app.core.AndroidUpdateSteps
 import io.elftrace.app.core.AppUpdateChecker
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InstalledApp
 import io.elftrace.app.core.McpServer
 import io.elftrace.app.core.Messages
-import io.elftrace.app.core.UpdateDownload
 import io.elftrace.app.core.UpdateNotification
 import io.elftrace.app.core.UpdateSchedule
 import io.elftrace.app.core.UpdateSettings
@@ -91,8 +89,6 @@ import io.elftrace.app.viewmodel.Suggestion
 import io.elftrace.app.viewmodel.SuggestionTarget
 import io.elftrace.app.viewmodel.Tool
 import io.elftrace.app.viewmodel.UpdateCheckState
-import io.elftrace.app.viewmodel.UpdateChecker
-import io.elftrace.app.viewmodel.UpdateInstaller
 import io.elftrace.app.viewmodel.suggestionsFor
 import java.io.File
 import java.io.FileOutputStream
@@ -178,7 +174,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
     var showSettings by remember { mutableStateOf(false) }
     var mcpRunning by remember { mutableStateOf(false) }
     var settingsTab by remember { mutableIntStateOf(0) }
-    val updateChecker = remember { UpdateChecker(BuildConfig.VERSION_NAME) }
+    val updateChecker = viewModel.updateChecker
     val updateState by updateChecker.state.collectAsState()
     val updateSettings = remember { UpdateSettings(context) }
     fun readNotify() = UpdateNotifyUi(
@@ -188,18 +184,13 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         lastCheck = updateSettings.lastCheck
     )
     var notifyUi by remember { mutableStateOf(readNotify()) }
-    val updateInstaller = remember { UpdateInstaller(coroutineScope, AndroidUpdateSteps(context)) }
+    val updateInstaller = viewModel.updateInstaller
     val installState by updateInstaller.state.collectAsState()
     // A permission or notification switch changed in Android's settings shows on return.
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         notifyUi = readNotify()
+        updateInstaller.refreshPermission()
         onPauseOrDispose { }
-    }
-    // An install that finished, or a download of an earlier run, leaves an APK behind.
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            if (!updateInstaller.busy) UpdateDownload.clear(context.cacheDir)
-        }
     }
     // What the user saw for themselves needs no notification later.
     LaunchedEffect(updateState) {
@@ -228,9 +219,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
         if (!updatesRequested) return@LaunchedEffect
         settingsTab = 1
         showSettings = true
-        // Not in this effect: clearing the request below restarts it, which
-        // would cancel the check halfway.
-        coroutineScope.launch { updateChecker.checkForUpdate() }
+        viewModel.checkForUpdate()
         viewModel.updatesRequested.value = false
     }
 
@@ -1397,7 +1386,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     showLicenses = true
                 },
                 onCheckForUpdates = {
-                    coroutineScope.launch { updateChecker.checkForUpdate() }
+                    viewModel.checkForUpdate()
                 },
                 initialTab = settingsTab,
                 notify = notifyUi,
@@ -1424,6 +1413,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     },
                     onInstall = updateInstaller::start,
                     onCancelInstall = updateInstaller::cancel,
+                    onAskAgain = updateInstaller::askAgain,
                     onAllowInstalls = {
                         runCatching { updateInstaller.allowInstalls() }.onFailure {
                             Messages.show("Android has no setting for this")

@@ -11,6 +11,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.elftrace.app.BuildConfig
+import io.elftrace.app.core.AndroidUpdateSteps
 import io.elftrace.app.core.ApkBuilder
 import io.elftrace.app.core.BinaryExport
 import io.elftrace.app.core.CodeExportException
@@ -34,6 +35,7 @@ import io.elftrace.app.core.PluginShelf
 import io.elftrace.app.core.RebuildKey
 import io.elftrace.app.core.RebuiltPackage
 import io.elftrace.app.core.SearchKind
+import io.elftrace.app.core.UpdateDownload
 import io.elftrace.app.core.db.BookmarkRecord
 import io.elftrace.app.core.db.KIND_ELF
 import io.elftrace.app.core.db.KIND_HERMES
@@ -62,6 +64,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -123,6 +126,26 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     // `application` is private in AndroidViewModel (newer lifecycle), so keep
     // our own reference for asset loading.
     private val appContext: Application = app
+
+    // Here rather than on a screen: a check or a download goes on while the
+    // user changes tabs.
+    val updateChecker = UpdateChecker(BuildConfig.VERSION_NAME)
+
+    /** AppActivity sets this; Android's install question is only asked while it is true. */
+    val appOnScreen = MutableStateFlow(false)
+
+    val updateInstaller by lazy {
+        UpdateInstaller(viewModelScope, AndroidUpdateSteps(appContext), awaitOnScreen = { appOnScreen.first { it } })
+    }
+
+    fun checkForUpdate() {
+        viewModelScope.launch { updateChecker.checkForUpdate() }
+    }
+
+    init {
+        // An install that finished, or a download of an earlier run, leaves an APK behind.
+        viewModelScope.launch(Dispatchers.IO) { UpdateDownload.clear(appContext.cacheDir) }
+    }
 
     // / Single-threaded dispatcher for all native (JNI) calls. `ElfContext` and
     // / its Unicorn engine are not thread-safe; one thread avoids data races and

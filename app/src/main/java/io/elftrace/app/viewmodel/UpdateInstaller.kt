@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -27,8 +28,8 @@ sealed interface UpdateInstallState {
     data class Downloading(val version: String, val received: Long, val total: Long) : UpdateInstallState
     data class Verifying(val version: String) : UpdateInstallState
 
-    /** Android needs the user to allow this app to install apps first. */
-    data class NeedsPermission(val version: String) : UpdateInstallState
+    /** Android needs the user to allow this app to install apps first; [allowed] once they have. */
+    data class NeedsPermission(val version: String, val allowed: Boolean = false) : UpdateInstallState
 
     /** The APK is proven and Android's installer is asking the user. */
     data class Installing(val version: String) : UpdateInstallState
@@ -74,7 +75,9 @@ interface UpdateSteps {
  */
 class UpdateInstaller(
     private val scope: CoroutineScope,
-    private val steps: UpdateSteps
+    private val steps: UpdateSteps,
+    /** Returns once the app is on screen: Android drops a question asked from the background. */
+    private val awaitOnScreen: suspend () -> Unit = {}
 ) {
     private val _state = MutableStateFlow<UpdateInstallState>(UpdateInstallState.Idle)
     val state: StateFlow<UpdateInstallState> = _state.asStateFlow()
@@ -82,7 +85,7 @@ class UpdateInstaller(
     private var proven: Pair<String, File>? = null
 
     val busy: Boolean
-        get() = job?.isActive == true
+        get() = job?.isCompleted == false
 
     /** Starts (or retries) the update to [release]; ignored while one runs. */
     fun start(release: ReleaseInfo) {
@@ -90,11 +93,28 @@ class UpdateInstaller(
         job = scope.launch { run(release) }
     }
 
-    /** Stops a download or check; Android's own question cannot be withdrawn. */
+    /** Stops a download or check, or stops waiting for Android's answer. */
     fun cancel() {
-        val running = job ?: return
-        if (_state.value is UpdateInstallState.Installing) return
-        running.cancel()
+        job?.cancel()
+    }
+
+    /**
+     * Asks Android's question again. It can be lost without an answer, and
+     * nothing else would end the wait then.
+     */
+    fun askAgain(release: ReleaseInfo) {
+        val waiting = job ?: return
+        if (_state.value !is UpdateInstallState.Installing) return
+        job = scope.launch {
+            waiting.cancelAndJoin()
+            run(release)
+        }
+    }
+
+    /** The user may have changed the Install unknown apps switch meanwhile. */
+    fun refreshPermission() {
+        val waiting = _state.value as? UpdateInstallState.NeedsPermission ?: return
+        _state.value = waiting.copy(allowed = steps.mayInstall())
     }
 
     /** Opens the Install unknown apps switch; the user then taps Install again. */
@@ -106,6 +126,7 @@ class UpdateInstaller(
         try {
             val ready = proven?.takeIf { (v, file) -> v == version && file.isFile }?.second
                 ?: download(release, target)
+            awaitOnScreen()
             if (!steps.mayInstall()) {
                 _state.value = UpdateInstallState.NeedsPermission(version)
                 return

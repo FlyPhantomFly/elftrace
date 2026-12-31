@@ -89,6 +89,7 @@ data class UpdateActions(
     val onOpenNotificationSettings: () -> Unit = {},
     val onInstall: (ReleaseInfo) -> Unit = {},
     val onCancelInstall: () -> Unit = {},
+    val onAskAgain: (ReleaseInfo) -> Unit = {},
     val onAllowInstalls: () -> Unit = {}
 )
 
@@ -501,27 +502,40 @@ private fun InstallUpdate(
             }
             is UpdateInstallState.NeedsPermission -> {
                 Text(
-                    "The download is verified. Android needs you to allow ELFTrace to install " +
-                        "apps: turn on Install unknown apps, come back and tap Install.",
+                    if (current.allowed) {
+                        "The download is verified, and ELFTrace may install it now."
+                    } else {
+                        "The download is verified. Android needs you to allow ELFTrace to install " +
+                            "apps: tap Allow, turn on Install unknown apps and come back."
+                    },
                     color = colors.textSecondary,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
                 )
                 Spacer(Modifier.height(8.dp))
-                Row {
-                    DialogSecondaryButton(label = "Allow", onClick = actions.onAllowInstalls)
-                    Spacer(Modifier.width(8.dp))
+                // One button, the next step, filled: an outlined one reads as switched off.
+                if (current.allowed) {
                     DialogPrimaryButton(label = "Install", onClick = { actions.onInstall(release) })
+                } else {
+                    DialogPrimaryButton(label = "Allow", onClick = actions.onAllowInstalls)
                 }
             }
-            is UpdateInstallState.Installing -> Text(
-                "Verified. Android is asking you to install version ${current.version}; " +
-                    "ELFTrace closes while it updates.",
-                color = colors.address,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.Medium
-            )
+            is UpdateInstallState.Installing -> {
+                Text(
+                    "Verified. Android is asking you to install version ${current.version}; " +
+                        "ELFTrace closes while it updates. If you see no question, ask again.",
+                    color = colors.address,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(8.dp))
+                Row {
+                    DialogSecondaryButton(label = "Cancel", onClick = actions.onCancelInstall)
+                    Spacer(Modifier.width(8.dp))
+                    DialogPrimaryButton(label = "Ask again", onClick = { actions.onAskAgain(release) })
+                }
+            }
             is UpdateInstallState.Installed -> Text(
                 "Version ${current.version} is installed. Open ELFTrace again to use it.",
                 color = colors.address,
@@ -545,8 +559,7 @@ private fun InstallUpdate(
 
 private fun installRunning(state: UpdateInstallState): Boolean =
     state is UpdateInstallState.Downloading ||
-        state is UpdateInstallState.Verifying ||
-        state is UpdateInstallState.Installing
+        state is UpdateInstallState.Verifying
 
 private fun installVersion(state: UpdateInstallState): String? = when (state) {
     UpdateInstallState.Idle -> null
