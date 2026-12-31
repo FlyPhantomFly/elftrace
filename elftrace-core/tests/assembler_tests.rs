@@ -6,7 +6,9 @@ use elftrace::assembler::{assemble, Mode};
 use elftrace::decompiler::find_function_range;
 use elftrace::disasm::disassemble;
 use elftrace::elf_parser::ElfContext;
-use elftrace::patcher::{assemble_and_patch, patch_ideas, plan_patch};
+use elftrace::patcher::{
+    apply_quick_patch, assemble_and_patch, nop_bytes_at, patch_ideas, plan_patch, QuickPatchType,
+};
 
 fn fixture(name: &str) -> ElfContext {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -331,5 +333,102 @@ fn damaged_text_is_an_error_and_never_a_crash() {
                 }
             }
         }
+    }
+}
+
+/// A Thumb function of the fixture with `code` written over its start.
+fn with_code(code: &[u8]) -> (ElfContext, u64) {
+    let mut ctx = fixture("arm32_sample.so");
+    let start = ctx
+        .syms_map
+        .values()
+        .find(|s| s.thumb && s.size >= 24 && ctx.is_executable_address(s.value))
+        .expect("a Thumb function")
+        .value;
+    ctx.patch_bytes(start, code).unwrap();
+    (ctx, start)
+}
+
+#[test]
+fn an_it_block_keeps_its_instructions() {
+    // cmp r0, #0; itt ne; addne.w r0, r0, #0x100; addne r0, #1; bx lr
+    let (mut ctx, start) = with_code(&[
+        0x00, 0x28, 0x1c, 0xbf, 0x00, 0xf5, 0x80, 0x70, 0x01, 0x30, 0x70, 0x47,
+    ]);
+    let (it, wide, narrow) = (start + 2, start + 4, start + 8);
+    let bytes =
+        |ctx: &ElfContext, at: u64, text: &str| plan_patch(ctx, at | 1, text).map(|p| p.bytes);
+    let refused =
+        |ctx: &ElfContext, at: u64, text: &str| plan_patch(ctx, at | 1, text).unwrap_err();
+
+    // Two 2-byte `nop`s would be two instructions of the block.
+    let nop_w = vec![0xaf, 0xf3, 0x00, 0x80];
+    assert_eq!(nop_bytes_at(&ctx, wide, true), Some(nop_w.clone()));
+    assert_eq!(bytes(&ctx, wide, "nop"), Ok(nop_w));
+    // A shorter instruction is written in its 4-byte form, which sets no flags.
+    let plan = plan_patch(&ctx, wide | 1, "movs r0, #9").unwrap();
+    assert_eq!(plan.bytes, [0x4f, 0xf0, 0x09, 0x00]);
+    assert_eq!(plan.text, ["movne.w r0, #9"]);
+    assert_eq!(plan.replaces, ["addne.w r0, r0, #0x100"]);
+    // What the listing shows can be typed back.
+    assert_eq!(bytes(&ctx, narrow, "addne r0, #1"), Ok(vec![0x01, 0x30]));
+    assert!(refused(&ctx, narrow, "moveq r0, #1").contains("runs when `ne`"));
+    let listed = plan_patch(&ctx, wide | 1, "addne.w r0, r0, #0x100").unwrap();
+    assert_eq!(listed.bytes, [0x00, 0xf5, 0x80, 0x70]);
+
+    assert!(refused(&ctx, narrow, "mov.w r0, #1").contains("one instruction of 2 bytes"));
+    assert!(refused(&ctx, wide, "beq #0x100").contains("conditional branch"));
+    assert!(refused(&ctx, wide, "b #0x100").contains("last instruction"));
+    assert!(refused(&ctx, it, "movs r0, #1; movs r0, #2").contains("only part of its block"));
+    // The `it` alone, or with its whole block, can be replaced.
+    assert_eq!(bytes(&ctx, it, "nop"), Ok(vec![0x00, 0xbf]));
+    assert_eq!(
+        bytes(&ctx, it, "nop; adds r0, #5; adds r0, #6; nop"),
+        Ok(vec![0x00, 0xbf, 0x05, 0x30, 0x06, 0x30, 0x00, 0xbf])
+    );
+
+    let forced = apply_quick_patch(&mut ctx, narrow, QuickPatchType::ReturnVoid, true);
+    assert!(!forced.success);
+    assert!(forced.error.unwrap().contains("`it` block"));
+}
+
+#[test]
+fn a_branch_in_an_it_block_can_only_be_left_out() {
+    // cmp r0, #0; it ne; bne +2; bx lr
+    let (ctx, start) = with_code(&[0x00, 0x28, 0x18, 0xbf, 0x01, 0xe0, 0x70, 0x47]);
+    let kinds: Vec<_> = patch_ideas(&ctx, (start + 4) | 1)
+        .iter()
+        .map(|idea| idea.kind)
+        .collect();
+    assert_eq!(kinds, ["never"]);
+}
+
+#[test]
+fn a_forced_return_does_not_run_into_the_next_function() {
+    let mut ctx = fixture("arm32_sample.so");
+    // `bx lr` alone, with the next function right behind it.
+    let tiny = address(&ctx, "__emutls_unregister_key");
+    for kind in [QuickPatchType::ReturnTrue, QuickPatchType::ReturnFalse] {
+        let result = apply_quick_patch(&mut ctx, tiny, kind, true);
+        assert!(!result.success);
+        let error = result.error.unwrap();
+        assert!(error.contains("__on_dlclose_late"), "{error}");
+    }
+    assert!(apply_quick_patch(&mut ctx, tiny, QuickPatchType::ReturnVoid, true).success);
+}
+
+#[test]
+fn a_negative_step_as_the_listing_prints_it_assembles() {
+    for (listed, plain) in [
+        ("ldr x11, [x27], #0xfffffffffffffff8", "ldr x11, [x27], #-8"),
+        ("strb w11, [x8], #0xffffffffffffffff", "strb w11, [x8], #-1"),
+        (
+            "ldp x1, x2, [x3], #0xfffffffffffffff0",
+            "ldp x1, x2, [x3], #-16",
+        ),
+    ] {
+        let bytes = assemble(Mode::Arm64, listed, 0x1000);
+        assert_eq!(bytes, assemble(Mode::Arm64, plain, 0x1000), "{listed}");
+        assert!(bytes.is_ok(), "{listed}: {bytes:?}");
     }
 }

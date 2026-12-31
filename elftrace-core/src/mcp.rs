@@ -2203,7 +2203,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_disasm",
-            "description": "Disassemble one function by id: {id, name, base_offset, rows:[{offset, size, mnemonic, operands}]}. Set 'hasm' to true to also get the whole function as HASM text, which is the input hbc_patch_function expects.",
+            "description": "Disassemble one function by id: {id, name, base_offset, rows:[{offset, size, mnemonic, operands}]}. Set 'hasm' to true to also get the whole function as HASM text, which is the input hbc_patch_function expects; an L<n> line stands above each place a jump, a switch case or a try leads to.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
                 "id": int_prop("Function id from hbc_functions"),
@@ -2240,7 +2240,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "hbc_patch_function",
-            "description": "Replace one function body with edited HASM and keep it in the server's copy of the bundle. The full function is reassembled and the result re-parsed before the patch is accepted, so a syntax error changes nothing and returns the assembler message. Nothing reaches disk until hbc_save.",
+            "description": "Replace one function body with edited HASM and keep it in the server's copy of the bundle. Jumps, switch cases and try blocks lead to their L<n> labels wherever those are, so lines can be added or removed; keep each label above the instruction it names. A number that does not fit its instruction is refused. A function that shares its bytes with another gets a copy of its own. The full function is reassembled and the result re-parsed before the patch is accepted, so a mistake changes nothing and returns the assembler message. Nothing reaches disk until hbc_save.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .hbc / index.android.bundle"),
                 "id": int_prop("Function id to replace"),

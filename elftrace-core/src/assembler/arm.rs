@@ -38,7 +38,7 @@ const OTHERS: &[&str] = &[
     "ldrh", "strh", "ldrsb", "ldrsh", "ldrd", "strd", "push", "pop", "ldm", "stm", "ldmia",
     "stmia", "ldmib", "stmib", "ldmda", "stmda", "ldmdb", "stmdb", "b", "bl", "blx", "bx", "svc",
     "bkpt", "udf", "nop", "mls", "udiv", "sdiv", "uxtb", "uxth", "sxtb", "sxth", "clz", "rev",
-    "cbz", "cbnz", "adr", "ubfx", "sbfx", "bfi", "bfc",
+    "rbit", "cbz", "cbnz", "adr", "ubfx", "sbfx", "bfi", "bfc",
 ];
 
 /// A mnemonic taken apart: `addseq.w`.

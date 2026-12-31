@@ -123,6 +123,14 @@ pub fn resolve_seed_patch(
                 other => crate::patcher::quick_patch_bytes(e_machine, other, is_thumb),
             }
             .ok_or_else(|| format!("Unsupported e_machine: {}", e_machine))
+            .and_then(|bytes| {
+                if ptype != QuickPatchType::Nop {
+                    let thumb = e_machine == 40 && is_thumb;
+                    let at = ctx.code_address(address);
+                    crate::patcher::check_forced_return(ctx, at, thumb, bytes.len())?;
+                }
+                Ok(bytes)
+            })
         }
         "asm" | "hex" => {
             for part in value.split(';').map(str::trim).filter(|p| !p.is_empty()) {
@@ -532,7 +540,8 @@ pub fn propagate_callers(
         crate::patcher::quick_patch_bytes(e_machine, QuickPatchType::Nop, thumb)
             .is_some_and(|nop| seed_patch.chunks(nop.len()).all(|part| part == nop))
     };
-    let nop = is_nop(false) || (e_machine == 40 && is_nop(true));
+    let nop = is_nop(false)
+        || (e_machine == 40 && (is_nop(true) || seed_patch == crate::patcher::THUMB_NOP_W));
     let mut entries: Vec<PropagatedPatch> = Vec::new();
     let mut applied = 0usize;
     let mut skipped = 0usize;

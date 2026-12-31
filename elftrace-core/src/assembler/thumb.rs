@@ -631,12 +631,12 @@ fn wide(ins: &Ins, name: &Name, ops: &[&str], at: u64) -> Result<u32> {
             };
             base | need_reg(rd)? << 8 | need_reg(rm)?
         }
-        ("clz" | "rev", [rd, rm]) => {
+        ("clz" | "rev" | "rbit", [rd, rm]) => {
             let rm = need_reg(rm)?;
-            let base = if name.base == "clz" {
-                0xfab0_f080
-            } else {
-                0xfa90_f080
+            let base = match name.base {
+                "clz" => 0xfab0_f080,
+                "rbit" => 0xfa90_f0a0,
+                _ => 0xfa90_f080,
             };
             base | rm << 16 | need_reg(rd)? << 8 | rm
         }

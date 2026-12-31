@@ -222,9 +222,11 @@ fn propagate_exact_applies_to_all_clones() {
 #[test]
 fn a_nop_covers_the_whole_instruction() {
     use elftrace::propagation::{propagate_callers, resolve_seed_patch, PropagateOptions};
+    // A 4-byte Thumb instruction gets one `nop.w`: two short NOPs would count
+    // as two instructions inside an `it` block.
     for (file, thumb, nop) in [
         ("x86_sample.so", false, vec![0x90]),
-        ("arm32_sample.so", true, vec![0x00, 0xbf]),
+        ("arm32_sample.so", true, vec![0xaf, 0xf3, 0x00, 0x80]),
     ] {
         let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
         let mut ctx = ElfContext::open(&path).unwrap();
@@ -245,7 +247,7 @@ fn a_nop_covers_the_whole_instruction() {
             })
             .unwrap_or_else(|| panic!("{file} has a direct call"));
         let length = elftrace::patcher::instruction_length(&ctx, call.from_address, thumb).unwrap();
-        assert!(length > nop.len(), "{file}: {}", call.instruction);
+        assert!(length >= nop.len(), "{file}: {}", call.instruction);
 
         let seed = resolve_seed_patch(&ctx, "quick", "nop", callee, thumb).unwrap();
         let options = PropagateOptions {
