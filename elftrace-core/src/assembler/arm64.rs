@@ -260,6 +260,17 @@ enum Address<'a> {
     Index(Reg, Reg, &'a str, Option<i128>),
 }
 
+/// An offset from a base. The listings print a negative step after the address
+/// as its 64-bit pattern: `[x1], #0xfffffffffffffff8` for -8.
+fn offset_number(text: &str) -> Result<i128> {
+    let value = need_number(text)?;
+    Ok(if value > i128::from(i64::MAX) {
+        value - (1i128 << 64)
+    } else {
+        value
+    })
+}
+
 fn address<'a>(ops: &[&'a str]) -> Result<Address<'a>> {
     let first = ops.first().ok_or("the address is missing")?;
     let (inner, tail) = first
@@ -277,10 +288,10 @@ fn address<'a>(ops: &[&'a str]) -> Result<Address<'a>> {
         _ => return Err(format!("'{first}' is not an address")),
     };
     match (&parts[1..], ops.get(1), before) {
-        ([], Some(step), false) => Ok(Address::After(base, need_number(step)?)),
+        ([], Some(step), false) => Ok(Address::After(base, offset_number(step)?)),
         ([], None, false) => Ok(Address::Offset(base, 0)),
         ([offset], None, _) if number(offset).is_some() => {
-            let offset = need_number(offset)?;
+            let offset = offset_number(offset)?;
             Ok(if before {
                 Address::Before(base, offset)
             } else {
@@ -398,6 +409,42 @@ fn pair(ins: &Ins, ops: &[&str]) -> Result<u32> {
         | a.n)
 }
 
+/// `ldxr`, `stlxr`, `ldar`, `stlr` and their byte and halfword forms.
+fn ordered(name: &str, ops: &[&str]) -> Option<Result<u32>> {
+    let (stem, narrow) = match name.strip_suffix('b') {
+        Some(stem) => (stem, Some(0)),
+        None => match name.strip_suffix('h') {
+            Some(stem) => (stem, Some(1)),
+            None => (name, None),
+        },
+    };
+    let (base, status) = match stem {
+        "stxr" => (0x0800_7c00, true),
+        "stlxr" => (0x0800_fc00, true),
+        "ldxr" => (0x085f_7c00, false),
+        "ldaxr" => (0x085f_fc00, false),
+        "stlr" => (0x089f_fc00, false),
+        "ldar" => (0x08df_fc00, false),
+        _ => return None,
+    };
+    let encode = || -> Result<u32> {
+        let (status, rt, place) = match (status, ops) {
+            (true, [status, rt, place]) => (Some(plain(status)?), plain(rt)?, place),
+            (false, [rt, place]) => (None, plain(rt)?, place),
+            _ => return Err("the operands are a register and `[x0]`".to_string()),
+        };
+        if status.is_some_and(|s| s.x) || (narrow.is_some() && rt.x) {
+            return Err("wrong register widths".to_string());
+        }
+        let Address::Offset(at, 0) = address(&[place])? else {
+            return Err("this takes a plain `[x0]`".to_string());
+        };
+        let size = narrow.unwrap_or(2 + u32::from(rt.x));
+        Ok(base | size << 30 | status.map_or(0, |s| s.n << 16) | at.n << 5 | rt.n)
+    };
+    Some(encode())
+}
+
 fn need_condition(text: &str) -> Result<u32> {
     condition(text).ok_or_else(|| format!("'{text}' is not a condition"))
 }
@@ -420,6 +467,7 @@ fn word(ins: &Ins, at: u64) -> Result<u32> {
     Ok(match (name, ops) {
         ("nop", []) => 0xd503_201f,
         ("yield", []) => 0xd503_203f,
+        ("hint", [n]) => 0xd503_201f | within(need_number(n)?, 0..=127)? << 5,
         ("paciasp", []) => 0xd503_233f,
         ("autiasp", []) => 0xd503_23bf,
         ("bti", []) => 0xd503_241f,
@@ -670,6 +718,70 @@ fn word(ins: &Ins, at: u64) -> Result<u32> {
             };
             base | rm.n << 16 | rn.n << 5 | rd.n
         }
+        ("smaddl" | "smsubl" | "umaddl" | "umsubl", [rd, rn, rm, ra]) => {
+            let (rd, rn, rm, ra) = (plain(rd)?, plain(rn)?, plain(rm)?, plain(ra)?);
+            if !rd.x || !ra.x || rn.x || rm.x {
+                return Err("wrong register widths".to_string());
+            }
+            let base = match name {
+                "smaddl" => 0x9b20_0000,
+                "smsubl" => 0x9b20_8000,
+                "umaddl" => 0x9ba0_0000,
+                _ => 0x9ba0_8000,
+            };
+            base | rm.n << 16 | ra.n << 10 | rn.n << 5 | rd.n
+        }
+        ("adc" | "adcs" | "sbc" | "sbcs", [rd, rn, rm]) => {
+            let (rd, rn, rm) = (plain(rd)?, plain(rn)?, plain(rm)?);
+            same_width(&[rd, rn, rm])?;
+            let base = match name {
+                "adc" => 0x1a00_0000,
+                "adcs" => 0x3a00_0000,
+                "sbc" => 0x5a00_0000,
+                _ => 0x7a00_0000,
+            };
+            base | rd.sf() | rm.n << 16 | rn.n << 5 | rd.n
+        }
+        ("ngc" | "ngcs", [rd, rm]) => {
+            let (rd, rm) = (plain(rd)?, plain(rm)?);
+            same_width(&[rd, rm])?;
+            let base = if name == "ngc" {
+                0x5a00_03e0
+            } else {
+                0x7a00_03e0
+            };
+            base | rd.sf() | rm.n << 16 | rd.n
+        }
+        ("ccmp" | "ccmn", [rn, value, flags, cond]) => {
+            let rn = plain(rn)?;
+            let flags = within(need_number(flags)?, 0..=15)?;
+            let base = if name == "ccmp" {
+                0x7a40_0000
+            } else {
+                0x3a40_0000
+            };
+            let second = match number(value) {
+                Some(value) => 0x800 | within(value, 0..=31)? << 16,
+                None => {
+                    let rm = plain(value)?;
+                    same_width(&[rn, rm])?;
+                    rm.n << 16
+                }
+            };
+            base | rn.sf() | second | need_condition(cond)? << 12 | rn.n << 5 | flags
+        }
+        ("extr", [rd, rn, rm, low]) => {
+            let (rd, rn, rm) = (plain(rd)?, plain(rn)?, plain(rm)?);
+            same_width(&[rd, rn, rm])?;
+            let low = within(need_number(low)?, 0..=rd.bits() - 1)?;
+            0x1380_0000
+                | rd.sf()
+                | u32::from(rd.x) << 22
+                | rm.n << 16
+                | low << 10
+                | rn.n << 5
+                | rd.n
+        }
         ("udiv" | "sdiv", [rd, rn, rm]) => {
             let (rd, rn, rm) = (plain(rd)?, plain(rn)?, plain(rm)?);
             same_width(&[rd, rn, rm])?;
@@ -711,6 +823,7 @@ fn word(ins: &Ins, at: u64) -> Result<u32> {
             op | rd.sf() | (cond ^ 1) << 12 | rd.n
         }
         ("ldp" | "stp", _) => pair(ins, ops)?,
+        _ if ordered(name, ops).is_some() => ordered(name, ops).ok_or_else(|| unknown(ins))??,
         _ if name.starts_with("ld") || name.starts_with("st") => load_store(ins, ops, at)?,
         _ => return Err(unknown(ins)),
     })

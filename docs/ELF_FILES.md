@@ -1,13 +1,14 @@
 # How an ELF library is put together
 
 ELF is the file format of native libraries, the `.so` files inside Android apps.
-Knowing its parts helps you understand what ELFTrace shows and where to look.
+Knowing its parts helps you understand what ELFTrace shows and where to look. This page shows
+how to read one and how patching it works.
 
 The example is [`libvault.so`](examples/libvault.so), a 6 KB practice library
 for 64-bit ARM, built from [`vault.c`](examples/vault.c). Download it to your
 phone and open it to follow along. The
 [advanced walkthrough](ADVANCED_WALKTHROUGH.md) takes it apart step by step;
-this page only shows how it is laid out.
+this page explains the format itself.
 
 ## The big picture
 
@@ -144,6 +145,132 @@ To handle crashes, a library records where each function starts and ends, in
 `.eh_frame`. This survives stripping. ELFTrace's **Recover Functions** reads it:
 here it finds 10 more functions and names each one `sub_` followed by its
 address, such as `sub_00000A68`.
+
+## Reading the instructions
+
+`.text` holds machine code. Every instruction of 64-bit ARM is 4 bytes, and
+ELFTrace shows each one with its address. The processor works in *registers*:
+
+| Register | What it is |
+|---|---|
+| `x0` to `x30` | 64-bit registers. `w0` is the lower 32 bits of `x0`, and so on |
+| `x0` to `x7` | A function's parameters, in order. The answer comes back in `x0` |
+| `x29`, `x30` | Where the caller's frame is, and where to return to |
+| `sp` | The top of the stack |
+
+| Instructions | What they do |
+|---|---|
+| `mov`, `add`, `sub`, `eor` | Copy, add, subtract, XOR |
+| `ldr`, `ldp` / `str`, `stp` | Read from memory / write to memory |
+| `adr`, or `adrp` and `add` | Put the address of something in a register |
+| `cmp`, then `b.eq`, `b.ne`, … | Compare, then jump if the result was so |
+| `cbz`, `cbnz` | Jump if a register is zero / is not zero |
+| `b`, `bl`, `blr`, `br` | Jump, call, call the address in a register, jump to it |
+| `ret` | Return |
+
+Here is the heart of `unlock`, the function at `0x990`:
+
+```
+09e4  bl    #0xa68          call the debugger check
+09e8  cbz   w0, #0x9f8      it answered 0: go on at 9f8
+09ec  adrp  x24, #0         it did not: x24 = the address of "denied"
+09f0  add   x24, x24, #0x685
+09f4  b     #0xa14          ... and skip to the end
+09f8  mov   x0, x23         first parameter: the name
+09fc  mov   x1, x22         second parameter: the code
+0a00  bl    #0xb3c          call the check of the code
+0a04  cbz   w0, #0x9ec      it answered 0: go back to "denied"
+0a08  bl    #0xba4          it did not: unscramble the web address
+0a0c  nop
+0a10  adr   x24, #0x8ed0    x24 = where the web address is now
+```
+
+`bl` followed by `cbz` or `cbnz` is the shape of most checks: ask a function,
+then decide. ELFTrace marks a jump backwards with `loop`, as it does at `0a04`.
+This one is not a loop.
+
+## How patching works
+
+A patch overwrites bytes where they are. Nothing moves and the file stays the
+same size. So:
+
+- Every instruction is 4 bytes. If your new code needs more instructions than
+  the one you tapped, it goes over the instructions after it.
+- A new text or table cannot be longer than the old one. There is something else
+  right behind it.
+
+Three ways to change what `libvault.so` answers, each undone with **Undo**. Run
+**Recover Functions** first, and try each on the unchanged library. To check one,
+open `unlock [Dynamic JNI]`, tap **Run**, **More Inputs**, add a Java string
+`ada` as number 2 and `00000000`, a wrong code, as number 3, and run it. Before
+any patch the **Return string** is `denied`.
+
+### Change which way a branch goes
+
+Tap the `cbz` at `0xA04` and choose **Never**:
+
+```
+before:  0a04  cbz  w0, #0x9ec     40 ff ff 34
+after:   0a04  nop                 1f 20 03 d5
+```
+
+The refusal is never taken: the wrong code now returns
+`https://vault.example/api/unlock`.
+
+**Invert** instead turns `cbz` into `cbnz` (`40 ff ff 35`). That swaps the
+answers: wrong codes are accepted and the right one, `181fcd65`, is refused.
+**Never** removes the question; **Invert** asks it backwards.
+
+### Change what a function answers
+
+Open `sub_00000B3C`, the check of the code, tap its first instruction and choose
+**True**:
+
+```
+before:  0b3c  stp  x29, x30, [sp, #-0x20]!    fd 7b be a9
+         0b40  stp  x20, x19, [sp, #0x10]      f4 4f 01 a9
+after:   0b3c  mov  w0, #1                     20 00 80 52
+         0b40  ret                             c0 03 5f d6
+```
+
+**True** writes two instructions, so two are replaced. **Decompile** now shows
+`return 1;`. The rest of the function is still in the file and never runs.
+
+The difference from the first patch: this one changes the answer for every
+caller of the function, the first only what one caller does with it.
+
+### Change a byte of data
+
+The text `denied` starts at `0x685`. On the **Hex** tab, tap the arrow beside
+the address (**Go to Address**), stay on **Go To**, enter `0x685` and tap
+**Jump**. The rows now begin at `00000680`. If you had already scrolled further
+down, versions up to 4.7.0 may not move to it: scroll up. Tap the row that starts at
+`00000680`, then **Edit**, and change the sixth byte from `64` (`d`) to `44`
+(`D`):
+
+```
+before:  69 6E 67 3B 00 64 65 6E
+after:   69 6E 67 3B 00 44 65 6E
+```
+
+Run `unlock` again: the answer is `Denied`. A text ends at its first zero byte,
+so this one could be made shorter but not longer: one byte after its zero, at
+`0x68C`, is the `r` that the library gives to `fopen`.
+
+### Before you rely on a patch
+
+- **Some places are filled in while loading.** The pointers under
+  [Fix-ups while loading](#fix-ups-while-loading) are written by the phone, so a
+  change to them in the file is lost. The **Hex** tab does not warn you; an
+  assistant's `patch` tool does.
+- **Very short functions and Thumb `it` blocks** need care, or a patch reaches
+  further than you meant: see
+  [patching a function](PATCHING_AND_EMULATION.md#patch-a-function).
+- **Addresses are not file positions.** ELFTrace takes addresses. Another tool
+  may want the position in the file: convert with **Hex**, then **Calc**.
+- **An exported library is only a file.** The app must be
+  [rebuilt and signed](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app)
+  to use it, and an app that checks its own files or signature can notice.
 
 ## Where to see each part in ELFTrace
 

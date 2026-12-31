@@ -564,14 +564,14 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                         val clean = gotoAddressInput.trim().removePrefix("0x").removePrefix("0X")
                                         val addr = clean.toLongOrNull(16)
                                         if (addr != null) {
-                                            viewModel.loadHexDump(addr, 2048)
+                                            viewModel.jumpHex(addr)
                                             showGotoDialog = false
                                         } else {
                                             Messages.show("Invalid hex address")
                                         }
                                     } else if (dialogMode == "calc") {
                                         if (calcValue != null && calcValue >= 0L) {
-                                            viewModel.loadHexDump(calcValue, 2048)
+                                            viewModel.jumpHex(calcValue)
                                             showGotoDialog = false
                                         } else {
                                             Messages.show("Invalid expression")

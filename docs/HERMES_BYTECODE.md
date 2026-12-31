@@ -62,9 +62,9 @@ four (`60 00 00 00`) are the version, read backwards as usual: `0x60`, which is
 from.
 
 The version matters. It changes as React Native moves on, and instructions
-change with it. ELFTrace reads versions 40 to 100. No released compiler writes
-100 yet, and ELFTrace reads it as one development build of Hermes writes it
-(`64d47e223980`).
+change with it. ELFTrace 4.7.0 reads versions 40 to 99. Version 100, which no
+released compiler writes yet, comes with the next release; it is read as one
+development build of Hermes writes it (`64d47e223980`).
 
 ### The functions
 
@@ -113,7 +113,9 @@ what it works on.
 ### A short function
 
 `isMember` is four instructions. The number on the left is the position in the
-function, in hexadecimal.
+function, in hexadecimal, as **Edit HASM** shows it. The **Disasm** tab shows the
+position in the file instead, so there the first line reads `0x000001C6`, byte
+454, where this function's code starts.
 
 ```
 0000  LoadParam r1, 1           r1 = the first argument (parameter 0 is `this`)
@@ -133,6 +135,27 @@ function isMember(arg0) {
 The names of parameters and local variables are not stored, so they come back as
 `arg0`, `arg1` and so on.
 
+### From bytes to instructions
+
+The **Hex** tab shows the same function as twelve bytes:
+
+```
+6c 01 01   6e 00 64   15 00 01 00   5c 00
+```
+
+| Bytes | Instruction | Read as |
+|---|---|---|
+| `6c 01 01` | `LoadParam r1, 1` | `6c` is the instruction, then the register, then which parameter |
+| `6e 00 64` | `LoadConstUInt8 r0, 100` | `0x64` is 100 |
+| `15 00 01 00` | `GreaterEq r0, r1, r0` | the result, then the two registers compared |
+| `5c 00` | `Ret r0` | |
+
+The first byte is the *opcode*: it says which instruction this is. What follows
+are its *operands*. Each instruction has a fixed length, so the next one starts
+right after it, and the position of each line is the lengths before it added up.
+The opcode numbers differ from one bytecode version to the next, which is why a
+tool has to know the version.
+
 ### A function with a call and a choice
 
 ```
@@ -144,6 +167,7 @@ The names of parameters and local variables are not stored, so they come back as
 000f  Call2 r0, r3, r2, r0               r0 = isMember(points)
 0014  JmpTrue L25, r0                    if true, go to 25 (0019 below)
 0017  Ret r1                             return price
+L25:                                     a label: the jump above lands here
 0019  LoadConstDouble r0, 0.9            r0 = 0.9
 0023  Mul r0, r1, r0                     r0 = price * 0.9
 0027  Ret r0                             return r0
@@ -163,8 +187,13 @@ Two details that puzzle people at first:
 
 - In `GetByIdShort r3, r0, 1, "isMember"`, the `1` is a slot the engine uses to
   remember where it found the property. You can ignore it.
-- A jump's target, such as `L25`, is written in ordinary numbers, while the
-  positions on the left are hexadecimal. 25 is `0019`.
+- A jump's target, such as `L25`, names a label: the line `L25:` stands above
+  the instruction the jump goes to (versions up to 4.7.0 do not show these label
+  lines). The number is where that instruction was when the listing was made,
+  written in ordinary numbers, while the positions on the left are hexadecimal:
+  25 is `0019`. In the file the jump is stored as a distance: the bytes
+  `90 05 00` of this `JmpTrue` mean "if `r0` is true, go 5 bytes on from here",
+  and `0x14 + 5` is `0x19`.
 
 ### The top level
 
@@ -191,6 +220,82 @@ may write things differently: here `"Thanks, " + name` comes back as
 `` `Thanks, ${arg0}` ``. When something looks odd, check the **Disasm** tab,
 which shows what the engine runs.
 
+### Variables that functions share
+
+A function can use a variable of the function around it. Hermes keeps such a
+variable in an *environment*, a small record that outlives the call that made
+it. This is everywhere in real apps.
+
+```js
+function makeCounter() {
+  var count = 0;
+  return function next() {
+    count = count + 1;
+    return count;
+  };
+}
+```
+
+```
+makeCounter
+0000  CreateEnvironment r0              a record for this call's shared variables
+0002  LoadConstZero r1
+0004  StoreNPToEnvironment r0, 0, r1    put 0 in its slot 0: that is `count`
+0008  CreateClosure r0, r0, 2           make `next` (function 2), tied to the record
+000d  Ret r0
+
+next
+0000  GetEnvironment r1, 0              the record of the function around this one
+0003  LoadFromEnvironment r2, r1, 0     r2 = count
+0007  LoadConstUInt8 r0, 1
+000a  Add r0, r2, r0
+000e  StoreToEnvironment r1, 0, r0      count = r0
+0012  Ret r0
+```
+
+The name `count` is gone: the decompiler calls it `closure_0`. A *closure* is a
+function together with the environment it was made in.
+
+### Instructions you will meet
+
+| Instructions | What they do |
+|---|---|
+| `LoadParam` | Read one of the function's parameters; 0 is `this` |
+| `LoadConstString`, `LoadConstUInt8`, `LoadConstInt`, `LoadConstDouble` | Put a text or a number in a register |
+| `LoadConstTrue`, `LoadConstFalse`, `LoadConstNull`, `LoadConstUndefined`, `LoadConstZero` | The same, for these fixed values |
+| `Mov` | Copy one register to another |
+| `GetGlobalObject` | Fetch the global object, where top-level names live |
+| `GetById`, `GetByIdShort`, `TryGetById`, `PutById` | Read or set a property by its name |
+| `GetByVal`, `PutByVal` | The same, with the name in a register, as in `a[i]` |
+| `Call1`, `Call2`, …, `Call`, `Construct` | Call a function. The first argument is `this` |
+| `Add`, `Sub`, `Mul`, `Div`, `StrictEq`, `Less`, `Greater` | Arithmetic and comparison |
+| `Jmp`, `JmpTrue`, `JmpFalse`, `JStrictEqual`, `JLess`, … | Jump always, or only if something holds |
+| `CreateClosure`, `CreateEnvironment`, `GetEnvironment`, `LoadFromEnvironment`, `StoreToEnvironment` | Functions and the variables they share |
+| `Ret`, `Throw`, `Catch` | Return, raise an error, receive one |
+
+A name ending in `Long` or `Short` is the same instruction with room for a larger
+or only a smaller number.
+
+## Finding your way in a real app
+
+A real bundle is large: one we opened while checking this page has 39,000
+functions and 109,000 strings. Do not start at the top.
+
+1. **Start from a string.** Go to **Analysis**, then **Strings**, and search for
+   something you saw in the app: a message, an address, a setting's name. Tap it
+   to see the functions that use it.
+2. **Follow the calls.** **Calls** on a function shows which function creates it
+   and which it creates. Code that belongs together is usually nested together.
+3. **Know the module wrapper.** React Native's bundler wraps each source file in
+   a function and hands it to `__d`, with a number for the module and the numbers
+   of the modules it needs. Function 0 of an app is mostly lines like this:
+
+   ```js
+   __d(function() { /* body not rendered: F1 */ }, 0, [1, 3, 4]);
+   ```
+
+   `F1` there is the function that holds the module's code.
+
 ## How patching works
 
 A patch changes the bundle, not the source. There are two main kinds: change a
@@ -208,7 +313,11 @@ before:  LoadConstString r1, "Thanks, "
 after:   LoadConstString r1, "Goodbye, "
 ```
 
-4. Tap **Patch String** again to apply it.
+4. Tap **Patch String** again to apply it, then close the list.
+
+In versions up to 4.7.0, the function you have open still shows the old text in
+**Disasm** and **Decompile**. The patch is in: the bar above says so. Open the
+function again from **Files** to see the new text.
 
 The new text is one letter longer, and with padding the file grows from 816 to
 820 bytes.
@@ -239,6 +348,66 @@ changing every place that asks it.
 
 If the text cannot be assembled, you get an error and nothing changes.
 
+### Rules for editing instructions
+
+You can do more than replace a whole function: change one line, add lines or take
+them out. ELFTrace moves what has to move:
+
+- **Jumps, `switch` cases and `try` blocks stay with their instruction.** A line
+  such as `L25:` is a *label*. It marks the instruction under it as a place a
+  jump, a case or a `try` leads to, so keep it above the right one. To send a
+  jump somewhere new, put a label of your own, such as `L900:`, above that line
+  and name it in the jump.
+- **You need not keep the numbers on the left up to date.** New lines need none.
+  (A number also marks its line, if you delete a label that was above it.)
+- **A function may grow or shrink** by any number of bytes, on every bytecode
+  version.
+- **Identical functions part ways.** The compiler stores functions with the same
+  instructions once. A change to one gives it a copy of its own, and the others
+  stay as they were.
+
+ELFTrace refuses an edit that it cannot write as you meant it, says why, and
+changes nothing. For example:
+
+| You wrote | The message ends |
+|---|---|
+| `LoadConstUInt8 r0, 300` | `takes 0 to 255, not 300 (LoadConstInt takes more)` |
+| `r9` in a function with two registers | `r9 is past this function's registers, r0 to r1` |
+| Lines that put a target out of a jump's reach | `cannot reach L27 (197 bytes away, at most 127): use JStrictEqualLong` |
+| `GetByIdShort` with string number 700 | `takes 0 to 255, not 700 (GetById takes more)` |
+| A new text in quotes | `string not in table` |
+
+A text in quotes must already be in the bundle; change an existing string with
+**Patch String** instead. You cannot write a new `switch` or add a case to one.
+Taking every `Catch` line out removes the function's `try` blocks.
+
+What ELFTrace cannot check is whether the new instructions do what you want.
+After an edit, read the function in **Decompile** and compare it with what you
+meant. **Undo** takes the edit back.
+
+A tap on a single instruction in **Disasm** changes one line, but the whole
+function is assembled again, so all of this applies there too.
+
+> **Versions up to 4.7.0 check none of this.** An edit there that adds or removes
+> a line near a jump, a `try` or a `switch`, or that uses a number too large for
+> its place, is saved without an error and then misbehaves in the app. Changing
+> one of two identical functions changes both. In those versions, keep every
+> line's length the same (`JmpTrue` into `JmpFalse`, `100` into `50`), or add
+> `LoadConstTrue r0` and `Ret r0` above the first line.
+
+### Turn a condition round
+
+The smallest patches are the easiest to check. In `total`, change one word:
+
+```
+before:  0014  JmpTrue L25, r0
+after:   0014  JmpFalse L25, r0
+```
+
+The function now reads `if (!globalThis.isMember(arg1))`: members pay the full
+price and everyone else gets the discount. (Try this one on the original file,
+not after the patch above.)
+
 ### The result
 
 With both changes the program prints:
@@ -256,6 +425,10 @@ version 96 file on this page, we checked that ELFTrace reads the changes back.
 - The file's length and the SHA-1 footer are brought up to date.
 - The source fingerprint in the header stays as it was. It names the source the
   bundle was compiled from, not what is in it now.
+- When a function's length changes, what follows it moves, and every position
+  that points there is updated. A few unused bytes may be added after the
+  function, so that what follows stays aligned. A function that grows past what
+  its short header can describe gets the long form of the header.
 - Your changes are kept and can be undone. **Export** writes a new file with
   `_patched` in its name and leaves the original alone.
 

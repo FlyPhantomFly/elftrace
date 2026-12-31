@@ -124,9 +124,9 @@ getrandom 0.4.3
 group 0.14.0
     License: MIT/Apache-2.0
     Source:  https://crates.io/crates/group/0.14.0
-hbc-decomp 0.2.4
+hbc-decomp 0.2.5
     License: MIT
-    Source:  https://github.com/FlyPhantomFly/hermes-decomp.git?rev=9b1260a4f5a5d7db7e50debf9f12286887c1a8af#9b1260a4f5a5d7db7e50debf9f12286887c1a8af
+    Source:  https://github.com/FlyPhantomFly/hermes-decomp.git?rev=191d8986967ba18eab4ed5bde5548e7c9bcb2bdd#191d8986967ba18eab4ed5bde5548e7c9bcb2bdd
 hmac 0.13.0
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/hmac/0.13.0
@@ -4176,7 +4176,7 @@ license, shall be dual licensed as above, without any additional terms or
 conditions.
 
 ==============================================================================
-hbc-decomp 0.2.4 (LICENSE)
+hbc-decomp 0.2.5 (LICENSE)
 ==============================================================================
 
 MIT License

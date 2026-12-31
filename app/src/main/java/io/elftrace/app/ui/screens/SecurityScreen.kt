@@ -52,7 +52,7 @@ fun SecurityScreen(viewModel: ELFTraceViewModel) {
         state = state,
         onRetry = viewModel.securityCheck::start,
         onOpen = { address ->
-            viewModel.loadHexDump(address)
+            viewModel.jumpHex(address)
             viewModel.codeSubTab.value = HEX_TAB
             viewModel.showCode()
         }

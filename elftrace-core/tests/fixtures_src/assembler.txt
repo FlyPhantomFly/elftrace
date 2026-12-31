@@ -105,6 +105,51 @@ stp x29, x30, [sp, #-16]!
 ldp x29, x30, [sp], #16
 stp w0, w1, [x2, #0xfc]
 ldp x0, x1, [x2, #-0x200]
+ldr x11, [x27], #-8
+str w6, [x9], #-4
+ldrb w1, [x0], #-1
+ldp x1, x2, [x3], #-16
+ccmp w12, w11, #0, lo
+ccmn w13, #10, #2, lo
+ccmp x3, #31, #4, ne
+ccmn x1, x2, #15, ge
+adc x1, x8, x9
+adcs w1, w8, w9
+sbc x1, x9, x19
+sbcs xzr, x13, x12
+ngc x2, x3
+ngcs w4, w5
+extr x11, x12, x10, #60
+extr w1, w2, w3, #7
+umaddl x8, w22, w24, x8
+smaddl x1, w2, w3, x4
+umsubl x5, w6, w7, x8
+smsubl x9, w10, w11, xzr
+hint #40
+ldar x22, [x8]
+ldar w1, [sp]
+ldarb w8, [x0]
+ldarh w8, [x0]
+stlr x22, [x9]
+stlr w2, [x3]
+stlrb w21, [x0]
+stlrh w1, [x2]
+ldxr x0, [x1]
+ldxr w2, [x3]
+ldxrb w0, [x2]
+ldxrh w0, [x2]
+ldaxr x0, [x1]
+ldaxr w7, [x8]
+ldaxrb w0, [x2]
+ldaxrh w4, [x5]
+stxr w15, x17, [x1]
+stxr w1, w2, [x3]
+stxrb w4, w5, [x6]
+stxrh w4, w5, [x6]
+stlxr w17, x16, [x1]
+stlxr w1, w2, [sp]
+stlxrb w17, w1, [x2]
+stlxrh w3, w4, [x5]
 [arm]
 nop
 bx lr
@@ -294,6 +339,8 @@ strd r0, r1, [sp, #-8]!
 str r0, [sp, #0x3fc]
 strb r0, [r1, r2]
 strh.w r0, [r1, #2]
+rbit r1, r0
+rbit r8, r12
 [x86_64]
 nop
 ret

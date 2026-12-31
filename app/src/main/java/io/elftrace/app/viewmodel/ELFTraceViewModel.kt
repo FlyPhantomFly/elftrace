@@ -742,6 +742,12 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The Hex tab's Jump: load the window around [address] and move the list to it. */
+    fun jumpHex(address: Long) {
+        readingAt.value = address.coerceAtLeast(0L)
+        loadHexDump(address)
+    }
+
     fun patchHexBytes(address: Long, bytes: ByteArray, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch(nativeDispatcher) {
             val b = _bridge.value ?: run {
@@ -2451,6 +2457,19 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Show the open function as the bundle now has it: its record, its
+     * disassembly and its JavaScript. After a patch to it, to a string it
+     * loads, and after an undo.
+     */
+    private fun showHermesFunctionAgain(b: HermesBridge) {
+        val id = _hermesSelected.value?.id
+        val dis = id?.let { b.disassembly(it) }?.takeIf { it.error == null }
+        dis?.let { _hermesDisasm.value = it }
+        refreshHermesAfterPatch(b, dis)
+        id?.let { _hermesJs.value = b.decompile(it) }
+    }
+
+    /**
      * Assemble [hasm] back into function [id]. [onDone] runs on the main thread
      * with null on success, or the reason the patch was refused.
      */
@@ -2474,10 +2493,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
                 }
                 recordHermesEdit(HermesEdit(HermesEdit.Kind.FUNCTION, id, hasm))
-                val dis = b.disassembly(id).takeIf { it.error == null }
-                dis?.let { _hermesDisasm.value = it }
-                refreshHermesAfterPatch(b, dis)
-                _hermesJs.value = b.decompile(id)
+                showHermesFunctionAgain(b)
             } else {
                 _hermesError.value = error
             }
@@ -2533,11 +2549,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             launch(Dispatchers.Main) { onDone(null) }
             _hermesHex.value?.let { loadHermesHex(it.offset) }
             loadHermesStrings(hermesStringQuery)
-            val id = _hermesSelected.value?.id
-            val dis = id?.let { fresh.disassembly(it) }?.takeIf { it.error == null }
-            dis?.let { _hermesDisasm.value = it }
-            refreshHermesAfterPatch(fresh, dis)
-            id?.let { _hermesJs.value = fresh.decompile(it) }
+            showHermesFunctionAgain(fresh)
             recentFiles.refresh()
         }
     }
@@ -2562,7 +2574,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(patches = report.patches, sizeBytes = report.sizeBytes)
                 }
                 recordHermesEdit(HermesEdit(HermesEdit.Kind.STRING, id, text))
-                refreshHermesAfterPatch(b, null)
+                showHermesFunctionAgain(b)
             } else {
                 _hermesError.value = error
             }

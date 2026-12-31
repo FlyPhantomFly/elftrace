@@ -11,6 +11,7 @@ pub struct PatchResult {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuickPatchType {
     Nop,
     ReturnTrue,
@@ -85,7 +86,317 @@ pub fn nop_bytes_at(ctx: &ElfContext, address: u64, is_thumb: bool) -> Option<Ve
     let e_machine = ctx.get_info().ok()?.e_machine;
     let nop = quick_patch_bytes(e_machine, QuickPatchType::Nop, is_thumb)?;
     let length = instruction_length(ctx, address, is_thumb).unwrap_or(nop.len());
+    // Two 2-byte `nop`s are two instructions, and an `it` block counts them.
+    if e_machine == 40 && is_thumb && length == 4 {
+        return Some(THUMB_NOP_W.to_vec());
+    }
     Some(nop.repeat(length.div_ceil(nop.len())))
+}
+
+/// `nop.w`
+pub const THUMB_NOP_W: [u8; 4] = [0xaf, 0xf3, 0x00, 0x80];
+
+/// The ARM conditions by their number.
+const CONDITIONS: [&str; 15] = [
+    "eq", "ne", "hs", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al",
+];
+
+/// A place inside a Thumb `it` block.
+#[derive(Debug, Clone, Copy)]
+struct ItSlot {
+    /// Where the `it` instruction is.
+    start: u64,
+    /// The condition the processor applies to the instruction here.
+    condition: &'static str,
+    /// Nothing of the block follows it.
+    last: bool,
+}
+
+fn halfword(ctx: &ElfContext, address: u64) -> Option<u16> {
+    let offset = usize::try_from(ctx.vaddr_to_offset(address)?).ok()?;
+    let bytes = ctx.raw.get(offset..offset.checked_add(2)?)?;
+    Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+}
+
+/// The bytes of the Thumb instruction that begins with `half`.
+fn thumb_length(half: u16) -> u64 {
+    if half >> 11 >= 0b11101 {
+        4
+    } else {
+        2
+    }
+}
+
+/// The places the `it` instruction at `address` covers, each with its condition.
+fn it_block(ctx: &ElfContext, address: u64) -> Option<Vec<(u64, &'static str)>> {
+    let half = halfword(ctx, address)?;
+    let mask = half & 0xf;
+    if half & 0xff00 != 0xbf00 || mask == 0 {
+        return None;
+    }
+    let first = usize::from(half >> 4 & 0xf);
+    let mut at = address + 2;
+    let mut block = Vec::new();
+    for number in 1..=4 - mask.trailing_zeros() {
+        let condition = if number == 1 {
+            first
+        } else {
+            first & !1 | usize::from(mask >> (5 - number) & 1)
+        };
+        block.push((at, *CONDITIONS.get(condition)?));
+        at += thumb_length(halfword(ctx, at)?);
+    }
+    Some(block)
+}
+
+/// Whether an instruction begins at `address`, reading on from the start of its
+/// function: the second half of a 4-byte instruction can look like an `it`.
+fn begins_instruction(ctx: &ElfContext, address: u64) -> bool {
+    let mut at = crate::decompiler::find_function_range(ctx, address).start;
+    if at > address {
+        return true;
+    }
+    while at < address {
+        let Some(half) = halfword(ctx, at) else {
+            return false;
+        };
+        at += thumb_length(half);
+    }
+    at == address
+}
+
+/// The `it` block the Thumb instruction at `address` belongs to, if any.
+fn it_slot(ctx: &ElfContext, address: u64) -> Option<ItSlot> {
+    // Four instructions of four bytes is the longest block.
+    (1..=8u64).find_map(|back| {
+        let start = address.checked_sub(back * 2)?;
+        let block = it_block(ctx, start)?;
+        let number = block.iter().position(|(at, _)| *at == address)?;
+        begins_instruction(ctx, start).then(|| ItSlot {
+            start,
+            condition: block[number].1,
+            last: number + 1 == block.len(),
+        })
+    })
+}
+
+/// A listed mnemonic without the condition its `it` block gives it.
+fn without_condition<'a>(name: &'a str, condition: &str) -> Option<&'a str> {
+    let alias = match condition {
+        "hs" => "cs",
+        "lo" => "cc",
+        other => other,
+    };
+    name.strip_suffix(condition)
+        .or_else(|| name.strip_suffix(alias))
+        .filter(|plain| !plain.is_empty())
+}
+
+/// What the Thumb bytes of one instruction do to the flow of the program.
+enum Flow {
+    ConditionalBranch,
+    Jump,
+    Other,
+}
+
+fn flow_of(bytes: &[u8], address: u64) -> Flow {
+    let size = bytes.len() as u64;
+    let Some(ins) = crate::disasm::disassemble(bytes, address, size, 40, true)
+        .ok()
+        .and_then(|code| code.data.into_iter().next())
+    else {
+        return Flow::Other;
+    };
+    let name = ins.mnemonic.strip_suffix(".w").unwrap_or(&ins.mnemonic);
+    let conditional = name
+        .strip_prefix('b')
+        .is_some_and(|condition| condition != "al" && CONDITIONS.contains(&condition))
+        || matches!(name, "bcs" | "bcc" | "cbz" | "cbnz");
+    if conditional {
+        Flow::ConditionalBranch
+    } else if matches!(name, "b" | "bl" | "blx" | "bx" | "tbb" | "tbh")
+        || ins.op_str.starts_with("pc,")
+        || ((name == "pop" || name.starts_with("ldm")) && ins.op_str.contains("pc}"))
+    {
+        Flow::Jump
+    } else {
+        Flow::Other
+    }
+}
+
+/// One instruction for a place inside an `it` block. The block counts
+/// instructions, so it has to have the size of the one it replaces.
+fn assemble_in_block(
+    ctx: &ElfContext,
+    part: &str,
+    address: u64,
+    slot: ItSlot,
+) -> Result<Vec<u8>, String> {
+    let size = halfword(ctx, address).map_or(2, thumb_length) as usize;
+    let part = part.trim();
+    let (mnemonic, rest) = part.split_once(char::is_whitespace).unwrap_or((part, ""));
+    let mnemonic = mnemonic.to_ascii_lowercase();
+    let (name, width) = match mnemonic.strip_suffix(".w") {
+        Some(name) => (name, ".w"),
+        None => (mnemonic.as_str(), ""),
+    };
+    if name.len() <= 5
+        && name.starts_with("it")
+        && name[2..].bytes().all(|c| c == b't' || c == b'e')
+    {
+        return Err("an `it` cannot stand inside another `it` block".to_string());
+    }
+    let mut names = Vec::new();
+    // The listing writes the block's condition on each of its instructions.
+    if let Some(plain) = without_condition(name, slot.condition) {
+        names.push(format!("{plain}{width}"));
+        // Inside a block the 2-byte arithmetic leaves the flags alone.
+        if width.is_empty() {
+            names.push(format!("{plain}s"));
+            names.push(format!("{plain}.w"));
+        }
+    }
+    names.push(format!("{name}{width}"));
+    if width.is_empty() {
+        if name == "movs" {
+            names.push("mov".to_string());
+        }
+        // The 4-byte form that, like the 2-byte one here, sets no flags.
+        if let Some(quiet) = name.strip_suffix('s').filter(|_| size == 4) {
+            names.push(format!("{quiet}.w"));
+        }
+        names.push(format!("{name}.w"));
+    }
+    let mut first_error = None;
+    let mut other_size = false;
+    for candidate in names {
+        match assemble_text(40, true, &format!("{candidate} {rest}"), address) {
+            // `movs r0, r1` has no meaning inside a block.
+            Ok(bytes) if bytes.len() == 2 && bytes[1] == 0 && bytes[0] < 0x40 => {}
+            Ok(bytes) if bytes.len() == size => {
+                return match flow_of(&bytes, address) {
+                    Flow::ConditionalBranch => Err(
+                        "a conditional branch cannot stand inside an `it` block; write `b` and the \
+                         block's condition applies"
+                            .to_string(),
+                    ),
+                    Flow::Jump if !slot.last => Err(
+                        "a branch can only be the last instruction of an `it` block".to_string()
+                    ),
+                    _ => Ok(bytes),
+                };
+            }
+            Ok(_) => other_size = true,
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    Err(match first_error.filter(|_| !other_size) {
+        Some(error) => format!(
+            "{error} (this place is in an `it` block and runs when `{}`)",
+            slot.condition
+        ),
+        None => format!(
+            "this instruction is inside an `it` block, so it can only be replaced by one \
+             instruction of {size} bytes; `nop` and `mov` have both sizes, or replace the `it` \
+             and its whole block"
+        ),
+    })
+}
+
+/// Thumb instructions, one after another, each minding the block it lands in.
+fn assemble_thumb(ctx: &ElfContext, text: &str, address: u64) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut raw = false;
+    for part in parts(text) {
+        if let Some(bytes) = raw_bytes(part) {
+            out.extend(bytes);
+            raw = true;
+            continue;
+        }
+        let at = address.wrapping_add(out.len() as u64);
+        // A block whose `it` is being written over is no longer one.
+        match it_slot(ctx, at).filter(|slot| slot.start < address) {
+            Some(slot) => out.extend(assemble_in_block(ctx, part, at, slot)?),
+            None => out.extend(assemble_text(40, true, part, at)?),
+        }
+    }
+    if out.is_empty() {
+        return Err("Enter an instruction or raw hex bytes".to_string());
+    }
+    // Writing over an `it` and only a part of its block would leave the rest
+    // running every time. Replacing the `it` alone says as much by itself.
+    let written = address.wrapping_add(out.len() as u64);
+    let mut blocks = Vec::new();
+    let mut at = address;
+    while !raw && at < written {
+        let Some(half) = halfword(ctx, at) else {
+            break;
+        };
+        if let Some(block_end) = it_block(ctx, at)
+            .and_then(|block| block.last().map(|(last, _)| *last))
+            .and_then(|last| Some(last + thumb_length(halfword(ctx, last)?)))
+        {
+            blocks.push((at, block_end));
+        }
+        at += thumb_length(half);
+    }
+    // Shorter code is filled with `nop` up to here, the end of what it touches.
+    let touched = at;
+    if let Some((start, _)) = blocks
+        .into_iter()
+        .find(|(start, end)| touched > start + 2 && touched < *end)
+    {
+        return Err(format!(
+            "this would replace the `it` at 0x{start:x} and only part of its block, so the rest \
+             would always run; replace the whole block"
+        ));
+    }
+    Ok(out)
+}
+
+/// The function that begins after `address` but before `address + length`.
+fn next_function(ctx: &ElfContext, address: u64, length: usize) -> Option<(u64, String)> {
+    let functions = ctx.function_addresses();
+    let start = (address + 1..address.saturating_add(length as u64)).find(|at| {
+        functions.contains(at)
+            || crate::discovery::fde_bounds_for(ctx, *at).is_some_and(|(start, _)| start == *at)
+    })?;
+    let name = ctx.syms_map.get(&start).map_or_else(
+        || format!("sub_{start:08x}"),
+        |symbol| {
+            symbol
+                .demangled
+                .clone()
+                .unwrap_or_else(|| symbol.sym.clone())
+        },
+    );
+    Some((start, name))
+}
+
+/// Refuse a forced return that does not fit where it is put: it would overwrite
+/// the next function, or run only when an `it` block lets it.
+pub(crate) fn check_forced_return(
+    ctx: &ElfContext,
+    address: u64,
+    thumb: bool,
+    length: usize,
+) -> Result<(), String> {
+    if let Some((start, name)) = next_function(ctx, address, length) {
+        return Err(format!(
+            "this needs {length} bytes, but only {} are left before {name} at 0x{start:x}, which \
+             it would overwrite",
+            start - address
+        ));
+    }
+    if thumb && it_slot(ctx, address).is_some() {
+        return Err(
+            "this is inside an `it` block, where a return would only happen under its condition"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// Public wrapper around the private `validate_patch_target` so the propagation
@@ -156,7 +467,12 @@ pub fn apply_quick_patch(
     };
 
     // Reject misaligned / non-executable targets before writing a single byte.
-    if let Err(msg) = validate_patch_target(ctx, address, offset, &patch_bytes) {
+    let fits =
+        validate_patch_target(ctx, address, offset, &patch_bytes).and_then(|()| match patch_type {
+            QuickPatchType::Nop => Ok(()),
+            _ => check_forced_return(ctx, address, e_machine == 40 && is_thumb, patch_bytes.len()),
+        });
+    if let Err(msg) = fits {
         return PatchResult {
             address,
             original_bytes: vec![],
@@ -214,19 +530,31 @@ pub struct PatchPlan {
     pub padding: usize,
 }
 
+/// Where reading has to begin for the instruction at `address` to decode as the
+/// processor runs it.
+fn read_from(ctx: &ElfContext, address: u64, thumb: bool) -> u64 {
+    thumb
+        .then(|| it_slot(ctx, address))
+        .flatten()
+        .map_or(address, |slot| slot.start)
+}
+
 /// The instructions from `address` on that `length` bytes touch, and the bytes
 /// they have together. Empty when the place holds no code.
 fn covered(ctx: &ElfContext, address: u64, thumb: bool, length: usize) -> (Vec<String>, usize) {
     let window = || {
         let e_machine = ctx.get_info().ok()?.e_machine;
-        let offset = usize::try_from(ctx.vaddr_to_offset(address)?).ok()?;
+        // Read from the `it`, so that its block shows its conditions.
+        let from = read_from(ctx, address, thumb);
+        let offset = usize::try_from(ctx.vaddr_to_offset(from)?).ok()?;
         let code = ctx.raw.get(offset..)?;
-        let code = &code[..code.len().min(length + 16)];
+        let code = &code[..code.len().min(length + 32)];
         let size = code.len() as u64;
-        crate::disasm::disassemble(code, address, size, e_machine, thumb).ok()
+        crate::disasm::disassemble(code, from, size, e_machine, thumb).ok()
     };
     let (mut texts, mut bytes) = (Vec::new(), 0);
-    for ins in window().map(|code| code.data).unwrap_or_default() {
+    let listed = window().map(|code| code.data).unwrap_or_default();
+    for ins in listed.into_iter().filter(|ins| ins.address >= address) {
         if bytes >= length {
             break;
         }
@@ -254,7 +582,11 @@ pub fn plan_patch(ctx: &ElfContext, address: u64, text: &str) -> Result<PatchPla
     } else {
         address
     };
-    let mut bytes = assemble_text(e_machine, thumb, text, address)?;
+    let mut bytes = if thumb {
+        assemble_thumb(ctx, text, address)?
+    } else {
+        assemble_text(e_machine, thumb, text, address)?
+    };
     let offset = ctx
         .vaddr_to_offset(address)
         .and_then(|offset| usize::try_from(offset).ok())
@@ -275,11 +607,22 @@ pub fn plan_patch(ctx: &ElfContext, address: u64, text: &str) -> Result<PatchPla
     {
         return Err("Patch exceeds file size".to_string());
     }
-    let size = bytes.len() as u64;
-    let text = crate::disasm::disassemble(&bytes, address, size, e_machine, thumb)
+    // As the listing will show it, which in an `it` block has its conditions.
+    let from = read_from(ctx, address, thumb);
+    let mut listed = ctx
+        .vaddr_to_offset(from)
+        .and_then(|at| usize::try_from(at).ok())
+        .and_then(|at| ctx.raw.get(at..at + usize::try_from(address - from).ok()?))
+        .map(<[u8]>::to_vec)
+        .unwrap_or_default();
+    let from = address - listed.len() as u64;
+    listed.extend(&bytes);
+    let size = listed.len() as u64;
+    let text = crate::disasm::disassemble(&listed, from, size, e_machine, thumb)
         .map(|code| code.data)
         .unwrap_or_default()
         .iter()
+        .filter(|ins| ins.address >= address)
         .map(|ins| {
             format!("{} {}", ins.mnemonic, ins.op_str)
                 .trim()
@@ -402,7 +745,19 @@ pub fn patch_ideas(ctx: &ElfContext, address: u64) -> Vec<PatchIdea> {
     let (mnemonic, operands) = now.split_once(' ').unwrap_or((now, ""));
     let x86 = matches!(info.e_machine, 3 | 62);
     let mut ideas = Vec::new();
-    if let Some(inverted) = inverted(info.e_machine, mnemonic) {
+    // In an `it` block every instruction carries the block's condition. A branch
+    // there can be left out; which way it goes is decided by the `it`.
+    let slot = thumb.then(|| it_slot(ctx, address)).flatten();
+    let mnemonic = match slot {
+        Some(slot) => {
+            let name = mnemonic.strip_suffix(".w").unwrap_or(mnemonic);
+            without_condition(name, slot.condition).unwrap_or(name)
+        }
+        None => mnemonic,
+    };
+    if slot.is_some() && matches!(mnemonic, "b" | "bx") {
+        ideas.push(("never", "nop".to_string()));
+    } else if let Some(inverted) = inverted(info.e_machine, mnemonic).filter(|_| slot.is_none()) {
         let target = operands.rsplit(',').next().unwrap_or("").trim();
         let jump = if x86 { "jmp" } else { "b" };
         ideas.push(("always", format!("{jump} {target}")));

@@ -368,6 +368,10 @@ is in `return_jstring`:
 }
 ```
 
+To make it accept any code instead, see
+[how patching works](ELF_FILES.md#how-patching-works), which patches this same
+library three ways.
+
 ## 11. Write down what you know
 
 A good report separates what you proved from what you concluded, and says what you
