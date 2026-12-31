@@ -29,6 +29,11 @@
   sample library. The Hermes page explains the bytes, closures, common
   instructions, large apps and what an instruction edit may do. The pages say
   where versions up to 4.7.0 behave differently.
+- **Decompiled `JNI_OnLoad` always compiles.** When more argument registers were
+  inferred than `jni.h` passes, the C named them without declaring them.
+- **Dependencies.** The engine now uses `parking_lot` 0.13 and is built with
+  Rust 1.95.0 (was 1.93.1). The release job uses `action-gh-release` 3.1.1.
+  `jni` stays at 0.21: 0.22 fails under ARM translation.
 - **Hermes bytecode 100.** Such a bundle now opens, disassembles and
   decompiles. No released compiler writes this version yet, and Hermes still
   changes it: ELFTrace reads it as the development build `64d47e223980` writes

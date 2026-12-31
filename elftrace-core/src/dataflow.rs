@@ -904,16 +904,15 @@ fn decode_operands(
                                 }
                             }
                         }
-                        Arm64OperandType::Reg(reg) => {
+                        Arm64OperandType::Reg(reg)
                             if index == 0
                                 && decoded.writes.is_empty()
                                 && !decoded.is_load()
-                                && !decoded.is_store()
-                            {
-                                if let Some(name) = cs.reg_name(reg) {
-                                    if let Some(canon) = canonical_reg(&name, e_machine) {
-                                        decoded.writes.insert(canon);
-                                    }
+                                && !decoded.is_store() =>
+                        {
+                            if let Some(name) = cs.reg_name(reg) {
+                                if let Some(canon) = canonical_reg(&name, e_machine) {
+                                    decoded.writes.insert(canon);
                                 }
                             }
                         }
@@ -940,16 +939,15 @@ fn decode_operands(
                                 }
                             }
                         }
-                        ArmOperandType::Reg(reg) => {
+                        ArmOperandType::Reg(reg)
                             if index == 0
                                 && decoded.writes.is_empty()
                                 && !decoded.is_load()
-                                && !decoded.is_store()
-                            {
-                                if let Some(name) = cs.reg_name(reg) {
-                                    if let Some(canon) = canonical_reg(&name, e_machine) {
-                                        decoded.writes.insert(canon);
-                                    }
+                                && !decoded.is_store() =>
+                        {
+                            if let Some(name) = cs.reg_name(reg) {
+                                if let Some(canon) = canonical_reg(&name, e_machine) {
+                                    decoded.writes.insert(canon);
                                 }
                             }
                         }

@@ -8,7 +8,7 @@ tools/build_engine.sh                                  # arm64 engine + Ghidra h
 python3 tools/check_native_alignment.py app/build/outputs/apk/release/app-release.apk
 ```
 
-Toolchain: Rust stable (CI pins 1.93.1), cargo-ndk 3.5.4, an NDK
+Toolchain: Rust stable (CI pins 1.95.0), cargo-ndk 3.5.4, an NDK
 (`ANDROID_NDK_HOME`; CI uses r30, the development machine r29), JDK 21,
 AGP 9.5.2 / Gradle 9.6.0. `libnative_rt.so` (Ghidra) is prebuilt; to rebuild
 it see `tools/ghidra-decompiler/`.
@@ -30,7 +30,7 @@ cd elftrace-core && cargo fmt --check
   machine lacks (`clang`, a C compiler, the arm64 engine): it prints `SKIP` and
   counts as passed. `ELFTRACE_NO_SKIP=1`, which CI sets, makes that a failure.
 - Two tests need the Ghidra library built for the host and are `#[ignore]`d.
-- `clippy` on Rust newer than CI's 1.93.1 reports newer lints in old code.
+- `clippy` on Rust newer than CI's 1.95.0 reports newer lints in old code.
   Only fix lints in code you change.
 
 | Test file | Covers |

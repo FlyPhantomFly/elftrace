@@ -115,6 +115,12 @@ fn jni_entry_points_use_the_jni_h_signature() {
         "the body must work on an integer view of vm:\n{on_load}"
     );
 
+    // Registers inferred past the two `jni.h` arguments must still be declared.
+    let extra = cg.generate_c_pseudocode(&synthetic("JNI_OnLoad", 4, IrType::Int64));
+    for local in ["int64_t a2 = 0;", "int64_t a3 = 0;"] {
+        assert!(extra.contains(local), "missing `{local}`:\n{extra}");
+    }
+
     let on_unload = cg.generate_c_pseudocode(&synthetic("JNI_OnUnload", 2, IrType::Int64));
     assert!(
         on_unload.contains("void JNI_OnUnload(JavaVM *vm, void *reserved)"),

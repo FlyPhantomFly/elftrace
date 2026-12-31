@@ -105,7 +105,7 @@ only), or build it from source below.
 ## Build
 
 Prerequisites: JDK 21, the Android SDK, an Android NDK (CI uses r30; the
-development setup uses r29), Rust stable (CI pins 1.93.1) with the
+development setup uses r29), Rust stable (CI pins 1.95.0) with the
 `aarch64-linux-android` target, and cargo-ndk 3.5.4.
 
 ```sh
