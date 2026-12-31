@@ -89,7 +89,7 @@ class NewScreensTest {
             ThemeMode.Phantom, Resumable("libexample.so", "check_license"),
             StartActions(
                 apps = { done += "apps" }, file = { done += "file" }, server = { done += "server" },
-                settings = { done += "settings" }, resume = { done += "resume" },
+                settings = { done += "settings" }, help = { done += "help" }, resume = { done += "resume" },
                 open = { done += it.title }, manage = { done += "manage" }, greeted = { done += "greeted" }
             )
         )
@@ -99,8 +99,9 @@ class NewScreensTest {
             compose.onNodeWithText(it).performScrollTo().performClick()
         }
         compose.onNodeWithContentDescription("Settings").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Help").performScrollTo().performClick()
         assertEquals(
-            listOf("greeted", "apps", "file", "server", "resume", "libexample.so", "manage", "settings"), done
+            listOf("greeted", "apps", "file", "server", "resume", "libexample.so", "manage", "settings", "help"), done
         )
     }
 

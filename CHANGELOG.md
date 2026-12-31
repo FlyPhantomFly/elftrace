@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Assemble takes what the ARM listings print** (item 119). Vector and
+  floating point, exclusive and ordered access, barriers, system registers and
+  register lists were refused; they now assemble, by finding the encoding the
+  disassembler prints as the typed line. Nothing that reads back differently is
+  written. A Thumb instruction that belongs in an `it` block still needs the
+  whole block.
+- **Hermes edits that name nothing are refused** (item 120). A builtin, BigInt,
+  regular expression, object shape or literal that the bundle does not have was
+  written without a word, and the Hermes engine does not check for it.
+- **A help button beside Settings** (item 116), on the start screen and in the
+  Files header. It opens the installed release's guide: the page about the
+  library, package or bundle that is open, or the contents when nothing is.
 - **Hermes instruction edits are checked, and jumps follow them** (item 115).
   In **Edit HASM**, the one-instruction editor and `hbc_patch_function`, jumps,
   `switch` cases and `try` blocks now stay with the `L<n>:` labels that the

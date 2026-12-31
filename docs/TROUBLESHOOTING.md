@@ -52,9 +52,15 @@ Read the **Notes** in the result. The function may need files, the network or a
 running app, which the emulator does not have.
 
 **Assemble refuses my instruction.**
-Floating point, vector and a few integer instructions (such as `ccmp`, `adc` or
-`ldxr`) are not supported: enter the bytes in hex instead. A negative amount
-shown as `#0xfffffffffffffff8` must be typed as `#-8`.
+On ARM, write the line the way the listing prints that kind of instruction:
+vector, floating point and system instructions are matched against the
+disassembler, so another spelling of them is refused. A conditional Thumb
+instruction cannot be typed without its `it`: replace the whole block. Raw hex
+bytes work for any instruction.
+
+Versions up to 4.7.0 have no floating point, vector or exclusive instructions
+(such as `ccmp`, `adc` or `ldxr`), and take a negative step shown as
+`#0xfffffffffffffff8` only as `#-8`.
 
 **The app crashes or behaves oddly after I patched a library.**
 The usual causes:

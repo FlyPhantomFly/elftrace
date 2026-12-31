@@ -23,6 +23,18 @@ class AppLinksTest {
     }
 
     @Test
+    fun `help opens the installed release's page about what is open`() {
+        assertEquals(AppLinks.documentation("3.6.4"), AppLinks.guide("3.6.4", GuideTopic.Contents))
+        GuideTopic.entries.forEach { topic ->
+            assertEquals(
+                "https://github.com/FlyPhantomFly/elftrace/blob/v3.6.4/docs/${topic.page}",
+                AppLinks.guide("3.6.4", topic)
+            )
+            assertTrue("${topic.page} is in docs/", java.io.File("../docs/${topic.page}").isFile)
+        }
+    }
+
+    @Test
     fun `an already prefixed version does not get a second v`() {
         assertEquals("v3.6.4", AppLinks.tag("v3.6.4"))
         assertEquals("v3.6.4", AppLinks.tag(" 3.6.4 "))

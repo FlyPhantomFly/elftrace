@@ -71,7 +71,11 @@ other wide window they run down the left side.
 | **Analysis** | See every tool for the open file (**Tools**), search its text (**Strings**), run functions (**Emulate**), check a library (**Security**) and search all its code (**Search**) |
 | **Plugins** | Run ready-made searches, such as looking for root detection |
 
-The **Settings** button (the gear on the Files screen) opens a dialog with
+The **Help** button (the question mark on the Files screen) opens this guide
+for the version you have installed: the page about the library, package or
+bundle that is open, or the contents when nothing is.
+
+The **Settings** button (the gear beside it) opens a dialog with
 three tabs. **General** switches between day and night colors and opens
 **Appearance** and the MCP server. **Updates** checks GitHub Releases for a newer
 version when asked, and under **Links** has the changelog, the releases page and
