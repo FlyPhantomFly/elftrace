@@ -196,6 +196,16 @@ pub enum Kind {
     Trap,
 }
 
+/// A memory operand as the disassembler sees it: a base and an optional index
+/// register, the displacement, and the shift or scale applied to the index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mem {
+    pub base: Option<String>,
+    pub index: Option<String>,
+    pub disp: i64,
+    pub scale: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct Ins {
     pub address: u64,
@@ -212,6 +222,8 @@ pub struct Ins {
     /// also those the operands do not show, such as a base that is moved on.
     pub reads: Vec<String>,
     pub writes: Vec<String>,
+    /// The memory operand, when it has one.
+    pub mem: Option<Mem>,
 }
 
 impl Ins {
@@ -283,6 +295,7 @@ pub fn decode(arch: Arch, bytes: &[u8], address: u64) -> Result<Vec<Ins>, String
         if only_compares(arch, &mnemonic) {
             writes.clear();
         }
+        let mem = memory(&cs, arch, insn, &operands);
         out.push(Ins {
             address: insn.address(),
             size: insn.bytes().len() as u8,
@@ -293,9 +306,130 @@ pub fn decode(arch: Arch, bytes: &[u8], address: u64) -> Result<Vec<Ins>, String
             operands,
             reads,
             writes,
+            mem,
         });
     }
     Ok(out)
+}
+
+/// A register name as this module writes it, including frame and PC names
+/// that [super::shape::register] leaves alone or rejects.
+fn mem_register(arch: Arch, name: &str) -> Option<String> {
+    let lower = name.trim().to_ascii_lowercase();
+    if matches!(lower.as_str(), "rip" | "eip" | "pc" | "sp" | "rsp" | "esp") {
+        return Some(lower);
+    }
+    super::shape::register(arch, &lower)
+}
+
+/// The memory operand an instruction reads or writes, if any.
+fn memory(cs: &Capstone, arch: Arch, insn: &capstone::Insn, operands: &str) -> Option<Mem> {
+    let detail = cs.insn_detail(insn).ok()?;
+    let arch_detail = detail.arch_detail();
+    let (base_id, index_id, disp, scale) = match arch {
+        Arch::A64 => {
+            let arm = arch_detail.arm64()?;
+            let mut found = None;
+            for op in arm.operands() {
+                if let capstone::arch::arm64::Arm64OperandType::Mem(mem) = op.op_type {
+                    found = Some((mem.base(), mem.index(), i64::from(mem.disp()), 0u64));
+                    break;
+                }
+            }
+            found?
+        }
+        Arch::A32 | Arch::Thumb => {
+            let arm = arch_detail.arm()?;
+            let mut found = None;
+            for op in arm.operands() {
+                if let capstone::arch::arm::ArmOperandType::Mem(mem) = op.op_type {
+                    found = Some((mem.base(), mem.index(), i64::from(mem.disp()), 0u64));
+                    break;
+                }
+            }
+            found?
+        }
+        Arch::X64 | Arch::X86 => {
+            let x86 = arch_detail.x86()?;
+            let mut found = None;
+            for op in x86.operands() {
+                if let capstone::arch::x86::X86OperandType::Mem(mem) = op.op_type {
+                    found = Some((
+                        mem.base(),
+                        mem.index(),
+                        mem.disp(),
+                        mem.scale().max(1) as u64,
+                    ));
+                    break;
+                }
+            }
+            found?
+        }
+    };
+    let base = cs
+        .reg_name(base_id)
+        .filter(|name| !name.is_empty())
+        .and_then(|name| mem_register(arch, &name));
+    let mut index = cs
+        .reg_name(index_id)
+        .filter(|name| !name.is_empty())
+        .and_then(|name| mem_register(arch, &name));
+    let mut scale = if scale > 0 { scale } else { 1 };
+    // ARM keeps the shift of an indexed access in the operand text, outside
+    // the memory structure. Parse it there, and the index too when Capstone
+    // left it out of the structure.
+    if !arch.is_x86() {
+        if let Some(inner) = operands
+            .split_once('[')
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .map(|(inside, _)| inside)
+        {
+            let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+            if index.is_none() && parts.len() >= 2 {
+                let candidate = parts[1].split_whitespace().next().unwrap_or("");
+                index = mem_register(arch, candidate);
+            }
+            if let Some(shift) = parts.iter().skip(2).find_map(|part| {
+                let lower = part.to_ascii_lowercase();
+                let (name, amount) = lower.split_once(' ')?;
+                let amount = amount.trim().trim_start_matches('#');
+                let value: u32 = if let Some(hex) = amount.strip_prefix("0x") {
+                    u32::from_str_radix(hex, 16).ok()?
+                } else {
+                    amount.parse().ok()?
+                };
+                matches!(
+                    name,
+                    "lsl" | "uxtw" | "sxtw" | "uxtb" | "sxtb" | "uxth" | "sxth"
+                )
+                .then_some(1u64 << value.min(6))
+            }) {
+                scale = shift;
+            } else if let Some(second) = parts.get(1) {
+                // Older ARM syntax writes the shift beside the index.
+                if let Some((_, shift)) = second.split_once(',') {
+                    let lower = shift.trim().to_ascii_lowercase();
+                    if let Some(amount) = lower.strip_prefix("lsl ") {
+                        let amount = amount.trim_start_matches('#');
+                        let value = if let Some(hex) = amount.strip_prefix("0x") {
+                            u32::from_str_radix(hex, 16).ok()
+                        } else {
+                            amount.parse::<u32>().ok()
+                        };
+                        if let Some(value) = value {
+                            scale = 1u64 << value.min(6);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(Mem {
+        base,
+        index,
+        disp,
+        scale: scale.max(1),
+    })
 }
 
 /// The registers read and written, by their names here. Flags, the program

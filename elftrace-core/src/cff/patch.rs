@@ -152,6 +152,7 @@ pub fn prove(
 pub fn plan(ctx: &ElfContext, address: u64) -> Result<Plan, String> {
     let mut before = original(ctx, address)?;
     let planner = Planner {
+        ctx,
         image: &before.image,
         function: &before.loaded.function,
         shape: &before.shape,
@@ -210,12 +211,12 @@ fn reload(loaded: &Loaded, image: &Image) -> Result<Function, String> {
         .read(loaded.start, loaded.size as usize)
         .ok_or("the function left its segment")?;
     let code = super::code::decode(arch, bytes, loaded.start)?;
-    let mut function = Function::new(
-        arch,
-        code,
-        loaded.function.noreturn.clone(),
-        &BTreeMap::new(),
-    )?;
+    let mut tables = BTreeMap::new();
+    if code.iter().any(|ins| matches!(ins.kind, Kind::Jump(None))) {
+        let end = code.last().map_or(loaded.start, |ins| ins.next());
+        tables.extend(super::table::find(arch, &code, image, loaded.start, end).branches);
+    }
+    let mut function = Function::new(arch, code, loaded.function.noreturn.clone(), &tables)?;
     function.arity = loaded.function.arity.clone();
     Ok(function)
 }
@@ -311,6 +312,7 @@ pub(super) fn same_runs(
 }
 
 struct Planner<'a> {
+    ctx: &'a ElfContext,
     image: &'a Image,
     function: &'a Function,
     shape: &'a Shape,
@@ -662,6 +664,87 @@ impl Planner<'_> {
         false
     }
 
+    /// Whether the function at `to` reads `register` before writing it, when
+    /// its body is known here. `None` when the callee cannot be read or its
+    /// body leaves the question open.
+    fn callee_reads(&self, to: u64, register_name: &str) -> Option<bool> {
+        let arch = self.function.arch;
+        if self.ctx.stub_names().contains_key(&to) {
+            return None;
+        }
+        let range = crate::decompiler::find_function_range(self.ctx, to);
+        if range.start != to || range.size == 0 || range.size > 0x2_0000 {
+            return None;
+        }
+        let offset = self.ctx.vaddr_to_offset(to)? as usize;
+        let size = (range.size as usize).min(self.ctx.raw.len().checked_sub(offset)?);
+        if size == 0 {
+            return None;
+        }
+        let code = super::code::decode(arch, &self.ctx.raw[offset..offset + size], to).ok()?;
+        if code.is_empty() {
+            return None;
+        }
+        let at: BTreeMap<u64, usize> = code
+            .iter()
+            .enumerate()
+            .map(|(i, ins)| (ins.address, i))
+            .collect();
+        let mut queue: VecDeque<u64> = VecDeque::from([to]);
+        let mut seen = BTreeSet::new();
+        let mut steps = 0usize;
+        while let Some(address) = queue.pop_front() {
+            if !seen.insert(address) {
+                continue;
+            }
+            steps += 1;
+            if steps > 4096 {
+                return None;
+            }
+            let &index = at.get(&address)?;
+            let ins = &code[index];
+            let (reads, writes) = access(arch, ins, register_name);
+            if reads {
+                return Some(true);
+            }
+            if writes && ins.predicate.is_none() {
+                continue;
+            }
+            match ins.kind {
+                Kind::Call(Some(target))
+                    if arch.is_x86()
+                        && target == ins.next()
+                        && ins.mnemonic.starts_with("call") =>
+                {
+                    queue.push_back(ins.next());
+                }
+                Kind::Call(_) => {
+                    // AArch64 passes no argument in x8, so a call only
+                    // clobbers it. x86-64 passes the variadic vector count in
+                    // AL, so a nested call leaves it open.
+                    if arch == Arch::A64 && register_name == "x8" {
+                        continue;
+                    }
+                    return None;
+                }
+                Kind::Return | Kind::Trap => {}
+                Kind::Jump(None) => return None,
+                Kind::Jump(Some(target)) => {
+                    queue.push_back(target);
+                    if ins.predicate.is_some() {
+                        queue.push_back(ins.next());
+                    }
+                }
+                Kind::Test { target } => {
+                    queue.push_back(target);
+                    queue.push_back(ins.next());
+                }
+                _ => queue.push_back(ins.next()),
+            }
+        }
+        Some(false)
+    }
+
     /// Whether what `register` holds when `head` is entered can still matter.
     /// With `meaningless`, no call is taken to read it as an argument.
     fn live(&self, register_name: &str, head: u64, meaningless: bool) -> bool {
@@ -684,9 +767,39 @@ impl Planner<'_> {
             }
             let mut next = Vec::new();
             match ins.kind {
-                Kind::Call(_) => {
+                Kind::Call(Some(to))
+                    if arch.is_x86() && to == ins.next() && ins.mnemonic.starts_with("call") =>
+                {
+                    // `call next` is a PC read, not a call with arguments.
+                    next.push(ins.next());
+                }
+                Kind::Call(target) => {
                     let passed = self.function.arity.get(&at);
-                    if !meaningless && argument(arch, register_name, passed.copied()) {
+                    let mut known_quiet = false;
+                    let special = matches!(
+                        (arch, register_name),
+                        (Arch::A64, "x8") | (Arch::X64, "rax")
+                    );
+                    if special && !meaningless {
+                        if let Some(to) = target {
+                            match self.callee_reads(to, register_name) {
+                                Some(true) => return true,
+                                Some(false) => {
+                                    // A known callee that does not read the
+                                    // register; being caller-saved, it is dead.
+                                    if !caller_saved(arch, register_name) {
+                                        next.push(ins.next());
+                                    }
+                                    known_quiet = true;
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                    if !known_quiet
+                        && !meaningless
+                        && argument(arch, register_name, passed.copied())
+                    {
                         return true;
                     }
                     if !caller_saved(arch, register_name) {

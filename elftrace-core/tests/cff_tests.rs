@@ -469,6 +469,133 @@ fn a_state_chosen_long_before_is_not_taken_for_fixed() {
     }
 }
 
+/// A dispatcher that reads its next block from a table of pointers or offsets
+/// and jumps through it: no compare tree, and no bounds check before the read.
+#[test]
+fn table_dispatch_recovers_and_patches() {
+    for build in [
+        "table_aarch64",
+        "table_x86_64",
+        "table_arm",
+        "table_thumb",
+        "table_i686",
+    ] {
+        let original = open(build);
+        let mut patched = open(build);
+        let at = address(&original, "table_choice");
+        let graph = recovery(&original, "table_choice");
+        assert!(graph.confident(), "{build}: {graph:?}");
+        assert_eq!(graph.cases.len(), 3, "{build}: {graph:?}");
+        let first = match graph.entry.edge.targets()[..] {
+            [Target::Case(at)] => at,
+            _ => panic!("{build}: entry {:?}", graph.entry.edge),
+        };
+        let second = one(node(&graph, Target::Case(first)));
+        let third = one(node(&graph, second));
+        assert_eq!(one(node(&graph, third)), Target::Return, "{build}");
+        let plan = planned(&patched, "table_choice");
+        assert!(!plan.patches.is_empty(), "{build}: no patches");
+        patch::apply(&mut patched, &plan).unwrap();
+        for x in [0, 1, 7, 100, 0xffff_ffff] {
+            assert_eq!(
+                observe(&original, at, &[x]),
+                observe(&patched, at, &[x]),
+                "{build} table_choice({x})"
+            );
+        }
+        let scan = elftrace::cff::scan(&original, 1000).unwrap();
+        assert!(
+            scan.hits
+                .iter()
+                .any(|h| h.name == "table_choice" && h.flattened),
+            "{build}: table_choice not listed as flattened"
+        );
+    }
+}
+
+/// The compare tree is entered in the middle, not only at its root: the shape
+/// still covers the function and its edges can be patched.
+#[test]
+fn a_compare_tree_entered_at_several_points_is_patched() {
+    let original = open("multi");
+    let mut patched = open("multi");
+    let at = address(&original, "multi_entry");
+    let graph = recovery(&original, "multi_entry");
+    assert!(graph.confident(), "{graph:?}");
+    assert!(graph.unreached.is_empty(), "{graph:?}");
+    assert_eq!(graph.cases.len(), 4, "{graph:?}");
+    let scan = elftrace::cff::scan(&original, 1000).unwrap();
+    assert!(
+        scan.hits
+            .iter()
+            .any(|h| h.name == "multi_entry" && h.flattened),
+        "multi_entry not listed as flattened"
+    );
+    let plan = planned(&patched, "multi_entry");
+    assert!(plan.patches.len() >= 3, "{} patches", plan.patches.len());
+    patch::apply(&mut patched, &plan).unwrap();
+    for x in [0, 1, 7, 100, 0xffff_ffff] {
+        assert_eq!(
+            observe(&original, at, &[x]),
+            observe(&patched, at, &[x]),
+            "multi_entry({x})"
+        );
+    }
+}
+
+/// Nested dispatchers: both loops are found, the outer one is the shape of
+/// the function, and its ways out are patched.
+#[test]
+fn nested_dispatchers_are_both_found_and_the_outer_is_patched() {
+    let original = open("nested");
+    let at = address(&original, "flat_nested");
+    let image = elftrace::cff::run::Image::load(&original.raw).unwrap();
+    let loaded = elftrace::cff::load(&original, &image, at).unwrap();
+    let shapes = elftrace::cff::shape::find_all(&loaded.function);
+    assert!(shapes.len() >= 2, "{} shapes", shapes.len());
+    let graph = recovery(&original, "flat_nested");
+    assert!(graph.confident(), "{graph:?}");
+    assert!(graph.unreached.is_empty(), "{graph:?}");
+    let mut patched = open("nested");
+    let plan = planned(&patched, "flat_nested");
+    assert!(plan.patches.len() >= 3, "{} patches", plan.patches.len());
+    patch::apply(&mut patched, &plan).unwrap();
+    for x in [0, 1, 7, 20, 21, 50, 0xffff_ffff] {
+        let _ = observe(&original, at, &[x]);
+        // The nested fixture's inner loop may need many steps; the emulator
+        // stops by its own budget, and both copies must stop the same way.
+        assert_eq!(
+            observe(&original, at, &[x]),
+            observe(&patched, at, &[x]),
+            "flat_nested({x})"
+        );
+    }
+}
+
+/// The dispatcher moves a runtime value into x8; the case calls a function
+/// that does not read x8, so the jump can still go straight there.
+#[test]
+fn a_call_that_does_not_read_x8_stays_patchable() {
+    let original = open("folded_call");
+    let mut patched = open("folded_call");
+    let at = address(&original, "folded_call");
+    let plan = planned(&patched, "folded_call");
+    assert!(plan.patches.len() >= 2, "{} patches", plan.patches.len());
+    assert!(
+        plan.left.iter().all(|l| !l.why.contains("x8")),
+        "{:?}",
+        plan.left
+    );
+    patch::apply(&mut patched, &plan).unwrap();
+    for x in [0, 1, 2, 3, 10, 0xffff_ffff] {
+        assert_eq!(
+            observe(&original, at, &[x]),
+            observe(&patched, at, &[x]),
+            "folded_call({x})"
+        );
+    }
+}
+
 /// Without section headers there are no names and no `.eh_frame` section; the
 /// program headers still lead to the functions.
 #[test]
@@ -547,6 +674,16 @@ fn the_mcp_tools_find_recover_and_deflatten() {
         .unwrap()
     };
     let before = listing(&host);
+    assert!(
+        before["instructions"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| {
+                row["comment"]
+                    .as_str()
+                    .is_some_and(|c| c.contains("flattened:") && c.contains("0x"))
+            })),
+        "Disasm should show the recovered successors: {before}"
+    );
 
     mcp::set_read_only(true);
     let arguments = json!({"path": path, "address": address});

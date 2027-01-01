@@ -410,13 +410,19 @@ fn tree_block(arch: Arch, code: &[Ins], holders: &mut HashSet<String>) -> Option
 }
 
 /// Where the value the dispatcher compares comes from: the memory slot or
-/// register it was last loaded or copied from.
+/// register it was last loaded or copied from. For dispatch through a table it
+/// is the index the table read uses, followed back through its registers.
 fn state_of(function: &Function, chain: &[usize]) -> Option<String> {
     let arch = function.arch;
     let mut origin: BTreeMap<String, String> = BTreeMap::new();
+    // Registers whose value came from a table indexed by the state.
+    let mut table_sources: BTreeMap<String, String> = BTreeMap::new();
     let from_origin = |origin: &BTreeMap<String, String>, operand: &str| {
         let place = location(arch, operand)?;
         Some(origin.get(&place).cloned().unwrap_or(place))
+    };
+    let source_of = |origin: &BTreeMap<String, String>, reg: &str| {
+        origin.get(reg).cloned().unwrap_or_else(|| reg.to_string())
     };
     for &block in chain {
         for ins in function.instructions(block) {
@@ -424,11 +430,46 @@ fn state_of(function: &Function, chain: &[usize]) -> Option<String> {
             if let Kind::Test { .. } = ins.kind {
                 return from_origin(&origin, parts.first()?);
             }
+            if matches!(ins.kind, Kind::Jump(None)) {
+                // A register branch: the table read and its base were added
+                // into this register.
+                if let Some(first) = parts.first() {
+                    if let Some(reg) = register(arch, first).or_else(|| {
+                        matches!(arch, Arch::A64 | Arch::A32 | Arch::Thumb)
+                            .then(|| location(arch, first))
+                            .flatten()
+                    }) {
+                        if let Some(source) = table_sources.get(&reg) {
+                            return Some(source.clone());
+                        }
+                    }
+                }
+                // A table read straight through the branch operand.
+                if let Some(mem) = &ins.mem {
+                    if let Some(index) = &mem.index {
+                        return Some(source_of(&origin, index));
+                    }
+                }
+            }
+            // A load whose address has an index register: the loaded value
+            // came from a table indexed by that register.
+            if let Some(mem) = &ins.mem {
+                if let Some(index) = &mem.index {
+                    if let Step::Move { to, .. } = step(arch, ins, &parts) {
+                        if let Some(to) = location(arch, to) {
+                            table_sources.insert(to.clone(), source_of(&origin, index));
+                            origin.remove(&to);
+                            continue;
+                        }
+                    }
+                }
+            }
             match step(arch, ins, &parts) {
                 Step::Move { to, from } => {
                     let Some(to) = location(arch, to) else {
                         continue;
                     };
+                    table_sources.remove(&to);
                     match from_origin(&origin, from) {
                         Some(source) => origin.insert(to, source),
                         None => origin.remove(&to),
@@ -443,10 +484,38 @@ fn state_of(function: &Function, chain: &[usize]) -> Option<String> {
                 Step::Compare(operands) => {
                     return operands.iter().find_map(|o| from_origin(&origin, o));
                 }
-                Step::Math { from, .. } if ins.mnemonic.starts_with("sub") => {
-                    return from.first().and_then(|o| from_origin(&origin, o));
+                Step::Math { to, from } => {
+                    if ins.mnemonic.starts_with("sub") && !parts.is_empty() {
+                        // sub eax, K ; je compares eax itself.
+                        if let Some(source) = from.first().and_then(|o| from_origin(&origin, o)) {
+                            return Some(source);
+                        }
+                    }
+                    let Some(dest) = location(arch, to) else {
+                        continue;
+                    };
+                    let used_table = from.iter().find_map(|o| {
+                        location(arch, o).and_then(|place| table_sources.get(&place).cloned())
+                    });
+                    if let Some(source) = used_table {
+                        table_sources.insert(dest.clone(), source);
+                        origin.remove(&dest);
+                    } else {
+                        table_sources.remove(&dest);
+                        if let Some(source) = from.iter().find_map(|o| from_origin(&origin, o)) {
+                            origin.insert(dest, source);
+                        } else {
+                            origin.remove(&dest);
+                        }
+                    }
                 }
-                _ => {}
+                Step::Address { to } => {
+                    if let Some(to) = location(arch, to) {
+                        origin.remove(&to);
+                        table_sources.remove(&to);
+                    }
+                }
+                Step::Extend | Step::Neutral | Step::Work => {}
             }
         }
     }
@@ -455,8 +524,13 @@ fn state_of(function: &Function, chain: &[usize]) -> Option<String> {
 
 #[derive(Debug, Clone)]
 pub struct Shape {
-    /// The share of the function the dispatcher dominates.
+    /// The share of the function the flattening covers: its dispatch tree,
+    /// its case blocks and what they run before going back, or the blocks the
+    /// dispatcher header dominates, whichever is larger.
     pub score: f64,
+    /// The share the dispatcher's loop header dominates, which tells a nested
+    /// inner dispatcher from the outer one around it.
+    pub(crate) dominated: f64,
     pub dispatcher: u64,
     pub predispatcher: u64,
     /// Where the state value lives.
@@ -471,6 +545,8 @@ pub struct Shape {
     /// The dispatcher does something besides dispatching, which a jump past it
     /// would lose.
     pub busy: bool,
+    /// The dispatch goes through a table of targets and an indirect branch.
+    pub indirect: bool,
 }
 
 impl Shape {
@@ -478,6 +554,7 @@ impl Shape {
     pub(crate) fn none() -> Shape {
         Shape {
             score: 0.0,
+            dominated: 0.0,
             dispatcher: 0,
             predispatcher: 0,
             state: String::new(),
@@ -485,6 +562,7 @@ impl Shape {
             dispatch: BTreeSet::new(),
             fan_in: 0,
             busy: false,
+            indirect: false,
         }
     }
 
@@ -528,7 +606,12 @@ fn headers(function: &Function) -> (Vec<(usize, usize)>, usize) {
 const MAX_HEADERS: usize = 32;
 
 /// The compare tree below `dispatcher`, if there is one.
-fn below(function: &Function, dispatcher: usize, score: f64) -> Option<Shape> {
+fn below(
+    function: &Function,
+    dispatcher: usize,
+    dominated_score: f64,
+    reachable: usize,
+) -> Option<Shape> {
     let blocks = &function.blocks;
     let mut pre = dispatcher;
     for &p in &blocks[dispatcher].pred {
@@ -551,8 +634,25 @@ fn below(function: &Function, dispatcher: usize, score: f64) -> Option<Shape> {
 
     let mut holders: HashSet<String> = HashSet::from([state.clone()]);
     let mut busy = false;
+    let mut pc_setup_pending = false;
     for &b in &chain {
         for ins in function.instructions(b) {
+            // `call next ; pop reg` reads the program counter on x86; it is
+            // an address, not a call whose result is used.
+            let pc_setup = function.arch.is_x86()
+                && matches!(ins.kind, Kind::Call(Some(to)) if to == ins.next());
+            if pc_setup {
+                pc_setup_pending = true;
+                continue;
+            }
+            if pc_setup_pending
+                && function.arch.is_x86()
+                && ins.mnemonic.trim_end_matches(".w").starts_with("pop")
+            {
+                pc_setup_pending = false;
+                continue;
+            }
+            pc_setup_pending = false;
             // A value that comes out of a call is not a state the case blocks
             // set.
             if matches!(ins.kind, Kind::Call(_)) {
@@ -611,8 +711,33 @@ fn below(function: &Function, dispatcher: usize, score: f64) -> Option<Shape> {
         dispatch.extend(more);
     }
 
+    let indirect = dispatch
+        .iter()
+        .flat_map(|&b| function.instructions(b))
+        .any(|ins| matches!(ins.kind, Kind::Jump(None)));
+    // How much of the reachable code belongs to the flattening: the dispatch
+    // tree, the case blocks, and what the cases run before going back. A
+    // compare tree entered at several points is not dominated by one header,
+    // so dominance alone undercounts it.
+    let mut covered: BTreeSet<usize> = dispatch
+        .iter()
+        .copied()
+        .chain(cases.iter().copied())
+        .collect();
+    let mut work: Vec<usize> = cases.iter().copied().collect();
+    let mut seen = BTreeSet::new();
+    while let Some(b) = work.pop() {
+        if !seen.insert(b) || dispatch.contains(&b) {
+            continue;
+        }
+        covered.insert(b);
+        work.extend(blocks[b].succ.iter().copied());
+    }
+    let coverage = covered.len() as f64 / reachable.max(1) as f64;
+    let score = dominated_score.max(coverage).min(1.0);
     Some(Shape {
         score,
+        dominated: dominated_score,
         dispatcher: blocks[dispatcher].start,
         predispatcher: blocks[pre].start,
         state,
@@ -624,27 +749,67 @@ fn below(function: &Function, dispatcher: usize, score: f64) -> Option<Shape> {
             .collect(),
         fan_in: blocks[pre].pred.len(),
         busy,
+        indirect,
     })
 }
 
 pub fn find(function: &Function) -> Option<Shape> {
+    find_all(function).into_iter().next()
+}
+
+/// Every loop header that looks like a dispatcher, the one that covers the
+/// most cases first. A function can have more than one, nested inside one
+/// another.
+pub fn find_all(function: &Function) -> Vec<Shape> {
     if function.blocks.len() < 4 {
-        return None;
+        return Vec::new();
     }
     let (headers, reachable) = headers(function);
     // A compiler can put a loop of its own around the dispatcher, so the block
     // that dominates most is not always the one the compares hang from.
-    let mut best: Option<Shape> = None;
+    let mut found: Vec<Shape> = Vec::new();
     for (header, count) in headers {
         let score = count as f64 / reachable.max(1) as f64;
-        if let Some(shape) = below(function, header, score) {
-            if best
-                .as_ref()
-                .is_none_or(|b| shape.cases.len() > b.cases.len())
+        if let Some(shape) = below(function, header, score, reachable) {
+            if !found
+                .iter()
+                .any(|s| s.dispatcher == shape.dispatcher && s.state == shape.state)
             {
-                best = Some(shape);
+                found.push(shape);
             }
         }
     }
-    best
+    // A shape that only sees part of another one's tree (a compare node
+    // entered in the middle) is the same flattening. Keep the one that holds
+    // the whole of it.
+    let contained = |a: &Shape, b: &Shape| -> bool {
+        let cases = |s: &Shape| s.cases.iter().copied().collect::<BTreeSet<u64>>();
+        let (a_dispatch, a_cases) = (&a.dispatch, cases(a));
+        let (b_dispatch, b_cases) = (&b.dispatch, cases(b));
+        let b_all: BTreeSet<u64> = b_dispatch
+            .iter()
+            .copied()
+            .chain(b_cases.iter().copied())
+            .collect();
+        let a_all: BTreeSet<u64> = a_dispatch
+            .iter()
+            .copied()
+            .chain(a_cases.iter().copied())
+            .collect();
+        a_all != b_all && a_all.is_subset(&b_all)
+    };
+    let before = found.clone();
+    found.retain(|a| !before.iter().any(|b| contained(a, b)));
+    found.sort_by(|a, b| {
+        b.dominated
+            .partial_cmp(&a.dominated)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(b.cases.len().cmp(&a.cases.len()))
+            .then(
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
+    });
+    found
 }

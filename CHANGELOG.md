@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Flattened control flow: tables, several entry points, nested loops and x8/rax** (item 96).
+  The flattening engine now also follows dispatchers that pick their next step
+  from a table of pointers or relative offsets and jump through a register, on
+  AArch64, ARM, Thumb, x86-64 and i386; before, only compare trees were read.
+  A compare tree entered in the middle, or from several blocks, is scored by the
+  code it covers instead of only what its header dominates, so it is listed and
+  patched where it used to be too low to try. A function with a dispatcher
+  nested inside one of its steps has both loops found; the outer loop's ways
+  out are recovered and patched. A dispatcher that moves a value into `x8` or
+  `rax` no longer blocks a patch when the called function is in the same
+  library and does not read it. **Disasm** now shows the recovered successors
+  as comments on the instructions they belong to, in the app and over MCP.
+  New fixtures cover a pointer table, a relative table and a table indexed by a
+  register on all five architectures, a compare tree entered in the middle, a
+  nested dispatcher, and a call after `x8` is changed.
 - **Assemble takes what the ARM listings print** (item 119). Vector and
   floating point, exclusive and ordered access, barriers, system registers and
   register lists were refused; they now assemble, by finding the encoding the

@@ -79,6 +79,8 @@ struct Registers {
     slots: BTreeMap<String, Value>,
     /// The registers the instruction being looked at was given a value for.
     put: Vec<String>,
+    /// The last instruction was `call next`, whose `pop` follows.
+    pc_setup: bool,
 }
 
 impl Registers {
@@ -110,6 +112,23 @@ impl Registers {
 
     fn run(&mut self, arch: Arch, ins: &Ins) {
         self.put.clear();
+        if arch.is_x86() && matches!(ins.kind, Kind::Call(Some(to)) if to == ins.next()) {
+            self.pc_setup = true;
+            return;
+        }
+        if self.pc_setup && arch.is_x86() && ins.mnemonic.starts_with("pop") {
+            self.pc_setup = false;
+            if let Some(reg) = ins
+                .parts()
+                .first()
+                .and_then(|first| super::shape::register(arch, first))
+            {
+                self.put.push(reg.clone());
+                self.held.insert(reg, Value::Made(ins.address));
+            }
+            return;
+        }
+        self.pc_setup = false;
         self.follow(arch, ins);
         // Whatever else it writes, a base moved on or a second result, is new.
         for name in &ins.writes {
@@ -128,7 +147,11 @@ impl Registers {
             return;
         }
         let made = Value::Made(ins.address);
-        if let Kind::Call(_) = ins.kind {
+        if let Kind::Call(target) = ins.kind {
+            if arch.is_x86() && target == Some(ins.next()) {
+                // `call next` only reads the program counter.
+                return;
+            }
             let changed: &[&str] = match arch {
                 Arch::A64 => &[
                     "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11",

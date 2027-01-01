@@ -34,7 +34,17 @@ pub mod recover;
 pub mod report;
 pub mod run;
 pub mod shape;
+pub mod table;
 mod values;
+
+/// Which tables a read follows: none, our own direct ones only, or also the
+/// compiler switch tables of the decompiler.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableMode {
+    None,
+    Fast,
+    Full,
+}
 
 use crate::decompiler::FunctionRange;
 use crate::elf_parser::ElfContext;
@@ -100,7 +110,12 @@ impl<'a> Reader<'a> {
 
     /// `tables` also recovers the targets of jump tables, which takes the
     /// decompiler's analysis of the function.
-    fn read(&self, range: &FunctionRange, thumb: bool, tables: bool) -> Result<Loaded, String> {
+    fn read(
+        &self,
+        range: &FunctionRange,
+        thumb: bool,
+        tables: TableMode,
+    ) -> Result<Loaded, String> {
         let arch = Arch::of(self.machine, thumb)?;
         if range.size > MAX_FUNCTION {
             return Err(format!(
@@ -132,13 +147,23 @@ impl<'a> Reader<'a> {
         }
 
         let mut jumps = BTreeMap::new();
-        if tables && code.iter().any(|ins| ins.kind == code::Kind::Jump(None)) {
-            let listing =
-                crate::disasm::disassemble(bytes, range.start, range.size, self.machine, thumb)?;
-            for table in
-                crate::decompiler::function_switches(self.ctx, range, &listing.data).values()
-            {
-                jumps.insert(table.branch, table.targets());
+        if tables != TableMode::None && code.iter().any(|ins| ins.kind == code::Kind::Jump(None)) {
+            let end = code.last().map_or(range.start, |ins| ins.next());
+            let found = table::find(arch, &code, self.image, range.start, end);
+            jumps.extend(found.branches);
+            if tables == TableMode::Full {
+                let listing = crate::disasm::disassemble(
+                    bytes,
+                    range.start,
+                    range.size,
+                    self.machine,
+                    thumb,
+                )?;
+                for table in
+                    crate::decompiler::function_switches(self.ctx, range, &listing.data).values()
+                {
+                    jumps.entry(table.branch).or_insert_with(|| table.targets());
+                }
             }
         }
 
@@ -158,7 +183,7 @@ pub fn load(ctx: &ElfContext, image: &run::Image, address: u64) -> Result<Loaded
     let reader = Reader::new(ctx, image)?;
     let range = crate::decompiler::find_function_range(ctx, address);
     let thumb = reader.machine == 40 && (range.thumb || address & 1 != 0);
-    reader.read(&range, thumb, true)
+    reader.read(&range, thumb, TableMode::Full)
 }
 
 /// The instructions whose writes belong to the flattening, not to what the
@@ -402,7 +427,7 @@ pub fn scan(ctx: &ElfContext, max_functions: usize) -> Result<Scan, String> {
             thumb,
         };
         // A data symbol or an oversized range is not an error of the scan.
-        let Ok(loaded) = reader.read(&range, reader.machine == 40 && thumb, false) else {
+        let Ok(loaded) = reader.read(&range, reader.machine == 40 && thumb, TableMode::Fast) else {
             continue;
         };
         let Some(shape) = shape::find(&loaded.function) else {
@@ -411,7 +436,8 @@ pub fn scan(ctx: &ElfContext, max_functions: usize) -> Result<Scan, String> {
         if shape.score < 0.6 || shape.cases.len() < 3 {
             continue;
         }
-        let keyed = state_like_constants(&loaded.function, &image) > shape.cases.len() / 2;
+        let keyed = shape.indirect
+            || state_like_constants(&loaded.function, &image) > shape.cases.len() / 2;
         let mut flattened = false;
         if shape.is_flattened() && keyed && !shape.busy {
             let allowed = budget.min(CONFIRM_BUDGET);
@@ -447,4 +473,134 @@ pub fn scan(ctx: &ElfContext, max_functions: usize) -> Result<Scan, String> {
         left: total - scanned,
         unconfirmed,
     })
+}
+
+/// The loadable image, kept for one revision of the file.
+fn image_of(ctx: &ElfContext) -> Result<std::sync::Arc<run::Image>, String> {
+    let revision = ctx.revision();
+    if let Some((seen, image)) = ctx
+        .cff_image()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        if *seen == revision {
+            return Ok(image.clone());
+        }
+    }
+    let image = std::sync::Arc::new(run::Image::load(&ctx.raw)?);
+    *ctx.cff_image().write().unwrap_or_else(|e| e.into_inner()) = Some((revision, image.clone()));
+    Ok(image)
+}
+
+fn target_text(target: recover::Target) -> String {
+    match target {
+        recover::Target::Case(at) => format!("{at:#x}"),
+        recover::Target::Return => "return".to_string(),
+        recover::Target::Exit => "exit".to_string(),
+    }
+}
+
+/// Recovered successors of one function, by the instruction they belong on.
+/// Cached per function start and file revision: a Disasm view asks often.
+pub fn notes(ctx: &ElfContext, address: u64) -> std::sync::Arc<BTreeMap<u64, String>> {
+    let range = crate::decompiler::find_function_range(ctx, address);
+    let start = if range.size > 0 { range.start } else { address };
+    let revision = ctx.revision();
+    {
+        let cache = ctx.cff_notes().read().unwrap_or_else(|e| e.into_inner());
+        if let Some((seen, notes)) = cache.get(&start) {
+            if *seen == revision {
+                return notes.clone();
+            }
+        }
+    }
+    let mut out: BTreeMap<u64, String> = BTreeMap::new();
+    let computed = (|| -> Result<bool, String> {
+        let image = image_of(ctx)?;
+        let loaded = load(ctx, &image, start)?;
+        let Some(shape) = shape::find(&loaded.function) else {
+            return Ok(false);
+        };
+        let mut machine = run::Machine::new(loaded.function.arch, &image)?;
+        let recovery = recover::recover(
+            &mut machine,
+            &loaded.function,
+            &shape,
+            quiet(&loaded.function, &shape),
+            false,
+            recover::BUDGET,
+        )?;
+        let arch = loaded.function.arch;
+        for node in std::iter::once(&recovery.entry).chain(&recovery.cases) {
+            let note = match &node.edge {
+                recover::Edge::One(to) => {
+                    Some(format!("; flattened: goes to {}", target_text(*to)))
+                }
+                recover::Edge::Two { cond, yes, no, .. } => {
+                    let when = cond.map(|c| c.name(arch)).unwrap_or("condition");
+                    Some(format!(
+                        "; flattened: {when} -> {}, else -> {}",
+                        target_text(*yes),
+                        target_text(*no)
+                    ))
+                }
+                recover::Edge::Several(all) => Some(format!(
+                    "; flattened: one of {}",
+                    all.iter()
+                        .map(|t| target_text(*t))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+                recover::Edge::Unresolved(_) => None,
+            };
+            let Some(note) = note else {
+                continue;
+            };
+            match &node.edge {
+                recover::Edge::Two { at, .. } => {
+                    out.insert(*at, note);
+                }
+                _ => {
+                    if node.leaves.is_empty() {
+                        out.insert(node.address, note);
+                    } else {
+                        for &at in node.leaves.keys() {
+                            out.insert(at, note.clone());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(true)
+    })();
+    if computed.is_err() {
+        out.clear();
+    }
+    let notes = std::sync::Arc::new(out);
+    ctx.cff_notes()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(start, (revision, notes.clone()));
+    notes
+}
+
+/// Add recovered flattening successors to a disassembly listing's comments.
+pub fn annotate(ctx: &ElfContext, code: &mut crate::model::CodeIns) {
+    let Some(first) = code.data.first() else {
+        return;
+    };
+    let notes = notes(ctx, first.address);
+    if notes.is_empty() {
+        return;
+    }
+    for item in &mut code.data {
+        let Some(note) = notes.get(&item.address) else {
+            continue;
+        };
+        item.comment = Some(match item.comment.take() {
+            Some(old) => format!("{old} {note}"),
+            None => note.clone(),
+        });
+    }
 }
