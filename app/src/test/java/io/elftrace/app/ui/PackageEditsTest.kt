@@ -14,6 +14,7 @@ import io.elftrace.app.core.models.DexCode
 import io.elftrace.app.core.models.DexEdit
 import io.elftrace.app.core.models.DexEditPreview
 import io.elftrace.app.core.models.DexInstruction
+import io.elftrace.app.ui.screens.AddCodeSheet
 import io.elftrace.app.ui.screens.ChangeMethodSheet
 import io.elftrace.app.ui.screens.EditPreviewDialog
 import io.elftrace.app.ui.screens.EditsBar
@@ -82,6 +83,37 @@ class PackageEditsTest {
         compose.onNodeWithText("0006  if-ne  p0, v0, 0x000a").performClick()
         compose.onNodeWithText("Preview").performClick()
         assertEquals(listOf("branch 6 null"), asked.map { "${it.kind} ${it.at} ${it.value}" })
+    }
+
+    @Test
+    fun `a body is replaced from smali`() {
+        compose.show { ChangeMethodSheet(licensed, onPreview = { asked += it }, onDismiss = {}) }
+        compose.onNodeWithText("Body").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement(".registers 1\nconst/4 v0, 0x1\nreturn v0")
+        compose.onNodeWithText("Preview").performClick()
+        assertEquals("body", asked.single().kind)
+        assertEquals(".registers 1\nconst/4 v0, 0x1\nreturn v0", asked.single().smali)
+    }
+
+    @Test
+    fun `a call is inserted at the start or the returns`() {
+        compose.show { ChangeMethodSheet(licensed, onPreview = { asked += it }, onDismiss = {}) }
+        compose.onNodeWithText("Call").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("Lcom/example/Hook;->log()V")
+        compose.onNodeWithText("Returns").performClick()
+        compose.onNodeWithText("Preview").performClick()
+        assertEquals("call", asked.single().kind)
+        assertEquals("returns", asked.single().position)
+        assertEquals("Lcom/example/Hook;->log()V", asked.single().target)
+    }
+
+    @Test
+    fun `a method and a class are added from smali`() {
+        compose.show { AddCodeSheet(licensed, onPreview = { asked += it }, onDismiss = {}) }
+        compose.onNode(hasSetTextAction()).performTextReplacement(".method public static hook()V\n    .registers 0\n    return-void\n.end method")
+        compose.onNodeWithText("Preview").performClick()
+        assertEquals("add_method", asked.single().kind)
+        assertEquals("Lcom/example/Gate;", asked.single().descriptor)
     }
 
     @Test

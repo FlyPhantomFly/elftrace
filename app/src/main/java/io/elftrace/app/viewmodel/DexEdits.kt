@@ -20,12 +20,22 @@ data class KeptDexEdit(val edit: DexEdit, val dexSha256: String) {
 }
 
 /** True when this edit and [other] cannot both be made. */
-internal fun DexEdit.sameSpot(other: DexEdit): Boolean =
-    dex == other.dex &&
-        descriptor == other.descriptor &&
-        method == other.method &&
-        signature == other.signature &&
-        (at == other.at || kind == RETURN || other.kind == RETURN)
+internal fun DexEdit.sameSpot(other: DexEdit): Boolean {
+    if (dex != other.dex ||
+        descriptor != other.descriptor ||
+        method != other.method ||
+        signature != other.signature
+    ) {
+        return false
+    }
+    if (kind == RETURN || kind == "body" || other.kind == RETURN || other.kind == "body") return true
+    return when {
+        kind == "call" && other.kind == "call" -> position == other.position
+        kind == "add_method" || kind == "add_field" || kind == "add_class" ->
+            kind == other.kind && smali == other.smali
+        else -> kind == other.kind && at == other.at
+    }
+}
 
 private const val RETURN = "return"
 
@@ -42,7 +52,7 @@ class DexEdits(private val store: WorkspaceStore) {
 
     companion object {
         internal const val JOURNAL = "dex"
-        private val KINDS = setOf(RETURN, "constant", "branch")
+        private val KINDS = setOf(RETURN, "constant", "branch", "body", "call", "add_method", "add_field", "add_class")
         private val gson = Gson()
 
         fun keyOf(packageName: String): String = sha256("package:$packageName")
@@ -77,15 +87,27 @@ class DexEdits(private val store: WorkspaceStore) {
             val at = row.get("at")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
             val kind = text("kind")?.takeIf { it in KINDS } ?: return null
             val value = text("value")
-            if (kind != RETURN && (at == null || at < 0)) return null
+            val smali = text("smali")
+            val position = text("position")
+            val target = text("target")
+            if (kind == "constant" || kind == "branch") {
+                if (at == null || at < 0) return null
+            }
             if (kind == "constant" && value == null) return null
+            if ((kind == "body" || kind == "add_method" || kind == "add_field" || kind == "add_class") &&
+                smali.isNullOrEmpty()
+            ) {
+                return null
+            }
+            if (kind == "call" && (position == null || target == null)) return null
             return KeptDexEdit(
                 DexEdit(
                     dex = text("dex") ?: return null,
                     descriptor = text("class") ?: return null,
                     method = text("method") ?: return null,
                     signature = text("signature") ?: return null,
-                    kind = kind, at = at, value = value
+                    kind = kind, at = at, value = value,
+                    smali = smali, position = position, target = target
                 ),
                 dexSha256 = text("dex_sha256") ?: return null
             )

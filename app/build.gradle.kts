@@ -80,6 +80,9 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // DexFile and Smali are Java 17 libraries; the desugared library runs
+        // them on Android 7 (API 24), the oldest release the app supports.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     packaging {
@@ -136,6 +139,15 @@ dependencies {
 
     // Signs and aligns a rebuilt app, the code behind Google's own apksigner.
     implementation("com.android.tools.build:apksig:9.5.3")
+
+    // Full DEX rewriting: DexFile writes every DEX version and Smali parses
+    // method bodies and added classes (MIT; antlr4-runtime BSD-3-Clause).
+    implementation("io.github.vova7878:DexFile:v1.8.0")
+    implementation("io.github.vova7878:Smali:v1.8.0") {
+        exclude(group = "org.antlr", module = "antlr4")
+    }
+    implementation("org.antlr:antlr4-runtime:4.13.2")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
     val roomVersion = "2.8.5"
     implementation("androidx.room:room-runtime:$roomVersion")

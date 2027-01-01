@@ -23,10 +23,19 @@ import subprocess
 import sys
 
 CORE = pathlib.Path(__file__).resolve().parent.parent / "elftrace-core"
-# Group prefixes of the app's Java and Kotlin libraries, all Apache-2.0. A new
-# group fails until someone looks up its license.
-APACHE_GROUPS = ("androidx.", "org.jetbrains", "com.google.code.gson", "com.google.guava",
-                 "com.google.errorprone", "org.jspecify", "com.android.tools.build")
+# Group prefixes of the app's Java and Kotlin libraries and their licenses. A
+# new group fails until someone looks up its license.
+JAVA_LICENSES = {
+    "androidx.": "Apache-2.0",
+    "org.jetbrains": "Apache-2.0",
+    "com.google.code.gson": "Apache-2.0",
+    "com.google.guava": "Apache-2.0",
+    "com.google.errorprone": "Apache-2.0",
+    "org.jspecify": "Apache-2.0",
+    "com.android.tools": "Apache-2.0",
+    "io.github.vova7878": "MIT",
+    "org.antlr": "BSD-3-Clause",
+}
 LICENSE_FILE = re.compile(r"(licen[sc]e|copying|copyright|notice|unlicense)", re.I)
 
 
@@ -37,12 +46,13 @@ def host() -> str:
 
 def java_libraries() -> list:
     """`group:name version` of what Gradle packs into the release APK."""
-    command = ["./gradlew", "-q", ":app:dependencies", "--configuration", "releaseRuntimeClasspath"]
-    text = subprocess.run(command, cwd=CORE.parent, check=True, capture_output=True, text=True).stdout
     found = set()
-    for name, asked, used in re.findall(r"--- ([\w.-]+:[\w.-]+)(?::(\S+))?(?: -> (\S+))?", text):
-        if asked or used:
-            found.add(f"{name} {(used or asked).split(':')[-1]}")
+    for configuration in ("releaseRuntimeClasspath", "coreLibraryDesugaring"):
+        command = ["./gradlew", "-q", ":app:dependencies", "--configuration", configuration]
+        text = subprocess.run(command, cwd=CORE.parent, check=True, capture_output=True, text=True).stdout
+        for name, asked, used in re.findall(r"--- ([\w.-]+:[\w.-]+)(?::(\S+))?(?: -> (\S+))?", text):
+            if asked or used:
+                found.add(f"{name} {(used or asked).split(':')[-1]}")
     if not found:
         sys.exit("Gradle listed no libraries")
     return sorted(found)
@@ -108,10 +118,11 @@ def main() -> int:
         add(name, package["license"], source.removeprefix("git+"), files)
     for library in java_libraries() if options.android else []:
         group = library.split(":")[0]
-        if not group.startswith(APACHE_GROUPS):
+        license_name = next((name for prefix, name in JAVA_LICENSES.items() if group.startswith(prefix)), None)
+        if license_name is None:
             problems.append(f"{library}: look up its license and add the group")
-        # The text is Ghidra's LICENSE below.
-        add(library, "Apache-2.0", f"Maven, group {group}", [])
+            license_name = ""
+        add(library, license_name, f"Maven, group {group}", [])
     if options.check:
         written = options.check.read_text(encoding="utf-8").split("\n" + "=" * 78)[0]
         have = set(re.findall(r"(?m)^(\S.*)\n    License:", written)) - {"Ghidra decompiler"}

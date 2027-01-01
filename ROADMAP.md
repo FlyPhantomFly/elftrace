@@ -78,11 +78,13 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
   declaration only. Neither decompiler takes it as input (the Ghidra library is
   a committed build without an entry point for it), so the casts in the body
   stay as they were (item 86).
-- **Bytecode edits.** Only three kinds, all the size of the code they replace:
-  an object method can return only `null`, a new constant must fit its
-  instruction, and a new string must already be in the DEX.
-  They belong to one version of the code: after an update of the app they are
-  kept, but not used (item 79).
+- **Bytecode edits.** In the app, DexFile rewrites the DEX for any constant,
+  method body, static no-argument `void` call, and added method, field or
+  class; a call cannot take arguments, and code is not type-checked before the
+  copy is installed. The desktop server has no Java VM and keeps the three
+  in-place kinds (return, a constant that fits its instruction or an existing
+  string, and a branch). Edits belong to one version of the code: after an
+  update of the app they are kept, but not used (item 79).
 - **Code search.** A text search decompiles every function, which takes minutes
   on a large library even with the in-house decompiler; it lists at most 20
   places a function and 2000 in all. Hermes bundles are not searched.
@@ -109,8 +111,8 @@ hides it (96, first part). Next:
 - **Protected code.** Flattened and bogus control flow hide the logic from both
   decompilers, and emulation can bring it back. Fake branches are folded (109).
   Table dispatch is left (96), then 110.
-- **Changing apps is still the best way to grow.** A real DEX writer (79) and a
-  manifest editor (80).
+- **Changing apps is still the best way to grow.** The DEX writer ships (79);
+  a manifest editor (80) is left.
 - **Dart no longer needs Blutter.** Newer tools read a Flutter app's code
   without compiling a Dart runtime for each version (81, which waits).
 - **Installing is changing.** Developer verification goes global in 2027 (90,
@@ -124,7 +126,7 @@ hold what is left of that.
 |---|---|---|
 | 4.7 | 108, 109, 103, the trial of 79 | Updates, protected code, comfort |
 | 4.8 | 85, 106, 110, second step of 79 | Names and data |
-| 5.0 | Rest of 79, 105 | DEX surgery |
+| 5.0 | 105 | DEX surgery and decompiled code views |
 | Later | 90 and 81, which wait, and the rest by demand | |
 
 **Size** is about scope: **S** touches one area, **M** crosses the engine, MCP
@@ -149,7 +151,6 @@ Every open item, in order. The details follow in the same order.
 |---|---|---|---|---|
 | 96 | See through flattened control flow | High | M | Table dispatch, several entry points and nested outer loops shipped; optimized hoisted choices and nested inner loops left |
 | 90 | Installing under developer verification | High | M | Waiting (owner, 2026-12-30) |
-| 79 | DEX surgery: edits of any size | High | L | Trial: write a DEX back unchanged |
 | 81 | The Dart code of Flutter apps | High | L | Waiting (owner, 2026-12-30) |
 | 110 | Run constructors, read what they decrypt | Medium | M | Emulate `.init_array` |
 | 106 | The new look: small touches | Medium | S | The chosen logo on the About page |
@@ -272,50 +273,6 @@ GitHub releases or a FOSS repository (owner, 2026-12-28), so in-app updates
 - **Touch:** `core/PackageInstall.kt`, `core/AndroidUpdateSteps.kt`,
   `viewmodel/UpdateInstaller.kt`, `viewmodel/ApkRebuilder.kt`,
   `ui/screens/RebuildSheet.kt`, the guide.
-
-#### 79. DEX surgery: edits of any size (L)
-
-Today an edit must fit the space of the code it replaces, and a new string must
-already be in the file. Going further means moving things, so the DEX has to be
-written again. There is no shortcut by appending: Android's verifier
-[refuses a file whose map lists a section type twice](https://android.googlesource.com/platform/art/+/refs/heads/master/libdexfile/dex/dex_file_verifier.cc),
-and a new string renumbers every use of the ones sorted after it.
-
-A writer for this already exists: [DexFile](https://github.com/vova7878/DexFile),
-the MIT-licensed Java library behind the owner's own
-[dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli), with its Smali
-assembler. It writes every DEX version, replaces method bodies and splits files
-that are too large. Using it in the app could save the hardest step, so try it
-before writing anything.
-
-Steps, each useful alone:
-
-1. **Trial: write a DEX back unchanged on the phone,** with the same classes,
-   code, annotations and debug information. DexFile asks for Java 17, so check
-   that it runs on our oldest Android (7.0, API 24), its memory for a large DEX,
-   and what it adds to the APK.
-2. **Strings and constants of any value,** widening the instruction if needed.
-3. **Replace a method body** from smali text, with an editor in the app like the
-   one for HASM.
-4. **Insert a call** at the start or the returns of a method, for logging.
-5. **Add methods, fields and classes,** and split into another DEX when the
-   65,536 limit is reached.
-
-| What to build on | For | Against |
-|---|---|---|
-| **DexFile 1.8 in the app** (try first) | MIT, maintained, reads and writes versions 007 to 041, comes with Smali; already used and tested in dexfile-cli | Java: the phone's MCP server would have to call into the app for it, and the desktop server would go without |
-| **Our own writer in Rust** (if the trial fails) | `src/dex.rs` already reads the format; works in the app and over MCP | Most work |
-| [dexlib-oxide](https://github.com/Morrowhalo/dexlib-oxide) | Rust, Apache-2.0, has a writer and a smali assembler | Three commits, none since May 2026: a reference only |
-| [dexlib2](https://github.com/google/smali) in the app | Long proven, permissive license | Java as well; [out-of-memory reports on phones](https://github.com/ReVanced/revanced-patcher/issues/253) |
-| `smali` and `pulse-dex` crates | Rust, active | GPL-3.0: cannot be linked |
-
-- **Checked:** documentation and licenses read; no option was run on a phone.
-- **Done when (step 1):** every DEX of at least 100 real packages survives the
-  round trip, agrees with `dexdump` and passes ART's verifier on the phone
-  (`dalvikvm`), and memory for a large DEX is measured.
-- **Touch:** `src/dex.rs`, `src/dex_patch.rs`, `src/dex_query.rs`,
-  `src/jni_bridge.rs`, `core/PackageEngine.kt`, `ui/screens/PackageEdits.kt`,
-  `viewmodel/PackageBrowser.kt`, `viewmodel/ApkRebuilder.kt`.
 
 #### 81. Flutter apps: read the Dart code (L, in stages)
 
@@ -740,6 +697,16 @@ Considered and left out, so they are not proposed again without a new reason:
 ## Done
 
 ### Unreleased
+
+79. **DEX surgery: edits of any size.** The app rewrites a DEX with DexFile
+    1.8 and Smali 1.8 (MIT): any 32/64-bit constant (widening the instruction
+    and adding strings), method bodies from smali, a static call at the start
+    or returns, new methods, fields and classes, and splitting a full table
+    into another `classesN.dex`. The phone and API 37 emulator run every op
+    through the MCP server; an API 26 harness runs DexSurgery with the
+    desugared library; the desktop server keeps the in-place edits and refuses
+    the new kinds with a message. (`core/DexSurgery.java`, `src/dex_patch.rs`,
+    `src/jni_bridge.rs`, `src/dex_query.rs`, `ui/screens/PackageEdits.kt`)
 
 115. **Hermes edits that keep the function working.** Jumps, `switch` cases and
      `try` blocks follow their labels through added and removed lines; a number,

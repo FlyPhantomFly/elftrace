@@ -667,6 +667,12 @@ androidx.window:window-core-android 1.5.0
 com.android.tools.build:apksig 9.5.3
     License: Apache-2.0
     Source:  Maven, group com.android.tools.build
+com.android.tools:desugar_jdk_libs 2.1.5
+    License: Apache-2.0
+    Source:  Maven, group com.android.tools
+com.android.tools:desugar_jdk_libs_configuration 2.1.5
+    License: Apache-2.0
+    Source:  Maven, group com.android.tools
 com.google.code.gson:gson 2.15.0
     License: Apache-2.0
     Source:  Maven, group com.google.code.gson
@@ -676,6 +682,18 @@ com.google.errorprone:error_prone_annotations 2.50.0
 com.google.guava:listenablefuture 1.0
     License: Apache-2.0
     Source:  Maven, group com.google.guava
+io.github.vova7878:AndroidMisc v1.0.1
+    License: MIT
+    Source:  Maven, group io.github.vova7878
+io.github.vova7878:DexFile v1.8.0
+    License: MIT
+    Source:  Maven, group io.github.vova7878
+io.github.vova7878:Smali v1.8.0
+    License: MIT
+    Source:  Maven, group io.github.vova7878
+org.antlr:antlr4-runtime 4.13.2
+    License: BSD-3-Clause
+    Source:  Maven, group org.antlr
 org.jetbrains.kotlin:kotlin-stdlib 2.5.0
     License: Apache-2.0
     Source:  Maven, group org.jetbrains.kotlin

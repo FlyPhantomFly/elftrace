@@ -127,7 +127,20 @@ const VALUES: &[(&str, &str, &[&str])] = &[
     ("export_code", "engine", &["best", "in_house"]),
     ("emulate_function", "jni", &["env", "vm"]),
     ("dex_xrefs", "kind", &["string", "method", "field", "type"]),
-    ("dex_patch", "kind", &["return", "constant", "branch"]),
+    (
+        "dex_patch",
+        "kind",
+        &[
+            "return",
+            "constant",
+            "branch",
+            "body",
+            "call",
+            "add_method",
+            "add_field",
+            "add_class",
+        ],
+    ),
     (
         "decode_string",
         "mode",

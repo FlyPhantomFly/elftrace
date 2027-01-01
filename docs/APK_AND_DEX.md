@@ -60,16 +60,28 @@ A method marked **native** has no bytecode. Tap it to jump to the function in a
 Tap **Change** under a method's facts to change what it does:
 
 - **Return**: the method returns at once, with a value you pick: `true` or
-  `false`, a number, or `null` for a method that returns an object. A `void`
-  method simply does nothing. A constructor (`<init>`) cannot do this.
+  `false`, a number, a text for a method that returns a string, or `null` for a
+  method that returns an object. A `void` method simply does nothing. A
+  constructor (`<init>`) cannot do this.
 - **Constant**: pick one of the numbers or texts the method loads and type a new
-  one. The new number must fit the same instruction (a `const/16` holds -32768 to
-  32767), and a new text must be one the app already contains somewhere.
+  one. A number can be any value of that register size: the app widens the
+  instruction when it has to. A text can be any text; a new one is added to the
+  DEX. Both rewrite the DEX with DexFile.
 - **Condition**: pick an `if` and turn it round, so the code goes the other way.
+- **Body**: replace the whole method body with smali, either the instructions
+  with their `.registers` or `.locals` line, or a full `.method` block.
+- **Call**: insert a call to a static method with no arguments and a `void`
+  result, at the start of the method or before every return. A constructor
+  cannot get this call.
 
-ELFTrace shows the instructions before and after; tap **Keep** to keep the
-change. Kept changes are listed in a bar above the package's pages, where you
-can remove one or tap **Rebuild App** to put them all into a copy of the app
+Tap **Add** to add smali to the class or DEX: a method, a field or a whole new
+class. When a table of 65,536 entries is full, ELFTrace splits the classes into
+another `classesN.dex` in the app copy.
+
+ELFTrace shows the instructions (or members) before and after; tap **Keep** to
+keep the change. Kept changes are listed in a bar above the package's pages,
+where you can remove one or tap **Rebuild App** to put them all into a copy of
+the app
 (see [Putting a change back into an app](PATCHING_AND_EMULATION.md#putting-a-change-back-into-an-app)).
 The package screen's menu also offers **Rebuild App** without code changes, with
 switches for debuggable, cleartext traffic, exported components and trusting
@@ -91,8 +103,15 @@ app. Its changes are its own and do not appear in your list. It cannot sign the
 copy. To install it, open the file from the `ELFTrace` folder, choose **Rebuild
 App** in the menu and tap **Rebuild**.
 
-The edits never move code around, so nothing else in the app changes. Code that
-an early return skips stays in the file but never runs.
+In the app, DexFile writes the changed DEX again, keeping the other classes,
+attributes and debug information. On the desktop server, which has no Java VM,
+only in-place edits work: return, a constant that fits its instruction and one
+of the strings already in the DEX, and a turned condition. The new ops are
+refused there with a message saying they need the app.
+
+Writing the DEX moves code inside the file, but the rest of the app keeps
+working: references are by name and index in the rewritten tables. Code that an
+early return skips stays in the file but never runs.
 
 ## Strings and Uses
 

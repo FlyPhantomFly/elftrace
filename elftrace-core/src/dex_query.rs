@@ -224,6 +224,15 @@ pub(crate) fn preview(images: &Images, edit: &crate::dex_patch::DexEdit) -> Resu
         .iter()
         .find(|(name, _)| *name == edit.dex)
         .ok_or_else(|| format!("the package has no {}", edit.dex))?;
+    if crate::jni_bridge::has_live_vm() {
+        let json =
+            serde_json::to_string(edit).map_err(|e| format!("cannot encode the edit: {e}"))?;
+        let answer = crate::jni_bridge::java_dex_preview(image, &json)?;
+        let mut value: Value =
+            serde_json::from_str(&answer).map_err(|e| format!("bad preview reply: {e}"))?;
+        value["dex"] = json!(edit.dex);
+        return Ok(value);
+    }
     let planned = crate::dex_patch::plan(image, edit)?;
     let mut after = image.clone();
     after[planned.at..planned.at + planned.bytes.len()].copy_from_slice(&planned.bytes);
@@ -261,6 +270,39 @@ pub(crate) fn preview(images: &Images, edit: &crate::dex_patch::DexEdit) -> Resu
 
 /// Write each DEX image that `edits` change, with them applied, into `dir`.
 /// The answer names the image and the file it was written to.
+/// A fresh `classesN.dex` name for an extra part split out of `base`.
+pub(crate) fn next_dex_name(base: &str, taken: &std::collections::BTreeSet<String>) -> String {
+    let (prefix, file) = match base.rsplit_once("!/") {
+        Some((part, file)) => (format!("{part}!/"), file),
+        None => (String::new(), base),
+    };
+    let number = |name: &str| -> Option<usize> {
+        let rest = name.strip_prefix("classes")?.strip_suffix(".dex")?;
+        if rest.is_empty() {
+            Some(1)
+        } else {
+            rest.parse().ok()
+        }
+    };
+    if number(file).is_none() {
+        for index in 2usize.. {
+            let candidate = format!("{prefix}{base}_{index}.dex");
+            if !taken.contains(&candidate) {
+                return candidate;
+            }
+        }
+    }
+    let mut highest = 1usize;
+    for name in taken {
+        if name.starts_with(&prefix) {
+            if let Some(n) = number(&name[prefix.len()..]) {
+                highest = highest.max(n);
+            }
+        }
+    }
+    format!("{prefix}classes{}.dex", highest + 1)
+}
+
 pub fn write_patched(
     session: u64,
     edits: &[crate::dex_patch::DexEdit],
@@ -270,7 +312,15 @@ pub fn write_patched(
         .get(&session)
         .cloned()
         .ok_or("the package is no longer open")?;
+    if let Some(unknown) = edits
+        .iter()
+        .find(|e| !images.iter().any(|(name, _)| *name == e.dex))
+    {
+        return Err(format!("the package has no {}", unknown.dex));
+    }
     let mut files = Vec::new();
+    let mut taken: std::collections::BTreeSet<String> =
+        images.iter().map(|(name, _)| name.clone()).collect();
     for (index, (name, image)) in images.iter().enumerate() {
         let mine: Vec<&crate::dex_patch::DexEdit> =
             edits.iter().filter(|e| e.dex == *name).collect();
@@ -278,17 +328,24 @@ pub fn write_patched(
             continue;
         }
         crate::request::check()?;
-        let patched = crate::dex_patch::apply(image, &mine)?;
-        let path = dir.join(format!("patched{index}.dex"));
-        std::fs::write(&path, patched)
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-        files.push(json!({"dex": name, "path": path.to_string_lossy()}));
-    }
-    if let Some(unknown) = edits
-        .iter()
-        .find(|e| !images.iter().any(|(name, _)| *name == e.dex))
-    {
-        return Err(format!("the package has no {}", unknown.dex));
+        let parts = crate::dex_patch::apply_parts(image, &mine)?;
+        let mut names = vec![name.clone()];
+        while names.len() < parts.len() {
+            let fresh = next_dex_name(name, &taken);
+            taken.insert(fresh.clone());
+            names.push(fresh);
+        }
+        for (part, part_name) in parts.into_iter().zip(names) {
+            let suffix = if part_name == *name {
+                format!("{index}")
+            } else {
+                format!("{index}_{}", files.len())
+            };
+            let path = dir.join(format!("patched{suffix}.dex"));
+            std::fs::write(&path, part)
+                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            files.push(json!({"dex": part_name, "path": path.to_string_lossy(), "add": part_name != *name}));
+        }
     }
     Ok(json!({ "files": files }))
 }
@@ -461,7 +518,8 @@ pub fn disasm(
         let mine: Vec<_> = edits.iter().filter(|edit| edit.dex == *name).collect();
         if !mine.is_empty() {
             check(name, image)?;
-            *image = crate::dex_patch::apply(image, &mine)?;
+            let parts = crate::dex_patch::apply_parts(image, &mine)?;
+            *image = parts.into_iter().next().unwrap_or_default();
         }
     }
     let mut answer = disasm_in(&images, class, method, signature, page)?;
@@ -473,6 +531,23 @@ pub fn disasm(
     });
     answer["edits"] = json!(here.count());
     with_path(path, Ok(answer))
+}
+
+/// The DEX that owns `class`, by its member name, and the class descriptor.
+pub(crate) fn locate_class<'a>(
+    images: &'a Images,
+    class: &str,
+) -> Result<(&'a str, String), String> {
+    let wanted = descriptor(class);
+    for (name, image) in images {
+        let dex = Dex::parse(image)?;
+        for index in 0..dex.class_count() {
+            if dex.class_name(index).is_ok_and(|n| n == wanted) {
+                return Ok((name.as_str(), wanted));
+            }
+        }
+    }
+    Err(format!("the package has no class {wanted}"))
 }
 
 /// A method with bytecode: its DEX image, the class descriptor and the
@@ -631,4 +706,40 @@ fn xrefs_in(
         "truncated": truncated,
         "references": rows,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_dex_name;
+
+    #[test]
+    fn a_split_dex_gets_the_next_free_number_or_suffix() {
+        let taken = |names: &[&str]| names.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            next_dex_name("classes.dex", &taken(&["classes.dex"])),
+            "classes2.dex"
+        );
+        assert_eq!(
+            next_dex_name(
+                "classes2.dex",
+                &taken(&["classes.dex", "classes2.dex", "classes4.dex"])
+            ),
+            "classes5.dex"
+        );
+        assert_eq!(
+            next_dex_name(
+                "base.apk!/classes.dex",
+                &taken(&["base.apk!/classes.dex", "base.apk!/classes2.dex"])
+            ),
+            "base.apk!/classes3.dex"
+        );
+        assert_eq!(
+            next_dex_name("gate.dex", &taken(&["gate.dex"])),
+            "gate.dex_2.dex"
+        );
+        assert_eq!(
+            next_dex_name("gate.dex", &taken(&["gate.dex", "gate.dex_2.dex"])),
+            "gate.dex_3.dex"
+        );
+    }
 }

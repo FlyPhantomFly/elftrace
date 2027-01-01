@@ -28,7 +28,13 @@ class JNIBridge private constructor(private val nativeHandle: Long, val path: St
     companion object {
         init {
             System.loadLibrary("elftrace")
+            setDexEditorClass0(DexSurgery::class.java)
         }
+
+        // The engine calls the DEX editor by name from native threads. A thread
+        // attached to the VM has no app class loader context for FindClass, so
+        // the class is handed over here while the app's loader is current.
+        @JvmStatic private external fun setDexEditorClass0(type: Class<*>)
 
         fun open(path: String): JNIBridge? {
             val handle = init0(path)

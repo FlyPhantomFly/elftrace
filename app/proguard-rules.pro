@@ -1,4 +1,5 @@
 -keep class io.elftrace.app.core.JNIBridge { *; }
+-keep class io.elftrace.app.core.DexSurgery { *; }
 
 -keepclasseswithmembernames class * {
     native <methods>;

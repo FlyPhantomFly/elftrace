@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **DEX surgery of any size** (item 79). The app now writes the DEX again
+  with DexFile and Smali (both MIT), so an edit no longer has to fit the code
+  it replaces. **Constant** takes any number of the register's size and any
+  text (the instruction is widened and a new string is added); **Body**
+  replaces a method body from smali; **Call** inserts a static no-argument
+  `void` call at the start or before the returns; **Add** adds a method, field
+  or class from smali, and a full 65,536-entry table splits into another
+  `classesN.dex`. `dex_patch` takes `body`, `call`, `add_method`, `add_field`
+  and `add_class` too. On the desktop server, without a Java VM, only the
+  in-place edits remain. The existing DEX is kept intact except for the edited
+  methods and members.
 - **Wider touch targets, named long presses and compact rows** (item 103).
   Icon buttons are 48 dp instead of 26 to 44 dp on the phone, list rows keep a
   48 dp target, and long-press actions have names for TalkBack. **Appearance**

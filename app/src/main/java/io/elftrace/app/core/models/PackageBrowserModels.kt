@@ -208,19 +208,31 @@ data class DexEdit(
     val signature: String,
     val kind: String,
     val at: Int? = null,
-    val value: String? = null
+    val value: String? = null,
+    val smali: String? = null,
+    val position: String? = null,
+    val target: String? = null
 ) {
     /** What it does, for a list. */
     val label: String
         get() = when (kind) {
             "return" -> if (value.isNullOrEmpty()) "Return at once" else "Return $value"
             "constant" -> "%04x: load $value".format(at ?: 0)
-            else -> "%04x: opposite condition".format(at ?: 0)
+            "branch" -> "%04x: opposite condition".format(at ?: 0)
+            "body" -> "Replace the body"
+            "call" -> "Call ${target.orEmpty()} at ${position.orEmpty()}"
+            "add_method" -> "Add a method"
+            "add_field" -> "Add a field"
+            "add_class" -> "Add a class"
+            else -> kind
         }
 
-    /** The method it changes, for a list. */
+    /** The method (or class) it changes, for a list. */
     val where: String
-        get() = descriptor.removePrefix("L").removeSuffix(";").replace('/', '.') + "." + method
+        get() {
+            val owner = descriptor.removePrefix("L").removeSuffix(";").replace('/', '.')
+            return if (method.isEmpty()) owner.ifEmpty { dex } else "$owner.$method"
+        }
 }
 
 /** What a [DexEdit] replaces and with what, as `offset  instruction` lines. */

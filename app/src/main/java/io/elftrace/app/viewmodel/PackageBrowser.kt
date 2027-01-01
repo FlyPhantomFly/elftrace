@@ -320,7 +320,7 @@ class PackageBrowser(
     }
 
     /** Writes each changed DEX into [dir], DEX name to file, for a rebuild. */
-    suspend fun writeEdits(dir: String, edits: List<DexEdit>): Map<String, String> {
+    suspend fun writeEdits(dir: String, edits: List<DexEdit>): io.elftrace.app.core.DexWriteFiles {
         val session = session()
         val token = engine.newToken()
         return withContext(io) { engine.writeEdits(session, edits, dir, token) }
