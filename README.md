@@ -61,12 +61,15 @@ newer).
 - **Patching and saving** — patch instructions or data in memory, undo,
   rename functions, note something on them, and save a patched ELF image. The hex view searches the whole
   library for text or bytes with wildcards. The assembler takes arm64,
-  ARM, Thumb, x86 and x86-64 and previews the change; a branch can be forced
+  ARM, Thumb, x86 and x86-64 (on ARM also vector and floating point lines, as
+  the listing prints them) and previews the change; a branch can be forced
   or inverted and a call left out with one tap.
 - **Recent files** — names (those from Il2CppDumper's `script.json` too),
   bookmarks and patches are kept per file and come back when it is opened
   again; pin a file, rename it, export or clear what was
   noted in it.
+- **Help** — the question mark on the start screen and the Files screen opens
+  the guide page for what is on screen.
 - **Two views at once** — read the disassembly beside the flowchart, the bytes or
   the decompiled code; back and forward through everything you opened.
 - **Tablets and keyboards** — on a wide window the code stays beside the lists;

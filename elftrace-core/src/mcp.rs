@@ -1849,7 +1849,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "assemble",
-            "description": "Assemble one or more instructions for an address and return their bytes without applying them: 'bytes', 'text' (the new code as disassemble will show it), 'replaces' (the instructions it covers now) and 'padding' (bytes of nop at the end, so that nothing of a longer x86 or Thumb instruction is left). AArch64, ARM, Thumb, x86 and x86-64, in the syntax disassemble prints; ARM or Thumb follows the address. Moves, arithmetic, compares, loads, stores, branches, calls and returns are covered; floating point and vector instructions are not, use raw hex bytes for those.",
+            "description": "Assemble one or more instructions for an address and return their bytes without applying them: 'bytes', 'text' (the new code as disassemble will show it), 'replaces' (the instructions it covers now) and 'padding' (bytes of nop at the end, so that nothing of a longer x86 or Thumb instruction is left). AArch64, ARM, Thumb, x86 and x86-64, in the syntax disassemble prints; ARM or Thumb follows the address. Moves, arithmetic, compares, loads, stores, branches, calls and returns are covered. On AArch64, ARM and Thumb other lines typed as disassemble prints them also assemble, floating point and vector ones included. For anything refused, use raw hex bytes.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the ELF file"),
                 "address": address_prop("Virtual address the code would be placed at"),

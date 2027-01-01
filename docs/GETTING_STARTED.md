@@ -73,7 +73,8 @@ other wide window they run down the left side.
 
 The **Help** button (the question mark on the Files screen) opens this guide
 for the version you have installed: the page about the library, package or
-bundle that is open, or the contents when nothing is.
+bundle that is open, or the contents when nothing is. Versions up to 4.7.0 do
+not have it.
 
 The **Settings** button (the gear beside it) opens a dialog with
 three tabs. **General** switches between day and night colors and opens
