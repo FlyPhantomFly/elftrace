@@ -22,6 +22,13 @@
   New fixtures cover a pointer table, a relative table and a table indexed by a
   register on all five architectures, a compare tree entered in the middle, a
   nested dispatcher, and a call after `x8` is changed.
+- **Ready for Android 17** (item 91). The app targets API 37. The MCP server's
+  **Allow other devices** switch asks for the new local-network permission when
+  turned on and keeps the server on loopback until it is granted. Package
+  signatures using APK Signature Scheme **v3.2** report the block and verify
+  its classical and ML-DSA-65/87 pair with the `ml-dsa` crate, including shared
+  signing history and stripping detection. Large DEX, Hermes and Ghidra jobs
+  were run under the API 37 memory limiter.
 - **Assemble takes what the ARM listings print** (item 119). Vector and
   floating point, exclusive and ordered access, barriers, system registers and
   register lists were refused; they now assemble, by finding the encoding the

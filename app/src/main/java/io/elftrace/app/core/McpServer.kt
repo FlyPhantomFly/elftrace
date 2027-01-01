@@ -163,6 +163,20 @@ object McpServer {
             .edit { putBoolean(KEY_LAN, enabled) }
     }
 
+    /** API level used for the runtime-permission checks; tests can change it. */
+    @VisibleForTesting
+    internal var apiLevel: () -> Int = { Build.VERSION.SDK_INT }
+
+    /** API 37 and newer gate connections from other devices behind a grant. */
+    fun localNetworkPermissionRequired(sdk: Int): Boolean = sdk >= 37
+
+    fun needsLocalNetworkPermission(): Boolean = localNetworkPermissionRequired(apiLevel())
+
+    fun hasLocalNetworkPermission(context: Context): Boolean =
+        !needsLocalNetworkPermission() ||
+            context.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") ==
+            PackageManager.PERMISSION_GRANTED
+
     /** True when the server only allows read/analysis tools and refuses writes. */
     fun readOnly(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -251,7 +265,8 @@ object McpServer {
     fun lanEnabled(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return tokenRequired(context) &&
-            prefs.getBoolean(KEY_LAN, prefs.contains(KEY_TOKEN_REQUIRED))
+            prefs.getBoolean(KEY_LAN, prefs.contains(KEY_TOKEN_REQUIRED)) &&
+            hasLocalNetworkPermission(context)
     }
 
     /**

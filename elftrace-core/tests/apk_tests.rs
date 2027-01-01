@@ -526,6 +526,123 @@ fn verifies_a_v3_signature_with_its_sdk_range() {
     assert!(signing.verified, "{:?}", signing.verification_error);
 }
 
+/// The golden v3.2 package: apksigner 37 signed it with an RSA key and an
+/// ML-DSA-65 key, both rotated from an older RSA certificate.
+const V32_FIXTURE: &[u8] = include_bytes!("fixtures/signed_v32.apk");
+const V32: u32 = 0x70e1_c89f;
+
+/// The signing block pairs of an APK as `(id, value)` slices with offsets.
+fn signing_pairs(bytes: &[u8]) -> Vec<(u32, usize, usize)> {
+    let eocd = bytes.len() - 22;
+    let cd = u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+    let size = u64::from_le_bytes(bytes[cd - 24..cd - 16].try_into().unwrap()) as usize;
+    let start = cd - size - 8;
+    let mut pairs = Vec::new();
+    let mut at = start + 8;
+    while at < cd - 24 {
+        let len = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+        let id = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap());
+        pairs.push((id, at + 12, at + 8 + len));
+        at += 8 + len;
+    }
+    pairs
+}
+
+/// Rebuilds the signing block without the pair for `drop_id`.
+fn without_scheme(bytes: &[u8], drop_id: u32) -> Vec<u8> {
+    let eocd = bytes.len() - 22;
+    let cd = u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+    let size = u64::from_le_bytes(bytes[cd - 24..cd - 16].try_into().unwrap()) as usize;
+    let start = cd - size - 8;
+    let mut pairs = Vec::new();
+    for (id, from, to) in signing_pairs(bytes) {
+        if id != drop_id {
+            let mut pair = ((to - from + 4) as u64).to_le_bytes().to_vec();
+            pair.extend_from_slice(&id.to_le_bytes());
+            pair.extend_from_slice(&bytes[from..to]);
+            pairs.extend_from_slice(&pair);
+        }
+    }
+    let block_size = (pairs.len() + 8 + 16) as u64;
+    let mut block = block_size.to_le_bytes().to_vec();
+    block.extend_from_slice(&pairs);
+    block.extend_from_slice(&block_size.to_le_bytes());
+    block.extend_from_slice(b"APK Sig Block 42");
+    let mut out = bytes[..start].to_vec();
+    out.extend_from_slice(&block);
+    out.extend_from_slice(&bytes[cd..]);
+    let at = out.len() - 22 + 16;
+    out[at..at + 4].copy_from_slice(&((start + block.len()) as u32).to_le_bytes());
+    out
+}
+
+/// Changes one byte inside the ML-DSA signature of the v3.2 block.
+fn flip_ml_dsa_signature(mut bytes: Vec<u8>) -> Vec<u8> {
+    let (_, from, to) = signing_pairs(&bytes)
+        .into_iter()
+        .find(|(id, _, _)| *id == V32)
+        .expect("v3.2 pair");
+    let value = &bytes[from..to];
+    let read_lp = |buf: &[u8], at: usize| -> (usize, usize) {
+        let len = u32::from_le_bytes(buf[at..at + 4].try_into().unwrap()) as usize;
+        (at + 4, at + 4 + len)
+    };
+    let (seq, _) = read_lp(value, 0);
+    // Signer 0 is the classical key and signer 1 the ML-DSA key in this file.
+    let first_len = u32::from_le_bytes(value[seq..seq + 4].try_into().unwrap()) as usize;
+    let second_start = seq + 4 + first_len;
+    let second_len =
+        u32::from_le_bytes(value[second_start..second_start + 4].try_into().unwrap()) as usize;
+    let signer_start = second_start + 4;
+    let signer = &value[signer_start..signer_start + second_len];
+    let (_, signed_end) = read_lp(signer, 0);
+    // Skip the outer SDK range, then find the signature record.
+    let (sig_seq, _) = read_lp(signer, signed_end + 8);
+    let (record, _) = read_lp(signer, sig_seq);
+    let (sig_at, sig_end) = read_lp(signer, record + 4);
+    let absolute = from + signer_start + sig_at + (sig_end - sig_at) / 2;
+    bytes[absolute] ^= 1;
+    bytes
+}
+
+#[test]
+fn reads_and_verifies_a_v32_hybrid_signature() {
+    let signing = signing_of(V32_FIXTURE);
+    assert_eq!(signing.schemes, vec!["v3", "v3.2"]);
+    assert!(signing.verified, "{:?}", signing.verification_error);
+    assert_eq!(
+        signing.signer_sha256.as_deref(),
+        Some("1be6d077275f838f4cf56338d16ed193e990281264d068ebdda7abba632d8b30")
+    );
+    assert_eq!(signing.lineage.len(), 2);
+    assert_eq!(
+        signing.lineage[1].sha256,
+        signing.signer_sha256.clone().unwrap()
+    );
+}
+
+#[test]
+fn a_bad_ml_dsa_signature_makes_v32_unverified() {
+    let signing = signing_of(&flip_ml_dsa_signature(V32_FIXTURE.to_vec()));
+    assert_eq!(signing.schemes, vec!["v3", "v3.2"]);
+    assert!(!signing.verified);
+    assert_eq!(signing.verdict, "unverified");
+    let error = signing.verification_error.expect("says why");
+    assert!(error.contains("v3.2"), "{error}");
+    assert!(error.contains("does not verify"), "{error}");
+    assert!(signing.lineage.is_empty());
+}
+
+#[test]
+fn stripping_the_v32_block_is_detected() {
+    let bytes = without_scheme(V32_FIXTURE, V32);
+    let signing = signing_of(&bytes);
+    assert_eq!(signing.schemes, vec!["v3"]);
+    assert!(!signing.verified);
+    let error = signing.verification_error.expect("says why");
+    assert!(error.contains("also signed with v3.2"), "{error}");
+}
+
 #[test]
 fn a_certificate_without_names_still_yields_its_key() {
     use rsa::pkcs8::EncodePublicKey;

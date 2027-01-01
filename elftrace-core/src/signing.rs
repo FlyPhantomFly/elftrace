@@ -1,12 +1,14 @@
 //! APK signatures: which schemes a package carries, whose certificate signed
 //! it, and whether the signature really covers these bytes.
 //!
-//! v2, v3 and v3.1 live in the APK Signing Block before the central directory;
-//! v1 is the JAR signature under `META-INF/`. A package is `verified` only when
-//! every signer of every block scheme it carries checks out: the certificate's
-//! key is the signing key, the signature covers the signed data and the signed
-//! digest matches the file. The v1 signature is checked only when there is no
-//! signing block, as Android does.
+//! v2, v3, v3.1 and v3.2 live in the APK Signing Block before the central
+//! directory; v1 is the JAR signature under `META-INF/`. A package is `verified`
+//! only when every signer of every block scheme it carries checks out: the
+//! certificate's key is the signing key, the signature covers the signed data
+//! and the signed digest matches the file. A v3.2 block must pair one classical
+//! signer with one ML-DSA signer that share an SDK range and signing history.
+//! The v1 signature is checked only when there is no signing block, as Android
+//! does.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -16,7 +18,7 @@ use crate::apk::{central_directory, end_problem, extract, open, read_u32, Entry,
 /// The APK signing schemes present and the SHA-256 of the signer certificate.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Signing {
-    /// `v2`, `v3`, `v3.1` (APK Signing Block) and/or `v1` (JAR signature).
+    /// `v2`, `v3`, `v3.1`, `v3.2` (APK Signing Block) and/or `v1` (JAR signature).
     pub schemes: Vec<String>,
     /// Lowercase hex SHA-256 over the first signer certificate's DER encoding.
     /// Proven to be the signer only when `verified` is true.
@@ -53,11 +55,17 @@ const APK_SIG_MAGIC: &[u8; 16] = b"APK Sig Block 42";
 const SIG_V2: u32 = 0x7109_871a;
 const SIG_V3: u32 = 0xf053_68c0;
 const SIG_V3_1: u32 = 0x1b93_ad61;
+const SIG_V3_2: u32 = 0x70e1_c89f;
 /// v2 attribute naming the newer scheme the package was also signed with, so
 /// removing that scheme's block is detectable.
 const STRIPPING_PROTECTION: u32 = 0xbeef_f00d;
 /// v3 attribute carrying the proof that an older key handed over to this one.
 const PROOF_OF_ROTATION: u32 = 0x3ba0_6f8c;
+/// v3 attribute naming the first SDK a v3.2 hybrid block covers; without the
+/// block itself the signature has been stripped.
+const HYBRID_MIN_SDK_VERSION: u32 = 0xbf94_0529;
+/// APK Signature Scheme v3.2 signs with a classical key and an ML-DSA key.
+const ML_DSA: u32 = 0x0501;
 
 fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
     let slice = bytes.get(at..at.checked_add(8)?)?;
@@ -109,6 +117,8 @@ struct Signer<'a> {
     signed_data: &'a [u8],
     signatures: &'a [u8],
     public_key: &'a [u8],
+    /// The SDK range in the v3 signer record, outside the signed data.
+    sdk: Option<(i32, i32)>,
 }
 
 /// Every signer of one scheme block. A v3 signer carries its SDK range (two
@@ -119,7 +129,11 @@ fn signers(value: &[u8], v3: bool) -> Option<Vec<Signer<'_>>> {
         .into_iter()
         .map(|signer| {
             let (signed_data, mut at) = lp(signer, 0)?;
+            let mut sdk = None;
             if v3 {
+                let min = read_u32(signer, at)? as i32;
+                let max = read_u32(signer, at.checked_add(4)?)? as i32;
+                sdk = Some((min, max));
                 at = at.checked_add(8)?;
             }
             let (signatures, at) = lp(signer, at)?;
@@ -128,9 +142,30 @@ fn signers(value: &[u8], v3: bool) -> Option<Vec<Signer<'_>>> {
                 signed_data,
                 signatures,
                 public_key,
+                sdk,
             })
         })
         .collect()
+}
+
+/// An attribute in a v3 signed-data record, after its SDK range.
+fn v3_attribute(signed_data: &[u8], id: u32) -> Option<&[u8]> {
+    let (_, at) = lp(signed_data, 0)?;
+    let (_, at) = lp(signed_data, at)?;
+    let (attributes, _) = lp(signed_data, at.checked_add(8)?)?;
+    records(attributes)?
+        .into_iter()
+        .find(|record| read_u32(record, 0) == Some(id))
+        .and_then(|record| record.get(4..))
+}
+
+/// The SDK range carried inside a v3 signed-data record.
+fn signed_sdk_range(signed_data: &[u8]) -> Option<(i32, i32)> {
+    let (_, at) = lp(signed_data, 0)?;
+    let (_, at) = lp(signed_data, at)?;
+    let min = read_u32(signed_data, at)? as i32;
+    let max = read_u32(signed_data, at.checked_add(4)?)? as i32;
+    Some((min, max))
 }
 
 /// Every `(algorithm, digest)` pair in the signed data's digest sequence.
@@ -207,7 +242,7 @@ impl<'a> Content<'a> {
     fn digest(&self, algorithm: u32) -> Option<&[u8]> {
         let sha256 = match algorithm {
             0x0101 | 0x0103 | 0x0201 => true,
-            0x0102 | 0x0104 | 0x0202 => false,
+            0x0102 | 0x0104 | 0x0202 | ML_DSA => false,
             // 0x0421/0x0423 sign a verity tree, which this build does not compute.
             _ => return None,
         };
@@ -319,6 +354,46 @@ fn verify_ecdsa(spki: &[u8], digest: &[u8], signature: &[u8]) -> Option<bool> {
     None
 }
 
+/// Verify a FIPS 204 ML-DSA signature over `message` with the SPKI in the
+/// package. Only the two levels Android signing allows are accepted.
+fn verify_ml_dsa(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool, String> {
+    use ml_dsa::pkcs8::DecodePublicKey;
+    use ml_dsa::signature::Verifier;
+    use ml_dsa::{MlDsa65, MlDsa87, Signature, VerifyingKey};
+    if let Ok(key) = VerifyingKey::<MlDsa65>::from_public_key_der(public_key) {
+        let Ok(signature) = Signature::<MlDsa65>::try_from(signature) else {
+            return Ok(false);
+        };
+        return Ok(key.verify(message, &signature).is_ok());
+    }
+    if let Ok(key) = VerifyingKey::<MlDsa87>::from_public_key_der(public_key) {
+        let Ok(signature) = Signature::<MlDsa87>::try_from(signature) else {
+            return Ok(false);
+        };
+        return Ok(key.verify(message, &signature).is_ok());
+    }
+    Err(format!("{UNSUPPORTED} this kind of ML-DSA key"))
+}
+
+/// Whether a public key carries an ML-DSA-65 or ML-DSA-87 algorithm OID.
+fn is_pqc_public_key(spki: &[u8]) -> bool {
+    const ML_DSA_65: [u8; 9] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12];
+    const ML_DSA_87: [u8; 9] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13];
+    let oid = (|| {
+        let (0x30, _, body, _) = der_at(spki, 0)? else {
+            return None;
+        };
+        let (0x30, _, algorithm, _) = der_at(body, 0)? else {
+            return None;
+        };
+        let (0x06, _, oid, _) = der_at(algorithm, 0)? else {
+            return None;
+        };
+        Some(oid)
+    })();
+    matches!(oid, Some(oid) if oid == ML_DSA_65 || oid == ML_DSA_87)
+}
+
 fn verify_signature(
     public_key: &[u8],
     algorithm: u32,
@@ -358,6 +433,7 @@ fn verify_signature(
             verify_ecdsa(public_key, &digest, signature)
                 .ok_or_else(|| unsupported("this elliptic curve key"))?
         }
+        ML_DSA => verify_ml_dsa(public_key, message, signature)?,
         _ => return Err(unsupported("this kind of signature")),
     };
     if ok {
@@ -385,7 +461,7 @@ fn verify_signer(content: &Content, signer: &Signer) -> Result<(), String> {
         let (Some(algorithm), Some((signature, _))) = (read_u32(record, 0), lp(record, 4)) else {
             return Err("signer block is truncated".to_string());
         };
-        if !matches!(algorithm, 0x0101..=0x0104 | 0x0201 | 0x0202) {
+        if !matches!(algorithm, 0x0101..=0x0104 | 0x0201 | 0x0202 | ML_DSA) {
             last_error =
                 format!("{UNSUPPORTED} this kind of signature (algorithm 0x{algorithm:04x})");
             continue;
@@ -440,18 +516,100 @@ pub(crate) fn sha256_hex(der: &[u8]) -> String {
 
 /// The rotation proof in a v3 signer's attributes, when it has one.
 fn proof_of_rotation(signed_data: &[u8]) -> Result<Option<&[u8]>, String> {
-    let find = || {
-        let (_, at) = lp(signed_data, 0)?;
-        let (_, at) = lp(signed_data, at)?;
+    let present = {
+        let (_, at) = lp(signed_data, 0).ok_or("signed data has no readable attributes")?;
+        let (_, at) = lp(signed_data, at).ok_or("signed data has no readable attributes")?;
         // The SDK range sits between the certificates and the attributes.
-        let (attributes, _) = lp(signed_data, at.checked_add(8)?)?;
-        records(attributes)
+        let (attributes, _) = lp(
+            signed_data,
+            at.checked_add(8).ok_or("signed data is too long")?,
+        )
+        .ok_or("signed data has no readable attributes")?;
+        records(attributes).ok_or("signed data has no readable attributes")?
     };
-    Ok(find()
-        .ok_or("signed data has no readable attributes")?
+    Ok(present
         .into_iter()
         .find(|record| read_u32(record, 0) == Some(PROOF_OF_ROTATION))
         .and_then(|record| record.get(4..)))
+}
+
+/// Check the two signers of a v3.2 hybrid block: one classical key and one
+/// ML-DSA key, the same SDK range, and the same signing history up to their
+/// current certificates. Returns the classical signer's index and lineage.
+fn verify_hybrid_pair(signers: &[Signer]) -> Result<(usize, Vec<LineageSigner>), String> {
+    if signers.len() != 2 {
+        return Err(format!(
+            "the hybrid block must hold two signers, it holds {}",
+            signers.len()
+        ));
+    }
+    let pqc: Vec<bool> = signers
+        .iter()
+        .map(|signer| is_pqc_public_key(signer.public_key))
+        .collect();
+    if pqc[0] == pqc[1] {
+        return Err(format!(
+            "the hybrid block must hold one classical and one ML-DSA signer, it holds two {}",
+            if pqc[0] { "ML-DSA" } else { "classical" }
+        )
+        .to_string());
+    }
+    let classical = if pqc[0] { 1 } else { 0 };
+    let classical_signer = &signers[classical];
+    let pqc_signer = &signers[1 - classical];
+    let range = classical_signer
+        .sdk
+        .ok_or("the classical signer has no SDK range")?;
+    let pqc_range = pqc_signer.sdk.ok_or("the ML-DSA signer has no SDK range")?;
+    if range != pqc_range {
+        return Err(format!(
+            "the signers target different SDK versions ({}..{} and {}..{})",
+            range.0, range.1, pqc_range.0, pqc_range.1
+        ));
+    }
+    if range.0 > range.1 || range.0 < 0 {
+        return Err("the signers have an invalid SDK range".to_string());
+    }
+    for signer in signers {
+        let signed = signed_sdk_range(signer.signed_data)
+            .ok_or("the hybrid signed data has no SDK range")?;
+        if signed != range {
+            return Err("a signer's SDK range differs from its signed data".to_string());
+        }
+    }
+    let classical_proof = proof_of_rotation(classical_signer.signed_data)?;
+    let pqc_proof = proof_of_rotation(pqc_signer.signed_data)?;
+    if classical_proof.is_some() != pqc_proof.is_some() {
+        return Err("the signers do not have the same signing history".to_string());
+    }
+    if classical_proof.is_none() {
+        return Ok((classical, Vec::new()));
+    }
+    let classical_lineage = signer_lineage(classical_signer)?;
+    let pqc_lineage = signer_lineage(pqc_signer)?;
+    if classical_lineage.len() != pqc_lineage.len() {
+        return Err("the signers' histories have a different number of certificates".to_string());
+    }
+    for (index, (classical_cert, pqc_cert)) in classical_lineage
+        .iter()
+        .zip(&pqc_lineage)
+        .take(classical_lineage.len().saturating_sub(1))
+        .enumerate()
+    {
+        if classical_cert.sha256 != pqc_cert.sha256 {
+            return Err(format!(
+                "the signers' histories differ at certificate {}",
+                index + 1
+            ));
+        }
+        if classical_cert.capabilities != pqc_cert.capabilities {
+            return Err(format!(
+                "the signers' histories grant different capabilities to certificate {}",
+                index + 1
+            ));
+        }
+    }
+    Ok((classical, classical_lineage))
 }
 
 /// Read and check a proof of rotation: a version word, then one node per
@@ -1052,7 +1210,7 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
                 break;
             };
             offset = end;
-            if matches!(id, SIG_V2 | SIG_V3 | SIG_V3_1)
+            if matches!(id, SIG_V2 | SIG_V3 | SIG_V3_1 | SIG_V3_2)
                 && !blocks.iter().any(|(known, _)| *known == id)
             {
                 blocks.push((id, value));
@@ -1060,14 +1218,16 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
         }
     }
     blocks.sort_by_key(|(id, _)| match *id {
-        SIG_V2 => 2,
-        SIG_V3 => 0,
-        _ => 1,
+        SIG_V3_2 => 0,
+        SIG_V3_1 => 1,
+        SIG_V3 => 2,
+        _ => 3,
     });
     let label = |id: u32| match id {
         SIG_V2 => "v2",
         SIG_V3 => "v3",
-        _ => "v3.1",
+        SIG_V3_1 => "v3.1",
+        _ => "v3.2",
     };
     signing.schemes = blocks
         .iter()
@@ -1084,14 +1244,34 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
         let content = Content::new(bytes, place);
         let mut failure = end;
         let mut unsupported: Option<String> = None;
+        // The highest scheme block names the certificate the package shows now.
+        let mut report_block = true;
+        let hybrid_block = blocks
+            .iter()
+            .find(|(id, _)| *id == SIG_V3_2)
+            .map(|(_, value)| *value);
         for (id, value) in &blocks {
             let outcome = match signers(value, *id != SIG_V2) {
                 None => Err("signer block is truncated".to_string()),
                 Some(list) if list.is_empty() => Err("the block names no signer".to_string()),
                 Some(list) => {
+                    let report_cert = if *id == SIG_V3_2 {
+                        let pqc: Vec<bool> = list
+                            .iter()
+                            .map(|signer| is_pqc_public_key(signer.public_key))
+                            .collect();
+                        if pqc.len() == 2 && pqc[0] != pqc[1] {
+                            Some(if pqc[0] { 1 } else { 0 })
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                    .unwrap_or(0);
                     if certificate.is_none() {
                         certificate = list
-                            .first()
+                            .get(report_cert)
                             .and_then(|signer| first_certificate_of(signer.signed_data))
                             .map(<[u8]>::to_vec);
                     }
@@ -1100,26 +1280,67 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
                         && list
                             .iter()
                             .any(|signer| stripping_protection(signer.signed_data) == Some(3));
+                    let hybrid_declared = if *id == SIG_V2 || *id == SIG_V3_2 {
+                        None
+                    } else {
+                        list.iter().find_map(|signer| {
+                            v3_attribute(signer.signed_data, HYBRID_MIN_SDK_VERSION)
+                                .and_then(|value| read_u32(value, 0))
+                        })
+                    };
+                    let hybrid_error = hybrid_declared.and_then(|declared| {
+                        let Some(block) = hybrid_block else {
+                            return Some(
+                                "the package was also signed with v3.2, but that signature is gone"
+                                    .to_string(),
+                            );
+                        };
+                        let start = signers(block, true)
+                            .and_then(|list| list.first().and_then(|signer| signer.sdk))
+                            .map(|(min, _)| min);
+                        match start {
+                            Some(min) if min.max(0) as u32 == declared => None,
+                            Some(min) => Some(format!(
+                                "the v3.2 block starts at SDK {min}, not {declared} as this signer says"
+                            )),
+                            None => Some("the v3.2 block has no readable SDK range".to_string()),
+                        }
+                    });
                     if stripped {
                         Err(
                             "the package was also signed with v3, but that signature is gone"
                                 .to_string(),
                         )
+                    } else if let Some(error) = hybrid_error {
+                        Err(error)
                     } else {
-                        list.iter().try_for_each(|signer| {
-                            verify_signer(&content, signer)?;
-                            if *id != SIG_V2 {
-                                let found = signer_lineage(signer)?;
-                                // v3.1 comes after v3 and holds the newer key.
-                                if !found.is_empty() {
-                                    signing.lineage = found;
+                        (|| -> Result<(), String> {
+                            list.iter()
+                                .try_for_each(|signer| verify_signer(&content, signer))?;
+                            let mut verified_lineage = Vec::new();
+                            if *id == SIG_V3_2 {
+                                let (_, found) = verify_hybrid_pair(&list)?;
+                                verified_lineage = found;
+                            } else if *id != SIG_V2 {
+                                for signer in &list {
+                                    let found = signer_lineage(signer)?;
+                                    if !found.is_empty() {
+                                        verified_lineage = found;
+                                    }
                                 }
                             }
+                            if report_block && certificate.is_some() && !verified_lineage.is_empty()
+                            {
+                                signing.lineage = verified_lineage;
+                            }
                             Ok(())
-                        })
+                        })()
                     }
                 }
             };
+            if report_block && certificate.is_some() {
+                report_block = false;
+            }
             if let Err(error) = outcome {
                 // A check that failed says more than one that was not made.
                 if error.starts_with(UNSUPPORTED) {
@@ -1173,7 +1394,43 @@ fn signing_of(bytes: &[u8], package: &Package) -> Signing {
 
 #[cfg(test)]
 mod tests {
-    use super::verify_signature;
+    use super::{verify_ml_dsa, verify_signature};
+
+    #[test]
+    fn ml_dsa_signatures_are_checked() {
+        use ml_dsa::pkcs8::EncodePublicKey;
+        use ml_dsa::signature::Signer;
+        use ml_dsa::{Generate, Keypair, MlDsa65, MlDsa87, SigningKey};
+        const MESSAGE: &[u8] = b"ELFTrace ML-DSA check";
+        let message = MESSAGE;
+        macro_rules! roundtrip {
+            ($level:ty) => {{
+                let key = SigningKey::<$level>::generate();
+                let public = key.verifying_key().to_public_key_der().unwrap();
+                let signature = key.sign(MESSAGE);
+                let encoded = signature.encode();
+                assert_eq!(
+                    verify_ml_dsa(public.as_bytes(), message, &encoded).unwrap(),
+                    true
+                );
+                assert_eq!(
+                    verify_ml_dsa(public.as_bytes(), b"another message", &encoded).unwrap(),
+                    false
+                );
+                let mut changed = encoded.to_vec();
+                changed[0] ^= 1;
+                assert_eq!(
+                    verify_ml_dsa(public.as_bytes(), message, &changed).unwrap(),
+                    false
+                );
+                assert!(verify_ml_dsa(&public.as_bytes()[..32], message, &encoded)
+                    .unwrap_err()
+                    .contains("cannot check"));
+            }};
+        }
+        roundtrip!(MlDsa65);
+        roundtrip!(MlDsa87);
+    }
 
     /// Signatures made with OpenSSL (tests/fixtures/rsa/README.md) by a key
     /// below and one above the sizes the `rsa` crate takes by default.

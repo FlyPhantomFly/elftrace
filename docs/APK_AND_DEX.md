@@ -23,7 +23,10 @@ The first tab summarizes the app.
 **Signature.** Says whether the package's signature checks out, and shows the
 fingerprint of the certificate. "Signature verified" means the contents match
 what that certificate signed. It does not tell you who owns the certificate.
-To know that, compare the fingerprint with a copy you trust.
+To know that, compare the fingerprint with a copy you trust. The scheme chips
+name every signing block it carries, including v3.1 and the v3.2 hybrid block
+that pairs a classical key with an ML-DSA key; the certificate shown is the
+classical one from the newest block.
 
 **Basics.** Package name, version, the Android versions it supports and the
 screen that opens first.
