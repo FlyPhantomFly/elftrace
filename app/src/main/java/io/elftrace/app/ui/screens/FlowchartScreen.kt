@@ -790,7 +790,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
             if (navHistory.isNotEmpty()) {
                 IconButton(
                     onClick = { viewModel.flowchartBack() },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
@@ -827,7 +827,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         showSearch = !showSearch
                         if (!showSearch) searchQuery = ""
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(
                         if (showSearch) Icons.Default.Close else Icons.Default.Search,
@@ -850,7 +850,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         scale = 0.85f
                         pan = null
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(
                         when (orientation) {
@@ -870,7 +870,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                         val firstId = if (layouts.containsKey(0)) 0 else layouts.keys.minOrNull() ?: 0
                         centerOnBlock(firstId)
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(
                         Icons.Default.CenterFocusStrong,
@@ -883,7 +883,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                 OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = flowchartText.isNotBlank(), action = copyChart)
                 IconButton(
                     onClick = copyChart,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(
                         Icons.Default.ContentCopy,
@@ -1367,7 +1367,7 @@ fun FlowchartScreen(viewModel: ELFTraceViewModel) {
                                 Clipboard.copy(context, "${insn.addr}  $patchLabel")
                                 Messages.show("Instruction copied")
                             },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.touchIconSize()
                         ) {
                             Icon(
                                 Icons.Default.ContentCopy,

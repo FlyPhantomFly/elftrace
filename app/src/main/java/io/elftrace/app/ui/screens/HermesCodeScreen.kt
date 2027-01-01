@@ -803,7 +803,7 @@ internal fun HermesInstructionField(
         cursorBrush = SolidColor(colors.primary),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
+            .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
             .clip(RoundedCornerShape(9.dp))
             .background(colors.card)
             .border(

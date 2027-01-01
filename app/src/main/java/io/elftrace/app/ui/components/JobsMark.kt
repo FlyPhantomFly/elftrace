@@ -37,6 +37,7 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.ui.theme.heading
+import io.elftrace.app.ui.theme.rowHeight
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.RunningJob
 import kotlinx.coroutines.delay
@@ -61,7 +62,7 @@ internal fun JobsMark(jobs: List<RunningJob>, modifier: Modifier = Modifier) {
             modifier
                 .fillMaxWidth()
                 .clickable(role = Role.Button, onClickLabel = tr("Show running jobs")) { listed = true }
-                .heightIn(min = 36.dp)
+                .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

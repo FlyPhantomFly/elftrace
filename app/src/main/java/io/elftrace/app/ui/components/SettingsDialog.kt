@@ -60,12 +60,14 @@ import io.elftrace.app.ui.theme.DialogPrimaryButton
 import io.elftrace.app.ui.theme.DialogSecondaryButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
+import io.elftrace.app.ui.theme.LocalCompactRows
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SegmentedTabs
 import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.ThemedSwitch
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.ui.theme.heading
+import io.elftrace.app.ui.theme.rowHeight
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.UpdateCheckState
 import io.elftrace.app.viewmodel.UpdateInstallState
@@ -748,9 +750,9 @@ private fun SettingRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = rowHeight())
             .then(action)
-            .padding(vertical = 10.dp),
+            .padding(vertical = if (LocalCompactRows.current) 6.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (leading != null) {

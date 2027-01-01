@@ -33,7 +33,9 @@ import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
+import io.elftrace.app.ui.theme.rowHeight
 import io.elftrace.app.ui.theme.scaledHeight
+import io.elftrace.app.ui.theme.touchIconSize
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 
@@ -103,7 +105,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         enabled = info != null,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(scaledHeight(30.dp))
+                        modifier = Modifier.height(scaledHeight(rowHeight(tall = 48.dp, compact = 36.dp)))
                     ) {
                         Text(tr("Crash Report"), fontSize = SmallText, fontWeight = FontWeight.SemiBold)
                     }
@@ -125,7 +127,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                         enabled = info != null && !recovering,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(scaledHeight(30.dp))
+                        modifier = Modifier.height(scaledHeight(rowHeight(tall = 48.dp, compact = 36.dp)))
                     ) {
                         Text(tr("Recover Functions"), fontSize = SmallText, fontWeight = FontWeight.SemiBold)
                     }
@@ -205,7 +207,7 @@ fun EmulateScreen(viewModel: ELFTraceViewModel) {
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { selected = null }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { selected = null }, modifier = Modifier.touchIconSize()) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = tr("Back to functions"),

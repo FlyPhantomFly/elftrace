@@ -59,6 +59,7 @@ import io.elftrace.app.core.models.ListingHeader
 import io.elftrace.app.core.models.TraceValueReport
 import io.elftrace.app.core.models.XRefItem
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.Load
 import io.elftrace.app.viewmodel.Screen
@@ -514,10 +515,12 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                         }
                                     )
                                     .combinedClickable(
+                                        onClickLabel = tr("Open in Disasm"),
                                         onClick = {
                                             viewModel.selectFunction(ins.address, ins.mnemonic)
                                             viewModel.codeSubTab.value = 0
                                         },
+                                        onLongClickLabel = tr("Patch instruction"),
                                         onLongClick = { patchFor = ins }
                                     )
                                     .padding(horizontal = 4.dp, vertical = if (compact) 1.dp else 3.dp)
@@ -732,7 +735,7 @@ internal fun IdaViewPane(viewModel: ELFTraceViewModel, searchQuery: String) {
                                         "ELFTrace line"
                                     )
                                 },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.touchIconSize()
                             ) {
                                 Icon(
                                     Icons.Default.ContentCopy,

@@ -153,6 +153,25 @@ class AppearanceTest {
     }
 
     @Test
+    fun `compact rows are stored and changed from the dialog`() {
+        val state = AppearanceState.load(context)
+        assertEquals(false, state.compactRows)
+        state.updateCompactRows(true)
+        assertEquals(true, AppearanceState.load(context).compactRows)
+        val seen = mutableListOf<Boolean>()
+        compose.show {
+            AppearanceSheet(
+                AppearanceUi(compactRows = false),
+                AppearanceActions(onCompactRows = { seen += it }),
+                onClose = {}
+            )
+        }
+        compose.onNodeWithText("Compact rows").performScrollTo().performClick()
+        compose.onNodeWithText("Comfortable").performScrollTo().performClick()
+        assertEquals(listOf(true, false), seen)
+    }
+
+    @Test
     fun `a code font is made from its files and needs the regular one`() {
         val dir = ApplicationProvider.getApplicationContext<Context>().cacheDir
         assertNull(fileFontFamily(File(dir, "missing.ttf")))

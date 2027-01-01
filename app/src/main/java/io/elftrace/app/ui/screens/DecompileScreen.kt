@@ -463,7 +463,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         onClick = { viewModel.cancelDecompile() },
                         enabled = true,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(scaledHeight(28.dp))
+                        modifier = Modifier.height(scaledHeight(rowHeight(tall = 48.dp, compact = 36.dp)))
                     ) {
                         Text(tr("Cancel"), color = colors.primary, fontSize = 11.sp)
                     }
@@ -474,7 +474,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                         showSearch = !showSearch
                         if (showSearch) searchFocus++ else search.clearText()
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(
                         if (showSearch) Icons.Default.Close else Icons.Default.Search,
@@ -486,7 +486,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
 
                 if (elfOpen || bundleFunction != null) {
                     val exporting = exportState.phase is ExportPhase.Running
-                    IconButton(onClick = { viewModel.showCodeExport() }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { viewModel.showCodeExport() }, modifier = Modifier.touchIconSize()) {
                         if (exporting) {
                             CircularProgressIndicator(
                                 modifier = Modifier
@@ -510,7 +510,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                     onClick = {
                         copyCode()
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(
                         Icons.Default.ContentCopy,
@@ -553,7 +553,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                             onClick = {
                                 currentMatchIdx = if (currentMatchIdx > 0) currentMatchIdx - 1 else matchCount - 1
                             },
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.touchIconSize()
                         ) {
                             Icon(Icons.Default.ChevronLeft, contentDescription = tr("Prev Match"), tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                         }
@@ -561,7 +561,7 @@ fun DecompileScreen(viewModel: ELFTraceViewModel) {
                             onClick = {
                                 currentMatchIdx = (currentMatchIdx + 1) % matchCount
                             },
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.touchIconSize()
                         ) {
                             Icon(Icons.Default.ChevronRight, contentDescription = tr("Next Match"), tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                         }

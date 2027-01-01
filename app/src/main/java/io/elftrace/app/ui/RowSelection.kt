@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.core.Messages
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalELFTraceColors
+import io.elftrace.app.ui.theme.rowHeight
+import io.elftrace.app.ui.theme.touchIconSize
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.KeyCommand
 import io.elftrace.app.viewmodel.KeyCommands
@@ -105,7 +107,7 @@ fun SelectionBar(
         modifier = modifier
             .fillMaxWidth()
             .background(colors.primary.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
-            .heightIn(min = 44.dp)
+            .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
             .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -120,7 +122,7 @@ fun SelectionBar(
                 .semantics { liveRegion = LiveRegionMode.Polite }
         )
         actions()
-        IconButton(onClick = selection::clear, modifier = Modifier.size(44.dp)) {
+        IconButton(onClick = selection::clear, modifier = Modifier.touchIconSize()) {
             Icon(
                 Icons.Default.Close,
                 contentDescription = tr("End selection"),

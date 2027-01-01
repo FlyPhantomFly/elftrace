@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -516,7 +517,7 @@ private fun ComponentsPill(label: String, selected: Boolean, onClick: () -> Unit
         color = if (selected) colors.surface else colors.card,
         border = BorderStroke(1.dp, if (selected) colors.primary else colors.border),
         modifier = Modifier
-            .heightIn(min = 32.dp)
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
     ) {

@@ -89,7 +89,7 @@ internal fun InstructionRow(
             .clip(RoundedCornerShape(4.dp))
             .background(if (isCurrent) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = 6.dp, vertical = if (LocalCompactRows.current) 2.dp else 4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -306,7 +306,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
             )
             IconButton(
                 onClick = { viewModel.toggleBookmark(bookmark?.address ?: functionAddr, symbolName) },
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.touchIconSize()
             ) {
                 Icon(
                     Icons.Default.Star,
@@ -475,7 +475,7 @@ fun DisasmScreen(viewModel: ELFTraceViewModel) {
                                     clipboardManager.setText(AnnotatedString(instructionLine))
                                     Messages.show("Instruction copied")
                                 },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.touchIconSize()
                             ) {
                                 Icon(
                                     Icons.Default.ContentCopy,
@@ -1388,7 +1388,7 @@ internal fun InstructionPatchBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
                     .clip(RoundedCornerShape(9.dp))
                     .background(colors.card, RoundedCornerShape(9.dp))
                     .clickable(role = Role.Button) { onPatch(type, label) }

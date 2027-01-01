@@ -228,7 +228,7 @@ internal fun PatchIdeasBar(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
                         .clip(RoundedCornerShape(9.dp))
                         .background(colors.card)
                         .clickable(role = Role.Button) { onPatch(idea, label) }

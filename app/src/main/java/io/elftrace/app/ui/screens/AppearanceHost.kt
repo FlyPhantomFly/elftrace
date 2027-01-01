@@ -42,6 +42,7 @@ internal fun AppearanceHost(viewModel: ELFTraceViewModel, visible: Boolean, onDi
             wallpaper = custom.wallpaperFor(appearance.mode),
             textScale = appearance.textScale,
             codeFont = appearance.codeFont,
+            compactRows = appearance.compactRows,
             fontName = custom.fontPath?.let { custom.fontName ?: "font" },
             language = viewModel.language,
             logo = logo
@@ -60,6 +61,7 @@ internal fun AppearanceHost(viewModel: ELFTraceViewModel, visible: Boolean, onDi
                 viewModel.removeCodeFont()
                 appearance.updateCodeFont(it)
             },
+            onCompactRows = appearance::updateCompactRows,
             onImportFont = { font.launch(arrayOf("font/*", "application/octet-stream", "*/*")) },
             onRemoveFont = viewModel::removeCodeFont,
             onLanguage = viewModel::updateLanguage,

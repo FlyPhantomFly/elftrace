@@ -106,7 +106,8 @@ private fun ColumnScope.FoundBranches(folding: BranchFolding, found: BcfScan) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(colors.card)
-                    .clickable { folding.open(cffAddress(hit.address)) }
+                    .clickable(onClickLabel = "Open function") { folding.open(cffAddress(hit.address)) }
+                    .heightIn(min = rowHeight())
                     .padding(horizontal = 9.dp, vertical = 7.dp)
             ) {
                 Text(

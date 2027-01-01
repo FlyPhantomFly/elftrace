@@ -27,6 +27,7 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SelectableChip
 import io.elftrace.app.ui.theme.SmallText
+import io.elftrace.app.ui.theme.rowHeight
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EmulationForm
 import io.elftrace.app.viewmodel.JavaArgument
@@ -39,7 +40,7 @@ internal fun MoreInputs(form: EmulationForm, open: Boolean, onOpen: (Boolean) ->
         Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button) { onOpen(!open) }
-            .heightIn(min = 44.dp),
+            .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(

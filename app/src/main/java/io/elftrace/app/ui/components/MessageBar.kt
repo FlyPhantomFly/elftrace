@@ -60,6 +60,7 @@ import io.elftrace.app.core.SavedFile
 import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.dialogMaxHeight
+import io.elftrace.app.ui.theme.touchIconSize
 import io.elftrace.app.ui.theme.tr
 import kotlinx.coroutines.delay
 
@@ -158,7 +159,7 @@ internal fun MessageBar(message: Message, onDismiss: () -> Unit) {
                             liveRegion = if (message.error) LiveRegionMode.Assertive else LiveRegionMode.Polite
                         }
                 )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.touchIconSize()) {
                     Icon(
                         Icons.Default.Close,
                         contentDescription = tr("Dismiss"),

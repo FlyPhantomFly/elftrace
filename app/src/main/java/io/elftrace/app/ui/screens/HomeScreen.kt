@@ -85,6 +85,7 @@ import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
+import io.elftrace.app.ui.theme.touchIconSize
 import io.elftrace.app.viewmodel.ApkSource
 import io.elftrace.app.viewmodel.CodeName
 import io.elftrace.app.viewmodel.ELFTraceViewModel
@@ -462,7 +463,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             itemVerticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = openHelp, modifier = Modifier.size(38.dp)) {
+                            IconButton(onClick = openHelp, modifier = Modifier.touchIconSize()) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.HelpOutline,
                                     contentDescription = tr("Help"),
@@ -470,7 +471,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            IconButton(onClick = openSettings, modifier = Modifier.size(38.dp)) {
+                            IconButton(onClick = openSettings, modifier = Modifier.touchIconSize()) {
                                 Icon(
                                     Icons.Default.Settings,
                                     contentDescription = tr("Settings"),
@@ -485,7 +486,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(scaledHeight(36.dp))
+                                modifier = Modifier.height(scaledHeight(rowHeight(tall = 48.dp, compact = 36.dp)))
                             ) {
                                 Text(
                                     text = tr("Apps"),
@@ -505,7 +506,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                 ),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                modifier = Modifier.height(scaledHeight(36.dp))
+                                modifier = Modifier.height(scaledHeight(rowHeight(tall = 48.dp, compact = 36.dp)))
                             ) {
                                 Icon(Icons.Default.FileOpen, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -606,11 +607,12 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable {
+                                                    .clickable(onClickLabel = "Open bookmark") {
                                                         showBookmarksDialog = false
                                                         viewModel.showCode()
                                                         viewModel.selectFunction(bookmark.address, bookmark.name)
                                                     }
+                                                    .heightIn(min = rowHeight())
                                                     .padding(vertical = 7.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -644,7 +646,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                         showBookmarksDialog = false
                                                         askedBookmark = CodeName(bookmark.address, bookmark.name)
                                                     },
-                                                    modifier = Modifier.size(36.dp)
+                                                    modifier = Modifier.touchIconSize()
                                                 ) {
                                                     Icon(
                                                         Icons.Default.Edit,
@@ -655,7 +657,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                 }
                                                 IconButton(
                                                     onClick = { viewModel.removeBookmark(bookmark.id) },
-                                                    modifier = Modifier.size(26.dp)
+                                                    modifier = Modifier.touchIconSize()
                                                 ) {
                                                     Icon(
                                                         Icons.Default.Close,
@@ -699,7 +701,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         .clickable(role = Role.Button, onClickLabel = "Open binary layout") {
                             showBinaryDialog = true
                         }
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = rowHeight())
                         .padding(start = 12.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -752,7 +754,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(colors.surface)
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = rowHeight())
                         .padding(start = 12.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -857,7 +859,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                         IconButton(onClick = {
                             showSearch = !showSearch
                             if (showSearch) searchFocus++ else search.clearText()
-                        }, modifier = Modifier.size(36.dp)) {
+                        }, modifier = Modifier.touchIconSize()) {
                             Icon(
                                 if (showSearch) Icons.Default.Close else Icons.Default.Search,
                                 contentDescription = if (showSearch) "Close Search" else "Search",
@@ -1308,7 +1310,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .heightIn(min = 40.dp)
+                                                            .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
                                                             .padding(vertical = 9.dp),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
@@ -1558,7 +1560,7 @@ internal fun SuggestionChips(suggestions: List<Suggestion>, onHide: () -> Unit, 
                 ChoiceChip(suggestion.text, selected = false, onClick = { onOpen(suggestion) }, translate = false)
             }
         }
-        IconButton(onClick = onHide, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onHide, modifier = Modifier.touchIconSize()) {
             Icon(
                 Icons.Default.Close,
                 contentDescription = tr("Hide suggestions"),
@@ -1658,7 +1660,7 @@ internal fun LayoutRow(
                     Modifier
                 }
             )
-            .heightIn(min = 44.dp)
+            .heightIn(min = rowHeight())
             .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1734,7 +1736,7 @@ internal fun MetadataRow(
                     Modifier
                 }
             )
-            .heightIn(min = 40.dp)
+            .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
             .padding(vertical = 9.dp),
         verticalAlignment = Alignment.Top
     ) {

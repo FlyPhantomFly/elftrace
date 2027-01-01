@@ -38,6 +38,7 @@ import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.rememberMomentumFlingBehavior
+import io.elftrace.app.ui.theme.touchIconSize
 import io.elftrace.app.viewmodel.ELFTraceViewModel
 import io.elftrace.app.viewmodel.KeyCommand
 import kotlinx.coroutines.delay
@@ -123,7 +124,7 @@ fun HermesFunctionList(viewModel: ELFTraceViewModel, modifier: Modifier = Modifi
                     search.clearText()
                     focusManager.clearFocus()
                 }
-            }, modifier = Modifier.size(36.dp)) {
+            }, modifier = Modifier.touchIconSize()) {
                 Icon(
                     if (showSearch) Icons.Default.Close else Icons.Default.Search,
                     contentDescription = if (showSearch) "Close Search" else "Search",

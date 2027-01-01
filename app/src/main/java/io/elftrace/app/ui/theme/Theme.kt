@@ -7,6 +7,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -27,6 +28,9 @@ private val LightScheme = lightColorScheme(
     onBackground = LightThemeColors.textPrimary,
     onSurface = LightThemeColors.textPrimary
 )
+
+/** Shorter rows and tighter margins, from the appearance settings. */
+val LocalCompactRows = compositionLocalOf { false }
 
 /** How much of the wallpaper color goes into the page background. */
 internal const val WALLPAPER_TINT = 0.18f
@@ -85,6 +89,7 @@ fun ELFTraceTheme(
     wallpaper: Color? = null,
     customCodeFont: FontFamily? = null,
     language: AppLanguage = AppLanguage.English,
+    compactRows: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val dark = when (mode) {
@@ -106,6 +111,7 @@ fun ELFTraceTheme(
         LocalELFTraceColors provides colors,
         LocalCodeFontFamily provides (customCodeFont ?: codeFont.family),
         LocalUiLanguage provides language,
+        LocalCompactRows provides compactRows,
         LocalOverscrollConfiguration provides null
     ) {
         MaterialTheme(

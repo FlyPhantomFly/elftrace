@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SmallText
+import io.elftrace.app.ui.theme.touchTarget
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.Place
 
@@ -51,10 +52,11 @@ internal fun HistoryButtons(
         Box {
             Box(
                 Modifier
-                    .size(36.dp)
+                    .size(touchTarget())
                     .clip(CircleShape)
                     .combinedClickable(
                         role = Role.Button,
+                        onClickLabel = tr("Back"),
                         onLongClickLabel = tr("Recent places"),
                         onLongClick = { places = recent() },
                         onClick = { if (canBack) onBack() else places = recent() }
@@ -104,7 +106,7 @@ internal fun HistoryButtons(
         }
         if (canForward) {
             Box(
-                Modifier.size(36.dp).clip(CircleShape).combinedClickable(role = Role.Button, onClick = onForward),
+                Modifier.size(touchTarget()).clip(CircleShape).combinedClickable(role = Role.Button, onClickLabel = tr("Forward"), onClick = onForward),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

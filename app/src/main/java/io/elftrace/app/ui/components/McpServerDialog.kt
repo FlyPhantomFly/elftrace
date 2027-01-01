@@ -37,6 +37,7 @@ import io.elftrace.app.core.McpServerService
 import io.elftrace.app.core.Messages
 import io.elftrace.app.core.models.McpActivity
 import io.elftrace.app.ui.theme.*
+import io.elftrace.app.ui.theme.tapTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -630,6 +631,7 @@ private fun SettingsBody(
                 tr("NEW TOKEN"), color = colors.primary, fontSize = SmallText,
                 fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
                 modifier = Modifier
+                    .tapTarget()
                     .clickable(onClick = onRotateToken)
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             )
@@ -686,6 +688,7 @@ private fun SettingsBody(
             tr("COPY URL-ONLY FORM"), color = colors.primary, fontSize = SmallText,
             fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
             modifier = Modifier
+                .tapTarget()
                 .clickable {
                     val urlOnly = McpServer.clientUrlConfigJson(
                         configUrl,
@@ -718,6 +721,7 @@ private fun SettingsBody(
                 tr("GRANT"), color = colors.primary, fontSize = SmallText, fontWeight = FontWeight.Bold,
                 letterSpacing = 0.5.sp,
                 modifier = Modifier
+                    .tapTarget()
                     .clickable(onClick = onRequestAllFiles)
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             )
@@ -779,6 +783,7 @@ private fun SettingsBody(
             fontWeight = if (batteryExempt) FontWeight.Normal else FontWeight.Bold,
             letterSpacing = if (batteryExempt) 0.sp else 0.5.sp,
             modifier = Modifier
+                .tapTarget()
                 .clickable(onClick = onRequestBatteryExemption)
                 .padding(horizontal = 6.dp, vertical = 6.dp)
         )
@@ -814,6 +819,7 @@ private fun CopyRow(value: String, monospace: Boolean, maxLines: Int = 1, onCopi
             tr("COPY"), color = colors.primary, fontSize = SmallText, fontWeight = FontWeight.Bold,
             letterSpacing = 0.5.sp,
             modifier = Modifier
+                .tapTarget()
                 .clickable(onClick = onCopied)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         )
