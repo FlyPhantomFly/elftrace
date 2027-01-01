@@ -376,6 +376,8 @@ changes nothing. For example:
 | Lines that put a target out of a jump's reach | `cannot reach L27 (197 bytes away, at most 127): use JStrictEqualLong` |
 | `GetByIdShort` with string number 700 | `takes 0 to 255, not 700 (GetById takes more)` |
 | A new text in quotes | `string not in table` |
+| `LoadConstBigInt r0, 500` in a bundle with fewer BigInts | `there is no BigInt 500` |
+| `CallBuiltin` with a builtin number Hermes does not have | `there is no builtin 250` |
 
 A text in quotes must already be in the bundle; change an existing string with
 **Patch String** instead. You cannot write a new `switch` or add a case to one.
