@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.History
@@ -61,6 +62,7 @@ data class StartActions(
     val file: () -> Unit = {},
     val server: () -> Unit = {},
     val settings: () -> Unit = {},
+    val help: () -> Unit = {},
     val resume: () -> Unit = {},
     val open: (SessionRecord) -> Unit = {},
     val manage: () -> Unit = {},
@@ -94,14 +96,15 @@ internal fun StartPane(
     ) {
         Box(Modifier.fillMaxWidth()) {
             if (scene) PhantomScene(greet && animationsOn(), Modifier.fillMaxWidth().height(SCENE_HEIGHT), actions.greeted)
-            IconButton(onClick = actions.settings, modifier = Modifier.align(Alignment.TopEnd)) {
-                Icon(
-                    Icons.Default.Settings,
-                    contentDescription = tr("Settings"),
-                    // Over the picture's night sky in every theme.
-                    tint = if (scene) Color(0xFFEAF6FD) else colors.textSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
+            Row(Modifier.align(Alignment.TopEnd)) {
+                // Over the picture's night sky in every theme.
+                val tint = if (scene) Color(0xFFEAF6FD) else colors.textSecondary
+                IconButton(onClick = actions.help) {
+                    Icon(Icons.AutoMirrored.Filled.HelpOutline, tr("Help"), Modifier.size(20.dp), tint)
+                }
+                IconButton(onClick = actions.settings) {
+                    Icon(Icons.Default.Settings, tr("Settings"), Modifier.size(20.dp), tint)
+                }
             }
             if (!scene) Title(Modifier.align(Alignment.CenterStart).padding(start = 21.dp))
         }

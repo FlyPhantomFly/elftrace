@@ -30,6 +30,7 @@ internal val TRANSLATIONS: List<Row> = listOf(
     row("Resources", "संसाधन", "Ресурсы"),
     // Settings
     row("Settings", "सेटिंग्स", "Настройки"),
+    row("Help", "सहायता", "Справка"),
     row("Appearance", "दिखावट", "Оформление"),
     row("General", "सामान्य", "Общие"),
     row("Updates", "अपडेट", "Обновления"),

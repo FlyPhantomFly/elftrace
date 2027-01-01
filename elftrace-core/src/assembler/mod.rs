@@ -1,13 +1,16 @@
 //! A small assembler for patches. It takes the syntax the listings show, so an
 //! instruction can be edited in place, and covers what patches need: moves,
-//! arithmetic, compares, loads and stores, branches, calls and returns. It
-//! refuses anything else; raw bytes work for every instruction.
+//! arithmetic, compares, loads and stores, branches, calls and returns. Other
+//! ARM and AArch64 lines are looked up in the disassembler (`search.rs`), so
+//! they have to be written as a listing prints them. What neither knows is
+//! refused; raw bytes work for every instruction.
 //!
 //! `tests/assembler_tests.rs` compares it with the NDK's assembler and assembles
 //! the listings of the fixtures back.
 
 mod arm;
 mod arm64;
+mod search;
 mod thumb;
 mod x86;
 
@@ -62,6 +65,12 @@ pub fn assemble(mode: Mode, text: &str, address: u64) -> Result<Vec<u8>, String>
             Mode::X86 => x86::encode(&ins, at, false),
             Mode::X64 => x86::encode(&ins, at, true),
         }
+        // What an encoder does not know may still be found by its listing. A
+        // number that is out of range stays refused.
+        .or_else(|e| {
+            let found = (!e.contains("does not fit")).then(|| search::encode(mode, line, at));
+            found.flatten().ok_or(e)
+        })
         .map_err(|e| format!("{line}: {e}"))?;
         out.extend(bytes);
     }

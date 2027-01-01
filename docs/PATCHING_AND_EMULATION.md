@@ -182,10 +182,13 @@ the new code is shorter than the instruction it replaces, the gap is filled with
 `nop`. If it is longer, it goes over the instructions that follow, so check the
 old code shown to see what you are losing.
 
-ELFTrace assembles the common integer, memory, branch and call instructions for
-ARM (32 and 64-bit) and x86. It does not assemble floating point or vector
-instructions, nor some rare integer ones. For those you can type the raw bytes
-in hex. Versions up to 4.7.0 also lack `ccmp`, `adc`, `ldxr` and a few like them.
+ELFTrace assembles ARM (32 and 64-bit) instructions as its listing prints them,
+vector and floating point ones included. On x86 it assembles the common integer,
+memory, branch and call instructions; for others you can type the raw bytes in
+hex. The first rare instruction of a session takes a few seconds, while ELFTrace
+indexes what the disassembler knows. Versions up to 4.7.0 assemble no floating
+point or vector instructions, and also lack `ccmp`, `adc`, `ldxr` and a few like
+them.
 
 An arm64 listing shows a negative step after a load or store as
 `#0xfffffffffffffff8`. You can type it as it is shown, or as `#-8`; versions up

@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
@@ -41,6 +42,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -55,7 +57,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import io.elftrace.app.BuildConfig
+import io.elftrace.app.core.AppLinks
 import io.elftrace.app.core.AppUpdateChecker
+import io.elftrace.app.core.GuideTopic
 import io.elftrace.app.core.InputCache
 import io.elftrace.app.core.InstalledApp
 import io.elftrace.app.core.McpServer
@@ -76,6 +80,7 @@ import io.elftrace.app.ui.SelectionBar
 import io.elftrace.app.ui.components.SettingsDialog
 import io.elftrace.app.ui.components.UpdateActions
 import io.elftrace.app.ui.components.UpdateNotifyUi
+import io.elftrace.app.ui.components.openSafeLink
 import io.elftrace.app.ui.copyText
 import io.elftrace.app.ui.rememberWindowLayout
 import io.elftrace.app.ui.theme.*
@@ -393,6 +398,21 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
             notifyUi = readNotify()
             showSettings = true
         }
+        val uriHandler = LocalUriHandler.current
+        val openHelp = {
+            val topic = when {
+                hermesSummary != null -> GuideTopic.Bundle
+                elfInfo != null -> GuideTopic.Library
+                apkSource != null -> GuideTopic.Package
+                else -> GuideTopic.Contents
+            }
+            openSafeLink(
+                url = AppLinks.guide(BuildConfig.VERSION_NAME, topic),
+                openUri = uriHandler::openUri,
+                onRejected = { Messages.show("This link cannot be opened") },
+                onFailed = { Messages.show("No app can open links") }
+            )
+        }
         val headerCard: @Composable () -> Unit = {
             Box(Modifier.fillMaxWidth()) {
                 Card(
@@ -442,6 +462,14 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             itemVerticalAlignment = Alignment.CenterVertically
                         ) {
+                            IconButton(onClick = openHelp, modifier = Modifier.size(38.dp)) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.HelpOutline,
+                                    contentDescription = tr("Help"),
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             IconButton(onClick = openSettings, modifier = Modifier.size(38.dp)) {
                                 Icon(
                                     Icons.Default.Settings,
@@ -1013,6 +1041,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                     file = { filePicker.launch(arrayOf("*/*")) },
                     server = { showMcpDialog = true },
                     settings = openSettings,
+                    help = openHelp,
                     resume = {
                         last?.let { file ->
                             viewModel.resume(file.session) { ok -> if (!ok) Messages.show(COPY_GONE) }

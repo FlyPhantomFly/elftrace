@@ -37,9 +37,11 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
   and the builtin list under the same number, and such a bundle can read wrong
   (item 114).
 - **Editing Hermes instructions.** An edit is checked for what can be written:
-  sizes, jumps and tables. Whether the instructions make sense is not checked. A
-  new `switch` cannot be written, and no new text can be added to the bundle by
-  an instruction.
+  sizes, jumps, tables, and that registers, strings, functions and other things
+  it names exist. Whether the instructions make sense is not checked, such as an
+  environment slot or a register read before it is written. A new `switch`
+  cannot be written, and no new text can be added to the bundle by an
+  instruction.
 - **Very large Hermes functions.** `export_code` writes a function over 512 KB
   as HASM: hermes-decomp needs many minutes for one.
 - **Hermes code that still reads wrong.** Small programs compiled with the
@@ -151,7 +153,6 @@ Every open item, in order. The details follow in the same order.
 | 81 | The Dart code of Flutter apps | High | L | Waiting (owner, 2026-12-30) |
 | 110 | Run constructors, read what they decrypt | Medium | M | Emulate `.init_array` |
 | 103 | Readable and usable for everyone | Medium | S | A TalkBack walk-through |
-| 116 | A help button beside Settings | Medium | S | Open the installed release's guide |
 | 106 | The new look: small touches | Medium | S | The chosen logo on the About page |
 | 105 | Decompiled code follows the other views | Medium | M | Ghidra's markup output |
 | 85 | Names from debug data | Medium | M | `.gnu_debugdata` |
@@ -381,19 +382,6 @@ Contrast, text sizes, headings and translated descriptions came with 4.4.0. Open
    90% comes close.
 
 - **Touch:** `ui/theme/`, `ui/screens/`, `ui/components/`.
-
-#### 116. A help button beside Settings (S)
-
-The documentation is linked from **Settings**, **About**, three taps away, where
-someone new is unlikely to look. Add a help button next to the gear, on the
-start screen and in the Files header, that opens the installed release's guide
-(`AppLinks.documentation`). With a bundle or a library open it can open the page
-about that kind of file. The link on **About** stays. Check the header at 200%
-text, where its buttons already move under the title.
-
-- **Checked:** read.
-- **Touch:** `ui/screens/StartScreen.kt`, `ui/screens/HomeScreen.kt`,
-  `core/AppLinks.kt`, `ui/theme/Translations.kt`.
 
 #### 106. The new look: small touches (S)
 
@@ -782,6 +770,16 @@ Considered and left out, so they are not proposed again without a new reason:
      register, string or jump that does not fit is refused; identical functions
      get their own copy; large functions keep their `try` blocks
      (`FlyPhantomFly/hermes-decomp`, `write/patch/`, `write/hasm/`).
+
+119. **Assemble takes the ARM listings.** Lines the hand-written encoders do
+     not know are matched against the disassembler (`src/assembler/search.rs`).
+
+120. **Hermes edits that name nothing are refused.** Builtins, BigInts, regular
+     expressions, shapes and literals are looked up in the bundle
+     (`FlyPhantomFly/hermes-decomp`, `write/hasm/check.rs`).
+
+116. **A help button beside Settings.** It opens the installed release's page
+     about what is open (`core/AppLinks.kt`).
 
 117. **Patches that stay inside their instruction.** Thumb `it` blocks keep their
      sizes and conditions, **True**, **False** and **Void** stop at the next

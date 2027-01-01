@@ -126,7 +126,7 @@ group 0.14.0
     Source:  https://crates.io/crates/group/0.14.0
 hbc-decomp 0.2.5
     License: MIT
-    Source:  https://github.com/FlyPhantomFly/hermes-decomp.git?rev=191d8986967ba18eab4ed5bde5548e7c9bcb2bdd#191d8986967ba18eab4ed5bde5548e7c9bcb2bdd
+    Source:  https://github.com/FlyPhantomFly/hermes-decomp.git?rev=8995e259a1ad2673baebc2d799140250826ba799#8995e259a1ad2673baebc2d799140250826ba799
 hmac 0.13.0
     License: MIT OR Apache-2.0
     Source:  https://crates.io/crates/hmac/0.13.0
