@@ -94,6 +94,10 @@ class AppearanceState internal constructor(private val prefs: SharedPreferences)
     )
         private set
 
+    /** Shorter rows and tighter margins, for lists that show many items. */
+    var compactRows: Boolean by mutableStateOf(prefs.getBoolean(KEY_COMPACT_ROWS, false))
+        private set
+
     /** The dark theme to go back to when the light one is switched off. */
     val darkChoice: ThemeMode
         get() = themeMode(prefs.getString(KEY_LAST_DARK, null))
@@ -117,6 +121,11 @@ class AppearanceState internal constructor(private val prefs: SharedPreferences)
     fun updateCodeFont(value: CodeFont) {
         codeFont = value
         persist(KEY_CODE_FONT, value.name)
+    }
+
+    fun updateCompactRows(value: Boolean) {
+        compactRows = value
+        prefs.edit { putBoolean(KEY_COMPACT_ROWS, value) }
     }
 
     /**
@@ -145,6 +154,7 @@ class AppearanceState internal constructor(private val prefs: SharedPreferences)
         private const val KEY_TEXT_SCALE = "text_scale"
         private const val KEY_CODE_FONT = "code_font"
         private const val KEY_LAST_DARK = "last_dark"
+        private const val KEY_COMPACT_ROWS = "compact_rows"
 
         private fun themeMode(name: String?): ThemeMode =
             ThemeMode.entries.firstOrNull { it.name == name } ?: ThemeMode.Dark

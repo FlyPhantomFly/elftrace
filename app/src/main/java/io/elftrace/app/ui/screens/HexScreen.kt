@@ -132,7 +132,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                 IconButton(
                     enabled = startAddress >= 2048L,
                     onClick = { viewModel.loadHexDump((startAddress - 2048L).coerceAtLeast(0L), 2048) },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(
                         Icons.Default.ChevronLeft, contentDescription = tr("Prev 2KB"),
@@ -149,7 +149,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
 
                 IconButton(
                     onClick = { viewModel.loadHexDump(startAddress + 2048L, 2048) },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(Icons.Default.ChevronRight, contentDescription = tr("Next 2KB"), tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                 }
@@ -159,7 +159,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                         gotoAddressInput = if (dialogMode == "goto") "0x${"%08X".format(startAddress)}" else ""
                         showGotoDialog = true
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(Icons.Default.NearMe, contentDescription = tr("Go to Address"), tint = colors.primary, modifier = Modifier.size(18.dp))
                 }
@@ -182,7 +182,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                 OnKeyCommand(viewModel.keyCommands, KeyCommand.Copy, enabled = rows.isNotEmpty(), action = copyDump)
                 IconButton(
                     onClick = copyDump,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.touchIconSize()
                 ) {
                     Icon(Icons.Default.ContentCopy, contentDescription = tr("Copy Hex"), tint = colors.textPrimary, modifier = Modifier.size(18.dp))
                 }
@@ -323,7 +323,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 containerColor = Color.Transparent,
                                 contentColor = colors.textPrimary
                             ),
-                            modifier = Modifier.height(scaledHeight(36.dp))
+                            modifier = Modifier.height(scaledHeight(rowHeight(tall = 48.dp, compact = 36.dp)))
                         ) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
@@ -340,7 +340,7 @@ fun HexScreen(viewModel: ELFTraceViewModel) {
                                 containerColor = colors.primary,
                                 contentColor = colors.onPrimary
                             ),
-                            modifier = Modifier.height(scaledHeight(36.dp))
+                            modifier = Modifier.height(scaledHeight(rowHeight(tall = 48.dp, compact = 36.dp)))
                         ) {
                             Text(tr("Disasm"), fontSize = 11.sp)
                         }

@@ -120,7 +120,8 @@ class AppActivity : ComponentActivity() {
                     customAccent = viewModel.customAppearance.accentColor,
                     wallpaper = viewModel.customAppearance.wallpaperFor(appearance.mode),
                     customCodeFont = viewModel.customCodeFontFamily(),
-                    language = viewModel.language
+                    language = viewModel.language,
+                    compactRows = appearance.compactRows
                 ) {
                     val colors = LocalELFTraceColors.current
                     val currentScreen by viewModel.currentScreen.collectAsState()

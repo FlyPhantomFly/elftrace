@@ -98,7 +98,7 @@ internal fun BuildDiffSheet(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (selected != null) {
-                IconButton(onClick = { selected = null }, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = { selected = null }, modifier = Modifier.touchIconSize()) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = tr("Back to the function list"),

@@ -37,6 +37,7 @@ import io.elftrace.app.ui.theme.LocalCodeFontFamily
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.heading
+import io.elftrace.app.ui.theme.rowHeight
 import io.elftrace.app.ui.theme.scaledHeight
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EmulationForm
@@ -286,7 +287,7 @@ fun EmulationPanel(
                                 }
                             },
                             enabled = !pathLoading && parseOffset(targetInput) != null,
-                            modifier = Modifier.height(scaledHeight(44.dp)),
+                            modifier = Modifier.height(scaledHeight(rowHeight(tall = 44.dp, compact = 36.dp))),
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                             border = BorderStroke(1.dp, colors.border)
@@ -377,7 +378,7 @@ fun EmulationPanel(
                 OutlinedButton(
                     onClick = { start(true) },
                     enabled = !running,
-                    modifier = Modifier.fillMaxWidth().height(scaledHeight(44.dp)),
+                    modifier = Modifier.fillMaxWidth().height(scaledHeight(rowHeight(tall = 44.dp, compact = 36.dp))),
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.card),
                     border = BorderStroke(1.dp, colors.border)
@@ -410,7 +411,7 @@ fun EmulationPanel(
                     OutlinedButton(
                         onClick = onCancel,
                         enabled = true,
-                        modifier = Modifier.height(scaledHeight(36.dp)),
+                        modifier = Modifier.height(scaledHeight(rowHeight(tall = 36.dp, compact = 32.dp))),
                         shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                         border = BorderStroke(1.dp, colors.border)
@@ -422,7 +423,7 @@ fun EmulationPanel(
                     OutlinedButton(
                         onClick = onClose,
                         enabled = !running,
-                        modifier = Modifier.height(scaledHeight(36.dp)),
+                        modifier = Modifier.height(scaledHeight(rowHeight(tall = 36.dp, compact = 32.dp))),
                         shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                         border = BorderStroke(1.dp, colors.border)
@@ -810,7 +811,7 @@ private fun EmuResultFooter(
         if (onClose != null) {
             OutlinedButton(
                 onClick = onClose,
-                modifier = Modifier.height(scaledHeight(36.dp)),
+                modifier = Modifier.height(scaledHeight(rowHeight(tall = 36.dp, compact = 32.dp))),
                 shape = RoundedCornerShape(9.dp),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent),
                 border = BorderStroke(1.dp, colors.border)
@@ -849,7 +850,7 @@ private fun EmuActionButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(scaledHeight(36.dp)),
+        modifier = modifier.height(scaledHeight(rowHeight(tall = 36.dp, compact = 32.dp))),
         shape = RoundedCornerShape(9.dp),
         contentPadding = PaddingValues(horizontal = 18.dp),
         colors = ButtonDefaults.buttonColors(

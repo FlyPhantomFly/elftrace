@@ -36,6 +36,7 @@ data class AppearanceActions(
     val onWallpaper: (Color?) -> Unit = {},
     val onTextScale: (Float) -> Unit = {},
     val onCodeFont: (CodeFont) -> Unit = {},
+    val onCompactRows: (Boolean) -> Unit = {},
     val onImportFont: () -> Unit = {},
     val onRemoveFont: () -> Unit = {},
     val onLanguage: (AppLanguage) -> Unit = {},
@@ -50,6 +51,7 @@ data class AppearanceUi(
     val wallpaper: Color? = null,
     val textScale: Float = 1f,
     val codeFont: CodeFont = CodeFont.Mono,
+    val compactRows: Boolean = false,
     val fontName: String? = null,
     val language: AppLanguage = AppLanguage.English,
     val logo: AppLogo = AppLogo.EPhantom
@@ -182,6 +184,14 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
                 color = colors.textSecondary, fontSize = 11.sp
             )
 
+            Section(tr("Row density"))
+            Choice("Comfortable", !ui.compactRows) { actions.onCompactRows(false) }
+            Choice("Compact rows", ui.compactRows) { actions.onCompactRows(true) }
+            Text(
+                tr("Compact rows fit more on screen, with the shorter list rows of earlier releases."),
+                color = colors.textSecondary, fontSize = 11.sp
+            )
+
             Section(tr("Language"))
             AppLanguage.entries.forEach { language ->
                 val name = listOf(language.label, language.nativeLabel).distinct().joinToString(" · ")
@@ -221,7 +231,8 @@ private fun LogoChoice(logo: AppLogo, selected: Boolean, modifier: Modifier, onC
             .clip(RoundedCornerShape(12.dp))
             .border(1.5.dp, if (selected) colors.primary else Color.Transparent, RoundedCornerShape(12.dp))
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 8.dp)
+            .then(if (LocalCompactRows.current) Modifier else Modifier.minimumInteractiveComponentSize()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         LogoImage(logo, Modifier.size(56.dp))
@@ -246,9 +257,10 @@ private fun sliderColors(): SliderColors {
 
 @Composable
 private fun Section(title: String) {
-    Spacer(Modifier.height(14.dp))
+    val compact = LocalCompactRows.current
+    Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
     Eyebrow(title.uppercase())
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
 }
 
 @Composable
@@ -262,11 +274,11 @@ private fun Swatches(content: @Composable RowScope.() -> Unit) {
 @Composable
 private fun Swatch(name: String, color: Color, selected: Boolean, onClick: () -> Unit) {
     val colors = LocalELFTraceColors.current
-    // A 40 dp target around a 28 dp disc; the ring marks the choice.
+    // A 48 dp target around a 28 dp disc; the ring marks the choice.
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(40.dp)
+            .size(touchTarget())
             .clip(CircleShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = name }
@@ -293,7 +305,7 @@ private fun Choice(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
+            .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
     ) {
         Text(

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import io.elftrace.app.ui.theme.CodeFont
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.SelectableChip
+import io.elftrace.app.ui.theme.touchIconSize
 import io.elftrace.app.viewmodel.ByteSearchState
 
 /** Bytes or text, and what came of the last try. */
@@ -87,7 +88,7 @@ internal fun HexFindBar(search: ByteSearchState, onStep: (Int) -> Unit, onClose:
 @Composable
 private fun Step(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val colors = LocalELFTraceColors.current
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(40.dp)) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.touchIconSize()) {
         Icon(
             icon,
             contentDescription = label,

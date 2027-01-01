@@ -86,7 +86,7 @@ internal fun DeobfToolkitSheet(viewModel: ELFTraceViewModel, onDismiss: () -> Un
                             fontSize = SmallText
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.touchIconSize()) {
                         Icon(Icons.Default.Close, contentDescription = tr("Close"), tint = colors.textSecondary)
                     }
                 }
@@ -313,7 +313,7 @@ private fun StackStringRow(viewModel: ELFTraceViewModel, item: DeobfStackString,
 
 @Composable
 private fun CopyButton(onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(32.dp)) {
+    IconButton(onClick = onClick, modifier = Modifier.touchIconSize()) {
         Icon(
             Icons.Default.ContentCopy,
             contentDescription = tr("Copy"),

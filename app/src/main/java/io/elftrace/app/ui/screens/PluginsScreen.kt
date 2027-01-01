@@ -109,7 +109,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(scaledHeight(32.dp))
+                    modifier = Modifier.height(scaledHeight(rowHeight(tall = 32.dp, compact = 28.dp)))
                 ) {
                     Icon(Icons.Default.ContentPaste, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
@@ -119,7 +119,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     onClick = { showEditor = true },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(scaledHeight(32.dp))
+                    modifier = Modifier.height(scaledHeight(rowHeight(tall = 32.dp, compact = 28.dp)))
                 ) {
                     Icon(Icons.Default.Code, contentDescription = null, tint = colors.annotation, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
@@ -129,7 +129,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     onClick = { showAddDialog = true },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(scaledHeight(32.dp))
+                    modifier = Modifier.height(scaledHeight(rowHeight(tall = 32.dp, compact = 28.dp)))
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
@@ -149,7 +149,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(scaledHeight(32.dp))
+                    modifier = Modifier.height(scaledHeight(rowHeight(tall = 32.dp, compact = 28.dp)))
                 ) {
                     Icon(Icons.Default.IosShare, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
@@ -161,7 +161,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     onClick = { viewModel.tools.open(Tool.Security) },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(scaledHeight(32.dp))
+                    modifier = Modifier.height(scaledHeight(rowHeight(tall = 32.dp, compact = 28.dp)))
                 ) {
                     Icon(Icons.Default.Security, contentDescription = null, tint = colors.address, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
@@ -188,7 +188,7 @@ fun PluginsScreen(viewModel: ELFTraceViewModel) {
                     disabledContainerColor = colors.card,
                     disabledContentColor = colors.textSecondary
                 ),
-                modifier = Modifier.height(scaledHeight(32.dp))
+                modifier = Modifier.height(scaledHeight(rowHeight(tall = 32.dp, compact = 28.dp)))
             ) {
                 if (isRunning) {
                     CircularProgressIndicator(
@@ -559,7 +559,7 @@ internal fun PluginCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onToggleExpand() },
+                    .heightIn(min = rowHeight()).clickable(onClickLabel = if (isExpanded) tr("Collapse plugin") else tr("Expand plugin")) { onToggleExpand() },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -629,7 +629,7 @@ internal fun PluginCard(
                                 color = colors.primary,
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 26.dp)
+                                    .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { onPatchAll() }
                             ) {
@@ -656,7 +656,7 @@ internal fun PluginCard(
                         onClick = { confirmRemove = true },
                         modifier = Modifier
                             .padding(start = 2.dp)
-                            .size(36.dp)
+                            .touchIconSize()
                     ) {
                         Icon(
                             Icons.Default.Delete,
@@ -744,7 +744,7 @@ private fun PluginFindingRow(
             .fillMaxWidth()
             .padding(start = 10.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable { onJump() }
+            .heightIn(min = rowHeight()).clickable(onClickLabel = tr("Open finding")) { onJump() }
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Row(
@@ -823,7 +823,7 @@ private fun PluginFindingRow(
                             contentColor = colors.onPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(scaledHeight(32.dp))
+                        modifier = Modifier.height(scaledHeight(rowHeight(tall = 32.dp, compact = 28.dp)))
                     ) {
                         Text(tr("Patch"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }

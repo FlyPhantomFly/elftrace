@@ -52,8 +52,10 @@ import io.elftrace.app.ui.theme.DialogTextButton
 import io.elftrace.app.ui.theme.Eyebrow
 import io.elftrace.app.ui.theme.FlatRow
 import io.elftrace.app.ui.theme.LocalCodeFontFamily
+import io.elftrace.app.ui.theme.LocalCompactRows
 import io.elftrace.app.ui.theme.LocalELFTraceColors
 import io.elftrace.app.ui.theme.heading
+import io.elftrace.app.ui.theme.rowHeight
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.RecentFile
 
@@ -191,8 +193,8 @@ private fun Starter(
             .clip(RoundedCornerShape(10.dp))
             .background(colors.surface)
             .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .heightIn(min = rowHeight(tall = 60.dp, compact = 48.dp))
+            .padding(horizontal = 14.dp, vertical = if (LocalCompactRows.current) 6.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

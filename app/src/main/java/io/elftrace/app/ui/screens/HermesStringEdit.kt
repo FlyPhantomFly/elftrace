@@ -39,7 +39,7 @@ internal fun HermesStringEditView(
     val string = state.string ?: return
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, enabled = !state.applying, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onBack, enabled = !state.applying, modifier = Modifier.touchIconSize()) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = tr("Back to the string table"),

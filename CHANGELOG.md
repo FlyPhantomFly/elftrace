@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Wider touch targets, named long presses and compact rows** (item 103).
+  Icon buttons are 48 dp instead of 26 to 44 dp on the phone, list rows keep a
+  48 dp target, and long-press actions have names for TalkBack. **Appearance**
+  has a **Row density** choice: **Compact rows** brings back the shorter rows
+  and tighter margins of 4.3.0, and its explanation joins the translated labels.
 - **Flattened control flow: tables, several entry points, nested loops and x8/rax** (item 96).
   The flattening engine now also follows dispatchers that pick their next step
   from a table of pointers or relative offsets and jump through a register, on

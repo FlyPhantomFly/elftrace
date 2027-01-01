@@ -52,6 +52,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -125,6 +126,7 @@ fun ChoiceChip(
     translate: Boolean = true
 ) {
     val colors = LocalELFTraceColors.current
+    val compact = LocalCompactRows.current
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = colors.card,
@@ -138,15 +140,25 @@ fun ChoiceChip(
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
     ) {
-        Text(
-            text = if (translate) tr(label) else label,
-            color = if (selected) colors.primary else colors.textSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.2.sp,
-            maxLines = 1,
-            modifier = Modifier.padding(PaddingValues(horizontal = 14.dp, vertical = 7.dp))
-        )
+        Box(
+            modifier = if (compact) Modifier.heightIn(min = 28.dp) else Modifier,
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (translate) tr(label) else label,
+                color = if (selected) colors.primary else colors.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.2.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(
+                    PaddingValues(
+                        horizontal = if (compact) 10.dp else 14.dp,
+                        vertical = if (compact) 4.dp else 7.dp
+                    )
+                )
+            )
+        }
     }
 }
 
@@ -251,7 +263,7 @@ fun DialogTextButton(
     val colors = LocalELFTraceColors.current
     TextButton(
         onClick = onClick,
-        modifier = modifier.height(scaledHeight(34.dp)),
+        modifier = modifier.height(scaledHeight(if (LocalCompactRows.current) 32.dp else 34.dp)),
         enabled = enabled,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
     ) {
@@ -328,6 +340,28 @@ fun SelectableChip(
 val DialogButtonHeight: Dp = 36.dp
 val DialogButtonShape = RoundedCornerShape(9.dp)
 
+/** Height of a dialog's footer buttons: 48 dp normally, 36 dp in the compact density. */
+@Composable
+fun dialogButtonHeight(): Dp = if (LocalCompactRows.current) 32.dp else DialogButtonHeight
+
+/** Diameter of an icon button's touch target: 48 dp normally, 40 dp compact. */
+@Composable
+fun touchTarget(): Dp = if (LocalCompactRows.current) 40.dp else 48.dp
+
+/** A row's minimum height: 48 dp normally, 36 dp compact (30/24 for dense code rows). */
+@Composable
+fun rowHeight(tall: Dp = 48.dp, compact: Dp = 36.dp): Dp =
+    if (LocalCompactRows.current) compact else tall
+
+/** An icon button's touch target, 48 dp unless the compact density is on. */
+@Composable
+fun Modifier.touchIconSize(): Modifier = this.size(touchTarget())
+
+/** At least a 48 dp target for a text action, except in compact rows. */
+@Composable
+fun Modifier.tapTarget(): Modifier =
+    if (LocalCompactRows.current) this else this.minimumInteractiveComponentSize()
+
 /**
  * A quiet footer action (Cancel / No) paired with a [DialogPrimaryButton].
  * Outlined on the dialog border so the pair reads as one row of controls.
@@ -348,7 +382,7 @@ fun DialogSecondaryButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(DialogButtonHeight),
+        modifier = modifier.height(dialogButtonHeight()),
         shape = DialogButtonShape,
         border = BorderStroke(
             1.dp,
@@ -385,7 +419,7 @@ fun DialogPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(DialogButtonHeight),
+        modifier = modifier.height(dialogButtonHeight()),
         shape = DialogButtonShape,
         contentPadding = PaddingValues(horizontal = 16.dp),
         colors = ButtonDefaults.buttonColors(
@@ -463,6 +497,7 @@ fun FlatRow(
     content: @Composable RowScope.() -> Unit
 ) {
     val colors = LocalELFTraceColors.current
+    val compact = LocalCompactRows.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -481,12 +516,29 @@ fun FlatRow(
                     Modifier
                 }
             )
-            .heightIn(min = if (dense) 30.dp else 44.dp)
+            .heightIn(
+                min = when {
+                    dense && compact -> 24.dp
+                    dense -> 30.dp
+                    compact -> 36.dp
+                    else -> 48.dp
+                }
+            )
             .padding(
-                start = 9.dp,
-                end = 12.dp,
-                top = if (dense) 5.dp else 8.dp,
-                bottom = if (dense) 5.dp else 8.dp
+                start = if (compact) 7.dp else 9.dp,
+                end = if (compact) 10.dp else 12.dp,
+                top = when {
+                    dense && compact -> 3.dp
+                    dense -> 5.dp
+                    compact -> 5.dp
+                    else -> 8.dp
+                },
+                bottom = when {
+                    dense && compact -> 3.dp
+                    dense -> 5.dp
+                    compact -> 5.dp
+                    else -> 8.dp
+                }
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -494,7 +546,7 @@ fun FlatRow(
             Box(
                 Modifier
                     .width(3.dp)
-                    .height(24.dp)
+                    .height(if (compact) 18.dp else 24.dp)
                     .background(colors.primary, RoundedCornerShape(2.dp))
             )
             Spacer(Modifier.width(9.dp))
@@ -520,6 +572,7 @@ fun SegmentedTabs(
     // White on the dark-theme teal sits at ~2.7:1; the page color on it is ~7:1.
     // The light-theme sky blue is dark enough that white stays the readable choice.
     val onActive = colors.onPrimary
+    val minimum = if (LocalCompactRows.current) 34.dp else maxOf(minTabHeight, 48.dp)
     // Names that do not fit side by side (large text) go onto a second row.
     FitRow(
         modifier = modifier
@@ -532,7 +585,7 @@ fun SegmentedTabs(
             val active = index == selected
             Box(
                 modifier = Modifier
-                    .heightIn(min = minTabHeight)
+                    .heightIn(min = minimum)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (active) colors.primary else Color.Transparent)
                     .selectable(selected = active, role = Role.Tab) { onSelect(index) }
@@ -576,12 +629,13 @@ fun SheetActionTile(
     val colors = LocalELFTraceColors.current
     val iconTint = if (enabled) (tint ?: colors.primary) else colors.textSecondary
     val labelColor = if (enabled) colors.textPrimary else colors.textSecondary
+    val actual = if (LocalCompactRows.current) minOf(height, 38.dp) else height
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(9.dp),
         color = colors.card,
-        modifier = modifier.height(height)
+        modifier = modifier.height(actual)
     ) {
         if (inline) {
             Row(
@@ -655,14 +709,15 @@ fun ThemedSwitch(
     val trackHeight = 20.dp
     val inset = 3.dp
     val thumbSize = 12.dp
+    val touch = touchTarget()
     val interactionSource = remember { MutableInteractionSource() }
     Box(
-        // 44×32dp tap target around the 36×20dp pill, flush with the row's
+        // A 48×48dp tap target around the 36×20dp pill, flush with the row's
         // right edge like the M3 switch it replaces. No indication: the
         // ripple/state layer was the gray block the pill sat inside on tap.
         // A null callback is for a visual switch inside a toggleable row.
         modifier = modifier
-            .size(width = 44.dp, height = 32.dp)
+            .size(width = touch, height = touch)
             .then(
                 if (onCheckedChange != null) {
                     Modifier.toggleable(
@@ -727,7 +782,7 @@ fun OverflowMenu(
     val colors = LocalELFTraceColors.current
     var open by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
-        IconButton(onClick = { open = true }, modifier = Modifier.size(40.dp)) {
+        IconButton(onClick = { open = true }, modifier = Modifier.touchIconSize()) {
             Icon(
                 Icons.Default.MoreVert,
                 contentDescription = tr(contentDescription),
@@ -796,14 +851,14 @@ fun FilterField(
         },
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
+            .heightIn(min = rowHeight(tall = 40.dp, compact = 32.dp))
             .onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = hint },
         decorator = { inner ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = rowHeight(tall = 40.dp, compact = 32.dp))
                     .background(colors.card, RoundedCornerShape(8.dp))
                     .border(
                         1.dp,

@@ -90,6 +90,7 @@ import io.elftrace.app.ui.theme.SegmentedTabs
 import io.elftrace.app.ui.theme.SmallText
 import io.elftrace.app.ui.theme.dialogMaxHeight
 import io.elftrace.app.ui.theme.rememberReportingFieldState
+import io.elftrace.app.ui.theme.rowHeight
 import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.Loadable
 import io.elftrace.app.viewmodel.NATIVE_LOOKUP
@@ -1079,7 +1080,7 @@ private fun FactRow(label: String, onClick: (() -> Unit)?, value: @Composable ()
             if (onClick == null) {
                 Modifier
             } else {
-                Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = 40.dp)
+                Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
             }
         )
         .padding(vertical = 3.dp)
