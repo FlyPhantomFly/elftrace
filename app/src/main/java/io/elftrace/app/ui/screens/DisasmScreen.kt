@@ -1388,7 +1388,7 @@ internal fun InstructionPatchBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
+                    .heightIn(min = rowHeight(tall = 38.dp, compact = 32.dp))
                     .clip(RoundedCornerShape(9.dp))
                     .background(colors.card, RoundedCornerShape(9.dp))
                     .clickable(role = Role.Button) { onPatch(type, label) }

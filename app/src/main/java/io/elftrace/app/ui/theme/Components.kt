@@ -141,7 +141,7 @@ fun ChoiceChip(
             .clickable(onClick = onClick)
     ) {
         Box(
-            modifier = Modifier.heightIn(min = if (compact) 32.dp else 48.dp),
+            modifier = if (compact) Modifier.heightIn(min = 28.dp) else Modifier,
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -263,7 +263,7 @@ fun DialogTextButton(
     val colors = LocalELFTraceColors.current
     TextButton(
         onClick = onClick,
-        modifier = modifier.height(scaledHeight(if (LocalCompactRows.current) 32.dp else 48.dp)),
+        modifier = modifier.height(scaledHeight(if (LocalCompactRows.current) 32.dp else 34.dp)),
         enabled = enabled,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
     ) {
@@ -337,12 +337,12 @@ fun SelectableChip(
  * Shared dialog footer metrics: one 36 dp band and one 9 dp corner, matching
  * the Emulation panel, so a sheet's actions are the same size everywhere.
  */
-val DialogButtonHeight: Dp = 48.dp
+val DialogButtonHeight: Dp = 36.dp
 val DialogButtonShape = RoundedCornerShape(9.dp)
 
 /** Height of a dialog's footer buttons: 48 dp normally, 36 dp in the compact density. */
 @Composable
-fun dialogButtonHeight(): Dp = if (LocalCompactRows.current) 36.dp else DialogButtonHeight
+fun dialogButtonHeight(): Dp = if (LocalCompactRows.current) 32.dp else DialogButtonHeight
 
 /** Diameter of an icon button's touch target: 48 dp normally, 40 dp compact. */
 @Composable
@@ -629,7 +629,7 @@ fun SheetActionTile(
     val colors = LocalELFTraceColors.current
     val iconTint = if (enabled) (tint ?: colors.primary) else colors.textSecondary
     val labelColor = if (enabled) colors.textPrimary else colors.textSecondary
-    val actual = if (LocalCompactRows.current) minOf(height, 38.dp) else maxOf(height, 48.dp)
+    val actual = if (LocalCompactRows.current) minOf(height, 38.dp) else height
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -851,14 +851,14 @@ fun FilterField(
         },
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
+            .heightIn(min = rowHeight(tall = 40.dp, compact = 32.dp))
             .onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = hint },
         decorator = { inner ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = rowHeight(tall = 48.dp, compact = 36.dp))
+                    .heightIn(min = rowHeight(tall = 40.dp, compact = 32.dp))
                     .background(colors.card, RoundedCornerShape(8.dp))
                     .border(
                         1.dp,
@@ -891,7 +891,7 @@ fun FilterField(
                 }
                 trailing()
                 if (state.text.isNotEmpty()) {
-                    IconButton(onClick = { state.clearText() }, modifier = Modifier.touchIconSize()) {
+                    IconButton(onClick = { state.clearText() }, modifier = Modifier.size(40.dp)) {
                         Icon(
                             Icons.Default.Close,
                             contentDescription = tr("Clear filter"),

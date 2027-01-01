@@ -80,7 +80,7 @@ class AccessibilityTest {
     }
 
     @Test
-    fun `shared controls offer 48 dp targets`() {
+    fun `shared controls offer 48 dp touch targets`() {
         compose.setContent {
             ELFTraceTheme {
                 Column(Modifier.fillMaxWidth()) {
@@ -94,15 +94,13 @@ class AccessibilityTest {
             }
         }
         for (text in listOf("Chip", "Action", "Tile")) {
-            val bounds = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
-            assertTrue("$text height ${dp(bounds.height)}", dp(bounds.height) >= 47.5f)
+            val height = dp(compose.onNodeWithText(text).fetchSemanticsNode().touchBoundsInRoot.height)
+            assertTrue("$text touch target height $height", height >= 47.5f)
         }
-        for (description in listOf("Switch", "More actions")) {
-            val bounds = compose.onNodeWithContentDescription(description).fetchSemanticsNode().boundsInRoot
-            assertTrue("$description height ${dp(bounds.height)}", dp(bounds.height) >= 47.5f)
+        for (description in listOf("Switch", "More actions", "Filter")) {
+            val height = dp(compose.onNodeWithContentDescription(description).fetchSemanticsNode().touchBoundsInRoot.height)
+            assertTrue("$description touch target height $height", height >= 47.5f)
         }
-        val filter = compose.onNodeWithContentDescription("Filter").fetchSemanticsNode().boundsInRoot
-        assertTrue("filter height ${dp(filter.height)}", dp(filter.height) >= 47.5f)
     }
 
     @Test

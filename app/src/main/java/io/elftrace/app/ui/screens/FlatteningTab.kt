@@ -128,7 +128,7 @@ private fun ColumnScope.FoundList(flattening: Flattening, found: CffScan) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(colors.card)
-                    .clickable(onClickLabel = "Open function") { flattening.open(cffAddress(hit.address)) }
+                    .clickable(onClickLabel = tr("Open function")) { flattening.open(cffAddress(hit.address)) }
                     .heightIn(min = rowHeight())
                     .padding(horizontal = 9.dp, vertical = 7.dp)
             ) {
@@ -245,7 +245,7 @@ private fun ColumnScope.Steps(reply: CffFunction, onOpen: (Long) -> Unit) {
                     "$where: ${way.why}",
                     color = colors.textSecondary,
                     fontSize = SmallText,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = rowHeight()).clickable(onClickLabel = "Open address") { onOpen(cffAddress(where)) }.padding(vertical = 3.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = rowHeight()).clickable(onClickLabel = tr("Open address")) { onOpen(cffAddress(where)) }.padding(vertical = 3.dp)
                 )
             }
         }

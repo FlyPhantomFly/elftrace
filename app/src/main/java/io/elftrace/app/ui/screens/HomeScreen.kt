@@ -607,7 +607,7 @@ fun HomeScreen(viewModel: ELFTraceViewModel) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable(onClickLabel = "Open bookmark") {
+                                                    .clickable(onClickLabel = tr("Open bookmark")) {
                                                         showBookmarksDialog = false
                                                         viewModel.showCode()
                                                         viewModel.selectFunction(bookmark.address, bookmark.name)

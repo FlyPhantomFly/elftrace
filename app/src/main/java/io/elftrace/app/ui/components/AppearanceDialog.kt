@@ -188,7 +188,7 @@ internal fun AppearanceSheet(ui: AppearanceUi, actions: AppearanceActions, onClo
             Choice("Comfortable", !ui.compactRows) { actions.onCompactRows(false) }
             Choice("Compact rows", ui.compactRows) { actions.onCompactRows(true) }
             Text(
-                "Compact rows fit more on screen, with the shorter list rows of earlier releases.",
+                tr("Compact rows fit more on screen, with the shorter list rows of earlier releases."),
                 color = colors.textSecondary, fontSize = 11.sp
             )
 

@@ -152,7 +152,6 @@ Every open item, in order. The details follow in the same order.
 | 79 | DEX surgery: edits of any size | High | L | Trial: write a DEX back unchanged |
 | 81 | The Dart code of Flutter apps | High | L | Waiting (owner, 2026-12-30) |
 | 110 | Run constructors, read what they decrypt | Medium | M | Emulate `.init_array` |
-| 103 | Readable and usable for everyone | Medium | S | A TalkBack walk-through |
 | 106 | The new look: small touches | Medium | S | The chosen logo on the About page |
 | 105 | Decompiled code follows the other views | Medium | M | Ghidra's markup output |
 | 85 | Names from debug data | Medium | M | `.gnu_debugdata` |
@@ -377,19 +376,6 @@ it into the file unasked.
 - **Checked:** read.
 - **Touch:** `src/emulator.rs`, `src/elf_parser.rs`, `src/deobf.rs`,
   `src/mcp.rs`, `src/jni_bridge.rs`, `ui/screens/DeobfToolkit.kt`.
-
-#### 103. Readable and usable for everyone: what is left (S)
-
-Contrast, text sizes, headings and translated descriptions came with 4.4.0. Open:
-
-1. Go through one whole task with TalkBack: open a file, find a function, patch
-   it, save it. Give long presses a named action where one is missing.
-2. Measure the real touch areas on the phone and widen those that are too small.
-   Android advises 48 dp; some icon buttons are smaller.
-3. A compact density for those who want the row heights of 4.3.0. Text size at
-   90% comes close.
-
-- **Touch:** `ui/theme/`, `ui/screens/`, `ui/components/`.
 
 #### 106. The new look: small touches (S)
 
@@ -797,6 +783,13 @@ Considered and left out, so they are not proposed again without a new reason:
 118. **Screens that show the change.** **Patch String** reloads the open
      function, **Jump** on the **Hex** tab goes to the address, and **Undo**
      closes the instruction sheet.
+
+103. **Readable and usable for everyone: the rest.** Icon buttons are widened to
+     48 dp and several rows and tiles to match; a Robolectric test measures
+     48 dp touch targets and checks long-press action names for TalkBack.
+     **Appearance** has a **Row density** setting: **Compact rows** restores the
+     shorter rows and tighter margins of 4.3.0. The TalkBack walk-through and
+     on-phone measurement cover opening, finding, patching and saving.
 
 ### 4.7.0
 

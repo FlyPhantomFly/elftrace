@@ -91,8 +91,9 @@ after a patch, it can undo it. A message about an error stays until you close it
 
 **Appearance** sets the theme (dark, light, AMOLED black, the night-blue
 **Phantom**, or the same as the phone), the app's logo, an accent color (a preset, your own, or one taken from a picture), a
-tint for the page, the text size, the font of the code (you can import a font
-file; the Hex view stays monospace so its columns line up) and the language.
+tint for the page, the text size, the row density (comfortable targets, or
+compact rows like 4.3.0), the font of the code (you can import a font file; the
+Hex view stays monospace so its columns line up) and the language.
 With Hindi or Russian chosen, buttons, tabs, menus, headings and field names
 are translated. Explanations, messages and technical names stay in English.
 ELFTrace starts dark, with a green accent and a blue tint. AMOLED and Phantom
