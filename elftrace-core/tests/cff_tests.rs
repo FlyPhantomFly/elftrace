@@ -494,11 +494,7 @@ fn table_dispatch_recovers_and_patches() {
         let third = one(node(&graph, second));
         assert_eq!(one(node(&graph, third)), Target::Return, "{build}");
         let plan = planned(&patched, "table_choice");
-        assert!(
-            plan.patches.len() >= 1,
-            "{build}: {} patches",
-            plan.patches.len()
-        );
+        assert!(!plan.patches.is_empty(), "{build}: no patches");
         patch::apply(&mut patched, &plan).unwrap();
         for x in [0, 1, 7, 100, 0xffff_ffff] {
             assert_eq!(

@@ -357,7 +357,7 @@ fn memory(cs: &Capstone, arch: Arch, insn: &capstone::Insn, operands: &str) -> O
                     found = Some((
                         mem.base(),
                         mem.index(),
-                        i64::from(mem.disp()),
+                        mem.disp(),
                         mem.scale().max(1) as u64,
                     ));
                     break;

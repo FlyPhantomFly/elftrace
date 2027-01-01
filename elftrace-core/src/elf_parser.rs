@@ -399,6 +399,8 @@ pub(crate) fn extract_elf_segments(raw: &[u8], is_64: bool) -> Vec<ElfSegmentDTO
     out
 }
 
+type CffNotes = HashMap<u64, (u64, std::sync::Arc<BTreeMap<u64, String>>)>;
+
 pub struct ElfContext {
     pub path: String,
     pub raw: RawImage,
@@ -454,7 +456,7 @@ pub struct ElfContext {
     pub variables: crate::decompiler::variables::Variables,
     /// Recovered flattening comments by function start, with the revision they
     /// were made for.
-    cff_notes: std::sync::RwLock<HashMap<u64, (u64, std::sync::Arc<BTreeMap<u64, String>>)>>,
+    cff_notes: std::sync::RwLock<CffNotes>,
     /// The loadable image for flattening, made once per revision.
     cff_image: std::sync::RwLock<Option<(u64, std::sync::Arc<crate::cff::run::Image>)>>,
 }
@@ -2260,9 +2262,7 @@ impl ElfContext {
         self.image_id
     }
 
-    pub(crate) fn cff_notes(
-        &self,
-    ) -> &std::sync::RwLock<HashMap<u64, (u64, std::sync::Arc<BTreeMap<u64, String>>)>> {
+    pub(crate) fn cff_notes(&self) -> &std::sync::RwLock<CffNotes> {
         &self.cff_notes
     }
 

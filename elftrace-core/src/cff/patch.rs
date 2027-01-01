@@ -214,11 +214,7 @@ fn reload(loaded: &Loaded, image: &Image) -> Result<Function, String> {
     let mut tables = BTreeMap::new();
     if code.iter().any(|ins| matches!(ins.kind, Kind::Jump(None))) {
         let end = code.last().map_or(loaded.start, |ins| ins.next());
-        tables.extend(
-            super::table::find(arch, &code, image, loaded.start, end)
-                .branches
-                .into_iter(),
-        );
+        tables.extend(super::table::find(arch, &code, image, loaded.start, end).branches);
     }
     let mut function = Function::new(arch, code, loaded.function.noreturn.clone(), &tables)?;
     function.arity = loaded.function.arity.clone();
@@ -705,9 +701,7 @@ impl Planner<'_> {
             if steps > 4096 {
                 return None;
             }
-            let Some(&index) = at.get(&address) else {
-                return None;
-            };
+            let &index = at.get(&address)?;
             let ins = &code[index];
             let (reads, writes) = access(arch, ins, register_name);
             if reads {
