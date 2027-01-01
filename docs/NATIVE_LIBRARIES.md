@@ -221,8 +221,17 @@ A common one is that the next step depends on data, such as what you typed.
 Another is that the next step may have been chosen earlier in the function, so
 one jump would not fit every case. ELFTrace says so and does not guess. Nothing is patched in a function
 whose dispatcher turns out to act on data, because then it is not flattening but
-the program's own logic. Dispatch through a table of addresses is not handled
-yet.
+the program's own logic.
+
+A dispatcher that reads its next block from a table of pointers or offsets and
+jumps through a register is followed as well, on AArch64, ARM, Thumb, x86-64
+and i386. The table is read from the loaded image, and only entries that still
+land inside the function count. A comparison tree entered at several points is
+scored by the code it covers. When one dispatcher is nested inside a step of
+another, both are found and the outer loop's ways out are offered first.
+
+Where a step stretches over a comparison tree, **Disasm** shows the recovered
+successors as comments on the branch or comparison they belong to.
 
 An empty list means no flattening of this kind was recognized. It does not mean
 the code is not protected in another way.

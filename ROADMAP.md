@@ -147,7 +147,7 @@ Every open item, in order. The details follow in the same order.
 
 | Item | What | Priority | Size | Next step |
 |---|---|---|---|---|
-| 96 | See through flattened control flow | High | M | Dispatcher loops shipped in 4.6.0; table dispatch is left |
+| 96 | See through flattened control flow | High | M | Table dispatch, several entry points and nested outer loops shipped; optimized hoisted choices and nested inner loops left |
 | 90 | Installing under developer verification | High | M | Waiting (owner, 2026-12-30) |
 | 79 | DEX surgery: edits of any size | High | L | Trial: write a DEX back unchanged |
 | 81 | The Dart code of Flutter apps | High | L | Waiting (owner, 2026-12-30) |
@@ -218,19 +218,27 @@ The twelve libraries also plan the same there, function for function.
 
 **Left:**
 
-1. Protectors that nest dispatchers, and compare trees entered at several
-   points (Known limits). One public sample of each is mostly left as it is.
-2. Dispatch through a table of pointers and indirect branches, written from the
-   public description of the method (the sketch the lab followed has no
-   license). Nothing of it is built.
-3. Show the recovered successors as comments in **Disasm**. Today only the tab
-   and the tool replies list them.
+1. Nested dispatchers: the inner dispatcher of a case block is found
+   (`shape::find_all`) but only the outer loop's ways out are recovered and
+   patched. Compare trees entered at several points are now scored by the code
+   they cover, listed, and patched.
+2. **Shipped (Unreleased):** table dispatch through pointers or relative
+   offsets and indirect branches, on all five architectures. The tables are
+   read from the loaded image (relocations applied) and every target must land
+   on an instruction of the function.
+3. **Shipped (Unreleased):** recovered successors appear as comments in
+   **Disasm**, in the app and over MCP, cached per function and file revision.
 4. Fewer unresolved ways in optimized code, where the compiler moves the choice
-   of the next state above the dispatcher.
-5. Try more protectors than O-LLVM; we have no sample of another one.
-6. Keep fewer jumps back for `x8` (AArch64) and `rax` (x86-64). A call to a
-   function of unknown shape is taken to read them; looking into the callee
-   would tell.
+   of the next state above the dispatcher. The compare cases still stay
+   unresolved when two contexts lead to different blocks.
+5. Try more protectors than O-LLVM; we have no sample of another one. The new
+   fixtures cover table dispatch, nested dispatchers and a compare tree entered
+   at several points, written from public descriptions rather than captured
+   from another packer.
+6. **Shipped (Unreleased):** a direct call to a function of the same library is
+   looked into for `x8` (AArch64) and `rax` (x86-64); it no longer counts as
+   reading the register unless its code does. Unknown and external calls stay
+   conservative.
 
 - **Touch:** `src/cff/`, `src/disasm.rs`, `ui/screens/FlatteningTab.kt`.
 
