@@ -1217,7 +1217,10 @@ fn constant(arch: Arch, operand: &str, known: &HashSet<String>) -> bool {
 fn follow_constants(arch: Arch, ins: &Ins, known: &mut HashSet<String>) -> Option<bool> {
     let name = ins.mnemonic.trim_end_matches(".w").trim_end_matches(".n");
     let parts = ins.parts();
-    if let Kind::Call(_) = ins.kind {
+    if let Kind::Call(target) = ins.kind {
+        if arch.is_x86() && target == Some(ins.next()) {
+            return None;
+        }
         // Whatever a call may change is no constant any more.
         let changed: &[&str] = match arch {
             Arch::A64 => &[

@@ -4288,7 +4288,7 @@ fn disassemble_at(
         ctx.get_string_at_vaddr(v)
             .map(|s| crate::decompiler::c_string_literal(&s))
     };
-    crate::disasm::disassemble_with_resolver(
+    let mut code = crate::disasm::disassemble_with_resolver(
         code_slice,
         vaddr,
         clamped,
@@ -4296,7 +4296,9 @@ fn disassemble_at(
         is_thumb,
         Some(&resolver),
         is_jni,
-    )
+    )?;
+    crate::cff::annotate(ctx, &mut code);
+    Ok(code)
 }
 
 /// A symbol at address 0 is an undefined import: the dynamic linker resolves

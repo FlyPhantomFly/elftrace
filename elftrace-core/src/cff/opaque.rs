@@ -416,7 +416,10 @@ impl<'a> File<'a> {
         if range.start != target {
             return None;
         }
-        let loaded = self.reader.read(&range, arch == Arch::Thumb, false).ok()?;
+        let loaded = self
+            .reader
+            .read(&range, arch == Arch::Thumb, super::TableMode::None)
+            .ok()?;
         let function = &loaded.function;
         if function.code.iter().any(system_call) {
             return Some(u16::MAX);
@@ -2103,10 +2106,10 @@ fn survey(file: &mut File, machines: &mut Machines) -> Result<Touched, String> {
         {
             continue;
         }
-        let whole = match file.reader.read(&range, thumb, false) {
+        let whole = match file.reader.read(&range, thumb, super::TableMode::None) {
             Ok(loaded) if !touches_data(file, &loaded.function) => true,
             // Read again, now with the targets of its jump tables.
-            Ok(_) => match file.reader.read(&range, thumb, true) {
+            Ok(_) => match file.reader.read(&range, thumb, super::TableMode::Full) {
                 Ok(loaded) => walk(
                     file,
                     machines,
@@ -2516,7 +2519,7 @@ pub fn scan(ctx: &ElfContext, max_functions: usize) -> Result<Listing, String> {
         }
         scanned += 1;
         let thumb = file.reader.machine == 40 && range.thumb;
-        let Ok(loaded) = file.reader.read(&range, thumb, false) else {
+        let Ok(loaded) = file.reader.read(&range, thumb, super::TableMode::None) else {
             continue;
         };
         if !touches_data(&file, &loaded.function) {

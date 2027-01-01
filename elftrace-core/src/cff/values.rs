@@ -228,12 +228,35 @@ impl<'a> Values<'a> {
     /// Whether every compare on `route`, run on the values in `known`, reads at
     /// most `ways` values from each place.
     fn decided(&self, route: &[u64], known: Known, ways: usize) -> bool {
-        let mut point = Point::new(known);
-        for &at in route {
+        // Which flag-setting instructions have a condition read before the
+        // next one overwrites the flags. An arithmetic instruction whose flags
+        // nothing reads is not a decision here.
+        let mut consumed = vec![false; route.len()];
+        let mut setter: Option<usize> = None;
+        for (i, &at) in route.iter().enumerate() {
             let Some(ins) = self.function.instruction(at) else {
                 return false;
             };
-            if ins.sets_flags || matches!(ins.kind, Kind::Test { .. }) {
+            let reads_flags = ins.predicate.is_some()
+                || matches!(ins.kind, Kind::Select(_))
+                || ["adc", "sbc", "rsc", "ccmp", "ccmn"]
+                    .iter()
+                    .any(|p| ins.mnemonic.starts_with(p));
+            if reads_flags {
+                if let Some(at) = setter {
+                    consumed[at] = true;
+                }
+            }
+            if ins.sets_flags {
+                setter = Some(i);
+            }
+        }
+        let mut point = Point::new(known);
+        for (i, &at) in route.iter().enumerate() {
+            let Some(ins) = self.function.instruction(at) else {
+                return false;
+            };
+            if (ins.sets_flags && consumed[i]) || matches!(ins.kind, Kind::Test { .. }) {
                 point.join();
                 let few = |v: &Set| v.as_ref().is_some_and(|v| v.len() <= ways);
                 if !self.compared(&point.known, ins).iter().all(few) {

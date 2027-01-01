@@ -452,6 +452,11 @@ pub struct ElfContext {
     /// function's start and the name the decompiler wrote. Applied to every
     /// listing afterwards (`decompiler::variables`).
     pub variables: crate::decompiler::variables::Variables,
+    /// Recovered flattening comments by function start, with the revision they
+    /// were made for.
+    cff_notes: std::sync::RwLock<HashMap<u64, (u64, std::sync::Arc<BTreeMap<u64, String>>)>>,
+    /// The loadable image for flattening, made once per revision.
+    cff_image: std::sync::RwLock<Option<(u64, std::sync::Arc<crate::cff::run::Image>)>>,
 }
 
 /// FNV-1a over the image bytes: a cheap identity for the loaded snapshot.
@@ -503,6 +508,8 @@ impl ElfContext {
             symbol_epoch: AtomicU64::new(0),
             image_id: 0,
             variables: Default::default(),
+            cff_notes: std::sync::RwLock::new(HashMap::new()),
+            cff_image: std::sync::RwLock::new(None),
         }
     }
 
@@ -544,6 +551,8 @@ impl ElfContext {
             symbol_epoch: AtomicU64::new(self.symbol_epoch()),
             image_id: self.image_id,
             variables: self.variables.clone(),
+            cff_notes: std::sync::RwLock::new(HashMap::new()),
+            cff_image: std::sync::RwLock::new(None),
         })
     }
 
@@ -1033,6 +1042,8 @@ impl ElfContext {
             symbol_epoch: AtomicU64::new(0),
             image_id,
             variables: Default::default(),
+            cff_notes: std::sync::RwLock::new(HashMap::new()),
+            cff_image: std::sync::RwLock::new(None),
         };
         ctx.scan_dynamic_jni();
         Ok(ctx)
@@ -2247,6 +2258,18 @@ impl ElfContext {
     /// Fingerprint of the image bytes at open time, independent of its path.
     pub fn image_id(&self) -> u64 {
         self.image_id
+    }
+
+    pub(crate) fn cff_notes(
+        &self,
+    ) -> &std::sync::RwLock<HashMap<u64, (u64, std::sync::Arc<BTreeMap<u64, String>>)>> {
+        &self.cff_notes
+    }
+
+    pub(crate) fn cff_image(
+        &self,
+    ) -> &std::sync::RwLock<Option<(u64, std::sync::Arc<crate::cff::run::Image>)>> {
+        &self.cff_image
     }
 
     /// Number of reversible patches currently recorded.

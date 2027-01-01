@@ -184,7 +184,8 @@ unsafe fn handle_disasm(
         Some(&symbol_resolver),
         is_jni,
     ) {
-        Ok(code_ins) => {
+        Ok(mut code_ins) => {
+            crate::cff::annotate(ctx, &mut code_ins);
             let json =
                 serde_json::to_string(&code_ins).unwrap_or_else(|_| "{\"data\":[]}".to_string());
             env.new_string(json).unwrap().as_raw() as jstring
