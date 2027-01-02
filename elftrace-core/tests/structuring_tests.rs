@@ -566,6 +566,56 @@ fn test_structural_equivalence_traverse_linked_list() {
     );
 }
 
+/// The generated C of a function that adds doubles must return the same
+/// fraction as the original, not a value truncated through int64.
+#[test]
+fn test_traverse_linked_list_keeps_double_fraction() {
+    for name in ["accuracy_aarch64_O0.so", "accuracy_aarch64_O2.so"] {
+        let path = fixture(name);
+        let ctx = ElfContext::open(&path).unwrap();
+        let info = ctx.get_info().unwrap();
+        let sym = info
+            .syms
+            .iter()
+            .find(|s| s.sym == "traverse_linked_list")
+            .expect("find symbol");
+        for (style, code) in [
+            ("structured", decompile_to_c_structured(&ctx, sym.value)),
+            ("linear", decompile_to_c(&ctx, sym.value)),
+        ] {
+            let tu = format!(
+                r#"#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+
+struct Node {{
+    int id;
+    int flags;
+    double weight;
+    struct Node* next;
+}};
+
+static struct Node node3 = {{ 3, 1, 10.0, NULL }};
+static struct Node node2 = {{ 2, 0, 5.0, &node3 }};
+static struct Node node1 = {{ 1, 1, 2.5, &node2 }};
+static struct Node node4 = {{ 4, 1, 0.25, &node3 }};
+
+{code}
+
+int main(void) {{
+    double a = traverse_linked_list((int64_t)(uintptr_t)&node1, 2);
+    double b = traverse_linked_list((int64_t)(uintptr_t)&node4, 1);
+    printf("%.4f %.4f\n", a, b);
+    return 0;
+}}
+"#
+            );
+            let out = compile_and_run(&tu, &format!("float_{name}_{style}"));
+            assert_eq!(out.trim(), "2.5000 0.2500", "{name} {style}: {out}\n{code}");
+        }
+    }
+}
+
 #[test]
 fn test_shared_join_error_ladder_has_no_gotos() {
     chained_join_ladder_gotos(5, "ladder", 4);

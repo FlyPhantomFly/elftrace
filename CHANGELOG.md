@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Decompiled floating-point code keeps its fraction.** The in-house
+  decompiler cast a stack `double` or `float` read through `int64`, so generated
+  C truncated 2.5 to 2.0. The value keeps its type now.
+
 ## 5.0.0
 
 - **DEX surgery of any size** (item 79). The app now writes the DEX again
