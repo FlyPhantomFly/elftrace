@@ -29,7 +29,7 @@ android {
     defaultConfig {
         applicationId = "io.elftrace.app"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 37
         // Derived from appVersion. ELFT_VERSION_CODE overrides it for a
         // one-off build; CI does not set it.
         versionCode = System.getenv("ELFT_VERSION_CODE")?.toIntOrNull() ?: versionCodeOf(appVersion)

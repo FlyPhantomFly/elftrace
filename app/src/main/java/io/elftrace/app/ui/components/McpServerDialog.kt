@@ -222,6 +222,28 @@ fun McpServerDialog(
         ActivityResultContracts.RequestPermission()
     ) { allFilesGranted = McpServer.hasAllFilesAccess(context) }
 
+    // Android 17 asks before the server may accept connections from other
+    // devices. A refused request leaves the switch off and says why.
+    val localNetworkPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        lanWanted = granted
+        if (!granted) {
+            Messages.show("Local network access was not granted")
+        }
+    }
+
+    @SuppressLint("InlinedApi")
+    fun changeLanWanted(wanted: Boolean) {
+        when {
+            !wanted -> lanWanted = false
+            McpServer.needsLocalNetworkPermission() &&
+                !McpServer.hasLocalNetworkPermission(context) ->
+                localNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            else -> lanWanted = true
+        }
+    }
+
     // Battery optimization exempts the dataSync foreground service from being
     // frozen when the screen is off, so the MCP server keeps answering while
     // the AI client works. The system dialog is the only way to ask.
@@ -343,7 +365,7 @@ fun McpServerDialog(
                             portError = false
                         },
                         onTokenRequiredChange = { tokenRequired = it },
-                        onLanWantedChange = { lanWanted = it },
+                        onLanWantedChange = { changeLanWanted(it) },
                         onReadOnlyChange = { readOnly = it },
                         onRotateToken = { rotateToken() },
                         onHomeChange = { input ->

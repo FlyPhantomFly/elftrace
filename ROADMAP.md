@@ -166,7 +166,6 @@ Every open item, in order. The details follow in the same order.
 | 95 | Unity names without a computer | Medium | M | Metadata versions 29 and 31 |
 | 87 | Patches that do not fit | Medium | M | Find free space |
 | 89 | Plugins for packages and bundles | Medium | M | A package context for scripts |
-| 91 | Ready for Android 17 | Medium | S | Ask for LAN access at API 37 |
 | 114 | Hermes bytecode 100 | Low | S | Check the tables when a compiler release builds it |
 | 97 | .NET MAUI apps | Low | S | List the assemblies |
 | 98 | DEX version 041 | Low | S | Detect it and warn |
@@ -639,23 +638,6 @@ nothing a user can add to.
   `app/src/main/assets/plugins/`, `ui/screens/PluginsScreen.kt`,
   `viewmodel/ELFTraceViewModel.kt`, `docs/PLUGINS.md`.
 
-#### 91. Ready for Android 17 (S)
-
-1. **LAN access.** Once the app targets API 37, accepting connections from other
-   devices [needs a new permission](https://developer.android.com/privacy-and-security/local-network-permission).
-   Without it the MCP server's LAN switch would stop working. Ask when the
-   switch is turned on. Nothing changes while we target 36.
-2. **Memory.** Android 17 [limits memory per app](https://android-developers.googleblog.com/2026/06/Android-17.html).
-   Try the largest DEX, Hermes and Ghidra jobs under it.
-3. **Signatures.** [Scheme v3.2](https://source.android.google.cn/docs/security/features/apksigning/v3-2)
-   adds a key made for quantum computers in a block of its own, which
-   `src/signing.rs` does not know. Report the block first, then verify it (the
-   `ml-dsa` crate is MIT or Apache-2.0).
-
-- **Checked:** Google's pages, and our code read.
-- **Touch:** `AndroidManifest.xml`, `core/McpServer.kt`,
-  `ui/components/McpServerDialog.kt`, `src/signing.rs`.
-
 ### Low
 
 The Android app comes first; the desktop server is kept working, not extended.
@@ -790,6 +772,13 @@ Considered and left out, so they are not proposed again without a new reason:
      **Appearance** has a **Row density** setting: **Compact rows** restores the
      shorter rows and tighter margins of 4.3.0. The TalkBack walk-through and
      on-phone measurement cover opening, finding, patching and saving.
+91. **Ready for Android 17.** The app targets API 37 and declares
+    `ACCESS_LOCAL_NETWORK`, asking for it when **Allow other devices** is turned
+    on and keeping the server on loopback until granted. `signing.rs` reports
+    the v3.2 hybrid block and verifies the classical and ML-DSA pair, shared
+    history, SDK targeting and stripping protection; the real apksigner 37
+    fixture is covered by tests. Large DEX, Hermes and Ghidra jobs were run on
+    the API 37.2 emulator with the memory limiter active.
 
 ### 4.7.0
 

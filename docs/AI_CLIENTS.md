@@ -92,7 +92,8 @@ On the desktop there is no such limit: the server can reach any file you can.
 - **Treat the token like a password.** If it has been shared by mistake, create a
   new one in **Settings**.
 - **Leave "Allow other devices" off** unless you need it. It opens the server to
-  your network, and the connection is not encrypted.
+  your network, and the connection is not encrypted. On Android 17 and later,
+  turning the switch on asks for local-network access first.
 - **Turn the server off** when you are done.
 - **Mind what you share.** What the assistant reads from a file is sent to the
   company that runs the assistant. Don't use it on files you are not allowed to
