@@ -667,14 +667,23 @@ impl<'a> CodeGenerator<'a> {
                     }
                     // Frame and stack pointers are `uint8_t*` in the
                     // emitted C unless the function writes them, so the
-                    // destination is always an integer here.
+                    // destination is always an integer here. A floating-point
+                    // expression that happens to read the frame (a stack
+                    // double or float) must keep its type: casting it through
+                    // int64 truncates every fraction.
+                    let dst_is_float =
+                        matches!(dst, IrExpr::Reg(_, IrType::Float32 | IrType::Float64));
                     let src_mentions_frame = src_str.contains("sp")
                         || src_str.contains("x29")
                         || src_str.contains("esp")
                         || src_str.contains("ebp")
                         || src_str.contains("rsp")
                         || src_str.contains("rbp");
-                    if src_mentions_frame && !dst_str.contains('*') {
+                    if src_mentions_frame
+                        && !dst_str.contains('*')
+                        && !dst_is_float
+                        && !expr_is_float(src)
+                    {
                         src_str = format!("(int64_t)(uintptr_t)({})", src_str);
                     }
                     // String literals assigned to an integer destination
@@ -1849,6 +1858,24 @@ pub(crate) fn collect_expr_regs(
             collect_expr_regs(false_val, assigned_regs, param_reg_map);
         }
         _ => {}
+    }
+}
+
+fn is_float(ty: IrType) -> bool {
+    matches!(ty, IrType::Float32 | IrType::Float64)
+}
+
+/// Whether an expression has a floating-point type in the emitted C.
+fn expr_is_float(expr: &IrExpr) -> bool {
+    match expr {
+        IrExpr::Reg(_, ty)
+        | IrExpr::StackVar { ty, .. }
+        | IrExpr::Unary(_, _, ty)
+        | IrExpr::Binary(_, _, _, ty)
+        | IrExpr::Load { ty, .. }
+        | IrExpr::Ternary { ty, .. } => is_float(*ty),
+        IrExpr::Call { ret_ty, .. } => is_float(*ret_ty),
+        _ => false,
     }
 }
 
