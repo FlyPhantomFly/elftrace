@@ -44,8 +44,9 @@ newer).
   and scan a folder.
 - **DEX bytecode** — classes and members, strings, Dalvik disassembly of a
   method, and who uses a string, method, field or type; make a method return a
-  value, change a constant or turn a condition round, with the changes kept
-  per version of the app.
+  value, change any constant or string, turn a condition round, replace a body
+  from Smali, insert a call, add methods, fields or classes, and split a full
+  DEX into another one, with the changes kept per version of the app.
 - **Package screen** — an opened APK or installed app as a document of its
   own: signature verdict and key history, packers and frameworks, archive
   oddities, and the bytecode from class to method to instruction, with a jump

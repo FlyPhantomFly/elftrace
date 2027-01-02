@@ -696,7 +696,7 @@ Considered and left out, so they are not proposed again without a new reason:
 
 ## Done
 
-### Unreleased
+### 5.0.0
 
 79. **DEX surgery: edits of any size.** The app rewrites a DEX with DexFile
     1.8 and Smali 1.8 (MIT): any 32/64-bit constant (widening the instruction
