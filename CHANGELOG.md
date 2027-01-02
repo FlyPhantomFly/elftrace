@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 5.0.1
 
 - **Decompiled floating-point code keeps its fraction.** The in-house
-  decompiler cast a stack `double` or `float` read through `int64`, so generated
-  C truncated 2.5 to 2.0. The value keeps its type now.
+  decompiler cast a stack `double` or `float` read through `int64`, so the C it
+  wrote truncated 2.5 to 2.0 and 0.25 to 0.0. It keeps the floating-point type
+  now; `traverse_linked_list` returns the same values as Ghidra does.
+- **Guides and reference corrected.** The roadmap's flattened-code limits and
+  plan, the Hermes bytecode range, the `dex_patch` argument list and the 5.0.0
+  results row now match the code.
 
 ## 5.0.0
 
