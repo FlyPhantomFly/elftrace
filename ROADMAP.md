@@ -12,15 +12,19 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
 
 ## Known limits
 
-- **Flattened code.** Dispatch through a table and computed branches are not
-  followed, and a next step that depends on data, or that may have been chosen
-  elsewhere in the function, is left as it is. Protectors that nest several
-  dispatchers in one function are mostly left unresolved. A function whose
-  compare tree is entered at several points can be recovered but scores too low
-  to be listed or patched. The comparison before a patch does not enter called
-  functions and runs the whole function with a few sets of arguments, so it is
-  evidence, not a proof. A scan emulates candidates up to a fixed budget and
-  counts the rest as not confirmed.
+- **Flattened code.** Dispatch through pointers or relative offsets and indirect
+  branches is followed on all five architectures, and a compare tree entered at
+  several points is scored by the code it covers, listed and patched. Left: the
+  inner dispatcher of a case block is found but only the outer loop's ways out
+  are recovered and patched; a next step that depends on data, or that may have
+  been chosen elsewhere in the function, is left as it is; ways stay unresolved
+  in optimized code where the compiler moves the choice of the next state above
+  the dispatcher. A direct call to a function of the same library is looked into
+  for `x8` (AArch64) and `rax` (x86-64); unknown and external calls stay
+  conservative. The comparison before a patch does not enter called functions
+  and runs the whole function with a few sets of arguments, so it is evidence,
+  not a proof. A scan emulates candidates up to a fixed budget and counts the
+  rest as not confirmed.
 - **Fake branches.** Only a test of constants and of data that nothing in the
   library writes is folded. A write by another library through an address it was
   never handed is not seen. If one piece of code cannot be read through, nothing
@@ -83,8 +87,9 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
   class; a call cannot take arguments, and code is not type-checked before the
   copy is installed. The desktop server has no Java VM and keeps the three
   in-place kinds (return, a constant that fits its instruction or an existing
-  string, and a branch). Edits belong to one version of the code: after an
-  update of the app they are kept, but not used (item 79).
+  string, and a branch); it refuses the new kinds with a message saying they
+  need the app. Edits belong to one version of the code: after an update of the
+  app they are kept, but not used (item 79).
 - **Code search.** A text search decompiles every function, which takes minutes
   on a large library even with the in-house decompiler; it lists at most 20
   places a function and 2000 in all. Hermes bundles are not searched.
@@ -105,12 +110,15 @@ October 2026 (SymbioticSec/hermes-decomp#36 is still open).
 
 ## The plan
 
-4.6.0 shipped a way through flattened control flow where one dispatcher loop
-hides it (96, first part). Next:
+4.7.0 shipped update checks and fake branches (108, 109). 5.0.0 shipped DEX
+surgery (79), the next step in flattened control flow (96), Android 17
+readiness (91), the touch target and row density work (103), and the Hermes,
+assembler and screen fixes (115-120). Next:
 
-- **Protected code.** Flattened and bogus control flow hide the logic from both
-  decompilers, and emulation can bring it back. Fake branches are folded (109).
-  Table dispatch is left (96), then 110.
+- **Protected code.** Table dispatch, several entry points and nested outer
+  loops are followed (96), and the recovered successors show in **Disasm**.
+  Optimized hoisted choices and nested inner loops are left (96), then running
+  constructors (110).
 - **Changing apps is still the best way to grow.** The DEX writer ships (79);
   a manifest editor (80) is left.
 - **Dart no longer needs Blutter.** Newer tools read a Flutter app's code
@@ -119,14 +127,14 @@ hides it (96, first part). Next:
   which waits).
 
 The ELF side is otherwise mature: what is left there is better names and types
-(85, 86). The app's layout and look were renewed in 4.4.0; 103, 105 and 106
-hold what is left of that.
+(85, 86). The app's layout and look were renewed in 4.4.0; 103 shipped in
+5.0.0, and 105 and 106 hold what is left of that.
 
 | Release | Items | Theme |
 |---|---|---|
-| 4.7 | 108, 109, 103, the trial of 79 | Updates, protected code, comfort |
-| 4.8 | 85, 106, 110, second step of 79 | Names and data |
-| 5.0 | 105 | DEX surgery and decompiled code views |
+| 4.7 | 108, 109 | Updates and protected code |
+| 5.0 | 79, 96, 91, 103, 115-120 | DEX surgery, protected code and screens |
+| Next | 110, 106, 105 | Constructors, small touches and decompiled code views |
 | Later | 90 and 81, which wait, and the rest by demand | |
 
 **Size** is about scope: **S** touches one area, **M** crosses the engine, MCP
@@ -221,11 +229,11 @@ The twelve libraries also plan the same there, function for function.
    (`shape::find_all`) but only the outer loop's ways out are recovered and
    patched. Compare trees entered at several points are now scored by the code
    they cover, listed, and patched.
-2. **Shipped (Unreleased):** table dispatch through pointers or relative
+2. **Shipped in 5.0.0:** table dispatch through pointers or relative
    offsets and indirect branches, on all five architectures. The tables are
    read from the loaded image (relocations applied) and every target must land
    on an instruction of the function.
-3. **Shipped (Unreleased):** recovered successors appear as comments in
+3. **Shipped in 5.0.0:** recovered successors appear as comments in
    **Disasm**, in the app and over MCP, cached per function and file revision.
 4. Fewer unresolved ways in optimized code, where the compiler moves the choice
    of the next state above the dispatcher. The compare cases still stay
@@ -234,7 +242,7 @@ The twelve libraries also plan the same there, function for function.
    fixtures cover table dispatch, nested dispatchers and a compare tree entered
    at several points, written from public descriptions rather than captured
    from another packer.
-6. **Shipped (Unreleased):** a direct call to a function of the same library is
+6. **Shipped in 5.0.0:** a direct call to a function of the same library is
    looked into for `x8` (AArch64) and `rax` (x86-64); it no longer counts as
    reading the register unless its code does. Unknown and external calls stay
    conservative.

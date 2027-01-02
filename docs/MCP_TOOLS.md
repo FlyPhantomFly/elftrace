@@ -163,7 +163,7 @@ These work on the DEX files of a package, or on one `.dex` file.
 | `dex_strings` | The text constants in the code. | `filter`, `limit`, `offset`, `path` |
 | `dex_disasm` | The bytecode of one method. | **`class`**, **`method`**, `limit`, `offset`, `path`, `signature` |
 | `dex_xrefs` | Where a string, method, field or class is used. | **`kind`**, **`target`**, `exact`, `limit`, `offset`, `path` |
-| `dex_patch` ✎ | Changes a method's return, a constant or condition, its body, adds a call, or adds a method, field or class; can show the effect first. | **`kind`**, **`path`**, `at`, `class`, `dex`, `dry_run`, `method`, `position`, `signature`, `smali`, `target`, `value` |
+| `dex_patch` ✎ | Changes a method's return, a constant or condition, its body, adds a call, or adds a method, field or class; can show the effect first. | **`kind`**, `at`, `class`, `dex`, `dry_run`, `method`, `path`, `position`, `signature`, `smali`, `target`, `value` |
 | `dex_patches` | Lists those changes. | `path` |
 | `dex_undo` ✎ | Takes back the latest of them. | `count`, `path` |
 
