@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import io.elftrace.app.core.DexNames
 import io.elftrace.app.core.models.DexCode
 import io.elftrace.app.core.models.DexEdit
 import io.elftrace.app.core.models.DexInstruction
@@ -48,7 +50,13 @@ import io.elftrace.app.ui.theme.tr
 import io.elftrace.app.viewmodel.EditDraft
 
 /** What a method's bytecode offers to change. */
-private enum class EditKind(val label: String) { Return("Return"), Constant("Constant"), Branch("Condition") }
+private enum class EditKind(val label: String) {
+    Return("Return"),
+    Constant("Constant"),
+    Branch("Condition"),
+    Body("Body"),
+    Call("Call")
+}
 
 /** Instructions that load a constant [DexEdit] can replace. */
 internal fun constants(code: DexCode): List<DexInstruction> =
@@ -93,8 +101,17 @@ internal fun ChangeMethodSheet(code: DexCode, onPreview: (DexEdit) -> Unit, onDi
         )
     }
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
-    fun edit(kind: String, at: Int? = null, value: String? = null) =
-        DexEdit(code.dex, code.descriptor, code.name, code.signature, kind, at, value)
+    var smali by rememberSaveable { mutableStateOf("") }
+    var callPosition by rememberSaveable { mutableStateOf("start") }
+    var callTarget by rememberSaveable { mutableStateOf("") }
+    fun edit(
+        kind: String,
+        at: Int? = null,
+        value: String? = null,
+        smaliText: String? = null,
+        position: String? = null,
+        target: String? = null
+    ) = DexEdit(code.dex, code.descriptor, code.name, code.signature, kind, at, value, smaliText, position, target)
     run {
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -108,7 +125,7 @@ internal fun ChangeMethodSheet(code: DexCode, onPreview: (DexEdit) -> Unit, onDi
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     EditKind.entries.forEach { k ->
                         val available = when (k) {
-                            EditKind.Return -> true
+                            EditKind.Return, EditKind.Body, EditKind.Call -> true
                             EditKind.Constant -> consts.isNotEmpty()
                             EditKind.Branch -> ifs.isNotEmpty()
                         }
@@ -175,24 +192,157 @@ internal fun ChangeMethodSheet(code: DexCode, onPreview: (DexEdit) -> Unit, onDi
                             InstructionChoice(instruction, picked == instruction.offset) { picked = instruction.offset }
                         }
                     }
+                    EditKind.Body -> {
+                        Say("Replace the whole body with smali: instructions, a .registers or .locals line, or a full .method block.")
+                        OutlinedTextField(
+                            value = smali,
+                            onValueChange = { smali = it.take(60000) },
+                            label = { Text(tr("Smali body")) },
+                            placeholder = { Text(".registers 1\nconst/4 v0, 0x1\nreturn v0") },
+                            minLines = 10,
+                            maxLines = 18,
+                            textStyle = LocalTextStyle.current.copy(fontFamily = LocalCodeFontFamily.current, fontSize = 11.5.sp),
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            colors = fieldColors
+                        )
+                    }
+                    EditKind.Call -> {
+                        Say("Insert a call to a static method with no arguments and a void result, at the start or before every return.")
+                        OutlinedTextField(
+                            value = callTarget,
+                            onValueChange = { callTarget = it.take(400) },
+                            label = { Text(tr("Call target")) },
+                            placeholder = { Text("Lcom/example/Hook;->log()V") },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.copy(fontFamily = LocalCodeFontFamily.current, fontSize = 12.sp),
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            colors = fieldColors
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+                            ChoiceChip("Start", callPosition == "start", { callPosition = "start" })
+                            ChoiceChip("Returns", callPosition == "returns", { callPosition = "returns" })
+                        }
+                    }
                 }
                 DialogFooter {
                     DialogSecondaryButton("Cancel", onClick = onDismiss)
                     Spacer(Modifier.width(8.dp))
                     DialogPrimaryButton(
                         "Preview",
-                        enabled = kind == EditKind.Return || picked != null,
+                        enabled = when (kind) {
+                            EditKind.Return -> true
+                            EditKind.Constant, EditKind.Branch -> picked != null
+                            EditKind.Body -> smali.isNotBlank()
+                            EditKind.Call -> callTarget.isNotBlank()
+                        },
                         onClick = {
                             onPreview(
                                 when (kind) {
                                     EditKind.Return -> edit("return", value = value.trim())
                                     EditKind.Constant -> edit("constant", picked, value)
                                     EditKind.Branch -> edit("branch", picked)
+                                    EditKind.Body -> edit("body", smaliText = smali.trim())
+                                    EditKind.Call -> edit(
+                                        "call", position = callPosition, target = callTarget.trim()
+                                    )
                                 }
                             )
                         }
                     )
                 }
+            }
+        }
+    }
+}
+
+/** What kind of declaration the Add sheet writes. */
+private enum class AddKind(val label: String, val kind: String) {
+    Method("Method", "add_method"),
+    Field("Field", "add_field"),
+    Class("Class", "add_class")
+}
+
+/** Add a method, field or class to the open DEX from smali. */
+@Composable
+internal fun AddCodeDialog(code: DexCode, onPreview: (DexEdit) -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismiss) { AddCodeSheet(code, onPreview, onDismiss) }
+}
+
+/** The content of [AddCodeDialog]. */
+@Composable
+internal fun AddCodeSheet(code: DexCode, onPreview: (DexEdit) -> Unit, onDismiss: () -> Unit) {
+    val colors = LocalELFTraceColors.current
+    var kind by rememberSaveable { mutableStateOf(AddKind.Method) }
+    var smali by rememberSaveable { mutableStateOf("") }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.primary,
+        unfocusedBorderColor = colors.border,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary
+    )
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Text(tr("Add to %s", DexNames.className(code.descriptor)), color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AddKind.entries.forEach { option ->
+                    ChoiceChip(option.label, kind == option, { kind = option })
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Say(
+                when (kind) {
+                    AddKind.Method -> "A full .method block added to this class."
+                    AddKind.Field -> "A .field declaration added to this class."
+                    AddKind.Class -> "A full .class block added to this DEX; when its tables fill a split adds another DEX."
+                }
+            )
+            OutlinedTextField(
+                value = smali,
+                onValueChange = { smali = it.take(60000) },
+                label = { Text(tr("Smali")) },
+                placeholder = {
+                    Text(
+                        when (kind) {
+                            AddKind.Method -> ".method public static hook()V\n    .registers 0\n    return-void\n.end method"
+                            AddKind.Field -> ".field public static TAG:I = 0x1"
+                            AddKind.Class -> ".class public Lp/Extra;\n.super Ljava/lang/Object;"
+                        }
+                    )
+                },
+                minLines = 10,
+                maxLines = 18,
+                textStyle = LocalTextStyle.current.copy(fontFamily = LocalCodeFontFamily.current, fontSize = 11.5.sp),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                colors = fieldColors
+            )
+            DialogFooter {
+                DialogSecondaryButton("Cancel", onClick = onDismiss)
+                Spacer(Modifier.width(8.dp))
+                DialogPrimaryButton(
+                    "Preview",
+                    enabled = smali.isNotBlank(),
+                    onClick = {
+                        onPreview(
+                            when (kind) {
+                                AddKind.Method, AddKind.Field -> DexEdit(
+                                    code.dex, code.descriptor, "", "", kind.kind, smali = smali.trim()
+                                )
+                                AddKind.Class -> DexEdit(
+                                    code.dex, "", "", "", kind.kind, smali = smali.trim()
+                                )
+                            }
+                        )
+                    }
+                )
             }
         }
     }

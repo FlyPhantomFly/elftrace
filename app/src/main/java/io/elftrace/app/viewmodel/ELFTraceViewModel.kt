@@ -1292,7 +1292,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
             ): RebuiltPackage {
                 val apks = materializeApk(origin.source).map(::File)
                 val changes = mutableListOf<Pair<PackageMember, ByteArray>>()
-                var manifestAdditions = emptyList<Pair<PackageMember, ByteArray>>()
+                val manifestAdditions = mutableListOf<Pair<PackageMember, ByteArray>>()
                 if (origin.member.isNotEmpty()) {
                     val bytes = withContext(nativeDispatcher) {
                         // The question was about this document; another may be open by now.
@@ -1312,9 +1312,14 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                     dexFolder.deleteRecursively()
                     dexFolder.mkdirs()
                     try {
-                        packageBrowser.writeEdits(dexFolder.path, origin.dexEdits).forEach { (dex, path) ->
+                        val written = packageBrowser.writeEdits(dexFolder.path, origin.dexEdits)
+                        written.replaced.forEach { (dex, path) ->
                             check()
                             changes += dexMember(dex, apks) to File(path).readBytes()
+                        }
+                        written.added.forEach { (dex, path) ->
+                            check()
+                            manifestAdditions += dexMember(dex, apks) to File(path).readBytes()
                         }
                     } finally {
                         dexFolder.deleteRecursively()
@@ -1335,7 +1340,7 @@ class ELFTraceViewModel(app: Application) : AndroidViewModel(app) {
                         val applied = ApkBuilder.manifestChanges(parts, manifestEdits, workDir, token)
                         check()
                         changes += applied.changes
-                        manifestAdditions = applied.additions
+                        manifestAdditions += applied.additions
                     } finally {
                         cancellation?.dispose()
                         workDir.deleteRecursively()

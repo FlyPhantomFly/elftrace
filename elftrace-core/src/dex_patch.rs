@@ -28,11 +28,24 @@ pub enum Change {
     /// Return at once: `true`, `false`, a number, `null` for an object, and
     /// nothing for a `void` method.
     Return { value: String },
-    /// The constant loaded by the instruction at `at`: a number, or the text
-    /// of a string the DEX already holds for `const-string`.
+    /// The constant loaded by the instruction at `at`: any number that fits
+    /// the register size, or any string (the DEX writer widens the instruction
+    /// and adds a string it does not hold yet; the app only).
     Constant { at: usize, value: String },
     /// The opposite condition for the `if-*` at `at`.
     Branch { at: usize },
+    /// Replace the whole method body with smali (a fragment or a full
+    /// `.method` block). Needs the in-app DEX writer.
+    Body { smali: String },
+    /// Insert a call to a no-argument static `()V` method at `position`
+    /// ("start" or "returns"). Needs the in-app DEX writer.
+    Call { position: String, target: String },
+    /// Add a method to a class from a full `.method` block.
+    AddMethod { smali: String },
+    /// Add a field to a class from a `.field` declaration.
+    AddField { smali: String },
+    /// Add a new class from a full `.class` block.
+    AddClass { smali: String },
 }
 
 /// Where an edit goes and what it writes.
@@ -188,8 +201,27 @@ fn early_return(ret: &str, value: &str) -> Result<(Vec<Vec<u16>>, u16), String> 
     })
 }
 
+/// Why the desktop server cannot apply the rewritten-DEX edits.
+pub(crate) const IN_APP_ONLY: &str = "this DEX edit needs the in-app DexFile editor; the desktop \
+    server only changes instructions in place";
+
+/// Whether an edit needs the DEX writer in the app.
+pub fn needs_in_app(change: &Change) -> bool {
+    matches!(
+        change,
+        Change::Body { .. }
+            | Change::Call { .. }
+            | Change::AddMethod { .. }
+            | Change::AddField { .. }
+            | Change::AddClass { .. }
+    )
+}
+
 /// Plan one edit against the image as it is.
 pub fn plan(image: &[u8], edit: &DexEdit) -> Result<Planned, String> {
+    if needs_in_app(&edit.change) {
+        return Err(IN_APP_ONLY.to_string());
+    }
     let dex = Dex::parse(image)?;
     let (code_offset, signature) = method_code(&dex, edit)?;
     let layout = dex.layout(code_offset)?;
@@ -370,6 +402,11 @@ pub fn plan(image: &[u8], edit: &DexEdit) -> Result<Planned, String> {
                 units: size,
             })
         }
+        Change::Body { .. }
+        | Change::Call { .. }
+        | Change::AddMethod { .. }
+        | Change::AddField { .. }
+        | Change::AddClass { .. } => Err(IN_APP_ONLY.to_string()),
     }
 }
 
@@ -408,4 +445,21 @@ pub fn apply(image: &[u8], edits: &[&DexEdit]) -> Result<Vec<u8>, String> {
     }
     fix_header(&mut out);
     Ok(out)
+}
+
+/// Apply edits in the app through the Java DexFile editor when a JVM is
+/// alive; on the desktop (or in tests without JNI) fall back to the in-place
+/// Rust edits. Returns one part per DEX, more than one when a 64K table is
+/// full and the Java writer split the classes.
+pub fn apply_parts(image: &[u8], edits: &[&DexEdit]) -> Result<Vec<Vec<u8>>, String> {
+    if crate::jni_bridge::has_live_vm() {
+        let json =
+            serde_json::to_string(&edits.iter().map(|edit| (*edit).clone()).collect::<Vec<_>>())
+                .map_err(|e| format!("cannot encode the edits: {e}"))?;
+        return crate::jni_bridge::java_dex_apply(image, &json);
+    }
+    if edits.iter().any(|edit| needs_in_app(&edit.change)) {
+        return Err(IN_APP_ONLY.to_string());
+    }
+    Ok(vec![apply(image, edits)?])
 }

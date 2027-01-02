@@ -16,6 +16,12 @@ import io.elftrace.app.core.models.PackageSummary
 /** A page of rows and how many there are in all; -1 when that is not counted. */
 data class DexPage<T>(val rows: List<T>, val total: Int, val more: Boolean)
 
+/** DEX files written for a rebuild: replaced members and new split parts. */
+data class DexWriteFiles(
+    val replaced: Map<String, String> = emptyMap(),
+    val added: Map<String, String> = emptyMap()
+)
+
 /** [types] counts every named resource by its type, whatever was asked. */
 data class ResourcePage(val rows: DexPage<PackageResource>, val types: Map<String, Int>)
 
@@ -48,7 +54,7 @@ interface PackageEngine {
     fun hashes(session: Long, token: Long): Map<String, String>
 
     /** Writes each DEX the [edits] change into [dir]: DEX name to file. */
-    fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): Map<String, String>
+    fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): DexWriteFiles
 
     /** Every component [path] declares; none for a split without a manifest. */
     fun components(path: String): List<PackageComponent>
@@ -126,8 +132,13 @@ object NativePackageEngine : PackageEngine {
     override fun hashes(session: Long, token: Long): Map<String, String> =
         ask<Hashes>(session, token, "hashes") {}.dexes.associate { it.dex to it.sha256 }
 
-    override fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): Map<String, String> =
-        parse<Written>(JNIBridge.dexWritePatched(session, gson.toJson(edits), dir, token)).files.associate { it.dex to it.path }
+    override fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): DexWriteFiles {
+        val files = parse<Written>(JNIBridge.dexWritePatched(session, gson.toJson(edits), dir, token)).files
+        return DexWriteFiles(
+            replaced = files.filterNot { it.add }.associate { it.dex to it.path },
+            added = files.filter { it.add }.associate { it.dex to it.path }
+        )
+    }
 
     override fun components(path: String): List<PackageComponent> =
         parse<Components>(JNIBridge.apkComponents(path)).components
@@ -194,7 +205,7 @@ object NativePackageEngine : PackageEngine {
 
 private class Written(val files: List<WrittenDex> = emptyList())
 
-private class WrittenDex(val dex: String = "", val path: String = "")
+private class WrittenDex(val dex: String = "", val path: String = "", val add: Boolean = false)
 
 private class Hashes(@SerializedName("dexes") val dexes: List<HashedDex> = emptyList())
 

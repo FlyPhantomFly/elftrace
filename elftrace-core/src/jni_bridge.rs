@@ -1,4 +1,4 @@
-use jni::objects::{JByteArray, JClass, JObjectArray, JString};
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring, JNI_TRUE, JNI_VERSION_1_6};
 use jni::{JNIEnv, JavaVM};
 
@@ -8,6 +8,36 @@ use crate::elf_parser::ElfContext;
 /// The VM `JNI_OnLoad` captured, kept so a call on the MCP server thread can
 /// attach to it.
 static JAVA_VM: std::sync::Mutex<Option<JavaVM>> = std::sync::Mutex::new(None);
+
+/// The app's `DexSurgery` class, kept as a global reference. A native thread
+/// attached with `AttachCurrentThread` has no app class loader context, so
+/// `FindClass` from it fails; the class is passed in by `JNIBridge` instead.
+static DEX_EDITOR_CLASS: std::sync::Mutex<Option<GlobalRef>> = std::sync::Mutex::new(None);
+
+fn dex_editor_class() -> Result<GlobalRef, String> {
+    let guard = match DEX_EDITOR_CLASS.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard
+        .clone()
+        .ok_or_else(|| "the in-app DEX editor class is not registered".to_string())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_io_elftrace_app_core_JNIBridge_setDexEditorClass0(
+    env: JNIEnv,
+    _class: JClass,
+    editor: JClass,
+) {
+    if let Ok(global) = env.new_global_ref(&editor) {
+        let mut stored = match DEX_EDITOR_CLASS.lock() {
+            Ok(stored) => stored,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *stored = Some(global);
+    }
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVM, _reserved: *mut std::ffi::c_void) -> jint {
@@ -19,6 +49,187 @@ pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVM, _reserved: *mut std::ffi::c_void
         *stored = Some(vm);
     }
     JNI_VERSION_1_6
+}
+
+fn jni_error(env: &mut JNIEnv, what: &str, error: jni::errors::Error) -> String {
+    if matches!(error, jni::errors::Error::JavaException) {
+        let mut message: Option<String> = None;
+        if let Ok(throwable) = env.exception_occurred() {
+            let _ = env.exception_clear();
+            if let Ok(value) = env.call_method(&throwable, "toString", "()Ljava/lang/String;", &[])
+            {
+                if let Ok(obj) = value.l() {
+                    let js = JString::from(obj);
+                    let content = env.get_string(&js);
+                    if let Ok(content) = content {
+                        let owned: String = content.into();
+                        message = Some(owned);
+                    }
+                }
+            }
+        }
+        if let Some(text) = message {
+            let text = text
+                .strip_prefix("java.lang.IllegalArgumentException: ")
+                .or_else(|| text.strip_prefix("java.lang.RuntimeException: "))
+                .unwrap_or(&text)
+                .to_string();
+            return text;
+        }
+    }
+    format!("{what}: {error}")
+}
+
+/// Run `call` on a Java thread attached to the app's VM. The VM pointer is
+/// copied out of the mutex before calling so a JNI callback cannot deadlock.
+fn with_java<T>(
+    what: &str,
+    call: impl FnOnce(&mut JNIEnv) -> Result<T, String>,
+) -> Result<T, String> {
+    let raw = {
+        let guard = match JAVA_VM.lock() {
+            Ok(vm) => vm,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let Some(vm) = guard.as_ref() else {
+            return Err("the in-app DEX editor needs the Android app's Java VM".to_string());
+        };
+        vm.get_java_vm_pointer()
+    };
+    let vm = unsafe { JavaVM::from_raw(raw) }
+        .map_err(|e| format!("{what}: cannot reach the Java VM: {e}"))?;
+    let mut env = vm
+        .attach_current_thread_as_daemon()
+        .map_err(|e| format!("{what}: cannot attach the thread: {e}"))?;
+    // A native thread attached to the VM has no JNI local frame of its own;
+    // make one per call so repeated edits do not fill the local table.
+    let framed = env.push_local_frame(64).is_ok();
+    let result = call(&mut env);
+    if framed {
+        unsafe {
+            let _ = env.pop_local_frame(&JObject::null());
+        }
+    }
+    result
+}
+
+/// Ask the app's DexSurgery to apply a JSON list of edits to one DEX image.
+/// Returns one DEX part per split when a 64K table overflowed.
+pub fn java_dex_apply(image: &[u8], edits_json: &str) -> Result<Vec<Vec<u8>>, String> {
+    with_java("DEX editor", |env| {
+        let class = dex_editor_class()?;
+        let input = env
+            .byte_array_from_slice(image)
+            .map_err(|e| jni_error(env, "DEX bytes", e))?;
+        let json = env
+            .new_string(edits_json)
+            .map_err(|e| jni_error(env, "DEX edits", e))?;
+        let result = env
+            .call_static_method(
+                &class,
+                "apply",
+                "([BLjava/lang/String;)[[B",
+                &[JValue::Object(&input), JValue::Object(&json)],
+            )
+            .map_err(|e| jni_error(env, "DEX editor", e))?;
+        let object = result
+            .l()
+            .map_err(|e| jni_error(env, "DEX editor result", e))?;
+        if object.is_null() {
+            return Err("DEX editor returned no image".to_string());
+        }
+        let parts = JObjectArray::from(object);
+        let len = env
+            .get_array_length(&parts)
+            .map_err(|e| jni_error(env, "DEX editor result", e))?;
+        let mut out = Vec::with_capacity(len as usize);
+        for index in 0..len {
+            let part = env
+                .get_object_array_element(&parts, index)
+                .map_err(|e| jni_error(env, "DEX editor result", e))?;
+            let bytes = JByteArray::from(part);
+            out.push(
+                env.convert_byte_array(&bytes)
+                    .map_err(|e| jni_error(env, "DEX editor result", e))?,
+            );
+        }
+        Ok(out)
+    })
+}
+
+/// Ask the app's DexSurgery what one edit changes, as JSON with offset and
+/// before/after instruction lines.
+pub fn java_dex_preview(image: &[u8], edit_json: &str) -> Result<String, String> {
+    with_java("DEX preview", |env| {
+        let class = dex_editor_class()?;
+        let input = env
+            .byte_array_from_slice(image)
+            .map_err(|e| jni_error(env, "DEX bytes", e))?;
+        let json = env
+            .new_string(edit_json)
+            .map_err(|e| jni_error(env, "DEX edit", e))?;
+        let result = env
+            .call_static_method(
+                &class,
+                "preview",
+                "([BLjava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&input), JValue::Object(&json)],
+            )
+            .map_err(|e| jni_error(env, "DEX preview", e))?;
+        let object = result
+            .l()
+            .map_err(|e| jni_error(env, "DEX preview result", e))?;
+        let text = JString::from(object);
+        let value = env
+            .get_string(&text)
+            .map_err(|e| jni_error(env, "DEX preview result", e))?;
+        Ok(value.into())
+    })
+}
+
+/// Smali of one method, for the app's body editor.
+pub fn java_dex_method_smali(
+    image: &[u8],
+    class: &str,
+    method: &str,
+    signature: &str,
+) -> Result<String, String> {
+    with_java("DEX body editor", |env| {
+        let cls = dex_editor_class()?;
+        let input = env
+            .byte_array_from_slice(image)
+            .map_err(|e| jni_error(env, "DEX bytes", e))?;
+        let class_name = env
+            .new_string(class)
+            .map_err(|e| jni_error(env, "class name", e))?;
+        let method_name = env
+            .new_string(method)
+            .map_err(|e| jni_error(env, "method name", e))?;
+        let desc = env
+            .new_string(signature)
+            .map_err(|e| jni_error(env, "signature", e))?;
+        let result = env
+            .call_static_method(
+                &cls,
+                "methodSmali",
+                "([BLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &[
+                    JValue::Object(&input),
+                    JValue::Object(&class_name),
+                    JValue::Object(&method_name),
+                    JValue::Object(&desc),
+                ],
+            )
+            .map_err(|e| jni_error(env, "DEX body editor", e))?;
+        let object = result
+            .l()
+            .map_err(|e| jni_error(env, "DEX body editor", e))?;
+        let text = JString::from(object);
+        let value = env
+            .get_string(&text)
+            .map_err(|e| jni_error(env, "DEX body editor", e))?;
+        Ok(value.into())
+    })
 }
 
 /// Whether this process runs on a live JVM — true in the app, where `JNI_OnLoad`

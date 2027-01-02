@@ -62,7 +62,7 @@ class DexEditsTest {
         override fun close(session: Long) = Unit
         override fun hashes(session: Long, token: Long) = code
         override fun previewEdit(session: Long, edit: DexEdit, token: Long) = DexEditPreview(edit.dex)
-        override fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long) = emptyMap<String, String>()
+        override fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long) = io.elftrace.app.core.DexWriteFiles()
         override fun classes(session: Long, filter: String, offset: Int, token: Long) = DexPage(emptyList<DexClass>(), 0, false)
         override fun classDetail(session: Long, descriptor: String, token: Long) = DexClass()
         override fun strings(session: Long, filter: String, offset: Int, token: Long) = DexPage(emptyList<DexString>(), 0, false)
@@ -241,6 +241,19 @@ class DexEditsTest {
         assertEquals(1, browser.state.value.edits.size)
         browser.on { editsChanged(DexEdits.keyOf("com.example")) }
         assertTrue(browser.state.value.edits.isEmpty())
+    }
+
+    @Test
+    fun `new edit kinds survive the journal`() {
+        val edits = listOf(
+            DexEdit("classes.dex", "LGate;", "limit", "()I", "body", smali = ".registers 1\nreturn v0"),
+            DexEdit("classes.dex", "LGate;", "limit", "()I", "call", position = "returns", target = "LGate;->hook()V"),
+            DexEdit("classes.dex", "LGate;", "", "", "add_field", smali = ".field public static X:I")
+        )
+        for (edit in edits) {
+            val row = DexEdits.write(KeptDexEdit(edit, "aa"))
+            assertEquals(KeptDexEdit(edit, "aa"), DexEdits.read(row))
+        }
     }
 
     @Test

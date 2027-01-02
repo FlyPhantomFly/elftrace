@@ -57,14 +57,21 @@ impl DexEdits {
     }
 
     /// The other edits that `edit` takes the place of: the same instruction,
-    /// or the whole method when one of them returns at once.
+    /// or the whole method when one of them replaces the method.
     fn replaced_by(&self, edit: &DexEdit) -> Vec<DexEdit> {
         let clash = |other: &&DexEdit| {
             (&other.dex, &other.class, &other.method, &other.signature)
                 == (&edit.dex, &edit.class, &edit.method, &edit.signature)
-                && match (place(&other.change), place(&edit.change)) {
-                    (Some(a), Some(b)) => a == b,
-                    _ => true,
+                && match (&other.change, &edit.change) {
+                    (Change::Return { .. } | Change::Body { .. }, _)
+                    | (_, Change::Return { .. } | Change::Body { .. }) => true,
+                    (Change::Constant { at: a, .. }, Change::Constant { at: b, .. }) => a == b,
+                    (Change::Branch { at: a }, Change::Branch { at: b }) => a == b,
+                    (Change::Call { position: a, .. }, Change::Call { position: b, .. }) => a == b,
+                    (Change::AddMethod { smali: a }, Change::AddMethod { smali: b })
+                    | (Change::AddField { smali: a }, Change::AddField { smali: b })
+                    | (Change::AddClass { smali: a }, Change::AddClass { smali: b }) => a == b,
+                    _ => false,
                 }
         };
         self.edits.iter().filter(clash).cloned().collect()
@@ -91,23 +98,30 @@ impl DexEdits {
     }
 }
 
-/// The instruction a change is about; none for one that covers the method.
-fn place(change: &Change) -> Option<usize> {
-    match change {
-        Change::Return { .. } => None,
-        Change::Constant { at, .. } | Change::Branch { at } => Some(*at),
-    }
-}
-
 /// An edit as the tools show it, with every key present.
 fn row(edit: &DexEdit) -> Value {
-    let (kind, at, value) = match &edit.change {
-        Change::Return { value } => ("return", None, Some(value)),
-        Change::Constant { at, value } => ("constant", Some(at), Some(value)),
-        Change::Branch { at } => ("branch", Some(at), None),
+    let (kind, at, value, smali, position, target) = match &edit.change {
+        Change::Return { value } => ("return", None, Some(value.clone()), None, None, None),
+        Change::Constant { at, value } => {
+            ("constant", Some(*at), Some(value.clone()), None, None, None)
+        }
+        Change::Branch { at } => ("branch", Some(*at), None, None, None, None),
+        Change::Body { smali } => ("body", None, None, Some(smali.clone()), None, None),
+        Change::Call { position, target } => (
+            "call",
+            None,
+            None,
+            None,
+            Some(position.clone()),
+            Some(target.clone()),
+        ),
+        Change::AddMethod { smali } => ("add_method", None, None, Some(smali.clone()), None, None),
+        Change::AddField { smali } => ("add_field", None, None, Some(smali.clone()), None, None),
+        Change::AddClass { smali } => ("add_class", None, None, Some(smali.clone()), None, None),
     };
     json!({"dex": edit.dex, "class": edit.class, "method": edit.method,
-           "signature": edit.signature, "kind": kind, "at": at, "value": value})
+           "signature": edit.signature, "kind": kind, "at": at, "value": value,
+           "smali": smali, "position": position, "target": target})
 }
 
 impl Host {
@@ -145,6 +159,20 @@ fn value_arg(args: &Value) -> Result<String, String> {
     }
 }
 
+fn smali_arg(args: &Value) -> Result<String, String> {
+    if let Some(text) = args.get("smali").and_then(Value::as_str) {
+        if !text.trim().is_empty() {
+            return Ok(text.to_string());
+        }
+    }
+    if let Some(text) = args.get("value").and_then(Value::as_str) {
+        if !text.trim().is_empty() {
+            return Ok(text.to_string());
+        }
+    }
+    Err("this edit needs 'smali' with the smali text".to_string())
+}
+
 fn change_arg(args: &Value) -> Result<Change, String> {
     let at = || {
         let at = address_arg(args, "at")?;
@@ -165,8 +193,24 @@ fn change_arg(args: &Value) -> Result<Change, String> {
             })
         }
         "branch" => Ok(Change::Branch { at: at()? }),
+        "body" => Ok(Change::Body {
+            smali: smali_arg(args)?,
+        }),
+        "call" => Ok(Change::Call {
+            position: string_arg(args, "position")?,
+            target: string_arg(args, "target")?,
+        }),
+        "add_method" => Ok(Change::AddMethod {
+            smali: smali_arg(args)?,
+        }),
+        "add_field" => Ok(Change::AddField {
+            smali: smali_arg(args)?,
+        }),
+        "add_class" => Ok(Change::AddClass {
+            smali: smali_arg(args)?,
+        }),
         _ => Err(format!(
-            "unknown kind '{kind}': use return, constant or branch"
+            "unknown kind '{kind}': use return, constant, branch, body, call, add_method, add_field or add_class"
         )),
     }
 }
@@ -193,14 +237,39 @@ pub fn tool_dex_disasm(host: &Host, args: &Value) -> Result<String, String> {
 
 pub fn tool_dex_patch(host: &Host, args: &Value) -> Result<String, String> {
     let path = file_arg(args)?;
-    let class = string_arg(args, "class")?;
-    let method = string_arg(args, "method")?;
+    let class = optional_string(args, "class").unwrap_or_default();
     let signature = optional_string(args, "signature").filter(|text| !text.is_empty());
     let change = change_arg(args)?;
     let dry_run = optional_bool(args, "dry_run", false);
 
     let images = crate::dex_query::images(&path, 0)?;
-    let edit = {
+    let kind_name = string_arg(args, "kind")?.trim().to_ascii_lowercase();
+    let edit = if kind_name == "add_class" {
+        let chosen = optional_string(args, "dex")
+            .filter(|text| !text.is_empty())
+            .or_else(|| images.first().map(|(name, _)| name.clone()))
+            .ok_or("the package has no DEX")?;
+        if !images.iter().any(|(name, _)| *name == chosen) {
+            return Err(format!("the package has no {chosen}"));
+        }
+        DexEdit {
+            dex: chosen,
+            class: optional_string(args, "class").unwrap_or_default(),
+            method: String::new(),
+            signature: String::new(),
+            change,
+        }
+    } else if kind_name == "add_method" || kind_name == "add_field" {
+        let (dex, class_desc) = crate::dex_query::locate_class(&images, &class)?;
+        DexEdit {
+            dex: dex.to_string(),
+            class: class_desc,
+            method: optional_string(args, "method").unwrap_or_default(),
+            signature: optional_string(args, "signature").unwrap_or_default(),
+            change,
+        }
+    } else {
+        let method = string_arg(args, "method")?;
         let (dex, _, class, found) =
             crate::dex_query::find_method(&images, &class, &method, signature.as_deref())?;
         DexEdit {
@@ -234,7 +303,7 @@ pub fn tool_dex_patch(host: &Host, args: &Value) -> Result<String, String> {
             .filter(|other| other.dex == edit.dex && !replaced.contains(other))
             .collect();
         mine.push(&edit);
-        crate::dex_patch::apply(image, &mine)?;
+        crate::dex_patch::apply_parts(image, &mine)?;
         Ok(replaced)
     };
     let (replaced, count) = if dry_run {
@@ -397,7 +466,14 @@ fn rebuild_dex(host: &Host, args: &Value, path: &str) -> Result<Option<String>, 
         kept.check(name, &image)?;
     }
     let edits: Vec<&DexEdit> = kept.edits.iter().collect();
-    let patched = crate::dex_patch::apply(&image, &edits)?;
+    let parts = crate::dex_patch::apply_parts(&image, &edits)?;
+    if parts.len() > 1 {
+        return Err(format!(
+            "the changes exceed a DEX limit and need {} DEX files; rebuild the app instead",
+            parts.len()
+        ));
+    }
+    let patched = parts.into_iter().next().unwrap_or_default();
     let stem = Path::new(path).file_stem().unwrap_or_default();
     let name = format!("{}_rebuilt.dex", stem.to_string_lossy());
     let out = optional_string(args, "out").unwrap_or_default();
@@ -437,8 +513,22 @@ pub fn tool_apk_rebuild(host: &Host, args: &Value) -> Result<String, String> {
             kept.check(dex, &image)?;
             let mine: Vec<&DexEdit> = kept.edits.iter().filter(|edit| edit.dex == *dex).collect();
             dex_edits += mine.len();
-            let patched = crate::dex_patch::apply(&image, &mine)?;
-            put(&mut all.replace, dex.clone(), patched, "dex_patch")?;
+            let parts = crate::dex_patch::apply_parts(&image, &mine)?;
+            let mut parts = parts.into_iter();
+            if let Some(first) = parts.next() {
+                put(&mut all.replace, dex.clone(), first, "dex_patch")?;
+            }
+            for extra in parts {
+                let taken: BTreeSet<String> = package
+                    .entries
+                    .iter()
+                    .map(|entry| entry.name.clone())
+                    .chain(all.replace.keys().cloned())
+                    .chain(all.add.keys().cloned())
+                    .collect();
+                let name = crate::dex_query::next_dex_name(dex, &taken);
+                put(&mut all.add, name, extra, "dex_patch")?;
+            }
         }
     }
     drop(kept);

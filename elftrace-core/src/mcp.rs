@@ -2104,21 +2104,25 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "dex_patch",
-            "description": "Change what one Java/Kotlin method does, without moving any code. 'kind' return: the method returns 'value' at once (true, false, a number, null for an object, nothing for void). constant: the instruction at 'at' loads 'value' instead (a number that fits the instruction, or a string the DEX already holds). branch: the if at 'at' takes the opposite way. Offsets are those of dex_disasm. The reply shows the instructions 'before' and 'after'. The edit is kept for this session (a workspace keeps its own) and replaces an earlier one of the same instruction ('replaced'); 'edits' counts what is kept. dex_disasm shows it, dex_undo takes it back, apk_rebuild writes it into a copy of the app. With 'dry_run' nothing is kept.",
+            "description": "Change the bytecode of one Java/Kotlin method. 'kind' return: the method returns 'value' at once (true, false, a number, a string for String/CharSequence/Object, null for another object, nothing for void). constant: the instruction at 'at' loads 'value' instead; any number that fits the register type, and any string (a new string is added to the DEX and the instruction widened when needed, in the app). branch: the if at 'at' takes the opposite way. body: replace the whole body with 'smali' (a body fragment or a full .method block). call: insert a call to a no-argument static void method 'target' (e.g. Lcom/example/Hook;->log()V) at 'position' start or returns. add_method, add_field and add_class take smali for a new member or class; add_class may name a 'dex' (default classes.dex). Offsets are those of dex_disasm. The reply shows the instructions 'before' and 'after'. The edit is kept for this session (a workspace keeps its own) and replaces an earlier one at the same place or method ('replaced'); 'edits' counts what is kept. dex_disasm shows it, dex_undo takes it back, apk_rebuild writes it into a copy of the app; a DEX that fills a 64K table is split into another DEX. With 'dry_run' nothing is kept.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file"),
-                "class": string_prop("Class in full: com.example.Foo or Lcom/example/Foo;"),
-                "method": string_prop("Method name, e.g. isPremium"),
+                "class": string_prop("Class in full: com.example.Foo or Lcom/example/Foo; (needed except add_class)"),
+                "method": string_prop("Method name, e.g. isPremium (not add_class, add_method or add_field)"),
                 "signature": string_prop("JNI signature of the overload, e.g. (Ljava/lang/String;)Z"),
-                "kind": string_prop("return, constant or branch"),
+                "dex": string_prop("DEX member to add a class to (for add_class; default the first DEX)"),
+                "kind": string_prop("return, constant, branch, body, call, add_method, add_field or add_class"),
                 "at": address_prop("Offset of the instruction as dex_disasm gives it, for constant and branch"),
                 "value": {"type": ["string", "integer", "number", "boolean"], "description": "What to return or load"},
+                "smali": string_prop("Smali text for body, add_method, add_field or add_class"),
+                "position": string_prop("Where to insert a call: start or returns"),
+                "target": string_prop("Static method reference to call, e.g. Lcom/example/Hook;->log()V"),
                 "dry_run": bool_prop("Only show what would change (default false)")
-            }), &["path", "class", "method", "kind"])
+            }), &["path", "kind"])
         },
         {
             "name": "dex_patches",
-            "description": "The bytecode edits this session keeps for a package, in the order they were made: 'patches' with dex, class, method, signature, kind, at and value. These are what apk_rebuild puts into the copy. 'undo_depth' is how many steps dex_undo can take back.",
+            "description": "The bytecode edits this session keeps for a package, in the order they were made: 'patches' with dex, class, method, signature, kind and the fields of that kind (at, value, smali, position, target). These are what apk_rebuild puts into the copy. 'undo_depth' is how many steps dex_undo can take back.",
             "inputSchema": object_schema(json!({
                 "path": string_prop("Path to the .apk, a bundle of split APKs, or a .dex file")
             }), &["path"])

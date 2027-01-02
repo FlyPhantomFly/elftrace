@@ -49,6 +49,9 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+// API 37 draws to a real surface in Robolectric 4.18, and a copied frame can
+// still be the blank window; the API 36 renderer draws it into the bitmap.
+@Config(sdk = [36])
 class FlatRowSnapshotTest {
 
     @get:Rule

@@ -375,3 +375,58 @@ fn the_app_can_ask_which_code_it_has() {
     assert_eq!(answer["dexes"][0]["sha256"].as_str().unwrap().len(), 64);
     elftrace::dex_query::close(session);
 }
+
+#[test]
+fn the_new_dex_edits_need_the_in_app_writer() {
+    let host = Host::new();
+    let path = write("surgery.apk", &app());
+    let base = |kind: &str| json!({"path": path, "class": "Gate", "method": "limit", "signature": "()I", "kind": kind});
+    for (kind, extra) in [
+        (
+            "body",
+            json!({"smali": ".registers 1\nconst/4 v0, 0x1\nreturn v0"}),
+        ),
+        (
+            "call",
+            json!({"position": "start", "target": "LGate;->hook()V"}),
+        ),
+    ] {
+        let mut arguments = base(kind);
+        for (key, value) in extra.as_object().unwrap() {
+            arguments[key] = value.clone();
+        }
+        let refused = refusal(&host, "dex_patch", arguments);
+        assert!(
+            refused.contains("in-app DexFile editor"),
+            "{kind}: {refused}"
+        );
+    }
+    let member = |kind: &str| json!({"path": path, "class": "Gate", "kind": kind, "smali": ".field public static X:I"});
+    for kind in ["add_method", "add_field"] {
+        let refused = refusal(&host, "dex_patch", member(kind));
+        assert!(
+            refused.contains("in-app DexFile editor"),
+            "{kind}: {refused}"
+        );
+    }
+    let mut add_class = json!({"path": path, "kind": "add_class",
+        "smali": ".class public Lp/Extra;\n.super Ljava/lang/Object;"});
+    let refused = refusal(&host, "dex_patch", add_class.clone());
+    assert!(refused.contains("in-app DexFile editor"), "{refused}");
+    add_class["dex"] = json!("classes9.dex");
+    let missing = refusal(&host, "dex_patch", add_class);
+    assert!(missing.contains("no classes9.dex"), "{missing}");
+    let no_smali = refusal(
+        &host,
+        "dex_patch",
+        json!({"path": path, "kind": "body", "class": "Gate", "method": "limit", "signature": "()I"}),
+    );
+    assert!(no_smali.contains("needs 'smali'"), "{no_smali}");
+    let no_method = refusal(
+        &host,
+        "dex_patch",
+        json!({"path": path, "kind": "body", "class": "Gate",
+            "smali": ".registers 1\nreturn-void"}),
+    );
+    assert!(no_method.contains("'method'"), "{no_method}");
+}

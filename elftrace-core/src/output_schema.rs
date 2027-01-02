@@ -43,7 +43,8 @@ const PIECES: &[(&str, &str)] = &[
     ),
     (
         "$DEXEDIT",
-        "{dex: str, class: str, method: str, signature: str, kind: str, at: int?, value: str?}",
+        "{dex: str, class: str, method: str, signature: str, kind: str, at: int?, value: str?, \
+          smali: str?, position: str?, target: str?}",
     ),
     ("$STACKSTRINGS", "[{address: str, text: str}]"),
     (
@@ -443,8 +444,8 @@ const SHAPES: &[(&str, &str)] = &[
     (
         "dex_patch",
         "{path: str, dex: str, class: str, method: str, signature: str, kind: str, at: int?, \
-          value: str?, offset: int, before: [str], after: [str], dry_run: bool, replaced: int, \
-          edits: int}",
+          value: str?, smali: str?, position: str?, target: str?, offset: int, before: [str], \
+          after: [str], dry_run: bool, replaced: int, edits: int}",
     ),
     (
         "dex_patches",

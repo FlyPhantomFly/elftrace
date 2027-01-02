@@ -105,9 +105,9 @@ class PackageBrowserTest {
             return DexEditPreview(edit.dex, 0, listOf("0000  mul-int"), listOf("0000  const/4 v0, 1", "0001  return v0"))
         }
 
-        override fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): Map<String, String> {
+        override fun writeEdits(session: Long, edits: List<DexEdit>, dir: String, token: Long): io.elftrace.app.core.DexWriteFiles {
             note("write ${edits.size}")
-            return edits.associate { it.dex to "$dir/patched.dex" }
+            return io.elftrace.app.core.DexWriteFiles(replaced = edits.associate { it.dex to "$dir/patched.dex" })
         }
 
         override fun hashes(session: Long, token: Long): Map<String, String> {
@@ -190,7 +190,7 @@ class PackageBrowserTest {
         assertEquals("Gate.licensed", other.where)
 
         val written = runBlocking { browser.writeEdits("/out", state.edits) }
-        assertEquals(mapOf("classes.dex" to "/out/patched.dex"), written)
+        assertEquals(mapOf("classes.dex" to "/out/patched.dex"), written.replaced)
         on { removeEdit(other) }
         assertTrue(state.edits.isEmpty())
     }

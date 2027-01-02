@@ -620,11 +620,18 @@ private fun CodePane(code: DexCode, wanted: Int?, loading: Boolean, actions: Pac
     var marked by rememberSaveable { mutableStateOf(wanted) }
     var picked by remember { mutableStateOf<DexTarget?>(null) }
     var changing by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     if (changing) {
         ChangeMethodDialog(code, onPreview = {
             changing = false
             actions.previewEdit(it)
         }, onDismiss = { changing = false })
+    }
+    if (adding) {
+        AddCodeDialog(code, onPreview = {
+            adding = false
+            actions.previewEdit(it)
+        }, onDismiss = { adding = false })
     }
     val list = rememberLazyListState()
     // Bring a newly marked instruction on screen, with the one before it for
@@ -659,6 +666,7 @@ private fun CodePane(code: DexCode, wanted: Int?, loading: Boolean, actions: Pac
                 // Only a whole method can be changed: the bytecode is all there.
                 if (!code.truncated && code.error == null && code.dex.isNotEmpty()) {
                     DialogTextButton("Change", tint = colors.primary, onClick = { changing = true })
+                    DialogTextButton("Add", tint = colors.primary, onClick = { adding = true })
                 }
             }
         }
