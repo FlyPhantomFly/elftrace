@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.0.0
 
 - **DEX surgery of any size** (item 79). The app now writes the DEX again
   with DexFile and Smali (both MIT), so an edit no longer has to fit the code

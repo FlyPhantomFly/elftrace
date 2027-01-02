@@ -104,7 +104,8 @@ manifest or resources there change. `tests/fixtures_src/build-natives.sh`
 `roundtrip_*` and `emu_loader*` libraries from the sources beside it.
 
 `core/McpServerSettingsTest.kt` pins who can reach the server under each
-setting. `app/schemas/` holds the database layout of each version; commit the
+setting; `core/DexSurgeryTest.kt` checks the DEX writer's round trip, widened
+constants, new strings, bodies, calls, added members and splitting. `app/schemas/` holds the database layout of each version; commit the
 new file when the version goes up, so a migration can be tested from it.
 
 `app/src/main/assets/licenses.txt` is written by
@@ -228,6 +229,7 @@ Each row records the results for the released tag; `tools/host_test.sh` and
 
 | Released version | Rust | Kotlin | Device |
 |---|---|---|---|
+| 5.0.0 | 885/885 | 631/631 | phone smoke 17/17, screens 7/7 on a side-by-side copy; targeted 11/11 on the phone and an API 37 emulator: constant widening and a new string, body replacement, start and returns calls, added method, field and class, split of a 65,500-method DEX into classes2.dex, with rebuilt APKs checked by dexdump and header checks; DexSurgery with core library desugaring on an API 26 emulator; update from 4.7.0 on an Android 17 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.7.0 | 864/864 | 602/602 | phone smoke 17/17, screens 7/7, both on a side-by-side copy; targeted 11/11: updating from 4.6.0 moves the daily check from 24 to 6 hours without the app being opened, `bcf_fold` folds and takes back on AArch64 (with and without atomics) and Thumb test libraries and names 38 branches in 11 functions on a protected library; update from 4.6.0 on an Android 16 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.6.0 | 856/856 | 596/596 | phone smoke 17/17, screens 7/7, both on a side-by-side copy; targeted: `cff_scan`, `cff_recover` and `cff_deflatten` on 20 flattened sample functions, with the same replies as the desktop build; update from 4.5.0 on an Android 16 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
 | 4.5.0 | 835/835 | 589/589 | phone smoke 17/17, screens 7/7, both on a side-by-side copy; targeted: `undefined` in literals, the code after a `try` and reads before a store in v96, v98 and v99 bundles, and 51 functions of a large bundle (median 0.05 s); an unsigned `apk_rebuild` copy signed by Rebuild App and installed, an edit kept after a force-stop, a logo chosen in 4.4.0 kept; update from 4.4.0 on an Android 16 emulator keeps a pin, its name, a rename, a bookmark, a patch and a plugin (10/10, release-signed) |
